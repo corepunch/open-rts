@@ -7787,3 +7787,67 @@ make build/bin/tests/dark-colony/test_results
 env SDL_VIDEODRIVER=dummy build/bin/tests/dark-colony/test_results
 ```
 
+
+## HUD unit portraits and commander art (2026-11-29)
+
+**Confirmed asset mapping.** The native `INTRFACE/MAINE` HUD script names
+`intrface/mainbut` as its picture sheet. Its production controls name and
+select these zero-based SPR cells. The engine uses the same mapping in
+`DARK_COLONY_PRODUCTS` and places `icon_frame` into the button look in
+`games/dark-colony/sb_bar.c`.
+
+| Native label | MAINE control | MAINBUT cell | SPR cell descriptor offset |
+| --- | ---: | ---: | ---: |
+| Trooper | 89 | 6 | `0x338` |
+| Sentinel | 90 | 5 | `0x330` |
+| Gray | 48 | 13 | `0x370` |
+
+All three cells are 59×41 with displacement (0, 0). The sheet has 133 cells
+and the cell descriptors are eight bytes each, starting at `0x308`.
+`INTRFACE/HCOM.SPR` is separate commander art. The campaign result script
+`INTRFACE/WINGAMEE` references HCOM in gadget 34 at 80×120. Cell 0 is a
+solid fill, while cells 1–8 visibly contain the helmeted commander. The
+*Signal at Post Seven* capture uses the three HUD button images as unit
+portraits and HCOM cell 3 for its radio commander. This editorial choice
+does not claim retail dialogue or HUD playback selects that cell.
+
+**Disproven assumption.** Cell 0 of each of `ENCYCLO/TROOP.SPR`,
+`ENCYCLO/ENGI.SPR`, and `ENCYCLO/GRAY.SPR` is an encyclopedia background
+and does not depict the unit. In the exported atlases all 64,000 pixels of
+each 320×200 first cell decode to ARGB `0xff67ff03` using the extractor's
+palette expansion. All 9,600 pixels of HCOM cell 0 decode to
+`0xffffdf9b`. These packed pixel values describe the extractor output.
+The picture selection above derives from the authored HUD controls.
+
+| Native input | SHA-256 |
+| --- | --- |
+| `INTRFACE/MAINE` | `f8dc545cd8d2eae674dd7b1604a1f5d3f5aaf2c14416a31a1a40ac1305beeaad` |
+| `INTRFACE/MAINBUT.SPR` | `53f7f00a7dd93f652fb3f1b39ca191acba276c6910f2fb01d2d045579e04acfc` |
+| `INTRFACE/WINGAMEE` | `6881c2aab402e8bee150a598ec3965c5b11c98edc76699e8a2d1c4b5054613ef` |
+| `INTRFACE/HCOM.SPR` | `45373c190cb4dcc20f5186e55730cc3aa33b3baf110990ffcfb8e02cc4e1670c` |
+| `ENCYCLO/TROOP.SPR` | `269ae4a6d4efb2325b199d24fe78119cb4294db261bf971dcf85800a52e7155b` |
+| `ENCYCLO/ENGI.SPR` | `15decbd9452aca6fca7868dc58cf40669f15cad7f79a564bd6d1df408f2ceae8` |
+| `ENCYCLO/GRAY.SPR` | `5d6f8c261355ae8c59e1b7a0e1f19df8f0faef1f32f854a7b9d6fca3fdd522c8` |
+
+Reproduce the mapping and export only the relevant atlases with the existing
+C tools. The render check compared the indexed HUD icons and commander image
+against these source cells.
+
+```sh
+make dc-info-conv dc-spr-extract
+rg -n '^count[[:space:]]+(48|89|90)[[:space:]]' data/DCOLONY/INTRFACE/MAINE
+rg -n '^gadget[[:space:]]+34[[:space:]]' data/DCOLONY/INTRFACE/WINGAMEE
+for cell in 5 6 13; do
+    build/dc_info_conv --cell "$cell" data/DCOLONY/INTRFACE/MAINBUT.SPR
+done
+portraits=$(mktemp -d)
+mkdir -p "$portraits/input/SPRITES" "$portraits/input/CURSOR" \
+    "$portraits/input/ENCYCLO" "$portraits/input/INTRFACE"
+for name in TROOP ENGI GRAY; do
+    ln -s "$PWD/data/DCOLONY/ENCYCLO/$name.SPR" "$portraits/input/ENCYCLO/"
+done
+for name in MAINBUT HCOM; do
+    ln -s "$PWD/data/DCOLONY/INTRFACE/$name.SPR" "$portraits/input/INTRFACE/"
+done
+build/dc_spr_extract "$portraits/input" "$portraits/atlases"
+```
