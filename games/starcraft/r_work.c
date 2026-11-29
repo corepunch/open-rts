@@ -13,14 +13,12 @@ enum { REACH_PX = 13, LIFT_PX = 5 };
 
 static spritesheet_t spark;
 static spritesheet_t glow;
-static uint8_t fire_map[256 * 256];
 static bool spark_loaded, glow_loaded;
 
 /* images.dat names both the cutter sparks and SCVWalking's imgol 249.
  * The latter uses images.dat draw function 9 with the active tileset's
  * ofire.pcx as a source-over-destination indexed lookup. */
-bool sc_load_worker_effects(const char *root, const char *tileset,
-                            const blob_t *images, const blob_t *names) {
+bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t *names) {
     R_FreeSprite(&spark);
     R_FreeSprite(&glow);
     spark_loaded = glow_loaded = false;
@@ -37,20 +35,7 @@ bool sc_load_worker_effects(const char *root, const char *tileset,
                   glow.numlumps == 68;
     W_FreeFile(&file);
     if (!glow_loaded) return false;
-    snprintf(path, sizeof(path), "%s/native/tileset/%s/ofire.pcx", root, tileset);
-    spritesheet_t fire = {0};
-    if (!W_LoadIndexedSheet(path, &fire) || fire.frame_size.w != 256 ||
-        fire.frame_size.h != 63 || !fire.lumps || !fire.lumps[0].indices) {
-        R_FreeSprite(&fire);
-        return false;
-    }
-    for (int source = 0; source < 256; ++source) {
-        uint8_t *row = fire_map + source * 256;
-        if (source > 0 && source <= 63)
-            memcpy(row, fire.lumps[0].indices + (source - 1) * 256, 256);
-        else for (int destination = 0; destination < 256; ++destination) row[destination] = destination;
-    }
-    R_FreeSprite(&fire);
+    glow.indexed_blend_table = sc_image_blend(images, glow_image);
     for (unsigned image = 0; image < ni; ++image) {
         name = sc_tbl_string(names, read_u32_le(images->bytes + image * 4));
         if (!name || strcasecmp(name, "bullet\\scvspark.grp")) continue;
@@ -99,11 +84,16 @@ static void draw_glow(const unitoverlaycontext_t *ctx) {
                   (int)lroundf(ctx->anchor.y) + L_ScreenDY(unit->core.render_offset.y) - pivot.y};
     V_DrawBlockTranslucent(at, glow.lumps[part->lump].indices,
                            (isize2_t){cell->rect.w, cell->rect.h}, cell->rect.w,
-                           fire_map, part->flags & RTS_FRAME_FLIP_X ? V_FLIP_X : 0);
+                           glow.indexed_blend_table, part->flags & RTS_FRAME_FLIP_X ? V_FLIP_X : 0);
 }
 
 void sc_draw_overlays(const unitoverlaycontext_t *ctx) {
     draw_glow(ctx);
     sc_draw_status_bars(ctx);
+    draw_spark(ctx);
+}
+
+void sc_draw_world_overlays(const unitoverlaycontext_t *ctx) {
+    draw_glow(ctx);
     draw_spark(ctx);
 }

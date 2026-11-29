@@ -53,6 +53,23 @@ static int effects_for_image(unsigned image) {
     }
     return count;
 }
+static int effect_blend(void) {
+    static const char *const effects[] = {"sc-img-214", "sc-img-333"};
+    static const char *const tables[] = {"bexpl", "ofire"};
+    for (size_t i = 0; i < sizeof(effects) / sizeof(*effects); ++i) {
+        const spritesheet_t *effect = R_CacheLookup(&cache, effects[i]);
+        CHECK(effect && effect->indexed_blend_table);
+        char path[256];
+        snprintf(path, sizeof(path), "%s/native/tileset/%s/%s.pcx", root, level.tileset_name, tables[i]);
+        spritesheet_t source = {0};
+        CHECK(W_LoadIndexedSheet(path, &source));
+        const uint8_t *table = effect->indexed_blend_table;
+        CHECK(table[64] == 64);
+        CHECK(!memcmp(table + 256, source.lumps[0].indices, (size_t)source.frame_size.h * 256));
+        R_FreeSprite(&source);
+    }
+    return 0;
+}
 static int trail_lifecycle(void) {
     CHECK(G_DoLoadLevel(map,&level)&&P_InitSight());
     mobj_t *muta=spawn(MT_MUTALISK,FIXED2_LIT(5,5),0),*target=spawn(MT_MARINE,FIXED2_LIT(7,5),1);
@@ -313,6 +330,7 @@ int main(void) {
     CHECK(P_LoadThings(level.map_path)>0);
     mobjlist_t units=P_ListMobjs();
     CHECK(R_InitSprites(root,&level,units.items,units.count,&cache));
+    CHECK(!effect_blend());
     P_FreeMobjList(&units);P_FreeThinkers();P_InitThinkers();CHECK(P_InitSight());
     CHECK(!scenario());P_InitThinkers();CHECK(!bounce());P_InitThinkers();CHECK(!trail_lifecycle());P_InitThinkers();CHECK(!homing());
     P_InitThinkers();CHECK(!bounce_lifetimes());P_InitThinkers();CHECK(!bounce_order());

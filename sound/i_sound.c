@@ -26,6 +26,9 @@ static channel_t channels[NUMCHANNELS];
 static int32_t *mixbuffer;
 static int mixframes;
 
+static void lock_device(void) { if (device) SDL_LockAudioDevice(device); }
+static void unlock_device(void) { if (device) SDL_UnlockAudioDevice(device); }
+
 static void mix(void *userdata, Uint8 *stream, int bytes) {
     (void)userdata;
     int frames = bytes / (int)(sizeof(int16_t) * 2);
@@ -58,6 +61,7 @@ static void mix(void *userdata, Uint8 *stream, int bytes) {
 
 bool I_InitSound(void) {
     if (device) return true;
+    if (mixbuffer) return false; /* Capture owns the mixer until shutdown. */
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
         fprintf(stderr, "warning: no audio: %s\n", SDL_GetError());
         return false;
@@ -84,11 +88,29 @@ bool I_InitSound(void) {
     return true;
 }
 
+bool I_InitSoundCapture(void) {
+    if (mixbuffer) return !device;
+    mixframes = MIXRATE;
+    mixbuffer = calloc((size_t)mixframes * 2, sizeof(*mixbuffer));
+    if (!mixbuffer) return false;
+    spec.freq = MIXRATE;
+    return true;
+}
+
+int I_SoundSampleRate(void) { return mixbuffer ? spec.freq : 0; }
+
+bool I_CaptureSound(int16_t *stereo, int frames) {
+    if (device || !mixbuffer || !stereo || frames < 0 || frames > mixframes) return false;
+    mix(NULL, (Uint8 *)stereo, frames * (int)(2 * sizeof(*stereo)));
+    return true;
+}
+
 void I_ShutdownSound(void) {
-    if (!device) return;
-    SDL_CloseAudioDevice(device);
-    SDL_QuitSubSystem(SDL_INIT_AUDIO);
-    device = 0;
+    if (device) {
+        SDL_CloseAudioDevice(device);
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        device = 0;
+    }
     memset(channels, 0, sizeof(channels));
     free(mixbuffer);
     mixbuffer = NULL;
@@ -132,25 +154,25 @@ static sfxsample_t *load_sample(SDL_RWops *source) {
 }
 
 sfxsample_t *I_LoadSample(const char *path) {
-    if (!device) return NULL;
+    if (!mixbuffer) return NULL;
     sfxsample_t *sample = load_sample(SDL_RWFromFile(path, "rb"));
     if (!sample) fprintf(stderr, "warning: sound %s: %s\n", path, SDL_GetError());
     return sample;
 }
 
 sfxsample_t *I_LoadSampleMemory(const void *bytes, size_t size) {
-    if (!device || !bytes || !size || size > INT32_MAX) return NULL;
+    if (!mixbuffer || !bytes || !size || size > INT32_MAX) return NULL;
     return load_sample(SDL_RWFromConstMem(bytes, (int)size));
 }
 
 void I_FreeSample(sfxsample_t *sample) {
     if (!sample) return;
-    if (device) {
+    if (mixbuffer) {
         /* The callback may be reading it; detach first. */
-        SDL_LockAudioDevice(device);
+        lock_device();
         for (int c = 0; c < NUMCHANNELS; ++c)
             if (channels[c].sample == sample) channels[c].sample = NULL;
-        SDL_UnlockAudioDevice(device);
+        unlock_device();
     }
     free(sample->data);
     free(sample);
@@ -171,8 +193,8 @@ static int clamp_volume(int volume) {
 }
 
 int I_StartSound(const sfxsample_t *sample, int left, int right, bool loop) {
-    if (!device || !sample || !sample->length) return 0;
-    SDL_LockAudioDevice(device);
+    if (!mixbuffer || !sample || !sample->length) return 0;
+    lock_device();
     int index = -1;
     for (int c = 0; c < NUMCHANNELS && index < 0; ++c)
         if (!channels[c].sample) index = c;
@@ -187,34 +209,34 @@ int I_StartSound(const sfxsample_t *sample, int left, int right, bool loop) {
         channel->generation = (uint16_t)((channel->generation + 1) & 0x7fff);
         handle = (channel->generation << 8) | (index + 1);
     }
-    SDL_UnlockAudioDevice(device);
+    unlock_device();
     return handle;
 }
 
 void I_UpdateSoundParams(int handle, int left, int right) {
-    if (!device) return;
-    SDL_LockAudioDevice(device);
+    if (!mixbuffer) return;
+    lock_device();
     channel_t *channel = channel_for(handle);
     if (channel && channel->sample) {
         channel->left = clamp_volume(left);
         channel->right = clamp_volume(right);
     }
-    SDL_UnlockAudioDevice(device);
+    unlock_device();
 }
 
 void I_StopSound(int handle) {
-    if (!device) return;
-    SDL_LockAudioDevice(device);
+    if (!mixbuffer) return;
+    lock_device();
     channel_t *channel = channel_for(handle);
     if (channel) channel->sample = NULL;
-    SDL_UnlockAudioDevice(device);
+    unlock_device();
 }
 
 bool I_SoundIsPlaying(int handle) {
-    if (!device) return false;
-    SDL_LockAudioDevice(device);
+    if (!mixbuffer) return false;
+    lock_device();
     channel_t *channel = channel_for(handle);
     bool playing = channel && channel->sample;
-    SDL_UnlockAudioDevice(device);
+    unlock_device();
     return playing;
 }

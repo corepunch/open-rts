@@ -286,6 +286,48 @@ typedef struct {
 static sc_effects_t effects;
 static int extra_count,extra_image[SC_EXTRA_SPRITES],extra_head[SC_EXTRA_SPRITES],extra_slot[SC_EXTRA_SPRITES];
 static char extra_names[SC_EXTRA_SPRITES][16];
+/* images.dat draw function 9 selects these tileset-specific PCX2D tables.
+ * The maps borrow this storage for the life of the active level. */
+static struct {
+    uint8_t map[256 * 256];
+    bool loaded;
+} image_blends[4];
+
+static bool load_image_blends(const char *root, const char *tileset) {
+    static const char *const names[] = {"ofire", "gfire", "bfire", "bexpl"};
+    for (int i = 0; i < 4; ++i) {
+        char name[128], path[2048];
+        snprintf(name, sizeof(name), "tileset/%s/%s.pcx", tileset, names[i]);
+        sc_asset_path(path, sizeof(path), root, name);
+        spritesheet_t table = {0};
+        image_blends[i].loaded = false;
+        if (!W_LoadIndexedSheet(path, &table) || table.frame_size.w != 256 ||
+            table.frame_size.h <= 0 || table.frame_size.h >= 256 ||
+            !table.lumps || !table.lumps[0].indices) {
+            R_FreeSprite(&table);
+            if (i == 0) return false; /* Existing SCV glow dependency. */
+            continue;
+        }
+        for (int source = 0; source < 256; ++source) {
+            uint8_t *row = image_blends[i].map + source * 256;
+            if (source > 0 && source <= table.frame_size.h)
+                memcpy(row, table.lumps[0].indices + (source - 1) * 256, 256);
+            else for (int dest = 0; dest < 256; ++dest) row[dest] = (uint8_t)dest;
+        }
+        R_FreeSprite(&table);
+        image_blends[i].loaded = true;
+    }
+    return true;
+}
+
+const uint8_t *sc_image_blend(const blob_t *images, unsigned image) {
+    size_t rows = images->size / 38;
+    if (image >= rows || images->bytes[rows * 8 + image] != 9) return NULL;
+    unsigned remapping = images->bytes[rows * 9 + image];
+    if (remapping < 1 || remapping > 4 || !image_blends[remapping - 1].loaded) return NULL;
+    return image_blends[remapping - 1].map;
+}
+
 static int extra_sprite(const sc_effects_t *e,unsigned image) {
     for(int k=0;k<extra_count;k++) if(extra_image[k]==(int)image) return k;
     if(image>=e->ni||extra_count==SC_EXTRA_SPRITES||e->cache->count>=MAX_DECORATION_SPRITES) return -1;
@@ -298,6 +340,7 @@ static int extra_sprite(const sc_effects_t *e,unsigned image) {
         sc_decode_grp(&file,sc_palette,e->images->bytes[e->ni*4+image]!=0,&slot->sprite);
     W_FreeFile(&file);
     if(!decoded) { R_FreeSprite(&slot->sprite); return -1; }
+    slot->sprite.indexed_blend_table = sc_image_blend(e->images, image);
     int k=extra_count++;
     extra_slot[k]=e->cache->count;
     snprintf(extra_names[k],sizeof(extra_names[k]),"sc-img-%03u",image);
@@ -385,7 +428,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     memset(sc_flight_states,0,sizeof(sc_flight_states));
     extra_count=0;
     memset(sc_unit_script,-1,sizeof(sc_unit_script)); memset(sc_weapon_script,-1,sizeof(sc_weapon_script));
-    if(!sc_iscript_load(root)) goto done;
+    if(!sc_iscript_load(root) || !load_image_blends(root, map->tileset_name)) goto done;
     for(int i=1;i<NUMMOBJTYPES;i++) mobjinfo[i].deathstate=S_NULL;
     int loaded=0; unsigned image_ids[SC_TYPES];
     for(int i=0;i<SC_TYPES;i++) {
@@ -550,7 +593,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         }
     }
     R_FreeSprite(&ramp);
-    ok=sc_load_worker_effects(root,map->tileset_name,&images,&names) &&
+    ok=sc_load_worker_effects(root,&images,&names) &&
        compose_turrets(root,&units,&images,&names,image_ids,cache) &&
        sc_load_selection(root,&units,&flingy,&sprites,&images,&names) && R_BindSprites(cache,&game_info);
     printf("StarCraft graphics: %d/228 unit entries, %d unique native GRPs, %d death effect sprites, %d visual states.\n",

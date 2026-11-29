@@ -1145,9 +1145,10 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
                           (int)floorf(sy + 0.5f) + L_ScreenDY(u->core.render_offset.y)};
         draw_sprite_layers(app, u, sprite, parts, layer_origin(game_info, dst, ground), cache, game_info);
     } else {
-    uint32_t flip = (render_flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
-    R_DrawSprite(sprite, frame, mobj_remap(u, game_info), NULL, &dst,
-                 flip, u->core.render_intensity);
+        uint32_t flip = (render_flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
+        if (!R_RenderIndexedBlend(app, sprite, frame, dst, render_flags, 0))
+            R_DrawSprite(sprite, frame, mobj_remap(u, game_info), NULL, &dst,
+                         flip, u->core.render_intensity);
     }
     /* Only the unit's own living pictures, its spawn state's sheet, carry
      * the turret. */
@@ -1156,7 +1157,7 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
         sprite == R_StateSprite(cache, game_info,
                                 game_info->states[game_info->mobjinfo[u->type_id].spawnstate].sprite, NULL))
         draw_turret(app, u, sprite, frame, dst, (render_flags & RTS_FRAME_FLIP_X) != 0, cache, game_info);
-    if (game_info && (game_info->draw_underlays || game_info->draw_overlays)) return;
+    if (app->cinematic_view || (game_info && (game_info->draw_underlays || game_info->draw_overlays))) return;
     bool selected = P_MobjIsSelected(u) && (u->traits & MF_SELECTABLE);
     if (selected) {
         if (game_info && game_info->selection_marker.style == SELECTION_STYLE_BRACKETS) {
@@ -1178,10 +1179,16 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
     }
 }
 
+static bool world_actor_visible(const app_t *app, const mobj_t *unit) {
+    return app->cinematic_view
+        ? unit && !unit->remove && !P_MobjIsHidden(unit)
+        : P_VisibleToPlayer(unit);
+}
+
 static void render_unit_sprite(app_t *app, const level_t *map,
                                const mobj_t *unit, const spritesheet_t *fallback,
                                const spritecache_t *cache, const gameinfo_t *info, uint32_t ticks) {
-    if (P_VisibleToPlayer(unit)) draw_unit_sprite(app, map, unit, fallback, cache, info, ticks);
+    if (world_actor_visible(app, unit)) draw_unit_sprite(app, map, unit, fallback, cache, info, ticks);
 }
 
 void R_DrawBuildingPreview(app_t *app, uint16_t type, ivec2_t cell, int team,
@@ -1226,7 +1233,7 @@ static void render_unit_overlays(app_t *app, const level_t *map, mobj_t *const *
     if (!game_info || !draw) return;
     for (int i = 0; i < unit_count; ++i) {
         const mobj_t *unit = units[i];
-        if (!unit || !P_VisibleToPlayer(unit) || !(unit->traits & MF_RENDERABLE)) continue;
+        if (!world_actor_visible(app, unit) || !(unit->traits & MF_RENDERABLE)) continue;
         unitoverlaycontext_t ctx = {
             .app = app, .unit = unit, .cache = cache,
             .game_info = game_info,
@@ -1298,9 +1305,12 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
                           mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
                           const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
     if (!app || !map) return;
-    render_unit_overlays(app, map, units, unit_count, cache, game_info,
-                         game_info ? game_info->draw_underlays : NULL);
-    draw_sight_memory(app, map, cache, game_info);
+    unitoverlaydrawf_t overlays = game_info ?
+        (app->cinematic_view ? game_info->draw_world_overlays : game_info->draw_overlays) : NULL;
+    if (!app->cinematic_view)
+        render_unit_overlays(app, map, units, unit_count, cache, game_info,
+                             game_info ? game_info->draw_underlays : NULL);
+    if (!app->cinematic_view) draw_sight_memory(app, map, cache, game_info);
     int overlay_count = 0;
     if (map->render_capabilities & MAP_RENDER_CAP_DEPTH_SORTED_TILE_LAYERS) {
         for (int layer = 0; layer < map->tile_overlay_count && layer < MAX_TILE_OVERLAYS; ++layer) {
@@ -1322,8 +1332,7 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
         for (int i = 0; i < unit_count; ++i) {
             render_unit_sprite(app, map, units[i], fallback_sprite, cache, game_info, ticks);
         }
-        render_unit_overlays(app, map, units, unit_count, cache, game_info,
-                             game_info ? game_info->draw_overlays : NULL);
+        render_unit_overlays(app, map, units, unit_count, cache, game_info, overlays);
         return;
     }
 
@@ -1371,7 +1380,7 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
         };
     }
     for (int i = 0; i < unit_count; ++i) {
-        if (!P_VisibleToPlayer(units[i])) continue;
+        if (!world_actor_visible(app, units[i])) continue;
         fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
         commands[count++] = (drawcommand_t){
             .kind = DRAW_COMMAND_UNIT,
@@ -1396,8 +1405,7 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
         }
     }
     free(commands);
-    render_unit_overlays(app, map, units, unit_count, cache, game_info,
-                         game_info ? game_info->draw_overlays : NULL);
+    render_unit_overlays(app, map, units, unit_count, cache, game_info, overlays);
 }
 
 static void render_centered_mobj(app_t *app, const level_t *map, const mobj_t *effect,

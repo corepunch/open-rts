@@ -261,6 +261,7 @@ typedef struct app_s {
     fvec2_t  cam;
     bool show_grid;
     bool show_blocked;
+    bool cinematic_view; /* Show live world objects without player overlays or fog memory. */
     bool running;
     bool dragging_select;
     bool panning;
@@ -841,6 +842,7 @@ struct gameinfo_s {
     /* Either callback replaces the engine selection and health overlay. */
     unitoverlaydrawf_t draw_underlays; /* Ground marks drawn before all world sprites. */
     unitoverlaydrawf_t draw_overlays; /* Marks drawn after all world sprites. */
+    unitoverlaydrawf_t draw_world_overlays; /* World attachments for a cinematic view. */
     /* Sprite shadows need at least this detail setting; translucency likewise. 0: always drawn. */
     int shadow_detail_min, blend_detail_min;
     harvestdropoffmatchf_t harvest_dropoff_matches;
@@ -1874,6 +1876,8 @@ extern int snd_music_volume; /* Music volume percent, 0..100. */
 
 /* Opens the audio device and loads the game's sounds. */
 bool S_Init(const char *data_root);
+/* Offline capture uses the normal mixer without opening an SDL audio device. */
+bool S_InitCapture(const char *data_root);
 void S_Shutdown(void);
 /* Game tables add sfx in order; returns the id (ids start at 1), or 0. */
 int S_AddSfx(const sfxinfo_t *sfx);
@@ -1919,6 +1923,9 @@ bool S_PositionVisible(const level_t *map, fixed2_t position);
 /* i_sound.c: platform mixer. Volumes are 0..256 per side. */
 typedef struct sfxsample_s sfxsample_t;
 bool I_InitSound(void);
+bool I_InitSoundCapture(void);
+int I_SoundSampleRate(void);
+bool I_CaptureSound(int16_t *stereo, int frames);
 void I_ShutdownSound(void);
 sfxsample_t *I_LoadSample(const char *path);
 /* Decodes an in-memory WAV; the input remains owned by the caller. */

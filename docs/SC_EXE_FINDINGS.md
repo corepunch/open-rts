@@ -3937,3 +3937,31 @@ Test: `tests/starcraft/test_triggers.c::ai_effects` (nearest of two enemy
 marines targeted; an allied player's unit is left alone).
 Remaining open in #98: Suic, MvTe, VluA, ClrC (AI regions), the 63 town
 scripts, door state machine, leaderboard/portrait display.
+
+## StarCraft indexed projectile and death effects
+
+**Confirmed from extracted classic data.** In the 755-row `images.dat`
+(fingerprint under “moving SCV engine glow”), rows 213–215 and 332–334 refer
+to the same three `thingy/tBang*.grp` files. Draw-function column
+`8*755 + image` is 9 for both ranges. Remapping column `9*755 + image` is
+4 for the former range and 1 for the latter. Row 10 (`zbgExplo.grp`) is
+9/2, row 429 (`tmnExplo.grp`) is 9/1 and row 444 (`psaExplo.grp`) is 9/3.
+This rules out selecting a blend by GRP filename, and plain palette/team
+drawing produces conspicuous opaque blue and red areas with these images.
+
+**Implementation.** The pin under `reference/PyMS/Docs/pydat.txt`, Images.DAT
+“Remapping” and “Draw Types”, identifies function 9 and maps values 1–4 to
+`ofire`, `gfire`, `bfire`, and `bexpl` PCX2D tables. The Platform copies
+are 256×63, 256×32, 256×40, and 256×63, respectively. Extra sheets for
+IScript projectiles and death sequences borrow the active tileset table
+selected by their image row. Source 0 preserves the destination and source
+1 uses the identity first row, consistent with the verified SCV glow
+lookup. The renderer uses the same lookup whether a state belongs to a
+projectile thinker or to a dying unit/building. The SCV glow reuses that
+table. Unknown modes still use the previous draw path. No retail executable
+routine was disassembled for this change.
+
+Reproduce with `env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_projectiles`.
+The test compares both `tBangL.grp` image rows with their corresponding
+native PCX2D data. To see the effect on Platform, use the Zero Manifest
+cue sheet at 504.3 seconds as documented in `cinematics/README.md`.

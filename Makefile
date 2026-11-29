@@ -111,12 +111,18 @@ ALL_DEPS_$(1) := $$(ALL_OBJS_$(1):.o=.d)
 $(BIN_DIR)/$(1): $$(ALL_OBJS_$(1)) | $(BIN_DIR)
 	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
 
+$(BIN_DIR)/cinematic-$(1): $$(CINEMATIC_SOURCES) $$(filter-out $(BUILD_DIR)/$(1)/driver/d_main.o,$$(ALL_OBJS_$(1)))
+	@mkdir -p $$(dir $$@)
+	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(SDL_CFLAGS) $$^ -o $$@ $(SDL_LIBS) -lm
+
 $(BUILD_DIR)/$(1)/%.o: %.c Makefile
 	@mkdir -p $$(dir $$@)
 	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $$< -o $$@
 
 -include $$(ALL_DEPS_$(1))
 endef
+
+CINEMATIC_SOURCES := $(sort $(shell find tools/cinematic -name '*.c'))
 
 $(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY))
 $(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN))
@@ -535,6 +541,10 @@ $(BIN_DIR)/tests/starcraft/%: tests/starcraft/%.c $(filter-out $(BUILD_DIR)/star
 .PHONY: test-starcraft
 test-starcraft: $(TEST_RUNNER) $(filter-out %/test_ai,$(SC_TEST_BINS)) starcraft-maps
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(filter-out %/test_ai,$(SC_TEST_BINS))
+
+.PHONY: test-cinematic
+test-cinematic: $(BIN_DIR)/cinematic-starcraft
+	SDL_VIDEODRIVER=dummy $< --check data/STARCRAFT 'data/STARCRAFT/maps/(4)tarsonis orbital.scm/staredit/scenario.chk' cinematics/zero-manifest.cue
 
 QUICK_TEST_BINS := $(filter-out %/test_ai_skirmish %/test_ai_factions %/test_menu,$(dark-colony_TEST_BINS)) \
     $(dark-reign_TEST_BINS) $(7legion_TEST_BINS) $(kknd_TEST_BINS) \

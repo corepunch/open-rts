@@ -64,11 +64,11 @@ bool S_LoadSound(int id, const void *bytes, size_t size) {
     return sfx->data != NULL;
 }
 
-bool S_Init(const char *data_root) {
+static bool init_sound(const char *data_root, bool capture) {
     if (initialized) return true;
     game = gameinfo ? gameinfo->sound : NULL;
     if (nosound || !game || !game->init) return false;
-    if (!I_InitSound()) return false;
+    if (!(capture ? I_InitSoundCapture() : I_InitSound())) return false;
     numsfx = 0;
     if (!game->init(data_root)) {
         free_sfx();
@@ -81,11 +81,17 @@ bool S_Init(const char *data_root) {
         M_PathJoin(path, sizeof(path), data_root, sfxtable[i].name);
         sfxtable[i].data = I_LoadSample(path);
     }
-    srand((unsigned)SDL_GetTicks());
-    randseed ^= (uint32_t)rand() | 1u;
+    if (capture) randseed = 0x2545f491u;
+    else {
+        srand((unsigned)SDL_GetTicks());
+        randseed ^= (uint32_t)rand() | 1u;
+    }
     initialized = true;
     return true;
 }
+
+bool S_Init(const char *data_root) { return init_sound(data_root, false); }
+bool S_InitCapture(const char *data_root) { return init_sound(data_root, true); }
 
 void S_Shutdown(void) {
     if (!initialized) return;
