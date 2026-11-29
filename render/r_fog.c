@@ -154,27 +154,28 @@ void R_DrawFog(app_t *app, const level_t *map) {
     if (width > screens[0].w - origin) width = screens[0].w - origin;
     if (width < 0) width = 0;
     int height = app->win.h < screens[0].h ? app->win.h : screens[0].h;
+    fvec2_t camera = R_PixelCamera(app);
     ivec2_t first;
     isize2_t tiles;
     int x_limit;
     if (origin == 0) {
-        first = (ivec2_t){(int)floorf(-app->cam.x / app->cell.w),
-                          (int)floorf(-app->cam.y / app->cell.h)};
+        first = (ivec2_t){(int)floorf(-camera.x / app->cell.w),
+                          (int)floorf(-camera.y / app->cell.h)};
         tiles = (isize2_t){(width + app->cell.w - 1) / app->cell.w + 1,
                            (height + app->cell.h - 1) / app->cell.h + 1};
         x_limit = width;
     } else {
-        int last_x = (int)floorf(((float)origin + (float)width - 1.0f - app->cam.x) /
+        int last_x = (int)floorf(((float)origin + (float)width - 1.0f - camera.x) /
                                  (float)app->cell.w);
-        first.x = (int)floorf(((float)origin - app->cam.x) / (float)app->cell.w);
-        first.y = (int)floorf(-app->cam.y / app->cell.h);
+        first.x = (int)floorf(((float)origin - camera.x) / (float)app->cell.w);
+        first.y = (int)floorf(-camera.y / app->cell.h);
         tiles.w = last_x - first.x + 1;
         tiles.h = (height + app->cell.h - 1) / app->cell.h + 1;
         if (tiles.w < 1) tiles.w = 1;
         x_limit = origin + width;
     }
-    irect_t dst = {(int)(first.x * app->cell.w + app->cam.x),
-                   (int)(first.y * app->cell.h + app->cam.y),
+    irect_t dst = {(int)(first.x * app->cell.w + camera.x),
+                   (int)(first.y * app->cell.h + camera.y),
                    tiles.w * app->cell.w, tiles.h * app->cell.h};
     int x0 = dst.x > origin ? dst.x : origin;
     int y0 = dst.y > 0 ? dst.y : 0;

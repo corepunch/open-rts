@@ -70,8 +70,9 @@ static bool focus_camera_on_first_player_unit(app_t *app, const level_t *map,
         float sx = 0.0f, sy = 0.0f;
         fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
         R_MapToScreen(app, map, position.x, position.y, &sx, &sy);
-        app->cam.x += (float)app->win.w * 0.5f - sx;
-        app->cam.y += (float)app->win.h * 0.5f - sy;
+        app->cam = fvec2_add(R_PixelCamera(app),
+                            (fvec2_t){(float)app->win.w * 0.5f - sx,
+                                      (float)app->win.h * 0.5f - sy});
         return true;
     }
     return false;
@@ -83,8 +84,9 @@ static void focus_camera_on_grid(app_t *app, const level_t *map,
     float sx = 0.0f, sy = 0.0f;
     R_MapToScreen(app, map, gx, gy, &sx, &sy);
     irect_t viewport = G_WorldViewport(app);
-    app->cam.x += (float)(viewport.x + viewport.w / 2) - sx;
-    app->cam.y += (float)(viewport.y + viewport.h / 2) - sy;
+    app->cam = fvec2_add(R_PixelCamera(app),
+                         (fvec2_t){(float)(viewport.x + viewport.w / 2) - sx,
+                                   (float)(viewport.y + viewport.h / 2) - sy});
 }
 
 static bool focus_camera_on_map_start(app_t *app, const level_t *map) {

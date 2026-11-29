@@ -78,11 +78,14 @@ static void check_render_equivalence(void) {
                 (x + 2 * y) % 3 == 1 ? SIGHT_EXPLORED : PLAYER | SIGHT_EXPLORED;
     const isize2_t sizes[] = {{16, 16}, {23, 37}, {32, 32}, {48, 48}};
     const fvec2_t cameras[] = {{0, 0}, {-15.75f, -51.25f}, {7.5f, 3.75f}, {-1100, -1100}};
+    const ivec2_t offsets[] = {{0, 0}, {-16, -51}, {8, 4}, {-1100, -1100}};
     for (unsigned s = 0; s < sizeof(sizes) / sizeof(*sizes); ++s)
         for (unsigned c = 0; c < sizeof(cameras) / sizeof(*cameras); ++c) {
             app_t app = {.win = {640, 128}, .cell = sizes[s], .cam = cameras[c]};
-            ivec2_t first = {(int)floorf(-app.cam.x / app.cell.w), (int)floorf(-app.cam.y / app.cell.h)};
-            ivec2_t start = {(int)(first.x * app.cell.w + app.cam.x), (int)(first.y * app.cell.h + app.cam.y)};
+            ivec2_t offset = offsets[c];
+            ivec2_t first = {(int)floorf(-(float)offset.x / app.cell.w),
+                             (int)floorf(-(float)offset.y / app.cell.h)};
+            ivec2_t start = {first.x * app.cell.w + offset.x, first.y * app.cell.h + offset.y};
             for (int y = 0; y < 128; ++y)
                 for (int x = 0; x < 640; ++x) screens[0].pixels[y * 640 + x] = (uint8_t)(x * 17 + y * 31);
             R_DrawFog(&app, &level);

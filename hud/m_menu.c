@@ -146,8 +146,8 @@ void M_CentreView(app_t *app, fvec2_t cell) {
     float sx = 0.0f, sy = 0.0f;
     R_GridToScreen(app, cell.x, cell.y, &sx, &sy);
     irect_t view = G_WorldViewport(app);
-    app->cam = fvec2_add(app->cam, (fvec2_t){view.x + view.w / 2.0f - sx,
-                                             view.y + view.h / 2.0f - sy});
+    app->cam = fvec2_add(R_PixelCamera(app), (fvec2_t){view.x + view.w / 2.0f - sx,
+                                                    view.y + view.h / 2.0f - sy});
 }
 
 /* The pointer's pixel, sampled at its centre, as a level cell. */

@@ -1675,6 +1675,7 @@ ivec2_t P_NavNodeAt(const level_t *map, int move_class, fixed2_t at);
  * it, row by row from the top-left. Returns how many were written to `out`. */
 int P_NavRing(const level_t *map, int move_class, ivec2_t cell, isize2_t size, ivec2_t *out, int max);
 
+fvec2_t R_PixelCamera(const app_t *app);
 void R_GridToScreen(const app_t *app, float gx, float gy, float *sx, float *sy);
 cell_t R_ScreenToGrid(const app_t *app, int sx, int sy);
 void R_MapToScreen(const app_t *app, const level_t *map, float gx, float gy,

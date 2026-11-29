@@ -36,7 +36,27 @@ static void click(menu_t *menu, app_t *app, ivec2_t at) {
     M_MenuResponder(menu, app, &event);
 }
 
+static int camera_raster(void) {
+    app_t app = {.win = {64, 64}, .cell = {32, 32}};
+    level_t map = {.width = 2, .height = 2};
+    fixed3_t world = {FIXED_LIT(0.5), FIXED_LIT(0.5), 0};
+    for (int phase = -8; phase <= 8; ++phase) {
+        app.cam = (fvec2_t){phase * 0.125f, -phase * 0.125f};
+        float tile_x, tile_y, unit_x, unit_y;
+        R_MapToScreen(&app, &map, 0, 0, &tile_x, &tile_y);
+        R_MapPositionToScreen(&app, &map, world, &unit_x, &unit_y);
+        int dx = (int)lroundf(unit_x) - (int)tile_x;
+        int dy = (int)lroundf(unit_y) - (int)tile_y;
+        CHECK(dx == 16 && dy == L_ScreenDY(16));
+        cell_t tile = R_ScreenToMapGrid(&app, &map, (int)tile_x,
+                                       (int)tile_y + L_ScreenDY(1));
+        CHECK(tile.x == 0 && tile.y == 0);
+    }
+    return 0;
+}
+
 int main(void) {
+    RTS_RUN(camera_raster());
     CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
     uint32_t palette[256];
     for (int i = 0; i < 256; ++i) palette[i] = 0xff000000u | (unsigned)i * 0x010101u;
@@ -110,8 +130,8 @@ int main(void) {
                      200.0f * (2 * (mouse.y - radar.y) + 1) / (2 * radar.h)};
     view = G_WorldViewport(&app);
     R_GridToScreen(&app, centre.x, centre.y, &x, &y);
-    CHECK(fabsf(x - (view.x + view.w / 2.0f)) < 0.01f);
-    CHECK(fabsf(y - (view.y + view.h / 2.0f)) < 0.01f);
+    CHECK(fabsf(x - (view.x + view.w / 2.0f)) <= 0.5f);
+    CHECK(fabsf(y - (view.y + view.h / 2.0f)) <= 0.5f);
     level.width = level.height = 0;
 
     app.window = SDL_CreateWindow("UI scale", 0, 0, 800, 600, SDL_WINDOW_HIDDEN);

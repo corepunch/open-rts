@@ -58,9 +58,16 @@ static int tileset_resolve_tile(const tileset_t *tileset, int value, uint32_t ti
 }
 
 
+/* Keep the fractional camera for scrolling, but translate every world layer
+ * by the same whole pixels before snapping the positions of moving sprites. */
+fvec2_t R_PixelCamera(const app_t *app) {
+    return (fvec2_t){roundf(app->cam.x), roundf(app->cam.y)};
+}
+
 void R_GridToScreen(const app_t *app, float gx, float gy, float *sx, float *sy) {
-    *sx = gx * (float)app_cell_w(app) + app->cam.x;
-    *sy = gy * (float)app_cell_h(app) + app->cam.y;
+    fvec2_t camera = R_PixelCamera(app);
+    *sx = gx * (float)app_cell_w(app) + camera.x;
+    *sy = gy * (float)app_cell_h(app) + camera.y;
 }
 
 void R_MapToScreen(const app_t *app, const level_t *map, float gx, float gy,
@@ -77,13 +84,15 @@ void R_MapPositionToScreen(const app_t *app, const level_t *map,
 }
 
 static void screen_to_grid_point(const app_t *app, int sx, int sy, float *gx, float *gy) {
-    if (gx) *gx = ((float)sx - app->cam.x) / (float)app_cell_w(app);
-    if (gy) *gy = ((float)sy - app->cam.y) / (float)app_cell_h(app);
+    fvec2_t camera = R_PixelCamera(app);
+    if (gx) *gx = ((float)sx - camera.x) / (float)app_cell_w(app);
+    if (gy) *gy = ((float)sy - camera.y) / (float)app_cell_h(app);
 }
 
 cell_t R_ScreenToGrid(const app_t *app, int sx, int sy) {
-    return (cell_t){ (int)floorf(((float)sx - app->cam.x) / (float)app_cell_w(app)),
-                   (int)floorf(((float)sy - app->cam.y) / (float)app_cell_h(app)) };
+    float gx, gy;
+    screen_to_grid_point(app, sx, sy, &gx, &gy);
+    return (cell_t){(int)floorf(gx), (int)floorf(gy)};
 }
 
 cell_t R_ScreenToMapGrid(const app_t *app, const level_t *map, int sx, int sy) {
@@ -887,35 +896,14 @@ static bool unit_screen_rect_for_view(const app_t *app, const level_t *map, cons
     if ((render_flags & RTS_FRAME_FLIP_X) != 0) {
         bounds.x = frame_rect.w - bounds.x - bounds.w;
     }
-    int sprite_w = frame_rect.w;
-    int sprite_h = frame_rect.h;
-    int body_offset_x = 0;
-    int body_offset_y = 0;
-    irect_t dst;
-    if (game_info && game_info->state_coord_mode == RTS_STATE_COORDS_FIN_TOP_LEFT) {
-        SDL_Point pivot = sprite_ground_point(sprite, frame);
-        if ((render_flags & RTS_FRAME_FLIP_X) != 0)
-            pivot.x = frame_rect.w - pivot.x;
-        dst = (irect_t){
-            (int)lroundf(sx) + body_offset_x - pivot.x,
-            (int)lroundf(sy) + body_offset_y - pivot.y,
-            sprite_w,
-            sprite_h,
-        };
-    } else {
-        SDL_Point ground = sprite_ground_point(sprite, frame);
-        if ((render_flags & RTS_FRAME_FLIP_X) != 0) {
-            ground.x = frame_rect.w - ground.x;
-        }
-        dst = (irect_t){
-            (int)lroundf(sx - (float)ground.x) + body_offset_x,
-            (int)lroundf(sy - (float)ground.y) + body_offset_y,
-            sprite_w,
-            sprite_h,
-        };
-    }
-    dst.x += unit->core.render_offset.x;
-    dst.y += L_ScreenDY(unit->core.render_offset.y);
+    SDL_Point ground = sprite_ground_point(sprite, frame);
+    if ((render_flags & RTS_FRAME_FLIP_X) != 0)
+        ground.x = frame_rect.w - ground.x;
+    irect_t dst = {
+        (int)floorf(sx + 0.5f) - ground.x + unit->core.render_offset.x,
+        (int)floorf(sy + 0.5f) - ground.y + L_ScreenDY(unit->core.render_offset.y),
+        frame_rect.w, frame_rect.h,
+    };
     irect_t visible = {
         dst.x + bounds.x,
         dst.y + bounds.y,
@@ -1153,8 +1141,8 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
     const spritelayer_t *parts = spriteframe ?
         spriteframe->directions[rotation].layers : NULL;
     if (parts) {
-        ivec2_t ground = {(int)lroundf(sx) + u->core.render_offset.x,
-                          (int)lroundf(sy) + L_ScreenDY(u->core.render_offset.y)};
+        ivec2_t ground = {(int)floorf(sx + 0.5f) + u->core.render_offset.x,
+                          (int)floorf(sy + 0.5f) + L_ScreenDY(u->core.render_offset.y)};
         draw_sprite_layers(app, u, sprite, parts, layer_origin(game_info, dst, ground), cache, game_info);
     } else {
     uint32_t flip = (render_flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
