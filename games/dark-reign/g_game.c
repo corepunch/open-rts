@@ -1137,7 +1137,8 @@ static void dr_draw_fog(app_t *app, const level_t *map, const tileset_t *tileset
             int q_sw = c; if (s > q_sw) q_sw = s; if (w > q_sw) q_sw = w; if (sw_c > q_sw) q_sw = sw_c;
             int q_se = c; if (s > q_se) q_se = s; if (e > q_se) q_se = e; if (se_c > q_se) q_se = se_c;
 
-            int tile_idx = q_sw + q_se * 3 + q_nw * 9 + q_ne * 27;
+            /* FOGTILE.FOG orders its base-3 digits SW, SE, NE, NW. */
+            int tile_idx = q_sw + q_se * 3 + q_ne * 9 + q_nw * 27;
             if (tile_idx == 0) continue;
 
             const uint8_t (*tile)[DR_FOG_W] = dr_fogtiles[tile_idx];

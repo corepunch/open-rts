@@ -8,6 +8,47 @@ Topic navigation: [disassembly index](DR_DISASSEMBLY.md),
 [state generation](DR_INFO_GEN.md), and
 [development status](DR_DEVELOPMENT_STATUS.md).
 
+## Native fog tile corner order (2026-11-29)
+
+**Confirmed from the asset.** Retail `data/REIGN/dark/graphics/FOGTILE.FOG`
+(SHA-256 `f24f807a98e0606ffbbf4ff7460cba33caec86c9bca9f8b570c2c00db5cd47e3`)
+starts with `FOGT`, followed by the tile size table at offset `0x0c` and the
+81 compressed 24×24 tiles at `0x150`. Each RLE byte uses its upper two bits
+for the pixel type and the lower six for the run length. Type 3 ends the row.
+Tile 0 is clear, tile 40 is entirely stipple, and tile 80 is entirely black.
+The single-corner stipple tiles identify the base-3 digits directly:
+
+| Tile | Corner |
+| --- | --- |
+| 1 | Southwest |
+| 3 | Southeast |
+| 9 | Northeast |
+| 27 | Northwest |
+
+Tiles 2, 6, 18, and 54 put solid shroud and a stippled transition at those
+same corners. The old lookup gave weights 9 and 27 to northwest and
+northeast respectively, which mirrored the upper half of the mask selector.
+In the M01F render, a west shroud edge could therefore receive a northwest
+neighbor's fog on the opposite side of the tile.
+
+**Implementation.** Use `SW + 3*SE + 9*NE + 27*NW`. As in the Warcraft II
+renderer, neighboring cells select native edge artwork. Dark Reign encodes
+both explored and unexplored transitions in one tile. OpenDR's
+`mods/dr/sequences/misc.yaml` references `shadow.shp` for OpenRA's shroud,
+so its index table describes a different asset.
+
+**Unknown.** The original executable's lookup instructions and checkerboard
+phase were outside this asset check. The local retail `dkreign.exe` matches
+the fingerprint in the runtime capability audit below.
+
+Reproduce with a headless test that samples the rendered corners for each
+neighbor direction and both fog states:
+
+```sh
+make build/bin/tests/dark-reign/test_fog
+env SDL_VIDEODRIVER=dummy build/bin/tests/dark-reign/test_fog
+```
+
 ## Unit movement speed (2026-10-02)
 
 Reference: retail `data/REIGN/dkreign.exe` (SHA-256 above).
