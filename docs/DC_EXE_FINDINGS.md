@@ -7851,3 +7851,51 @@ for name in MAINBUT HCOM; do
 done
 build/dc_spr_extract "$portraits/input" "$portraits/atlases"
 ```
+
+## HUMAN07 city foundations and authored convoy candidates (2026-11-29)
+
+**Confirmed from the installed scenario and OpenRTS loader:** HUMAN07 uses a
+112 × 98 DESERT map. The second `%AISlots` pair is `(24,8)` for Terran team 0
+and `(49,23)` for allied Terran team 7. Their first `%City` rows enable slots
+0–1 and 0–3, respectively. `load_dark_colony_initial_units` applies the
+previously documented city slot formula to these anchors and sets the FIN
+render offset in the same load pass. A headless startup frame shows the team 0
+Exo-Ctr, Barracks and City Tower at their shared pentagonal foundation.
+Placing those module mobjs as independent scene props bypasses both the
+authored city anchor and the slot render offset and visibly detaches the
+structures from the pad.
+
+The dynamic object records on SCN lines 246–251 and 277–283 include these
+starting placements. Coordinates below are the SCN cells, before the loader
+applies the normal cell-centre conversion.
+
+| Team | Native type | Object | SCN cells |
+| --- | --- | --- | --- |
+| 0 | 0 | Trooper | `(24,15)`, `(27,15)` |
+| 0 | 6 | Exploiter | `(13,11)` |
+| 0 | 41 | Mobile Tower | `(15,11)`, `(24,14)` |
+| 0 | 84 | Beacon | `(17,10)` |
+| 7 | 2 | Reaper | `(42,34)`, `(41,20)`, `(55,19)` |
+| 7 | 6 | Exploiter | `(45,34)` |
+
+The two Exploiters start 55 cells apart by Manhattan distance. For a film
+using both as the convoy, issue movement orders from those positions to
+bring them together. The convoy roles and radio dialogue are film
+direction. HUMAN07 declares teams 0 and 7 as allies in `%TeamAllies`.
+
+| Input | SHA-256 |
+| --- | --- |
+| `DC.EXE` in the installed data tree | `008052f5bc7fadfbf3809187256b000dd0115aaef1ab4fd0a9c26dfe93661f5a` |
+| `SCENARIO/HUMAN/HUMAN07.MAP` | `ecfd658ec7e89567e68f762c8c647941c1df64d658ba5355c2b734cad7a61928` |
+| `SCENARIO/HUMAN/HUMAN07.SCN` | `8b1968c00cff131e8832bcbbff46e92e7945d3616fe9d15641ec94f346c09567` |
+
+This check uses the scenario data and loader output. The executable fingerprint
+records provenance. The address evidence for the city formula is recorded in
+the D2PLAY01 investigation above.
+
+```sh
+env SDL_VIDEODRIVER=dummy build/bin/dark-colony --window 1280x720 \
+  --map SCENARIO/HUMAN/HUMAN07.MAP --screenshot /private/tmp/open-rts-human07-city.bmp
+```
+
+The headless load reported 66 objects and 13 resource vents.
