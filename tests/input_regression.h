@@ -129,15 +129,19 @@ int main(void) {
     P_MobjSetSelected(second, false);
     group_key(&app, &game, units, SDLK_1, KMOD_NONE);
     assert(P_MobjIsSelected(first) && P_MobjIsSelected(second));
-    app.cam = (fvec2_t){0};
+    app.cam = (fvec2_t){-0.875f, 0.875f};
     group_key(&app, &game, units, SDLK_1, KMOD_NONE);
     fvec2_t average = fvec2_scale(fvec2_add(fixed3_xy_to_fvec2(first->core.position),
                                             fixed3_xy_to_fvec2(second->core.position)), 0.5f);
     fvec2_t screen;
     R_GridToScreen(&app, average.x, average.y, &screen.x, &screen.y);
     irect_t view = G_WorldViewport(&app);
-    assert(fabsf(screen.x - (view.x + view.w / 2.0f)) < 0.01f &&
-           fabsf(screen.y - (view.y + view.h / 2.0f)) < 0.01f);
+    fvec2_t midpoint = {view.x + view.w / 2.0f, view.y + view.h / 2.0f};
+    fvec2_t group_pixels = {average.x * app.cell.w, average.y * app.cell.h};
+    assert(fvec2_near(fvec2_add(group_pixels, app.cam), midpoint, 0.01f));
+    /* Projection rounds the camera to whole pixels for all world layers. */
+    fvec2_t error = fvec2_sub(screen, midpoint);
+    assert(fabsf(error.x) <= 0.5f && fabsf(error.y) <= 0.5f);
     unsigned random_before = level.random_index;
     second->hp = 0;
     P_MobjSetSelected(first, false);
