@@ -1668,6 +1668,7 @@ void sc_mission_tick(level_t *map, hudtext_t *hud, int dt_ms) {
         G_EndLevel(result == 1 ? OUTCOME_VICTORY : result == 2 ? OUTCOME_DEFEAT : OUTCOME_DRAW);
     }
     int ms = dt_ms < 1 ? 1 : dt_ms;
+    sc_aiscript_tick(m, ms);
     /* While a trigger holds the pause the retail executor (0x4b4120) keeps
      * evaluating triggers and counting Wait timers but skips the block that
      * advances elapsed game time and the countdown timer. */
