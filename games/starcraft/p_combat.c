@@ -276,6 +276,16 @@ static int hit_damage(const mobj_t *attacker, const weapondef_t *def, mobj_t *ta
     if (!sc_type(attacker) || !sc_type(target)) return damage / divisor;
     if ((target->sc.flags & SC_INVINCIBLE) || target->sc.timers[SC_TIMER_STASIS]) return 0;
     sc_start(target);
+    /* Height advantage: a ground unit attacking a ground target on higher terrain
+     * misses ~47% of the time (same roll as weapon_misses for ranged weapons).
+     * Air units ignore height; dark swarm and cover terrain do not apply to melee. */
+    if (!(attacker->traits & MF_FLY) && !(target->traits & MF_FLY)) {
+        unsigned src = sc_terrain_flags(fixed3_xy(attacker->core.position));
+        unsigned dst = sc_terrain_flags(fixed3_xy(target->core.position));
+        int src_h = (src & SC_TERRAIN_HIGH) ? 2 : (src & SC_TERRAIN_MIDDLE) ? 1 : 0;
+        int dst_h = (dst & SC_TERRAIN_HIGH) ? 2 : (dst & SC_TERRAIN_MIDDLE) ? 1 : 0;
+        if (dst_h > src_h && (sc_random() & 255) <= 119) return 0;
+    }
     const sc_weapon_t *w = sc_weapon(def->native_id);
     int dealt = sc_projectile_spell_hit(attacker, target, base_damage(attacker->owner, w, damage, divisor));
     int hp = dealt > 0 ? take(target, w && w->type < 5 ? w->type : SC_DAMAGE_NORMAL, dealt) : 0;
