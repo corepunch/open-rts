@@ -9,6 +9,9 @@ compete with the cue sheet. The spectator camera sees the live world while
 normal player visibility still applies to combat. It draws no selection,
 status, memory or fog overlays.
 
+See [Right Side Clear](right-side-clear/README.md) for the Dark Colony
+film's staging, voice settings, and independent macOS rebuild command.
+
 ## Zero Manifest
 
 The 6:24 English cut uses the original StarCraft map **Tarsonis Orbital**. The cast

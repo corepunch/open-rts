@@ -34,12 +34,12 @@ stereo WAV. It omits campaign triggers and AI orders during scripted films.
 Build `build/bin/cinematic-<game>` for the game you want to use. Individual
 commands depend on the selected game’s support.
 
-The existing macOS match captures and the *Right Side Clear* production used
-local capture drivers that passed engine frames and mixer audio to AVFoundation
-for H.264 and AAC encoding. The capture drivers and the Dark Colony film’s
-staging, dialogue cues and rendered voices were kept in production scratch.
-The checked-in runner cannot reproduce that exact cut or record those AI
-matches from a single command. *Zero Manifest* is the checked-in example.
+The existing macOS match captures used local drivers that passed engine
+frames and mixer audio to AVFoundation for H.264 and AAC encoding.
+[*Right Side Clear*](../cinematics/right-side-clear/README.md) has a separate
+rebuild script with its pinned engine revision, original staging, English
+dialogue cues, and voice settings. *Zero Manifest* is the example for the
+general-purpose cinematic runner.
 
 From the repository root, with legally obtained and unpacked StarCraft data,
 run the cue checks and inspect a frame. Use simulation time for `--frame`,

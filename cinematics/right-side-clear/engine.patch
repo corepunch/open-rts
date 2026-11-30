@@ -1,0 +1,64 @@
+--- a/driver/d_main.c
++++ b/driver/d_main.c
+@@ -1,5 +1,7 @@
+ #define _DEFAULT_SOURCE
+ #include "engine.h"
++#include "info.h"
++#include "dark-colony.h"
+
+ #include <ctype.h>
+ #include <math.h>
+@@ -89,6 +91,8 @@
+                                    (float)(viewport.y + viewport.h / 2) - sy});
+ }
+
++#include "film.inc"
++
+ static bool focus_camera_on_map_start(app_t *app, const level_t *map) {
+     if (!app || !map || !map->has_camera) return false;
+     focus_camera_on_grid(app, map, map->camera.x, map->camera.y);
+@@ -260,7 +264,10 @@
+     app.renderer = renderer.sdl;
+     R_RefreshViewport(&app);
+
+-    if (!check_only && !screenshot_only && !check_tics) S_Init(data_root);
++    if (!check_only && !screenshot_only && !check_tics) {
++        if (getenv("OPEN_RTS_CAPTURE")) S_InitCapture(data_root);
++        else S_Init(data_root);
++    }
+     if (!check_only && !check_tics) {
+         if (!M_Init(&app, data_root)) {
+             fprintf(stderr, "Could not initialize %s menu\n", g_game_name);
+@@ -374,6 +381,19 @@
+     }
+     R_ClampCamera(&app, &level, G_WorldViewportWidth(&app), app.win.h);
+     S_Start(&level, data_root);
++    const char *film_path = getenv("OPEN_RTS_CAPTURE");
++    if (film_path) {
++        bool ok = film_record(&app, &renderer, &tileset, &unit_sprite, &decoration_sprites, data_root, film_path);
++        R_FreeSpriteCache(&decoration_sprites);
++        R_FreeSprite(&unit_sprite);
++        R_FreeTileset(&tileset);
++        P_FreeMobjList(&objects);
++        P_FreeLevel(&level);
++        M_Shutdown();
++        S_Shutdown();
++        renderer_destroy(&renderer);
++        return ok ? 0 : 1;
++    }
+
+     printf("Loaded %s (%dx%d, tileset %s, %d units, %d level decorations, %d resource vents). Controls: %s, %s, WASD/arrows pan, G grid, B blocked overlay, Ctrl+A select all, %s.\n",
+            map_path, level.width, level.height, level.tileset_name, unit_count,
+--- a/games/dark-colony/sb_bar.c
++++ b/games/dark-colony/sb_bar.c
+@@ -65,9 +65,7 @@
+ }
+
+ irect_t G_WorldViewport(const app_t *app) {
+-    int scale = R_UIScale(app);
+-    int w = app ? app->win.w - 124 * scale : 0, h = app ? app->win.h - 25 * scale : 0;
+-    return (irect_t){0, 0, w > 0 ? w : 1, h > 0 ? h : 1};
++    return (irect_t){0, 0, app->win.w, app->win.h};
+ }
+
+ static void dc_ui_fill(irect_t rect, uint32_t argb) {
