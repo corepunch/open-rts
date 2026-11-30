@@ -85,10 +85,12 @@ cannot independently validate our decoder.
 - `condition_ok` supports IDs 1-12 and 14-23; Mission Briefing (13) and unknown
   types never hold and are reported once per mission (2026-11-13).
 - `run_actions` reports every unimplemented action type once per mission
-  (`p_trigops.c`). Pause/Unpause (5/6), Set Doodad State (42) and debug mode
-  (58/59) remain unimplemented; the leaderboard family and Talking Portrait
-  store saved, hashed state without presentation. Play WAV and Transmission audio
-  are implemented. The table of every ID with campaign occurrences is in
+  (`p_trigops.c`). Pause/Unpause (5/6) freeze the world via `trigger_paused` /
+  `G_WorldFrozen` and auto-unpause when their trigger finishes; Set Doodad State
+  (42) enables and disables traps via the `doodad_off` list. Debug mode (58/59)
+  remains unimplemented. The leaderboard family and Talking Portrait store saved,
+  hashed state without presentation. Play WAV and Transmission audio are
+  implemented. The table of every ID with campaign occurrences is in
   [SC_EXE_FINDINGS.md](SC_EXE_FINDINGS.md#trigger-coverage-leaderboards-portrait-and-ai-script-state-2026-11-13).
 - Run AI Script (15/16) keeps the script ID and location per player and executes
   only the `+Vi`/`-Vi` shared-vision scripts; every other script falls back to
