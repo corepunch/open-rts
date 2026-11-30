@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-film=$(cd -- "$(dirname -- "$0")" && pwd)
-repo=$(cd -- "$film/../.." && pwd)
+shared=$(cd -- "$(dirname -- "$0")" && pwd)
+film=${OPEN_RTS_FILM_PROFILE:-$shared}
+size=${OPEN_RTS_FILM_SIZE:-1280x720}
+repo=$(cd -- "$shared/../.." && pwd)
 engine_commit=0e0d68006210c8d85fc929f250020b6f10f317f3
 work_root=${RIGHT_SIDE_CLEAR_BUILD:-"$repo/build/right-side-clear"}
 
@@ -43,7 +45,7 @@ if [[ $mode == render ]]; then
     model=${PIPER_MODEL:?Set PIPER_MODEL to the en_US-libritts-high.onnx file}
     [[ $(basename -- "$model") == en_US-libritts-high.onnx ]] || usage
     model=$(cd -- "$(dirname -- "$model")" && pwd)/$(basename -- "$model")
-    (cd -- "$(dirname -- "$model")" && shasum -a 256 -c "$film/model.sha256")
+    (cd -- "$(dirname -- "$model")" && shasum -a 256 -c "$shared/model.sha256")
 fi
 
 mkdir -p "$work_root"
@@ -56,22 +58,23 @@ engine="$work/engine"
 mkdir "$engine" "$work/config"
 git -C "$repo" archive "$engine_commit" -- Makefile driver game games/dark-colony hud include interface play render sound |
     tar -xf - -C "$engine"
-cp "$film"/*.inc "$film/capture.c" "$film/film_font.c" "$engine/driver/"
+cp "$shared/capture.c" "$shared/film_font.c" "$shared/voice_mix.inc" "$shared/signal_mix.inc" "$engine/driver/"
+cp "$film"/*.inc "$engine/driver/"
 (
     cd "$engine"
-    patch -s -p1 < "$film/engine.patch"
+    patch -s -p1 < "$shared/engine.patch"
     make -s -j "${JOBS:-4}" build/bin/dark-colony \
         SDL_LIBS="$(pkg-config --libs sdl2) -framework CoreFoundation -framework CoreGraphics -framework CoreText"
 ) > "$work/build.log" 2>&1 || { tail -n 45 "$work/build.log" >&2; exit 1; }
 
 if [[ $mode == render ]]; then
-    "$film/synthesize.sh" "$piper" "$model" "$work/speech"
+    "$shared/synthesize.sh" "$piper" "$model" "$work/speech" "$film"
 fi
 run_film() {
     env -u OPEN_RTS_FILM_PROOFS -u OPEN_RTS_FILM_PREVIEW \
         SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy OPEN_RTS_USER_DIR="$work/config" \
         OPEN_RTS_FILM_CUES="$film/dialogue.tsv" "$@" "$engine/build/bin/dark-colony" \
-        --software --window 1280x720 --data "$data" --map "$map"
+        --software --window "$size" --data "$data" --map "$map"
 }
 
 if [[ $mode == check ]]; then
@@ -86,7 +89,7 @@ fi
 run_film OPEN_RTS_CAPTURE=- OPEN_RTS_CAPTURE_PCM="$work/mix.pcm" \
     OPEN_RTS_SPEECH_DIR="$work/speech" 3>&1 > "$work/render.log" 2>&1 |
     "$ffmpeg" -nostdin -hide_banner -loglevel error -f rawvideo -pixel_format bgra \
-        -video_size 1280x720 -framerate 30 -i pipe:0 -c:v libx264 -preset veryfast \
+        -video_size "$size" -framerate 30 -i pipe:0 -c:v libx264 -preset veryfast \
         -b:v 1550k -g 30 -bf 0 -pix_fmt yuv420p "$work/picture.mp4"
 "$ffmpeg" -nostdin -hide_banner -loglevel error -f s16le -ar 22050 -ac 2 \
     -i "$work/mix.pcm" -c:a aac -b:a 64k "$work/audio.m4a"

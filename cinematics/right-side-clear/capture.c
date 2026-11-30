@@ -7,11 +7,10 @@
 #include <string.h>
 
 enum { Rate = 30, AudioRate = 22050, Samples = AudioRate / Rate };
-enum { Width = 1280, Height = 720 };
-
 static FILE *picture;
 static FILE *sound;
-static uint32_t bgra[Width * Height];
+static uint32_t *bgra;
+static isize2_t frame_size;
 static int frame_number;
 
 #include "voice_mix.inc"
@@ -30,6 +29,10 @@ void CaptureFrame(const char *path, int width, int height, const uint8_t *pixels
         const char *audio_path = getenv("OPEN_RTS_CAPTURE_PCM");
         if (!audio_path || I_SoundSampleRate() != AudioRate)
             capture_error("missing PCM output or incorrect mixer sample rate");
+        if (width <= 0 || height <= 0) capture_error("empty framebuffer");
+        frame_size = (isize2_t){width, height};
+        bgra = malloc((size_t)width * height * sizeof(*bgra));
+        if (!bgra) capture_error("could not allocate capture framebuffer");
         picture = !strcmp(path, "-") ? fdopen(3, "wb") : fopen(path, "wb");
         sound = fopen(audio_path, "wb");
         if (!picture || !sound) {
@@ -37,11 +40,13 @@ void CaptureFrame(const char *path, int width, int height, const uint8_t *pixels
             capture_error("cannot open capture outputs");
         }
     }
-    if (width != Width || height != Height) capture_error("expected 1280x720 framebuffer");
+    if (width != frame_size.w || height != frame_size.h)
+        capture_error("framebuffer dimensions changed during capture");
 
-    for (size_t i = 0; i < sizeof bgra / sizeof *bgra; ++i)
+    size_t pixels_count = (size_t)width * height;
+    for (size_t i = 0; i < pixels_count; ++i)
         bgra[i] = palette[pixels[i]] | 0xff000000u;
-    if (fwrite(bgra, sizeof bgra, 1, picture) != 1)
+    if (fwrite(bgra, sizeof(*bgra), pixels_count, picture) != pixels_count)
         capture_error("could not write BGRA frame");
 
     int16_t pcm[Samples * 2];
@@ -58,6 +63,7 @@ void CaptureFinish(void)
 {
     if (!picture || fclose(picture) || fclose(sound))
         capture_error("could not finish capture streams");
+    free(bgra);
     fprintf(stderr, "Mixed %d spoken cues and %d repeats of the same cough (%zu samples).\n",
             dialogue_cues, cough_calls, cough_length);
     fprintf(stderr, "Captured %d frames with game audio at %d fps.\n", frame_number, Rate);

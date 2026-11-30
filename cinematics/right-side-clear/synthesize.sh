@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-film=$(cd -- "$(dirname -- "$0")" && pwd)
+shared=$(cd -- "$(dirname -- "$0")" && pwd)
+film=${4:-$shared}
 piper=$1 model=$2 output=$3
 mkdir "$output"
-cc -std=c11 -O2 "$film/voice.c" -lm -o "$output/filter"
+cc -std=c11 -O2 "$shared/voice.c" -lm -o "$output/filter"
 export OMP_NUM_THREADS=2
 
 voice_settings() {
@@ -21,14 +22,16 @@ speak() {
     rm -- "$output/$id.wav"
 }
 
-"$output/filter" --cough "$output/cough.pcm"
-voice_settings CHECK
-speak east "$speaker" "$pace" "$tone" 'East crossing.'
-speak clear "$speaker" "$pace" "$tone" 'Right side clear.'
-{ cat "$output/east.pcm"; dd if=/dev/zero bs=8820 count=1 2>/dev/null; cat "$output/clear.pcm"; } > "$output/005.pcm"
-cp "$output/005.pcm" "$output/007.pcm"
-mv "$output/clear.pcm" "$output/037.pcm"
-rm -- "$output/east.pcm"
+if [[ $film == "$shared" ]]; then
+    "$output/filter" --cough "$output/cough.pcm"
+    voice_settings CHECK
+    speak east "$speaker" "$pace" "$tone" 'East crossing.'
+    speak clear "$speaker" "$pace" "$tone" 'Right side clear.'
+    { cat "$output/east.pcm"; dd if=/dev/zero bs=8820 count=1 2>/dev/null; cat "$output/clear.pcm"; } > "$output/005.pcm"
+    cp "$output/005.pcm" "$output/007.pcm"
+    mv "$output/clear.pcm" "$output/037.pcm"
+    rm -- "$output/east.pcm"
+fi
 
 cue=0
 while IFS=$'\t' read -r start duration actor line; do
@@ -36,7 +39,7 @@ while IFS=$'\t' read -r start duration actor line; do
     printf -v id '%03d' "$cue"
     if [[ $actor != CHECK ]]; then
         voice_settings "$actor"
-        if (( (start>=89 && start<=103) || (start>=164 && start<=208) || (start>=232 && start<=301) )); then
+        if [[ $film == "$shared" ]] && (( (start>=89 && start<=103) || (start>=164 && start<=208) || (start>=232 && start<=301) )); then
             pace=$(LC_ALL=C awk -v pace="$pace" 'BEGIN { print pace * 0.95 }')
         fi
         line=${line//Ivo/Eevo}
@@ -54,5 +57,5 @@ while IFS=$'\t' read -r start duration actor line; do
         exit 1
     fi
 done < "$film/dialogue.tsv"
-[[ $cue == 37 ]]
+((cue > 0))
 rm -- "$output/filter"
