@@ -899,13 +899,93 @@ static int ai_effects(void) {
     return 0;
 }
 
+/* Move Unit (action 39, 0x4ae2d0): instant teleport of matching units to the
+ * destination location center. No movement order is set; the unit count
+ * modifier limits how many are moved per execution. */
+static int move_unit(void) {
+    uint8_t locs[2 * 20] = {0};
+    put_u32(locs + 8, 500); put_u32(locs + 12, 1023);       /* Location 1: left part. */
+    put_u32(locs + 20, 600); put_u32(locs + 24, 0);
+    put_u32(locs + 28, 900); put_u32(locs + 32, 400);        /* Location 2: right part. */
+
+    uint8_t *t = trigger();
+    CHECK(t);
+    action(t, 0, 39, 0, 1, 0, 0, 0, 2, MT_MARINE - 1);
+    CHECK(load(t, locs, 2));
+    consoleplayer = 0;
+    mobj_t *inside = spawn_at(MT_MARINE, 0, 5, 5);           /* Pixel (160,160): inside loc 1. */
+    mobj_t *outside = spawn_at(MT_MARINE, 0, 22, 5);         /* Pixel (704,160): outside loc 1. */
+    CHECK(inside && outside);
+    fixed2_t before_in = fixed3_xy(inside->core.position);
+    fixed2_t before_out = fixed3_xy(outside->core.position);
+    tick(1);
+    CHECK(!fixed2_equal(fixed3_xy(inside->core.position), before_in));
+    CHECK(!P_HasMoveOrder(inside));
+    CHECK(fixed2_equal(fixed3_xy(outside->core.position), before_out));
+    unload();
+
+    /* A count of 1 moves only the first matching unit. */
+    t = trigger();
+    CHECK(t);
+    action(t, 0, 39, 1, 1, 0, 0, 0, 2, MT_MARINE - 1);
+    CHECK(load(t, locs, 2));
+    consoleplayer = 0;
+    mobj_t *first = spawn_at(MT_MARINE, 0, 5, 5);
+    mobj_t *second = spawn_at(MT_MARINE, 0, 7, 5);
+    CHECK(first && second);
+    fixed2_t before_first = fixed3_xy(first->core.position);
+    fixed2_t before_second = fixed3_xy(second->core.position);
+    tick(1);
+    int moved = !fixed2_equal(fixed3_xy(first->core.position), before_first) +
+                !fixed2_equal(fixed3_xy(second->core.position), before_second);
+    CHECK(moved == 1);
+    unload();
+    return 0;
+}
+
+/* Order (action 46, order_units): issues a movement command to matching units
+ * without relocating them. The modifier selects the order type (0=move,
+ * 1=patrol, 2=attack). */
+static int order_dispatch(void) {
+    uint8_t locs[2 * 20] = {0};
+    put_u32(locs + 8, 1023); put_u32(locs + 12, 1023);      /* Location 1: whole map. */
+    put_u32(locs + 20, 800); put_u32(locs + 24, 800);
+    put_u32(locs + 28, 1000); put_u32(locs + 32, 1000);     /* Location 2: destination corner. */
+
+    uint8_t *t = trigger();
+    CHECK(t);
+    action(t, 0, 46, 0, 1, 0, 0, 0, 2, MT_MARINE - 1);
+    CHECK(load(t, locs, 2));
+    consoleplayer = 0;
+    mobj_t *m = spawn_at(MT_MARINE, 0, 5, 5);
+    mobj_t *ghost = spawn_at(MT_GHOST, 0, 7, 5);
+    CHECK(m && ghost);
+    tick(1);
+    CHECK(P_HasMoveOrder(m));
+    CHECK(!P_HasMoveOrder(ghost));   /* Wrong unit type. */
+    unload();
+
+    /* Attack order (2) also sets a move order toward the destination. */
+    t = trigger();
+    CHECK(t);
+    action(t, 0, 46, 2, 1, 0, 0, 0, 2, MT_MARINE - 1);
+    CHECK(load(t, locs, 2));
+    consoleplayer = 0;
+    mobj_t *attacker = spawn_at(MT_MARINE, 0, 5, 5);
+    CHECK(attacker);
+    tick(1);
+    CHECK(P_HasMoveOrder(attacker));
+    unload();
+    return 0;
+}
+
 int main(void) {
     G_InitGame();
     P_InitThinkers();
     consoleplayer = 0;
     if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_effects() ||
-        save_state() || pausing() || doodads() || doodads_terran04()) return 1;
+        save_state() || pausing() || doodads() || doodads_terran04() || move_unit() || order_dispatch()) return 1;
     remove(path);
-    puts("PASS: trigger coverage, leaderboards, portrait, AI scripts, AI effects and saves");
+    puts("PASS: trigger coverage, leaderboards, portrait, AI scripts, AI effects, saves, move and order");
     return 0;
 }
