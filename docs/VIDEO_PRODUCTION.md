@@ -16,8 +16,8 @@ match or a film without occupying the desktop or driving it with a mouse.
 - For **short films**, write the script and show it for approval before
   rendering the full cut. Plan the opening, the event that changes the
   situation, and the outcome. Give characters names. Keep orders and reactions
-  short during combat. Use engine orders for movement, building, combat and
-  transport wherever the chosen game supports them.
+  short during combat. Stage the action as it would play in the game and add
+  speech bubbles for the story.
 - Start on the retail map with its authored units, buildings and terrain.
   Preserve anchor positions, such as Dark Colony’s pentagonal city pads. Use
   original sprites for props and establish them in the story. In *Right Side
@@ -25,7 +25,31 @@ match or a film without occupying the desktop or driving it with a mouse.
   the retail saucer, debris and pod sprites as film scenery. See the
   [Dark Colony asset findings](DC_EXE_FINDINGS.md#human07-solaris-sites-and-saucer-sprite-evidence-2026-11-30).
 
-## Stage the scene and record
+## Stage continuous gameplay
+
+- **Keep every actor and object accounted for.** Establish the starting cast,
+  buildings and props in the scenario. After play starts, show where arrivals
+  come from. Have units travel from an established position, emerge from fog
+  along a route, leave a production building or unload from a transport. Follow
+  departures through movement, boarding or the game's normal death sequence.
+  A cut can shorten travel while the simulation continues. Keep positions and
+  outcomes consistent across the edit. Off-camera spawns, removals and
+  teleports break continuity even when the edit hides them.
+- **Build with a worker.** Bring a valid builder to the site, issue the game's
+  construction order and show the builder and the game's construction stages
+  through completion. If the game uses a foundation, scaffolding or a building
+  animation, show it in sequence. Place buildings that already exist in the
+  starting scenario.
+- **Play out combat.** Give an invading force a point of origin and a route
+  into the base. Have it engage a target and have the defending units return
+  fire through the engine's combat rules. Show attacks connect, damage take
+  effect and the fight resolve. Units killed in the fight go through the game's
+  death animation and leave whatever wreckage or remains the game produces.
+  Survivors continue their objective or make a visible retreat. An invader
+  left idle inside the base is an unfinished encounter. Use a scene the chosen
+  game can play through its normal mechanics.
+
+## Record and export
 
 Record the simulation as a demo before rendering the film. The
 [cinematic runner](../cinematics/README.md) records commands from a cue sheet
@@ -72,14 +96,6 @@ and omit opening title cards and title overlays. Frame the action by moving
 the camera. Start at the game's native scale and keep close shots at or below
 1.5×.
 
-Stage late arrivals outside the shot or during an omitted interval. Reveal
-them on a new shot, already moving or in position. Keep engine-driven arrivals
-such as unloading on screen when they explain the action. Inspect destruction
-at frame level so the blast, the dying object and the remains read as one
-event. Place established buildings in the starting scenario. When a building
-goes up on screen, give a worker the game's construction order and show the
-worker, foundation and completed building.
-
 Render speech bubbles at 1:1 in the final output raster, after all camera
 zoom and resizing. Use a legible antialiased outline font for film dialogue.
 Keep the bubble clear of the action and check wrapped lines in a phone-size
@@ -95,9 +111,11 @@ time, and can be heard over music and effects. Record model and dataset
 credits with the production files.
 
 Watch the exported MP4 and check that the video and stereo audio play from
-opening to end. Inspect the key gameplay and story beats, maps and building
-anchors, portrait alignment, speech legibility, and voice timing. Preview the
-finished film with the owner and get approval before uploading it.
+opening to end. Check both sides of every cut for actor and object continuity.
+Verify building anchors and construction stages, follow each fight from
+approach to outcome, and inspect destruction frame by frame. Check portrait
+alignment, speech legibility and voice timing. Preview the finished film with
+the owner and get approval before uploading it.
 
 ## Publish to YouTube
 

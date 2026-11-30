@@ -8,9 +8,9 @@ demo advances live engine objects. Player fog and visibility stay active
 with the HUD hidden. Scene demos substitute their authored scenario events
 and orders for campaign triggers and computer-player orders.
 
-Follow the [video production guide](../docs/VIDEO_PRODUCTION.md) for framing
-and dialogue. See [Right Side Clear](right-side-clear/README.md) for the Dark Colony
-film's staging, voice settings, and independent macOS rebuild command.
+Follow the [video production guide](../docs/VIDEO_PRODUCTION.md) for gameplay
+continuity, framing and dialogue. See [Right Side Clear](right-side-clear/README.md)
+for the Dark Colony film's staging, voice settings, and macOS rebuild command.
 
 ## Zero Manifest
 
@@ -22,8 +22,9 @@ and effect states. The tighter edit retains a continuous simulation and cuts
 forward between orders, contact, repairs, boarding, and the escape. Buildings
 already present are part of the starting scene. Nera builds the guard bunker
 from an ordinary SCV order, with the native construction poses and cutter.
-Late arrivals are staged during omitted intervals. Speech bubbles use
-antialiased text at 1:1 in the 640×480 frame.
+This existing cut uses omitted intervals to stage some arrivals. Follow the
+continuous gameplay rules below when authoring new scenes. Speech bubbles
+use antialiased text at 1:1 in the 640×480 frame.
 
 ```sh
 make build/bin/cinematic-starcraft build/bin/starcraft
@@ -91,6 +92,15 @@ starting with `#` are comments. Map coordinates are in cells, with the same axes
 as the selected game. Actors use fixed IDs assigned by the engine. Use a
 different name for each spawn.
 
+For films, use `spawn` to establish the starting scene. After play starts,
+have actors arrive and depart through gameplay. Use `move` and `attack` for
+approaching enemies and their defenders, and let the engine resolve combat
+and deaths. Use `construct` with a worker to build and `site` to name the
+resulting construction site. Reserve `remove` for staging tests. Direct
+`damage` is a scenario tool. Use normal attack orders and weapon effects to
+resolve fights. Camera cuts and `omit` ranges edit the presentation while
+the simulation continues. Stage the actions themselves as gameplay.
+
 | Cue | Arguments |
 | --- | --- |
 | `spawn` | name, engine unit type ID, x, y, player slot |
@@ -103,7 +113,7 @@ different name for each spawn.
 | `site` | name, building type ID, top-left cell x and y, for naming an actual construction site |
 | `damage` | actor, hit points of environmental damage |
 | `stock` | player slot, resource index, amount to add |
-| `remove` | actor, for clearing an off-camera object |
+| `remove` | actor, for staging tests |
 | `cut` | x, y, optional zoom from 1 to 3 |
 | `pan` | seconds, x, y, optional zoom from 1 to 3 |
 | `omit` | seconds to leave out of the video and audio export |
@@ -113,8 +123,10 @@ different name for each spawn.
 | `expect` | actor, `alive`, `dead`, `moved`, `idle`, `loaded`, `visible`, `damaged`, `healthy`, `building`, `built`, or `near x y radius` |
 
 Append `?` to an order, damage, or removal cue if a prior encounter can kill
-its actor or target. Add an `expect` cue to verify movement, combat or transport
-outcomes at the intended beat.
+its actor or target. Use `expect` to verify movement or arrival (`moved`,
+`near`), construction (`building`, `built`), transport (`loaded`), and combat
+damage and the outcome (`damaged`, `dead`, `alive`) at the intended beats.
+Review the rendered shots to confirm the viewer can follow those events.
 
 `omit` ranges must be disjoint and begin and end on both a simulation tic and
 a video frame boundary. Whole and half seconds work. Orders, movement, camera
