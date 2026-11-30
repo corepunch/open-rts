@@ -55,4 +55,6 @@ int sc_energy(const mobj_t *mo);
 int sc_suicide_range(const mobj_t *attacker);
 /* Box-to-box distance in pixels, OpenBW's units_distance. */
 int sc_unit_distance(const mobj_t *a, const mobj_t *b);
+/* True if the unit is an incomplete building (a foundation being constructed). */
+bool sc_foundation(const mobj_t *unit);
 #endif
