@@ -891,6 +891,8 @@ bool G_PlayerBuildProduct(mobj_t *u,const StaticProductDefinition *p) {
  * free place for a new one, and a hangar room for what it keeps. */
 bool G_ModelProducerHasTech(const mobj_t *u,const StaticProductDefinition *p) {
     if(!u||!p||(p->makers[0]==MT_LARVA&&u->type_id!=MT_LARVA)||!sc_powered(u))return false;
+    /* An unfinished placed building cannot train, research or upgrade. */
+    if(sc_foundation(u))return false;
     if((sc_unit(u)->flags&SC_UNIT_BUILDING)&&(u->traits&MF_FLY))return false;
     if(sc_addon_parent(u->type_id)&&u->owner==11)return false;
     /* unit_is_constructing: a building putting up an add-on trains,

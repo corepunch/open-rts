@@ -2466,6 +2466,11 @@ static void refresh(menu_t *menu) {
             queue->product_class==RTS_PRODUCT_UPGRADE?"Cancel Research":"Cancel Production");
         return;
     }
+    /* An unfinished placed building: show only Cancel Construction. */
+    if(sc_foundation(selected)) {
+        button(8,236,SDLK_ESCAPE,cancel_production,0,"Cancel Construction");
+        return;
+    }
     if(!build_page) {
         if(common&MF_MOBILE) {
             button(0,228,SDLK_m,command,TC_MOVE,"Move");
