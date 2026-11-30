@@ -101,11 +101,13 @@ static void draw_glow(const unitoverlaycontext_t *ctx) {
 
 void sc_draw_overlays(const unitoverlaycontext_t *ctx) {
     draw_glow(ctx);
+    sc_draw_spell_overlays(ctx);
     sc_draw_status_bars(ctx);
     draw_spark(ctx);
 }
 
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx) {
     draw_glow(ctx);
+    sc_draw_spell_overlays(ctx);
     draw_spark(ctx);
 }

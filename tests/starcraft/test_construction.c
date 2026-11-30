@@ -485,6 +485,41 @@ static int zerg(void) {
     return 0;
 }
 
+/* Verify that in-progress construction sites are selectable and can be
+ * cancelled via the standard TC_CANCEL_PRODUCTION ticcmd path. */
+static int site_selectable(void) {
+    /* Terran: site has MF_SELECTABLE, can be selected, cancel refunds 75% */
+    P_FreeThinkers();P_InitThinkers();
+    memset(level.cell_solid,0,(size_t)level.width*level.height);
+    level.player_resources[0][0]=500;
+    CHECK(spawn(MT_COMMAND_CENTER,FIXED2_LIT(4.5,4.5),0));
+    mobj_t *scv=spawn(MT_SCV,FIXED2_LIT(7.5,7.5),0);
+    const StaticProductDefinition *product=G_ModelProductByUIId(NULL,MT_BARRACKS);
+    CHECK(scv&&product&&G_PlaceProduct(scv,product,(ivec2_t){18,12}));
+    CHECK(reach_site(MT_BARRACKS,NULL));
+    mobj_t *site=site_of(MT_BARRACKS);
+    CHECK(site&&(site->traits&MF_SELECTABLE));
+    P_MobjSetSelected(site,true);
+    CHECK(P_MobjIsSelected(site));
+    int before=level.player_resources[0][0];
+    ticcmd_t cmd={.order=TC_CANCEL_PRODUCTION,.product=-1,.count=1,.units={site->id}};
+    G_RunTiccmd(0,&cmd);
+    CHECK(site->remove&&level.player_resources[0][0]==before+product->cost*3/4);
+    /* Zerg: morphed drone retains MF_SELECTABLE after morphing into a building */
+    P_FreeThinkers();P_InitThinkers();
+    memset(level.cell_solid,0,(size_t)level.width*level.height);
+    sc_creep_reset(level.mission);
+    level.player_resources[0][0]=500;
+    mobj_t *hatchery=spawn(MT_HATCHERY,FIXED2_LIT(10.5,34.5),0);
+    sc_creep_initial(hatchery);
+    mobj_t *drone=spawn(MT_DRONE,FIXED2_LIT(13.5,34.5),0);
+    const StaticProductDefinition *zp=G_ModelProductByUIId(NULL,MT_SPAWNING_POOL);
+    CHECK(hatchery&&drone&&zp&&G_PlaceProduct(drone,zp,(ivec2_t){16,34}));
+    CHECK(reach_site(MT_SPAWNING_POOL,drone));
+    CHECK(drone->type_id==MT_SPAWNING_POOL&&(drone->traits&MF_SELECTABLE));
+    return 0;
+}
+
 int main(void) {
     G_InitGame();P_InitThinkers();consoleplayer=0;
     level.width=level.height=48;
@@ -501,6 +536,7 @@ int main(void) {
     RTS_RUN(shift_before_foundation());
     RTS_RUN(terran_cancel());RTS_RUN(killed_foundation_and_supply());
     RTS_RUN(protoss());RTS_RUN(zerg());
+    RTS_RUN(site_selectable());
     P_FreeLevel(&level);
     puts("PASS: StarCraft Terran, Protoss and Zerg construction foundations");
     return 0;

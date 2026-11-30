@@ -481,7 +481,6 @@ void sc_lay_mine(mobj_t *vulture, fixed2_t at) {
 }
 
 static int spell_weapon(int tech);
-
 /* The effect itself, in range, energy paid. */
 static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
     caster->sc.energy -= energy_cost(tech);

@@ -155,6 +155,11 @@ bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t
 void sc_draw_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_shadow(const unitoverlaycontext_t *ctx);
+/* Spell/ability status overlays (Defensive Matrix, Irradiate, Ensnare, Plague,
+ * Lockdown, Stasis): load once from images.dat; draw per-unit when timer > 0. */
+bool sc_load_spell_overlays(const char *root, const blob_t *images, const blob_t *names);
+void sc_free_spell_overlays(void);
+void sc_draw_spell_overlays(const unitoverlaycontext_t *ctx);
 bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images, const blob_t *names,
                      const blob_t *script, const unsigned *body, int count, spritecache_t *cache);
 const uint8_t *sc_image_blend(const blob_t *images, unsigned image);
@@ -313,6 +318,7 @@ void sc_doodad_door_note(sc_mission_t *m);
  * sc_aiscript_root binds the asset root before the first script runs. */
 void sc_aiscript_root(const char *root);
 void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t location);
+void sc_aiscript_tick(sc_mission_t *m, int dt_ms);
 /* The Rscu, Enmy, Ally and EnBk effects and order 161 (p_trig.c). */
 void sc_ai_switch_rescue(sc_mission_t *m, int player);
 void sc_ai_relation(sc_mission_t *m, int player, uint32_t loc, bool ally);
@@ -532,9 +538,7 @@ void sc_brief_voice(const char *scenario, const char *wav);
 void sc_stop_brief_voice(void);
 bool sc_brief_voice_playing(void);
 int sc_placement_sound(bool success, int owner);
-int sc_weapon_sound(int weapon);
+int sc_weapon_sound(int weapon_id);
 bool sc_unit_speech_muted(void);
 extern int sc_dialog_click;
-/* p_aiscript.c: advance AI scripts for the scenario. */
-void sc_aiscript_tick(sc_mission_t *m, int dt_ms);
 #endif

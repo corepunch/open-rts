@@ -11,6 +11,8 @@ enum {
      * its attack script's repeat, so this engine times a pass instead. */
     SC_INTERCEPTOR_PASS = 30,
     SC_REAVER_COOLDOWN = 60, /* Retail Reaver: a scarab every 60 frames. */
+    /* Corrosive Acid (Devourer attack): weapons.dat rows 46 (base) and 47 (upgraded). */
+    SC_WEAPON_ACID_SPORE = 46,
 };
 /* The native recharge order accepts completed, damaged Protoss mobile units
  * owned by the battery's player, excluding Interceptors and Scarabs. */
@@ -276,7 +278,9 @@ static int hit_damage(const mobj_t *attacker, const weapondef_t *def, mobj_t *ta
     sc_start(target);
     const sc_weapon_t *w = sc_weapon(def->native_id);
     int dealt = sc_projectile_spell_hit(attacker, target, base_damage(attacker->owner, w, damage, divisor));
-    return dealt > 0 ? take(target, w && w->type < 5 ? w->type : SC_DAMAGE_NORMAL, dealt) : 0;
+    int hp = dealt > 0 ? take(target, w && w->type < 5 ? w->type : SC_DAMAGE_NORMAL, dealt) : 0;
+    if (dealt > 0) hp += sc_acid_spores(target); /* +1 HP per active spore, bypasses armor */
+    return hp;
 }
 
 bool sc_projectile_weapon(int id) {
@@ -313,6 +317,9 @@ static void shot_hit(mobj_t *shot,const sc_weapon_t *w,mobj_t *target,int diviso
     sc_start(target);
     int dealt=sc_projectile_spell_hit(shot,target,base_damage(shot->owner,w,w->damage,divisor));
     int damage=dealt>0?take(target,w->type<5?w->type:SC_DAMAGE_NORMAL,dealt):0;
+    if(dealt>0)damage+=sc_acid_spores(target); /* +1 HP per active spore, bypasses armor */
+    if(shot->sc.projectile.weapon==SC_WEAPON_ACID_SPORE||shot->sc.projectile.weapon==SC_WEAPON_ACID_SPORE+1)
+        sc_add_acid_spore(target); /* Corrosive Acid: apply a spore on each hit */
     if(damage>0)P_DamageMobj(target,by,damage);
     else if(shot->target)P_ProvokeMobj(target,by);
 }
@@ -595,6 +602,9 @@ static void projectile_impact(mobj_t *shot) {
         sc_start(target);
         int dealt=sc_projectile_spell_hit(shot,target,base_damage(shot->owner,w,w->damage,divisor));
         damage=dealt>0?take(target,w->type<5?w->type:SC_DAMAGE_NORMAL,dealt):0;
+        if(dealt>0)damage+=sc_acid_spores(target); /* +1 HP per active spore, bypasses armor */
+        if(shot->sc.projectile.weapon==SC_WEAPON_ACID_SPORE||shot->sc.projectile.weapon==SC_WEAPON_ACID_SPORE+1)
+            sc_add_acid_spore(target); /* Corrosive Acid: apply a spore on each hit */
     }
     if(!next) {
         int death=shot->sc.projectile.death_state;
