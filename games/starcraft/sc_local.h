@@ -155,6 +155,11 @@ bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t
 void sc_draw_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_shadow(const unitoverlaycontext_t *ctx);
+/* Spell/ability status overlays (Defensive Matrix, Irradiate, Ensnare, Plague,
+ * Lockdown, Stasis): load once from images.dat; draw per-unit when timer > 0. */
+bool sc_load_spell_overlays(const char *root, const blob_t *images, const blob_t *names);
+void sc_free_spell_overlays(void);
+void sc_draw_spell_overlays(const unitoverlaycontext_t *ctx);
 bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images, const blob_t *names,
                      const blob_t *script, const unsigned *body, int count, spritecache_t *cache);
 const uint8_t *sc_image_blend(const blob_t *images, unsigned image);
