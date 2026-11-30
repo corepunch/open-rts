@@ -318,6 +318,7 @@ void sc_doodad_door_note(sc_mission_t *m);
  * sc_aiscript_root binds the asset root before the first script runs. */
 void sc_aiscript_root(const char *root);
 void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t location);
+void sc_aiscript_tick(sc_mission_t *m, int dt_ms);
 /* The Rscu, Enmy, Ally and EnBk effects and order 161 (p_trig.c). */
 void sc_ai_switch_rescue(sc_mission_t *m, int player);
 void sc_ai_relation(sc_mission_t *m, int player, uint32_t loc, bool ally);
@@ -537,6 +538,7 @@ void sc_brief_voice(const char *scenario, const char *wav);
 void sc_stop_brief_voice(void);
 bool sc_brief_voice_playing(void);
 int sc_placement_sound(bool success, int owner);
+int sc_weapon_sound(int weapon_id);
 bool sc_unit_speech_muted(void);
 extern int sc_dialog_click;
 #endif
