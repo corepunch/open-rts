@@ -1381,8 +1381,12 @@ static int custom_kinds[8], custom_races[8];
 static const char *custom_seat_row(const menuitem_t *item, int row) {
     (void)item; return row ? "Closed" : "Computer";
 }
+/* Retail display order: Zerg, Terran, Protoss, Random.
+ * This permutation of indices 0..2 is self-inverse, so the same array
+ * converts both popup-row → race-value and race-value → popup-row. */
+static const int race_popup_order[] = {1, 0, 2, 3};
 static const char *custom_race_row(const menuitem_t *item, int row) {
-    (void)item; return row == 3 ? "Random" : race_name(row);
+    (void)item; return row == 3 ? "Random" : race_name(race_popup_order[row < 3 ? row : 0]);
 }
 
 static const sc_netmap_t *custom_choice(void) {
@@ -1414,8 +1418,9 @@ static void paint_custom(void) {
         bool on = map && i < map->players;
         name->visible = on;
         race->visible = race->enabled = on && custom_kinds[i] != SC_SLOT_CLOSED;
-        race->value = custom_races[i];
-        set_text(race, custom_race_row(race, custom_races[i]));
+        { int popup_row = custom_races[i] < 3 ? race_popup_order[custom_races[i]] : 3;
+          race->value = popup_row;
+          set_text(race, custom_race_row(race, popup_row)); }
         name->kind = i ? MI_DROPDOWN : MI_STATIC;
         name->enabled = on && i;
         if (i) {
@@ -1467,7 +1472,8 @@ static void custom_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
         if (item->id == 5) reset_custom(custom_choice());
         else if (item->id >= 21 && item->id <= 27)
             custom_kinds[item->id - 20] = item->value ? SC_SLOT_CLOSED : SC_SLOT_COMPUTER;
-        else if (item->id >= 28 && item->id <= 35) custom_races[item->id - 28] = item->value;
+        else if (item->id >= 28 && item->id <= 35)
+            custom_races[item->id - 28] = item->value < 3 ? race_popup_order[item->value] : 3;
         paint_custom();
         return;
     }
@@ -2686,7 +2692,9 @@ static int append_dialog(const char *root,const char *path) {
 }
 menu_t *G_InitHUD(app_t *app,const char *root) {
     snprintf(asset_root,sizeof(asset_root),"%s",root);
-    char path[2048];native_path(path,sizeof(path),root,"game/tconsole.pcx");
+    char path[2048];
+    static const char *const console_pcx[]={"game/tconsole.pcx","game/zconsole.pcx","game/pconsole.pcx"};
+    native_path(path,sizeof(path),root,console_pcx[race_of(consoleplayer)]);
     if(!W_LoadIndexedSheet(path,&console))return NULL;
     static const char *const race_art[]={"dlgs/terran.grp","dlgs/zerg.grp","dlgs/protoss.grp"};
     R_FreeSprite(&ingame.widgets);R_FreeSprite(&ingame.panel);
