@@ -7899,3 +7899,48 @@ env SDL_VIDEODRIVER=dummy build/bin/dark-colony --window 1280x720 \
 ```
 
 The headless load reported 66 objects and 13 resource vents.
+
+### HUMAN07 Solaris sites and saucer sprite evidence (2026-11-30)
+
+**Confirmed from native data:** `HUMAN07.SCN` lines 288–291 and 298–301
+place a type-37 marker and three type-63 records on each of `(88,80)` and
+`(5,32)`. The type-63 records share the extra field value 2.
+`GAMESTAT/GAMESTAT.TXT` identifies type 37 by the `POOP` descriptor and type 63
+by the `LENS` descriptor. The HUMAN07 briefing identifies the excavatable
+artifacts on this map as Solaris and describes their star-shaped design.
+This matches `SPRITES/LENS.SPR` cells 0–3, which depict the star with a
+blue-green centre. Cell 0 is 46 × 34 pixels with raw SPR displacement
+`(137,108)`. How the retail renderer handles three simultaneous bodies at a
+single site remains unknown, as does full retail detection, digging, and
+deployment timing.
+
+**Confirmed art identity:** `GAMESTAT/GAMESTAT.TXT` type 93 and
+`ENCYCLO/SAUC.TXT` identify the Taar reinforcement saucer. The decoded
+`SPRITES/SAUC.SPR` cell 0 contains the complete round hull, 241 × 171 pixels
+with raw displacement `(3,7)`. Cells 1–8 contain partial layers.
+`SPRITES/BITS.SPR` cells 7–10 show gray and teal panels. `SPRITES/CRYO.SPR`
+cell 0 depicts a blue pod, 62 × 51 pixels with raw displacement `(10,10)`.
+The film stages the hull with the pod and panel cells. The native HUMAN07
+scenario has no type-93 saucer placement.
+
+| Input | SHA-256 |
+| --- | --- |
+| `SCENARIO/HUMAN/HUMAN07.TXT` | `77ea6fc947b14fcb08628d751b271e91c6ee8b0c774d2da66d85ad7da67b1d72` |
+| `GAMESTAT/GAMESTAT.TXT` | `ed13afe21ffea368a5892b49de40ef063014c0a9376c5d5bb5abf1396cb27629` |
+| `SPRITES/LENS.SPR` | `efeb69b6096b181dffd34632ad97a11c07685c9d05b1f779db9a9a808cbafaee` |
+| `SPRITES/SAUC.SPR` | `7ccd29b2aa8dc25b21a101d07a8834fd4c0312cd33aa93535e4ddc445d485d5c` |
+| `SPRITES/BITS.SPR` | `d629c471cadd11e4cdc9dcc5832294fdced75c434470cb381e34b5cbc3d39ed2` |
+| `SPRITES/CRYO.SPR` | `0b2a70105ab38e7aa2df728fdce6723fdbd57ca8446e4189811ff297cb1b0396` |
+| `ENCYCLO/SAUC.TXT` | `9cfd2bf200bfefda3132ac588b8a1d6847b4eb6ea6b5d61e3838692396582e21` |
+
+Reproduce with the data and executable hashes in the preceding entry. Read
+the SCN cells and the type rows, and decode the SPR atlases with the same
+C extractor used for the HUD cells.
+
+```sh
+rg -n '^(88 80|5 32) (37|63) ' data/DCOLONY/SCENARIO/HUMAN/HUMAN07.SCN
+rg -n -e 'Lens artifact' -e 'Alien drop ship' data/DCOLONY/GAMESTAT/GAMESTAT.TXT
+build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/LENS.SPR
+build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/SAUC.SPR
+build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/CRYO.SPR
+```
