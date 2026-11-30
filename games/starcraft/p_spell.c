@@ -480,9 +480,14 @@ void sc_lay_mine(mobj_t *vulture, fixed2_t at) {
     sc_burrow(mine);
 }
 
+static int spell_weapon(int tech);
+
 /* The effect itself, in range, energy paid. */
 static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
     caster->sc.energy -= energy_cost(tech);
+    /* Spell-cast sound: the weapon row's bullet Init iscript sound. */
+    int cast_sfx = sc_weapon_sound(spell_weapon(tech));
+    if (cast_sfx > 0) S_StartSound(caster, cast_sfx);
     switch (tech) {
     case SC_TECH_LOCKDOWN: target->sc.timers[SC_TIMER_LOCKDOWN] = SC_LOCKDOWN_FRAMES; hold(target); break;
     case SC_TECH_DEFENSIVE_MATRIX:

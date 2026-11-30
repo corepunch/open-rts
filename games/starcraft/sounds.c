@@ -25,6 +25,7 @@ enum {
     SFX_UNITS_ATTACKED = 120,    /* ZAdUpd01, TAdUpd01, PAdUpd01 */
     SFX_RESEARCH_COMPLETE = 123, /* ZAdUpd02, TAdUpd02, PAdUpd02 */
     SFX_UPGRADE_COMPLETE = 131,  /* ZAdUpd02, TAdUpd06, PAdUpd06 */
+    SFX_NOT_ENOUGH = 147,        /* ZAdErr00, TAdErr00, PAdErr00 — "not enough minerals" */
     SFX_ZERG_MORPH_DONE = 135,   /* ZChRdy00 */
     SFX_TERRAN_BUILD_DONE = 136, /* TSCUpd00, the SCV's "job's finished" */
     SFX_UNIT_SPEECH = 0x02,      /* PyMS Sound.Flag.unit_speech */
@@ -106,6 +107,12 @@ static int race_of(const sc_unit_t *u) {
 int sc_placement_sound(bool success, int owner) {
     int race = sc_player_side(owner);
     return success && race >= 0 && race < 3 ? SFX_PLACEMENT + race : SFX_BUZZ;
+}
+
+/* The sfxdata.dat row for a weapon's bullet Init iscript sound. Returns 0
+ * if the weapon is out of range or has no Init sound. */
+int sc_weapon_sound(int weapon) {
+    return weapon >= 0 && weapon < SC_WEAPONS ? weapon_sfx[weapon] : 0;
 }
 
 /* One row, or a group of rows shared by every unit that names the same set. */
@@ -249,12 +256,19 @@ static void map_units(const sc_tables_t *t) {
         mark_script(t, bullet, 1); /* a missile's impact sounds while its Death script runs */
     }
     for (int race = 0; race < 3; ++race) {
-        int ids[] = {SFX_BASE_ATTACKED, SFX_UNITS_ATTACKED, SFX_RESEARCH_COMPLETE, SFX_UPGRADE_COMPLETE};
+        int ids[] = {SFX_BASE_ATTACKED, SFX_UNITS_ATTACKED, SFX_RESEARCH_COMPLETE, SFX_UPGRADE_COMPLETE,
+                     SFX_NOT_ENOUGH};
         for (unsigned k = 0; k < sizeof(ids) / sizeof(*ids); ++k) used[ids[k] + race] = true;
     }
     used[SFX_BUTTON] = used[SFX_ZERG_MORPH_DONE] = used[SFX_TERRAN_BUILD_DONE] = true;
     used[SFX_BUZZ] = true;
     for (int i = 0; i < 3; ++i) used[SFX_PLACEMENT + i] = true;
+    /* Interceptors and Scarabs play their iscript Init animation when launched
+     * from a Carrier or Reaver hangar; mark those sounds so they are loaded. */
+    for (int i = 0; i < SC_TYPES; ++i) {
+        uint16_t type = (uint16_t)(i + 1);
+        if (type == MT_INTERCEPTOR || type == MT_SCARAB) mark_script(t, scripts[i], 0);
+    }
 }
 
 /* One script sound: speech mutes like any unit row; the fog hides what the
@@ -420,6 +434,9 @@ static int sc_actor_sound(const mobj_t *actor, soundevent_t event) {
         id = (building ? SFX_BASE_ATTACKED : SFX_UNITS_ATTACKED) + race;
         break;
     }
+    case SE_NO_FUNDS:
+        if (race != RACE_NONE) id = SFX_NOT_ENOUGH + race;
+        break;
     default: break;
     }
     return sc_unit_speech_muted() ? unmuted_variant(id) : id;

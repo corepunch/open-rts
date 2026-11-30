@@ -142,6 +142,11 @@ bool sc_launch(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
     mobj_t *mo = spawn_for(attacker, MT_SCARAB, fixed2_add(where(attacker), fixed2_scale(heading, SC_PIXELS(25))));
     if (!mo) return true;
     attacker->sc.hangar--;
+    /* Reaver launch sound: the scarab weapon's bullet Init iscript sound. */
+    if (weapon) {
+        int launch_sfx = sc_weapon_sound(weapon->native_id);
+        if (launch_sfx > 0) S_StartSound(attacker, launch_sfx);
+    }
     /* Nobody can target a scarab, and order_ScarabAttack never seeks a
      * second target: it flies at the one it was launched against. */
     mo->traits = (mo->traits & ~MF_SELECTABLE) | MF_NOBLOCKMAP | MF_NOAUTOTARGET;
