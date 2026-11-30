@@ -48,6 +48,9 @@ Run `make test` for
 the broader suite when changing shared code and you have the required data.
 See [Tests](README.md#tests) for network checks and longer simulations.
 
+For gameplay recordings and short films, see the
+[video production guide](docs/VIDEO_PRODUCTION.md).
+
 ## Work within the engine and game boundaries
 
 The shared engine handles the main loop, simulation ticks, movement and
