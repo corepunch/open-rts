@@ -48,8 +48,10 @@ static tileset_t tiles;
 static spritesheet_t fallback;
 static spritecache_t sprites;
 static bitmapfont_t font;
-static uint32_t pixels[WIDTH * HEIGHT], frame[WIDTH * HEIGHT];
-static int duration;
+static uint32_t pixels[WIDTH * HEIGHT];
+static uint8_t world[WIDTH * HEIGHT];
+static bool *omitted;
+static int duration, runtime;
 static bool tracing;
 
 static char *word(char **at) {
@@ -113,6 +115,9 @@ static bool read_cues(const char *path) {
                 ok = false;
                 break;
             }
+            omitted = calloc((size_t)duration, sizeof(*omitted));
+            if (!omitted) { ok = false; break; }
+            runtime = duration;
             continue;
         }
         int tic;
@@ -120,15 +125,26 @@ static bool read_cues(const char *path) {
             ok = false;
             break;
         }
+        previous = tic;
+        while (isspace((unsigned char)*at)) ++at;
+        if (!strncmp(at, "omit", 4) && isspace((unsigned char)at[4])) {
+            at += 4;
+            int length;
+            if (!seconds(word(&at), &length) || !length || length > duration - tic ||
+                tic * FPS % RTS_TICRATE || length * FPS % RTS_TICRATE ||
+                omitted[tic] || word(&at)) { ok = false; break; }
+            for (int i = tic; i < tic + length; ++i) omitted[i] = true;
+            runtime -= length;
+            continue;
+        }
         cue_t *next = realloc(cues, (cue_count + 1) * sizeof(*next));
         if (!next) { ok = false; break; }
         cues = next;
         char *instruction = strdup(at);
         if (!instruction) { ok = false; break; }
         cues[cue_count++] = (cue_t){tic, line, instruction};
-        previous = tic;
     }
-    if (ferror(file) || !cue_count) ok = false;
+    if (ferror(file) || !cue_count || !runtime) ok = false;
     fclose(file);
     if (!ok) fprintf(stderr, "%s:%d: expected a duration and ordered cues inside it\n", path, line);
     return ok;
@@ -173,7 +189,7 @@ static bool order(char **at, ticorder_t kind, bool optional) {
         if (kind == TC_SPELL && !integer(at, 0, INT_MAX, &cmd.product)) return false;
         if (!point(at, &goal)) return false;
         cmd.position = fixed3_from_fixed2(fixed2_from_fvec2(goal), 0);
-    } else if (kind == TC_ATTACK || kind == TC_BOARD) {
+    } else if (kind == TC_ATTACK || kind == TC_BOARD || kind == TC_REPAIR) {
         mobj_t *target = actor(at);
         if (!target && !optional) return false;
         if (!target) return true;
@@ -211,7 +227,7 @@ static bool camera_cue(char **at, const char *op, int tic) {
     if (!strcmp(op, "pan") && (!seconds(word(at), &period) || !period)) return false;
     if (!point(at, &goal)) return false;
     char *scale = word(at);
-    if (scale && !number(scale, 1, 2, &zoom)) return false;
+    if (scale && !number(scale, 1, 3, &zoom)) return false;
     camera = (camera_t){.from = camera_center(tic), .to = goal, .start = tic, .end = tic + period, .zoom = (float)zoom};
     return true;
 }
@@ -251,6 +267,7 @@ static bool expect(char **at) {
     if (!strcmp(check, "loaded")) return P_MobjIsHidden(mo);
     if (!strcmp(check, "visible")) return !P_MobjIsHidden(mo);
     if (!strcmp(check, "damaged")) return mo->hp < mo->max_hp;
+    if (!strcmp(check, "healthy")) return mo->hp == mo->max_hp;
     if (!strcmp(check, "moved")) return !fixed2_equal(fixed3_xy(mo->core.position), fixed3_xy(part->origin));
     if (!strcmp(check, "idle")) {
         int index = mo->core.state_id;
@@ -283,6 +300,7 @@ static bool run_cue(cue_t *cue) {
     else if (!strcmp(op, "stop")) ok = order(&at, TC_STOP, optional);
     else if (!strcmp(op, "deploy")) ok = order(&at, TC_DEPLOY, optional);
     else if (!strcmp(op, "board")) ok = order(&at, TC_BOARD, optional);
+    else if (!strcmp(op, "repair")) ok = order(&at, TC_REPAIR, optional);
     else if (!strcmp(op, "unload")) ok = order(&at, TC_UNLOAD, optional);
     else if (!strcmp(op, "cast")) ok = order(&at, TC_SPELL, optional);
     else if (!strcmp(op, "cut") || !strcmp(op, "pan") || !strcmp(op, "follow"))
@@ -290,6 +308,12 @@ static bool run_cue(cue_t *cue) {
     else if (!strcmp(op, "say") || !strcmp(op, "title"))
         return caption_cue(&at, op, cue->tic);
     else if (!strcmp(op, "expect")) ok = expect(&at);
+    else if (!strcmp(op, "stock")) {
+        int owner, resource, amount;
+        ok = integer(&at, 0, 7, &owner) && integer(&at, 0, RTS_MAX_RESOURCES - 1, &resource) &&
+             integer(&at, 1, INT_MAX, &amount);
+        if (ok) P_AddResource(&level, owner, resource, amount);
+    }
     else if (!strcmp(op, "damage")) {
         mobj_t *mo = actor(&at);
         int amount;
@@ -314,13 +338,12 @@ static int text_width(const char *text) {
     return font.sprite.lumps ? V_TextWidth(&font, text) : (int)strlen(text) * 6;
 }
 
-static void draw_text(ivec2_t at, const char *text, int scale) {
+static void draw_text(ivec2_t at, const char *text) {
     if (font.sprite.lumps) {
-        V_DrawTextScaled(at, &font, text,
-                         font.own_palette ? V_RemapPalette(font.sprite.source_palette) : NULL, scale);
+        V_DrawText(at, &font, text, font.own_palette ? V_RemapPalette(font.sprite.source_palette) : NULL);
     } else {
-        V_DrawSmallText((irect_t){at.x / scale, at.y / scale, text_width(text), 7},
-                        text, 0xffeff4f6, (isize2_t){WIDTH / scale, HEIGHT / scale});
+        V_DrawSmallText((irect_t){at.x, at.y, text_width(text), 7}, text, 0xffeff4f6,
+                        (isize2_t){WIDTH, HEIGHT});
     }
 }
 
@@ -330,56 +353,47 @@ static int clampi(int value, int low, int high) {
 
 static void draw_caption(int tic) {
     if (tic >= caption.until) return;
-    int margin_x = (int)((WIDTH - WIDTH / camera.zoom) * .5f) + 12;
-    int margin_y = (int)((HEIGHT - HEIGHT / camera.zoom) * .5f) + 10;
-    int scale = camera.zoom < 1.24f ? 2 : 1;
-    int w = text_width(caption.text) * scale + 22;
+    enum { MARGIN_X = 12, MARGIN_Y = 10, PADDING = 10 };
     uint8_t back = V_NearestIndex(0xff0a1421), rule = V_NearestIndex(0xff87aabb);
     int line_height = font.sprite.lumps ? font.line_h : 10;
     if (caption.title) {
-        scale = 3;
-        w = text_width(caption.text) * scale;
-        int y = HEIGHT - margin_y - 55;
-        V_FillRectTranslucent((irect_t){margin_x - 12, y - 9, WIDTH - (margin_x - 12) * 2, 54}, 0xe00a1421);
-        draw_text((ivec2_t){(WIDTH - w) / 2, y}, caption.text, scale);
+        int y = HEIGHT - 54;
+        V_FillRectTranslucent((irect_t){0, y - 10, WIDTH, line_height + 20}, 0xe00a1421);
+        draw_text((ivec2_t){(WIDTH - text_width(caption.text)) / 2, y}, caption.text);
         return;
     }
-    char first[sizeof(caption.text)];
-    snprintf(first, sizeof(first), "%s", caption.text);
-    const char *second = NULL;
-    const int limit = WIDTH - margin_x * 2 - 22;
-    if (text_width(first) * scale > limit) {
-        for (size_t i = strlen(first); i > 0; --i) {
-            if (first[i] != ' ') continue;
-            first[i] = 0;
-            if (text_width(first) * scale <= limit) {
-                second = caption.text + i + 1;
-                break;
-            }
-            first[i] = ' ';
-        }
-    }
-    if (text_width(first) * scale > limit || (second && text_width(second) * scale > limit))
-        scale = 1;
-    w = text_width(first) * scale + 22;
-    if (second && text_width(second) * scale + 22 > w) w = text_width(second) * scale + 22;
-    int h = 12 + line_height * (1 + scale * (second ? 2 : 1));
+    int w = clampi((int)fmax(text_width(caption.name), text_width(caption.text)) + 2 * PADDING,
+                   2 * PADDING, WIDTH - 2 * MARGIN_X);
+    int body_width = w - 2 * PADDING;
+    int body_height = font.sprite.lumps ?
+        V_TextWrappedHeight(body_width, &font, caption.text) : line_height;
+    int h = 12 + line_height + body_height;
     mobj_t *speaker = P_MobjById(caption.speaker);
-    float sx = WIDTH * .5f, sy = margin_y + h + 18;
-    if (speaker && !P_MobjIsHidden(speaker))
+    float sx = WIDTH * .5f, sy = MARGIN_Y + h + 18;
+    if (speaker && !P_MobjIsHidden(speaker)) {
         R_MapPositionToScreen(&app, &level, speaker->core.position, &sx, &sy);
-    int x = clampi((int)sx - w / 2, margin_x, WIDTH - margin_x - w);
-    int y = clampi((int)sy - h - 28, margin_y, HEIGHT - margin_y - h - 10);
+        sx = WIDTH / 2 + (sx - WIDTH / 2) * camera.zoom;
+        sy = HEIGHT / 2 + (sy - HEIGHT / 2) * camera.zoom;
+    } else speaker = NULL;
+    int x = clampi((int)lroundf(sx) - w / 2, MARGIN_X, WIDTH - MARGIN_X - w);
+    int y = clampi((int)lroundf(sy) - h - 28, MARGIN_Y, HEIGHT - MARGIN_Y - h - 10);
     V_FillRect((irect_t){x, y, w, h}, back);
     V_FillRect((irect_t){x, y, 2, h}, rule);
     if (speaker) {
         int stem = clampi((int)sx, x + 7, x + w - 7);
-        ivec2_t end = {clampi((int)sx, margin_x, WIDTH - margin_x), clampi((int)sy - 12, y + h, y + h + 22)};
+        ivec2_t end = {clampi((int)sx, MARGIN_X, WIDTH - MARGIN_X), clampi((int)sy - 12, y + h, y + h + 22)};
         V_DrawLine((ivec2_t){stem, y + h - 1}, end, rule);
     }
-    draw_text((ivec2_t){x + 10, y + 4}, caption.name, 1);
-    draw_text((ivec2_t){x + 10, y + 6 + line_height}, first, scale);
-    if (second) draw_text((ivec2_t){x + 10, y + 6 + line_height * (1 + scale)}, second, scale);
+    draw_text((ivec2_t){x + PADDING, y + 4}, caption.name);
+    ivec2_t body = {x + PADDING, y + 6 + line_height};
+    if (font.sprite.lumps)
+        V_DrawTextWrapped((irect_t){body.x, body.y, body_width, body_height}, &font, caption.text,
+                          font.own_palette ? V_RemapPalette(font.sprite.source_palette) : NULL, 0);
+    else {
+        V_SetClip((irect_t){body.x, body.y, body_width, body_height});
+        draw_text(body, caption.text);
+        V_SetClip((irect_t){0});
+    }
 }
 
 static uint32_t *draw_frame(int tic) {
@@ -389,16 +403,20 @@ static uint32_t *draw_frame(int tic) {
     mobjlist_t things = P_ListMobjs();
     R_RenderPlayerView(&app, &level, &tiles, things.items, things.count, &fallback, &sprites, gameinfo, app.ticks_ms);
     P_FreeMobjList(&things);
+    if (camera.zoom != 1) {
+        uint8_t *screen = screens[0].pixels;
+        memcpy(world, screen, sizeof(world));
+        int columns[WIDTH];
+        for (int x = 0; x < WIDTH; ++x) columns[x] = (int)((x - WIDTH / 2) / camera.zoom + WIDTH / 2);
+        for (int y = 0; y < HEIGHT; ++y) {
+            int row = (int)((y - HEIGHT / 2) / camera.zoom + HEIGHT / 2);
+            for (int x = 0; x < WIDTH; ++x) screen[y * WIDTH + x] = world[row * WIDTH + columns[x]];
+        }
+    }
+    /* The camera resamples the world. Glyphs are written once at output resolution. */
     draw_caption(tic);
     V_ReadPixels(pixels, WIDTH * (int)sizeof(*pixels));
-    if (camera.zoom == 1) return pixels;
-    int columns[WIDTH];
-    for (int x = 0; x < WIDTH; ++x) columns[x] = (int)((x - WIDTH / 2) / camera.zoom + WIDTH / 2);
-    for (int y = 0; y < HEIGHT; ++y) {
-        int row = (int)((y - HEIGHT / 2) / camera.zoom + HEIGHT / 2);
-        for (int x = 0; x < WIDTH; ++x) frame[y * WIDTH + x] = pixels[row * WIDTH + columns[x]];
-    }
-    return frame;
+    return pixels;
 }
 
 static void little(FILE *file, uint32_t value, int bytes) {
@@ -406,7 +424,7 @@ static void little(FILE *file, uint32_t value, int bytes) {
 }
 
 static bool wave_header(FILE *file, int rate) {
-    uint32_t size = (uint32_t)((int64_t)duration * rate * 4 / RTS_TICRATE);
+    uint32_t size = (uint32_t)((int64_t)runtime * rate * 4 / RTS_TICRATE);
     fputs("RIFF", file); little(file, 36 + size, 4);
     fputs("WAVEfmt ", file); little(file, 16, 4);
     little(file, 1, 2); little(file, 2, 2); little(file, rate, 4);
@@ -417,7 +435,7 @@ static bool wave_header(FILE *file, int rate) {
 
 static bool run(FILE *video, FILE *wav, int still, const char *bmp) {
     size_t next = 0;
-    int picture = 0, rate = wav ? I_SoundSampleRate() : 0;
+    int picture = 0, output_tic = 0, rate = wav ? I_SoundSampleRate() : 0;
     int16_t stereo[(rate > 0 ? rate / RTS_TICRATE + 1 : 1) * 2];
     if (wav && !wave_header(wav, rate)) return false;
     for (int tic = 0; tic < duration; ++tic) {
@@ -436,7 +454,7 @@ static bool run(FILE *video, FILE *wav, int still, const char *bmp) {
         P_FreeMobjList(&things);
         ++gametic;
         move_camera(tic);
-        if (video && (int64_t)picture * RTS_TICRATE / FPS == tic) {
+        if (!omitted[tic] && video && (int64_t)picture * RTS_TICRATE / FPS == output_tic) {
             if (fwrite(draw_frame(tic), sizeof(pixels), 1, video) != 1) return false;
             ++picture;
         }
@@ -449,13 +467,17 @@ static bool run(FILE *video, FILE *wav, int still, const char *bmp) {
             return saved;
         }
         if (wav) {
-            int frames = (int)(((int64_t)tic + 1) * rate / RTS_TICRATE - (int64_t)tic * rate / RTS_TICRATE);
-            if (!I_CaptureSound(stereo, frames) || fwrite(stereo, sizeof(*stereo) * 2, (size_t)frames, wav) != (size_t)frames)
+            int sample_tic = omitted[tic] ? tic : output_tic;
+            int frames = (int)(((int64_t)sample_tic + 1) * rate / RTS_TICRATE - (int64_t)sample_tic * rate / RTS_TICRATE);
+            if (!I_CaptureSound(stereo, frames)) return false;
+            if (!omitted[tic] && fwrite(stereo, sizeof(*stereo) * 2, (size_t)frames, wav) != (size_t)frames)
                 return false;
         }
+        if (!omitted[tic]) ++output_tic;
         if (video && tic && !(tic % (RTS_TICRATE * 30))) fprintf(stderr, "Rendered %ds\n", tic / RTS_TICRATE);
     }
-    fprintf(stderr, "%d simulated tics, %d frames, %zu cues, result %08x\n", duration, picture, cue_count, G_Consistency());
+    fprintf(stderr, "%d simulated tics, %.2fs cut, %d frames, %zu cues, result %08x\n",
+            duration, runtime / (double)RTS_TICRATE, picture, cue_count, G_Consistency());
     return true;
 }
 
@@ -526,6 +548,7 @@ int main(int argc, char **argv) {
     if (renderer.window) renderer_destroy(&renderer);
     for (size_t i = 0; i < cue_count; ++i) free(cues[i].instruction);
     free(cues);
+    free(omitted);
     if (!ok) fprintf(stderr, "Cinematic failed. Use OPEN_RTS_DEBUG_CINEMATIC=1 to trace cues. %s\n", SDL_GetError());
     return ok ? 0 : 1;
 }

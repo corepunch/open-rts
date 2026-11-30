@@ -11,11 +11,14 @@ status, memory or fog overlays.
 
 ## Zero Manifest
 
-The English film uses the original StarCraft map **Tarsonis Orbital**. The cast
+The 6:24 English cut uses the original StarCraft map **Tarsonis Orbital**. The cast
 has three named civilian passengers representing the larger evacuation group.
 They board and leave the same Dropship as live units. Scheduled damage to
 structures stages the off-screen battery strikes through the engine's death
-and effect states.
+and effect states. The tighter edit retains a continuous simulation and cuts
+forward between orders, contact, repairs, boarding, and the escape. Camera
+zoom applies to the world. Speech bubbles and titles use native 1:1 glyphs
+on the final frame.
 
 ```sh
 make build/bin/cinematic-starcraft
@@ -38,8 +41,9 @@ ffmpeg -i /tmp/manifest-picture.mp4 -i /tmp/manifest.wav \
   -c:v copy -c:a aac -movflags +faststart manifest.mp4
 ```
 
-`OPEN_RTS_DEBUG_CINEMATIC=1` prints each cue before it runs. Use `-` for the
-WAV argument to omit audio.
+`OPEN_RTS_DEBUG_CINEMATIC=1` prints each gameplay or camera cue before it runs.
+Use `-` for the WAV argument to omit audio. `--frame` uses simulation time
+even if the requested frame falls in a segment omitted from the film.
 
 ## Cue sheet
 
@@ -53,19 +57,26 @@ different name for each spawn.
 | --- | --- |
 | `spawn` | name, engine unit type ID, x, y, player slot |
 | `move` | actor, x, y |
-| `attack`, `board` | actor, target actor |
+| `attack`, `board`, `repair` | actor, target actor |
 | `stop`, `deploy` | actor |
 | `unload` | transport, x, y |
 | `cast` | actor, game ability ID, x, y |
 | `damage` | actor, hit points of environmental damage |
+| `stock` | player slot, resource index, amount to add |
 | `remove` | actor, for clearing an off-camera object |
-| `cut` | x, y, optional zoom from 1 to 2 |
-| `pan` | seconds, x, y, optional zoom from 1 to 2 |
+| `cut` | x, y, optional zoom from 1 to 3 |
+| `pan` | seconds, x, y, optional zoom from 1 to 3 |
+| `omit` | seconds to leave out of the video and audio export |
 | `follow` | actor |
 | `say` | actor or `-` for radio, seconds, `SPEAKER|Line of dialogue` |
 | `title` | seconds, text |
-| `expect` | actor, `alive`, `dead`, `moved`, `idle`, `loaded`, `visible`, `damaged`, or `near x y radius` |
+| `expect` | actor, `alive`, `dead`, `moved`, `idle`, `loaded`, `visible`, `damaged`, `healthy`, or `near x y radius` |
 
 Append `?` to an order, damage, or removal cue if a prior encounter can kill
 its actor or target. Add an `expect` cue to verify movement, combat or transport
 outcomes at the intended beat.
+
+`omit` ranges must be disjoint and begin and end on both a simulation tic and
+a video frame boundary. Whole and half seconds work. Orders, movement, camera
+and sound continue through those intervals, and the exported tracks cut
+together when recording resumes.
