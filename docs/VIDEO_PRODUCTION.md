@@ -27,12 +27,12 @@ match or a film without occupying the desktop or driving it with a mouse.
 
 ## Stage the scene and record
 
-The checked-in [cinematic runner](../cinematics/README.md) reads a cue sheet
-and advances the real simulation. It can check gameplay outcomes through
-`expect` cues, render individual frames, and stream BGRA video with a separate
-stereo WAV. It omits campaign triggers and AI orders during scripted films.
-Build `build/bin/cinematic-<game>` for the game you want to use. Individual
-commands depend on the selected game’s support.
+Record the simulation as a demo before rendering the film. The
+[cinematic runner](../cinematics/README.md) records commands from a cue sheet
+and embeds presentation records for the camera, cuts and dialogue. Replay
+that file to render frames and a separate stereo WAV. During scripted films,
+the demo's authored events and commands drive the scenario. Build
+`build/bin/cinematic-<game>` for the game and use its supported orders.
 
 The existing macOS match captures used local drivers that passed engine
 frames and mixer audio to AVFoundation for H.264 and AAC encoding.
@@ -42,18 +42,22 @@ dialogue cues, and voice settings. *Zero Manifest* is the example for the
 general-purpose cinematic runner.
 
 From the repository root, with legally obtained and unpacked StarCraft data,
-run the cue checks and inspect a frame. Use simulation time for `--frame`,
+run the cue and demo checks and inspect a frame. Use simulation time for `--demo-frame`,
 including when the corresponding interval is omitted from the edit.
 
 ```sh
 make test-cinematic
 map='data/STARCRAFT/maps/(4)tarsonis orbital.scm/staredit/scenario.chk'
-SDL_VIDEODRIVER=dummy build/bin/cinematic-starcraft --frame \
-  data/STARCRAFT "$map" cinematics/zero-manifest.cue 504.3 /tmp/strike.bmp
+demo=/tmp/zero-manifest.ortsdemo
+SDL_VIDEODRIVER=dummy build/bin/cinematic-starcraft --record \
+  data/STARCRAFT "$map" cinematics/zero-manifest.cue "$demo"
+SDL_VIDEODRIVER=dummy build/bin/cinematic-starcraft --demo-frame \
+  data/STARCRAFT "$demo" 504.3 /tmp/strike.bmp
 ```
 
-Use 16:9 for YouTube. The runner currently emits 768×432 at 24 fps. The macOS
-film workflow has also been used at 1280×720 and 30 fps. Stream frames into
+Match the game and the requested framing. The Zero Manifest demo cut uses
+StarCraft's 640×480 4:3 frame at 24 fps, native world pixels and player fog
+of war. For other productions, set the output to fit the source. Stream frames into
 the encoder as they are rendered. Use the [MP4 export commands](../cinematics/README.md#zero-manifest)
 for the BGRA stream and WAV. Budget for the final MP4, separate audio and
 picture files, model files and caches before starting. Use cloud execution for
@@ -72,7 +76,9 @@ Stage late arrivals outside the shot or during an omitted interval. Reveal
 them on a new shot, already moving or in position. Keep engine-driven arrivals
 such as unloading on screen when they explain the action. Inspect destruction
 at frame level so the blast, the dying object and the remains read as one
-event.
+event. Place established buildings in the starting scenario. When a building
+goes up on screen, give a worker the game's construction order and show the
+worker, foundation and completed building.
 
 Render speech bubbles at 1:1 in the final output raster, after all camera
 zoom and resizing. Use a legible antialiased outline font for film dialogue.

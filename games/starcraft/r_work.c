@@ -49,13 +49,25 @@ bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t
 
 static void draw_spark(const unitoverlaycontext_t *ctx) {
     const mobj_t *unit = ctx->unit;
-    if (!spark_loaded || !sc_unit(unit) || !sc_mining(unit)) return;
-    /* The strike lands a frame into the swing. */
-    int age = (leveltime + (int)unit->id) % SC_WORK_PERIOD - 1;
-    int frame = age * 24 / RTS_TICRATE;
-    if (age < 0 || frame >= spark.spritedef.numframes) return;
-    const resourcevent_t *vent = &level.resource_vents[unit->harvest.target];
-    fixed2_t to = fixed2_sub(vent->attachment, fixed3_xy(unit->core.position));
+    if (!spark_loaded || unit->type_id != MT_SCV || unit->hp <= 0) return;
+    fixed2_t target;
+    int frame;
+    if (sc_mining(unit)) {
+        /* The strike lands a frame into the swing. */
+        int age = (leveltime + (int)unit->id) % SC_WORK_PERIOD - 1;
+        if (age < 0) return;
+        frame = age * 24 / RTS_TICRATE;
+        target = level.resource_vents[unit->harvest.target].attachment;
+    } else {
+        /* SCVAlmostBuilt fires the cutter on playfram 0x22. */
+        if (unit->core.state_id <= 0 || unit->core.state_id >= SC_STATES ||
+            states[unit->core.state_id].group != SC_GROUP_CONSTRUCT || unit->core.frame != 0x22 / 17 ||
+            !unit->target || !sc_foundation(unit->target)) return;
+        frame = 0;
+        target = fixed3_xy(unit->target->core.position);
+    }
+    if (frame >= spark.spritedef.numframes) return;
+    fixed2_t to = fixed2_sub(target, fixed3_xy(unit->core.position));
     float dx = (float)to.x / FIXED_ONE, dy = (float)to.y / FIXED_ONE, length = hypotf(dx, dy);
     if (length < 0.01f) return;
     const spritecell_t *cell = &spark.cells[frame];

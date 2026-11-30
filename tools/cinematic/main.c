@@ -4,13 +4,14 @@
 #include FT_FREETYPE_H
 #include <ctype.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-enum { WIDTH = 1280, HEIGHT = 720, FPS = 24, MAX_ACTORS = 128 };
+enum { WIDTH = 640, HEIGHT = 480, FPS = 24, MAX_ACTORS = 128 };
 enum { NAME_SIZE = 32 };
 
 typedef struct {
@@ -56,6 +57,8 @@ static uint8_t world[WIDTH * HEIGHT];
 static bool *omitted;
 static int duration, runtime;
 static bool tracing;
+static demofile_t recording, playback;
+static int cue_tic, omit_until;
 
 static char *word(char **at) {
     while (isspace((unsigned char)**at)) ++*at;
@@ -136,6 +139,8 @@ static bool read_cues(const char *path) {
             if (!seconds(word(&at), &length) || !length || length > duration - tic ||
                 tic * FPS % RTS_TICRATE || length * FPS % RTS_TICRATE ||
                 omitted[tic] || word(&at)) { ok = false; break; }
+            for (int i = tic; i < tic + length; ++i) if (omitted[i]) ok = false;
+            if (!ok) break;
             for (int i = tic; i < tic + length; ++i) omitted[i] = true;
             runtime -= length;
             continue;
@@ -164,6 +169,24 @@ static mobj_t *actor(char **at) {
     return part ? P_MobjById(part->id) : NULL;
 }
 
+static bool bind(const char *name, const mobj_t *mo) {
+    if (!mo || !name || strlen(name) >= NAME_SIZE || find_cast(name) || cast_count == MAX_ACTORS)
+        return false;
+    cast_t *part = &cast[cast_count++];
+    snprintf(part->name, sizeof(part->name), "%s", name);
+    part->id = mo->id;
+    part->origin = mo->core.position;
+    if (!recording.file) return true;
+    char note[96];
+    snprintf(note, sizeof(note), "bind %s %" PRIu32, name, mo->id);
+    return G_WriteDemoNote(&recording, cue_tic, 'N', note);
+}
+
+static bool stage(const char *event) {
+    return (!recording.file || G_WriteDemoNote(&recording, cue_tic, 'S', event)) &&
+        G_RunDemoStage(event);
+}
+
 static bool spawn(char **at) {
     const char *name = word(at);
     int type, owner;
@@ -171,25 +194,33 @@ static bool spawn(char **at) {
     if (!name || strlen(name) >= NAME_SIZE || find_cast(name) || cast_count == MAX_ACTORS ||
         !integer(at, 1, UINT16_MAX, &type) || !P_ActorType((uint16_t)type) ||
         !point(at, &where) || !integer(at, 0, 7, &owner)) return false;
-    mobj_t *mo = P_SpawnMobj(fixed3_from_fixed2(fixed2_from_fvec2(where), 0), (uint16_t)type);
-    if (!mo) return false;
-    mo->owner = mo->team = (uint8_t)owner;
-    mo->allegiance = owner == consoleplayer ? ALLEGIANCE_PLAYER : ALLEGIANCE_ENEMY;
-    mo->core.angle = ANG270;
-    cast_t *part = &cast[cast_count++];
-    snprintf(part->name, sizeof(part->name), "%s", name);
-    part->id = mo->id;
-    part->origin = mo->core.position;
-    P_UpdateSight();
-    return true;
+    fixed2_t point = fixed2_from_fvec2(where);
+    char event[96];
+    snprintf(event, sizeof(event), "spawn %d %d %" PRId32 " %" PRId32, type, owner, point.x, point.y);
+    return stage(event) && bind(name, P_MobjById(level.next_mobj_id));
+}
+
+static bool bind_building(char **at) {
+    const char *name = word(at);
+    int type;
+    fvec2_t position;
+    if (!integer(at, 1, UINT16_MAX, &type) || !point(at, &position)) return false;
+    fixed2_t where = P_BuildingPosition((uint16_t)type, (ivec2_t){(int)position.x, (int)position.y});
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *mo = (const mobj_t *)th;
+        if (th->function == P_MobjThinker && !mo->remove && mo->hp > 0 && mo->type_id == type &&
+            fixed2_equal(fixed3_xy(mo->core.position), where))
+            return bind(name, mo);
+    }
+    return false;
 }
 
 static bool order(char **at, ticorder_t kind, bool optional) {
     mobj_t *mo = actor(at);
     ticcmd_t cmd = {.order = kind, .count = 1};
-    if (kind == TC_MOVE || kind == TC_UNLOAD || kind == TC_SPELL) {
+    if (kind == TC_MOVE || kind == TC_UNLOAD || kind == TC_SPELL || kind == TC_CONSTRUCT) {
         fvec2_t goal;
-        if (kind == TC_SPELL && !integer(at, 0, INT_MAX, &cmd.product)) return false;
+        if ((kind == TC_SPELL || kind == TC_CONSTRUCT) && !integer(at, 0, INT_MAX, &cmd.product)) return false;
         if (!point(at, &goal)) return false;
         cmd.position = fixed3_from_fixed2(fixed2_from_fvec2(goal), 0);
     } else if (kind == TC_ATTACK || kind == TC_BOARD || kind == TC_REPAIR) {
@@ -200,6 +231,7 @@ static bool order(char **at, ticorder_t kind, bool optional) {
     }
     if (!mo || !G_UnitCommandable(mo)) return optional;
     cmd.units[0] = mo->id;
+    if (recording.file && !G_WriteDemoTiccmd(&recording, cue_tic, mo->owner, &cmd)) return false;
     G_RunTiccmd(mo->owner, &cmd);
     return true;
 }
@@ -271,6 +303,8 @@ static bool expect(char **at) {
     if (!strcmp(check, "visible")) return !P_MobjIsHidden(mo);
     if (!strcmp(check, "damaged")) return mo->hp < mo->max_hp;
     if (!strcmp(check, "healthy")) return mo->hp == mo->max_hp;
+    if (!strcmp(check, "building")) return mo->production && mo->production->placed && mo->hp < mo->max_hp;
+    if (!strcmp(check, "built")) return !mo->production && mo->hp == mo->max_hp;
     if (!strcmp(check, "moved")) return !fixed2_equal(fixed3_xy(mo->core.position), fixed3_xy(part->origin));
     if (!strcmp(check, "idle")) {
         int index = mo->core.state_id;
@@ -289,8 +323,13 @@ static bool expect(char **at) {
 }
 
 static bool run_cue(cue_t *cue) {
+    cue_tic = cue->tic;
     if (tracing) fprintf(stderr, "%6.2fs [%d] %s\n", cue->tic / (double)RTS_TICRATE, cue->line, cue->instruction);
     char *at = cue->instruction;
+    if (recording.file &&
+        (!strncmp(at, "cut ", 4) || !strncmp(at, "pan ", 4) || !strncmp(at, "follow ", 7) ||
+         !strncmp(at, "say ", 4) || !strncmp(at, "title ", 6) || !strncmp(at, "expect ", 7)) &&
+        !G_WriteDemoNote(&recording, cue->tic, 'N', at)) return false;
     char *op = word(&at);
     if (!op) return false;
     size_t length = strlen(op);
@@ -298,6 +337,7 @@ static bool run_cue(cue_t *cue) {
     if (optional) op[length - 1] = 0;
     bool ok;
     if (!strcmp(op, "spawn")) ok = spawn(&at);
+    else if (!strcmp(op, "site")) ok = bind_building(&at);
     else if (!strcmp(op, "move")) ok = order(&at, TC_MOVE, optional);
     else if (!strcmp(op, "attack")) ok = order(&at, TC_ATTACK, optional);
     else if (!strcmp(op, "stop")) ok = order(&at, TC_STOP, optional);
@@ -306,6 +346,7 @@ static bool run_cue(cue_t *cue) {
     else if (!strcmp(op, "repair")) ok = order(&at, TC_REPAIR, optional);
     else if (!strcmp(op, "unload")) ok = order(&at, TC_UNLOAD, optional);
     else if (!strcmp(op, "cast")) ok = order(&at, TC_SPELL, optional);
+    else if (!strcmp(op, "construct")) ok = order(&at, TC_CONSTRUCT, optional);
     else if (!strcmp(op, "cut") || !strcmp(op, "pan") || !strcmp(op, "follow"))
         ok = camera_cue(&at, op, cue->tic);
     else if (!strcmp(op, "say") || !strcmp(op, "title"))
@@ -315,19 +356,52 @@ static bool run_cue(cue_t *cue) {
         int owner, resource, amount;
         ok = integer(&at, 0, 7, &owner) && integer(&at, 0, RTS_MAX_RESOURCES - 1, &resource) &&
              integer(&at, 1, INT_MAX, &amount);
-        if (ok) P_AddResource(&level, owner, resource, amount);
+        if (ok) {
+            char event[96];
+            snprintf(event, sizeof(event), "stock %d %d %d", owner, resource, amount);
+            ok = stage(event);
+        }
     }
     else if (!strcmp(op, "damage")) {
         mobj_t *mo = actor(&at);
         int amount;
         ok = integer(&at, 1, 100000, &amount) && (mo || optional);
-        if (ok && mo) P_DamageMobj(mo, NULL, amount);
+        if (ok && mo) {
+            char event[96];
+            snprintf(event, sizeof(event), "damage %" PRIu32 " %d", mo->id, amount);
+            ok = stage(event);
+        }
     } else if (!strcmp(op, "remove")) {
         mobj_t *mo = actor(&at);
         ok = mo || optional;
-        if (mo) P_RemoveMobj(mo);
+        if (mo) {
+            char event[96];
+            snprintf(event, sizeof(event), "remove %" PRIu32, mo->id);
+            ok = stage(event);
+        }
     } else return false;
     return ok && !word(&at);
+}
+
+static bool demo_note(const char *text, int tic, void *context) {
+    (void)context;
+    char name[NAME_SIZE], tail;
+    uint32_t id;
+    int length;
+    if (sscanf(text, "bind %31s %" SCNu32 " %c", name, &id, &tail) == 2)
+        return bind(name, P_MobjById(id));
+    if (sscanf(text, "omit %d %c", &length, &tail) == 1 && length > 0 && length <= INT_MAX - tic) {
+        omit_until = tic + length;
+        return true;
+    }
+    if (!strncmp(text, "view ", 5)) return true;
+    if (!strncmp(text, "cut ", 4) || !strncmp(text, "pan ", 4) || !strncmp(text, "follow ", 7) ||
+        !strncmp(text, "say ", 4) || !strncmp(text, "title ", 6) || !strncmp(text, "expect ", 7)) {
+        char instruction[512];
+        snprintf(instruction, sizeof(instruction), "%s", text);
+        return run_cue(&(cue_t){.tic = tic, .instruction = instruction});
+    }
+    return false;
 }
 
 static void move_camera(int tic) {
@@ -469,6 +543,8 @@ static uint32_t *draw_frame(int tic) {
     R_DrawLevel(&app, &level, &tiles);
     mobjlist_t things = P_ListMobjs();
     R_RenderPlayerView(&app, &level, &tiles, things.items, things.count, &fallback, &sprites, gameinfo, app.ticks_ms);
+    if (gameinfo->draw_fog) gameinfo->draw_fog(&app, &level, &tiles);
+    else R_DrawFogTiles(&app, &level, &tiles);
     P_FreeMobjList(&things);
     if (camera.zoom != 1) {
         uint8_t *screen = screens[0].pixels;
@@ -505,7 +581,19 @@ static bool run(FILE *video, FILE *wav, int still, const char *bmp) {
     int picture = 0, output_tic = 0, rate = wav ? I_SoundSampleRate() : 0;
     int16_t stereo[(rate > 0 ? rate / RTS_TICRATE + 1 : 1) * 2];
     if (wav && !wave_header(wav, rate)) return false;
-    for (int tic = 0; tic < duration; ++tic) {
+    int tic;
+    for (tic = 0; playback.file || tic < duration; ++tic) {
+        if (playback.file && !G_ReadDemoTic(&playback, tic, demo_note, NULL)) {
+            if (!playback.finished) return false;
+            break;
+        }
+        if (recording.file && omitted[tic] && (!tic || !omitted[tic - 1])) {
+            int end = tic + 1;
+            while (end < duration && omitted[end]) ++end;
+            char note[32];
+            snprintf(note, sizeof(note), "omit %d", end - tic);
+            if (!G_WriteDemoNote(&recording, tic, 'N', note)) return false;
+        }
         while (next < cue_count && cues[next].tic == tic) {
             if (!run_cue(cues + next)) {
                 fprintf(stderr, "Cue line %d failed at %.2fs\n", cues[next].line, tic / (double)RTS_TICRATE);
@@ -514,6 +602,12 @@ static bool run(FILE *video, FILE *wav, int still, const char *bmp) {
             ++next;
         }
         move_camera(tic);
+        if (recording.file && !(tic % (RTS_TICRATE / 4))) {
+            fvec2_t center = camera_center(tic);
+            char note[64];
+            snprintf(note, sizeof(note), "view %.5f %.5f", center.x, center.y);
+            if (!G_WriteDemoNote(&recording, tic, 'N', note)) return false;
+        }
         if (wav) S_UpdateSounds(&app, &level);
         P_Ticker();
         mobjlist_t things = P_ListMobjs();
@@ -521,7 +615,8 @@ static bool run(FILE *video, FILE *wav, int still, const char *bmp) {
         P_FreeMobjList(&things);
         ++gametic;
         move_camera(tic);
-        if (!omitted[tic] && video && (int64_t)picture * RTS_TICRATE / FPS == output_tic) {
+        bool skip = playback.file ? tic < omit_until : omitted[tic];
+        if (!skip && video && (int64_t)picture * RTS_TICRATE / FPS == output_tic) {
             if (fwrite(draw_frame(tic), sizeof(pixels), 1, video) != 1) return false;
             ++picture;
         }
@@ -534,22 +629,23 @@ static bool run(FILE *video, FILE *wav, int still, const char *bmp) {
             return saved;
         }
         if (wav) {
-            int sample_tic = omitted[tic] ? tic : output_tic;
+            int sample_tic = skip ? tic : output_tic;
             int frames = (int)(((int64_t)sample_tic + 1) * rate / RTS_TICRATE - (int64_t)sample_tic * rate / RTS_TICRATE);
             if (!I_CaptureSound(stereo, frames)) return false;
-            if (!omitted[tic] && fwrite(stereo, sizeof(*stereo) * 2, (size_t)frames, wav) != (size_t)frames)
+            if (!skip && fwrite(stereo, sizeof(*stereo) * 2, (size_t)frames, wav) != (size_t)frames)
                 return false;
         }
-        if (!omitted[tic]) ++output_tic;
+        if (!skip) ++output_tic;
         if (video && tic && !(tic % (RTS_TICRATE * 30))) fprintf(stderr, "Rendered %ds\n", tic / RTS_TICRATE);
     }
     fprintf(stderr, "%d simulated tics, %.2fs cut, %d frames, %zu cues, result %08x\n",
-            duration, runtime / (double)RTS_TICRATE, picture, cue_count, G_Consistency());
-    return true;
+            tic, runtime / (double)RTS_TICRATE, picture, cue_count, G_Consistency());
+    return still < 0 && output_tic == runtime;
 }
 
 static bool setup(const char *root, const char *map, bool video, bool audio) {
     G_InitGame();
+    if (playback.file) D_SetGameSpeed(playback.speed);
     P_InitThinkers();
     if (!G_DoLoadLevel(map, &level) || !G_LoadLevelData(root, &level) || !P_InitSight() ||
         !W_LoadAssets(root, &level, g_game_default_sprite, &tiles, &fallback)) return false;
@@ -559,7 +655,8 @@ static bool setup(const char *root, const char *map, bool video, bool audio) {
     P_FreeMobjList(&map_objects);
     if (!ok) return false;
     P_UpdateSight();
-    app = (app_t){.win = {WIDTH, HEIGHT}, .cell = {g_cell_w, g_cell_h}, .cinematic_view = true};
+    app = (app_t){.win = {WIDTH, HEIGHT}, .cell = {g_cell_w, g_cell_h}, .cinematic_view = true,
+                  .cinematic_fog = true};
     if (video) {
         if (!renderer_create(&renderer, sdl_renderer_backend(), "open-rts cinematic", WIDTH, HEIGHT, true, true)) return false;
         app.window = renderer.window;
@@ -583,30 +680,60 @@ static bool setup(const char *root, const char *map, bool video, bool audio) {
 
 int main(int argc, char **argv) {
     bool check = argc == 5 && !strcmp(argv[1], "--check");
-    bool render = argc == 7 && !strcmp(argv[1], "--render");
-    bool preview = argc == 7 && !strcmp(argv[1], "--frame");
-    if (!check && !render && !preview) {
+    bool replay = (argc == 6 && (!strcmp(argv[1], "--replay") || !strcmp(argv[1], "--demo-frame"))) ||
+                  (argc == 4 && !strcmp(argv[1], "--verify-demo"));
+    bool render = (argc == 7 && !strcmp(argv[1], "--render")) || (replay && !strcmp(argv[1], "--replay"));
+    bool preview = (argc == 7 && !strcmp(argv[1], "--frame")) || (replay && !strcmp(argv[1], "--demo-frame"));
+    bool record = argc == 6 && !strcmp(argv[1], "--record");
+    if (!check && !render && !preview && !record && !replay) {
         fprintf(stderr, "Usage: %s --check DATA MAP CUES | --render DATA MAP CUES BGRA WAV | "
-                        "--frame DATA MAP CUES SECONDS BMP\n", argv[0]);
+                        "--frame DATA MAP CUES SECONDS BMP\n"
+                        "       --record DATA MAP CUES DEMO | --replay DATA DEMO BGRA WAV\n"
+                        "       --verify-demo DATA DEMO | --demo-frame DATA DEMO SECONDS BMP\n", argv[0]);
         return 2;
     }
     tracing = getenv("OPEN_RTS_DEBUG_CINEMATIC") != NULL;
     int still = -1;
     FILE *video = NULL, *wav = NULL;
-    bool sound = render && strcmp(argv[6], "-");
-    bool ok = read_cues(argv[4]) && (!preview || (seconds(argv[5], &still) && still < duration));
+    int output = replay ? 4 : 5;
+    bool sound = render && strcmp(argv[output + 1], "-");
+    bool ok = replay ? G_OpenDemo(&playback, argv[3]) && playback.scene : read_cues(argv[4]);
+    const char *map = argv[3];
+    char map_path[2048];
+    if (ok && replay) {
+        int size = snprintf(map_path, sizeof(map_path), "%s/%s", argv[2], playback.map);
+        ok = size > 0 && (size_t)size < sizeof(map_path);
+        map = map_path;
+        runtime = playback.runtime;
+    }
+    if (ok && preview) ok = seconds(argv[output], &still) && (replay || still < duration);
     if (ok && render) {
-        if (!strcmp(argv[5], "-")) {
+        if (!strcmp(argv[output], "-")) {
             int fd = dup(STDOUT_FILENO);
             if (fd >= 0 && dup2(STDERR_FILENO, STDOUT_FILENO) >= 0)
                 video = fdopen(fd, "wb");
             if (!video && fd >= 0) close(fd);
-        } else video = fopen(argv[5], "wb");
-        if (sound) wav = fopen(argv[6], "wb");
+        } else video = fopen(argv[output], "wb");
+        if (sound) wav = fopen(argv[output + 1], "wb");
     }
-    ok = ok && (!render || (video && (!sound || wav))) &&
-        setup(argv[2], argv[3], render || preview, sound) &&
-        run(video, wav, still, preview ? argv[6] : NULL);
+    ok = ok && (!render || (video && (!sound || wav))) && setup(argv[2], map, render || preview, sound);
+    if (ok && (record || replay)) {
+        uint32_t signature;
+        ok = G_NetSignature(map, &signature);
+        if (ok && replay && signature != playback.signature) {
+            fprintf(stderr, "Demo map or initial state differs (%08x versus %08x)\n", signature, playback.signature);
+            ok = false;
+        }
+        if (ok && record) {
+            size_t length = strlen(argv[2]);
+            ok = !strncmp(map, argv[2], length) && map[length] == '/' &&
+                 G_BeginRecording(&recording, argv[5], map + length + 1, true, runtime, signature);
+        }
+    }
+    ok = ok && run(video, wav, still, preview ? argv[output + 1] : NULL);
+    if (record && ok) ok = G_EndRecording(&recording, duration);
+    G_CloseDemo(&recording);
+    G_CloseDemo(&playback);
     if (video && fclose(video)) ok = false;
     if (wav && fclose(wav)) ok = false;
     S_Shutdown();

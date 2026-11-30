@@ -2728,6 +2728,10 @@ is recorded in `docs/DR_EXE_FINDINGS.md`; KKnD reference scope in
   remains unknown.
 - [OpenBW indexed shadow draw](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L887-L892)
   uses the tileset's `dark.pcx` row 18 for image draw function 10.
+- [OpenBW Terran construction orders](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L4362-L4464)
+  describe the HP thresholds and SCV cutter timing. Its
+  [DAT reader](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/data_loading.h#L1389-L1394)
+  identifies the units.dat construction image column.
 - [StormLib](https://github.com/ladislav-zezula/StormLib), locally
   `reference/StormLib`, tag v9.24, commit
   `3846f0b8e2c47320c6b499492496f3e3f2e76821` (MIT), matching Stargus's

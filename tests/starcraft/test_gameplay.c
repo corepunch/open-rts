@@ -145,6 +145,12 @@ static void unload(void) {
 }
 
 static int animations(void) {
+    const int *bunker = sc_construction_site_states[MT_BUNKER - 1];
+    CHECK(bunker[0] > 0 && bunker[1] > 0 && bunker[2] > 0 && bunker[3] > 0);
+    CHECK(!strcmp(sprnames[states[bunker[0]].sprite], "sc-img-330"));
+    CHECK(states[bunker[0]].frame == 0 && states[bunker[1]].frame == 1 && states[bunker[2]].frame == 2);
+    CHECK(states[bunker[3]].sprite == MT_BUNKER - 1 && states[bunker[3]].frame == 1);
+    CHECK(sc_construction_worker_state > 0 && states[sc_construction_worker_state].group == SC_GROUP_CONSTRUCT);
     const spritesheet_t *grenade=R_CacheLookup(&cache,"sc-img-532");
     CHECK(grenade&&grenade->numlumps==4&&sc_projectile_states[4]>0);
     int projectile_state=sc_projectile_states[4];

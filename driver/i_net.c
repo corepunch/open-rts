@@ -17,10 +17,9 @@ static doomcom_t communication;
 doomcom_t *doomcom = &communication;
 
 /* Explicit encoding: no host padding, pointers, enums or floats on the wire. */
-#define WIRECMD (36 + 4 * CONSISTENCY_COUNT + 4 * MAXCOMMANDUNITS + 8 + 8 * MAXWAYPOINTS + 128)
 /* Fixed part of one encoded command: scalars, then the consistency vector. */
 #define CMD_HEADER (36 + 4 * CONSISTENCY_COUNT)
-#define WIREMAX (8 + BACKUPTICS * WIRECMD)
+#define WIREMAX (8 + BACKUPTICS * TICCMD_WIRE_MAX)
 static void put32(uint8_t *p, uint32_t v) {
     p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
 }
@@ -36,37 +35,78 @@ static uint32_t checksum(const uint8_t *p, size_t size, uint32_t flags) {
     return sum & NCMD_CHECKSUM;
 }
 
+size_t G_EncodeTiccmd(uint8_t *wire, const ticcmd_t *c) {
+    uint8_t *p = wire;
+    put32(p, c->consistancy); put32(p + 4, c->order);
+    put32(p + 8, (uint32_t)c->position.x); put32(p + 12, (uint32_t)c->position.y);
+    put32(p + 16, (uint32_t)c->position.z);
+    put32(p + 20, c->target); put32(p + 24, (uint32_t)c->product);
+    put32(p + 28, c->count);
+    for (int j = 0; j < CONSISTENCY_COUNT; ++j) put32(p + 32 + 4 * j, c->subsystems[j]);
+    put32(p + 32 + 4 * CONSISTENCY_COUNT, c->queued);
+    p += 4 + 4 * CONSISTENCY_COUNT;
+    for (unsigned j = 0; j < c->count; ++j) put32(p + 32 + 4 * j, c->units[j]);
+    size_t size = CMD_HEADER + 4 * c->count;
+    if (c->order == TC_PATH) {
+        p = wire + size;
+        put32(p, c->path.count); put32(p + 4, c->path.mode);
+        for (int j = 0; j < c->path.count; ++j) {
+            put32(p + 8 + 8 * j, c->path.points[j].x);
+            put32(p + 12 + 8 * j, c->path.points[j].y);
+        }
+        size += 8 + 8 * c->path.count;
+    }
+    if (c->order == TC_CHAT) {
+        memcpy(wire + size, c->text, sizeof(c->text));
+        size += sizeof(c->text);
+    }
+    return size;
+}
+
+size_t G_DecodeTiccmd(const uint8_t *wire, size_t size, ticcmd_t *c) {
+    if (size < CMD_HEADER) return 0;
+    const uint8_t *p = wire;
+    if (get32(p + 4) > TC_MAX) return 0;
+    c->consistancy = get32(p); c->order = get32(p + 4);
+    c->position = (fixed3_t){ (int32_t)get32(p + 8), (int32_t)get32(p + 12), (int32_t)get32(p + 16) };
+    c->target = get32(p + 20); c->product = (int32_t)get32(p + 24);
+    c->count = get32(p + 28);
+    if (c->order > TC_MAX || c->count > MAXCOMMANDUNITS ||
+        c->count > (size - CMD_HEADER) / 4) return 0;
+    for (int j = 0; j < CONSISTENCY_COUNT; ++j) c->subsystems[j] = get32(p + 32 + 4 * j);
+    uint32_t queued = get32(p + 32 + 4 * CONSISTENCY_COUNT);
+    if (queued > 1) return 0;
+    c->queued = queued != 0;
+    p += 4 + 4 * CONSISTENCY_COUNT;
+    for (unsigned j = 0; j < c->count; ++j) c->units[j] = get32(p + 32 + 4 * j);
+    size_t offset = CMD_HEADER + 4 * c->count;
+    if (c->order == TC_PATH) {
+        if (size - offset < 8) return 0;
+        p = wire + offset;
+        unsigned count = get32(p), mode = get32(p + 4);
+        if (!count || count > MAXWAYPOINTS || mode > WP_ONCE ||
+            count > (size - offset - 8) / 8) return 0;
+        c->path.count = count; c->path.mode = mode;
+        for (unsigned j = 0; j < count; ++j)
+            c->path.points[j] = (ivec2_t){(int32_t)get32(p + 8 + 8 * j),
+                                        (int32_t)get32(p + 12 + 8 * j)};
+        offset += 8 + 8 * count;
+    }
+    if (c->order == TC_CHAT) {
+        if (size - offset < sizeof(c->text) || !memchr(wire + offset, 0, sizeof(c->text))) return 0;
+        memcpy(c->text, wire + offset, sizeof(c->text));
+        offset += sizeof(c->text);
+    }
+    return offset;
+}
+
 static size_t encode(uint8_t *wire) {
     doomdata_t *packet = &doomcom->data;
     wire[4] = packet->retransmitfrom; wire[5] = packet->starttic;
     wire[6] = packet->player; wire[7] = packet->numtics;
     size_t size = 8;
     for (int i = 0; i < packet->numtics; ++i) {
-        const ticcmd_t *c = &packet->cmds[i];
-        uint8_t *p = wire + size;
-        put32(p, c->consistancy); put32(p + 4, c->order);
-        put32(p + 8, (uint32_t)c->position.x); put32(p + 12, (uint32_t)c->position.y);
-        put32(p + 16, (uint32_t)c->position.z);
-        put32(p + 20, c->target); put32(p + 24, (uint32_t)c->product);
-        put32(p + 28, c->count);
-        for (int j = 0; j < CONSISTENCY_COUNT; ++j) put32(p + 32 + 4 * j, c->subsystems[j]);
-        put32(p + 32 + 4 * CONSISTENCY_COUNT, c->queued);
-        p += 4 + 4 * CONSISTENCY_COUNT;
-        for (unsigned j = 0; j < c->count; ++j) put32(p + 32 + 4 * j, c->units[j]);
-        size += CMD_HEADER + 4 * c->count;
-        if (c->order == TC_PATH) {
-            p = wire + size;
-            put32(p, c->path.count); put32(p + 4, c->path.mode);
-            for (int j = 0; j < c->path.count; ++j) {
-                put32(p + 8 + 8 * j, c->path.points[j].x);
-                put32(p + 12 + 8 * j, c->path.points[j].y);
-            }
-            size += 8 + 8 * c->path.count;
-        }
-        if (c->order == TC_CHAT) {
-            memcpy(wire + size, c->text, sizeof(c->text));
-            size += sizeof(c->text);
-        }
+        size += G_EncodeTiccmd(wire + size, &packet->cmds[i]);
     }
     put32(wire, checksum(wire, size, packet->checksum) | (packet->checksum & ~NCMD_CHECKSUM));
     return size;
@@ -79,40 +119,9 @@ static bool decode(const uint8_t *wire, size_t size) {
         .starttic = wire[5], .player = wire[6], .numtics = wire[7] };
     size_t offset = 8;
     for (int i = 0; i < packet.numtics; ++i) {
-        if (size - offset < CMD_HEADER) return false;
-        const uint8_t *p = wire + offset;
-        ticcmd_t *c = &packet.cmds[i];
-        if (get32(p + 4) > TC_MAX) return false;
-        c->consistancy = get32(p); c->order = get32(p + 4);
-        c->position = (fixed3_t){ (int32_t)get32(p + 8), (int32_t)get32(p + 12), (int32_t)get32(p + 16) };
-        c->target = get32(p + 20); c->product = (int32_t)get32(p + 24);
-        c->count = get32(p + 28);
-        if (c->order > TC_MAX || c->count > MAXCOMMANDUNITS ||
-            c->count > (size - offset - CMD_HEADER) / 4) return false;
-        for (int j = 0; j < CONSISTENCY_COUNT; ++j) c->subsystems[j] = get32(p + 32 + 4 * j);
-        uint32_t queued = get32(p + 32 + 4 * CONSISTENCY_COUNT);
-        if (queued > 1) return false;
-        c->queued = queued != 0;
-        p += 4 + 4 * CONSISTENCY_COUNT;
-        for (unsigned j = 0; j < c->count; ++j) c->units[j] = get32(p + 32 + 4 * j);
-        offset += CMD_HEADER + 4 * c->count;
-        if (c->order == TC_PATH) {
-            if (size - offset < 8) return false;
-            p = wire + offset;
-            unsigned count = get32(p), mode = get32(p + 4);
-            if (!count || count > MAXWAYPOINTS || mode > WP_ONCE ||
-                count > (size - offset - 8) / 8) return false;
-            c->path.count = count; c->path.mode = mode;
-            for (unsigned j = 0; j < count; ++j)
-                c->path.points[j] = (ivec2_t){(int32_t)get32(p + 8 + 8 * j),
-                                            (int32_t)get32(p + 12 + 8 * j)};
-            offset += 8 + 8 * count;
-        }
-        if (c->order == TC_CHAT) {
-            if (size - offset < sizeof(c->text) || !memchr(wire + offset, 0, sizeof(c->text))) return false;
-            memcpy(c->text, wire + offset, sizeof(c->text));
-            offset += sizeof(c->text);
-        }
+        size_t used = G_DecodeTiccmd(wire + offset, size - offset, &packet.cmds[i]);
+        if (!used) return false;
+        offset += used;
     }
     if (offset != size) return false;
     doomcom->data = packet;

@@ -567,9 +567,13 @@ bool D_RunTiccmds(void) {
     }
     G_ConsistencyVector(consvec[slot]);
     consistancy[slot] = fold_consistency(consvec[slot]);
-    for (int player = 0; player < doomcom->numplayers; ++player)
-        if (playeringame[player])
-            G_RunTiccmd(netgame ? player : consoleplayer, &netcmds[player][slot]);
+    for (int player = 0; player < doomcom->numplayers; ++player) {
+        if (!playeringame[player]) continue;
+        int issuer = netgame ? player : consoleplayer;
+        if (demorecording && !G_WriteDemoTiccmd(demorecording, gametic, issuer, &netcmds[player][slot]))
+            demorecording->failed = true;
+        G_RunTiccmd(issuer, &netcmds[player][slot]);
+    }
     return true;
 }
 

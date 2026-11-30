@@ -554,6 +554,8 @@ bool G_ModelStartConstruction(RtsGameModel *m,mobj_t *builder,
     saved.time_left_ms=saved.time_ms;
     site->sc.construction=(sc_construction_t){.worker_hp=zerg?previous_worker_hp:0,
         .frames=sc_unit(site)->build_time};
+    int foundation=sc_construction_site_states[site->type_id-1][0];
+    if(foundation)P_SetMobjState(site,foundation);
     *construction=saved;
     if(site!=builder) {
         site->production=construction;
@@ -604,6 +606,8 @@ static void start_addon(mobj_t *u) {
     *construction=(production_t){.actor_id=type,.product_class=RTS_PRODUCT_BUILDING,.product_type=type,
         .queue_count=1,.time_ms=time,.time_left_ms=time,.placed=true,.cell=cell};
     site->sc.construction=(sc_construction_t){.frames=sc_unit(site)->build_time};
+    int foundation=sc_construction_site_states[site->type_id-1][0];
+    if(foundation)P_SetMobjState(site,foundation);
     site->sc.parent=u->id;
     u->sc.addon=site->id;
     P_SyncBuildingBlocking();
@@ -645,6 +649,24 @@ void G_ModelUpdateConstruction(RtsGameModel *m,mobj_t *site,const StaticProductD
     if(stage<0||stage>SC_HAND_OVER_MAX)stage=SC_HAND_OVER_MAX;
     /* An add-on steps like an SCV's building (resume_building_unit). */
     uint16_t maker=sc_addon_parent(site->type_id)?MT_SCV:p->makers[0];
+    if(maker==MT_SCV) {
+        const int *art=sc_construction_site_states[site->type_id-1];
+        int pose=0;
+        for(int phase=1;phase<4;++phase)
+            if(art[phase]&&site->core.state_id==art[phase])pose=phase;
+        int next=pose;
+        while(next<3&&raw_hp(site)*5>(int64_t)site->max_hp*256*(next+1))++next;
+        while(next>pose&&!art[next])--next;
+        if(next>pose)P_SetMobjState(site,art[next]);
+        mobj_t *worker=site->target;
+        if(worker&&sc_construction_worker_state>0&&
+           (worker->core.state_id<=0||worker->core.state_id>=SC_STATES||
+            states[worker->core.state_id].group!=SC_GROUP_CONSTRUCT)) {
+            fixed2_t facing=fixed2_sub(fixed3_xy(site->core.position),fixed3_xy(worker->core.position));
+            worker->core.angle=P_PointToAngle(facing.x,facing.y);
+            P_SetMobjState(worker,sc_construction_worker_state);
+        }
+    }
     int64_t hp_rate=construction_hp_rate(site,type->build_time);
     int shield_rate=construction_shield_rate(type);
     bool shielded=maker==MT_PROBE&&type->shields>0;
@@ -717,6 +739,8 @@ bool G_ModelCompleteConstruction(RtsGameModel *m,mobj_t *site,
         }
     }
     site->target=NULL;
+    const int *art=sc_construction_site_states[site->type_id-1];
+    if(art[0]||art[3])P_SetMobjState(site,mobjinfo[site->type_id].spawnstate);
     G_UnitProduced(site,builder);
     S_Bark(&site,1,SE_READY,false);
     site->sc.construction=(sc_construction_t){0};

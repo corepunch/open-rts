@@ -139,6 +139,15 @@ static bool resync_load(const void *data, size_t length) {
 
 static const netresync_t resync_handlers = { resync_save, resync_load };
 
+static bool demo_camera(const char *text, int tic, void *context) {
+    (void)tic;
+    float x, y;
+    if (sscanf(text, "view %f %f", &x, &y) == 2 &&
+        x >= 0 && x < level.width && y >= 0 && y < level.height)
+        focus_camera_on_grid(context, &level, x, y);
+    return true;
+}
+
 int main(int argc, char **argv) {
 #ifdef __ANDROID__
     /* Retail paths are relative to data/, including paths in mission scripts. */
@@ -188,6 +197,9 @@ int main(int argc, char **argv) {
     consoleplayer = doomcom->consoleplayer;
     bool check_only = false, screenshot_only = false;
     const char *screenshot_path = NULL;
+    const char *play_demo = NULL, *record_demo = NULL, *attract_demo = NULL;
+    demofile_t playback = {0}, recording = {0};
+    bool demo_check = false, attract_playing = false;
     bool software_renderer = false;
     int check_tics = 0, positional = 0;
     isize2_t window = {0, 0};
@@ -195,6 +207,17 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--check")) check_only = true;
+        else if (!strcmp(arg, "--play-demo") || !strcmp(arg, "--demo-check") ||
+                 !strcmp(arg, "--record-demo") || !strcmp(arg, "--attract-demo")) {
+            if (++i == argc || !argv[i][0]) goto usage;
+            if (!strcmp(arg, "--record-demo")) record_demo = argv[i];
+            else if (!strcmp(arg, "--attract-demo")) attract_demo = argv[i];
+            else {
+                if (play_demo) goto usage;
+                play_demo = argv[i];
+                demo_check = !strcmp(arg, "--demo-check");
+            }
+        }
         else if (!strcmp(arg, "--software")) software_renderer = true;
         else if (!strcmp(arg, "--nosound")) nosound = true;
         else if (!strncmp(arg, "-map=", 5) || !strncmp(arg, "--map=", 6)) {
@@ -238,9 +261,23 @@ int main(int argc, char **argv) {
     }
     if ((check_only && screenshot_only) || (check_tics && (check_only || screenshot_only)) ||
         (netgame && (check_only || screenshot_only)) || (I_NetJoining() && paths[1])) goto usage;
+    if (((play_demo || record_demo || attract_demo) && (netgame || check_only || check_tics || screenshot_only)) ||
+        (play_demo && (paths[1] || record_demo || attract_demo)) ||
+        (record_demo && (!paths[1] || attract_demo)) || (attract_demo && paths[1])) goto usage;
     const char *data_root = paths[0] ? paths[0] : default_data_root();
     const char *sprite_name = paths[2] ? paths[2] : g_game_default_sprite;
-    const char *map_arg = paths[1] ? paths[1] : g_game_default_map;
+    if (play_demo && !G_OpenDemo(&playback, play_demo)) {
+        fprintf(stderr, "Could not open demo %s\n", play_demo);
+        return 1;
+    }
+    char default_demo[1024];
+    if (!play_demo && !record_demo && !attract_demo && !paths[1] && !netgame && !check_only &&
+        !check_tics && !screenshot_only) {
+        int size = snprintf(default_demo, sizeof(default_demo), "%s/demo1.ortsdemo", data_root);
+        if (size > 0 && (size_t)size < sizeof(default_demo) && access(default_demo, R_OK) == 0)
+            attract_demo = default_demo;
+    }
+    const char *map_arg = play_demo ? playback.map : paths[1] ? paths[1] : g_game_default_map;
     char map_name[1024], map_path[1024];
     if (strlen(map_arg) >= sizeof(map_name)) goto usage;
     strcpy(map_name, map_arg);
@@ -252,16 +289,17 @@ int main(int argc, char **argv) {
     app.running = true;
     if (!renderer_create(&renderer, sdl_renderer_backend(), "open-rts - paletted RTS base",
                              window_size.w, window_size.h,
-                             check_only || screenshot_only || check_tics,
-                             check_only || screenshot_only || check_tics || software_renderer)) {
+                             check_only || screenshot_only || check_tics || demo_check,
+                             check_only || screenshot_only || check_tics || demo_check || software_renderer)) {
+        G_CloseDemo(&playback);
         return 1;
     }
     app.window = renderer.window;
     app.renderer = renderer.sdl;
     R_RefreshViewport(&app);
 
-    if (!check_only && !screenshot_only && !check_tics) S_Init(data_root);
-    if (!check_only && !check_tics) {
+    if (!check_only && !screenshot_only && !check_tics && !demo_check) S_Init(data_root);
+    if (!check_only && !check_tics && !demo_check) {
         if (!M_Init(&app, data_root)) {
             fprintf(stderr, "Could not initialize %s menu\n", g_game_name);
             M_Shutdown();
@@ -270,19 +308,47 @@ int main(int argc, char **argv) {
             return 1;
         }
         /* Every game boots to its main menu unless a map was given. */
-        if (!paths[1] && !netgame) M_StartControlPanel(&app);
+        if (!paths[1] && !netgame && !play_demo) M_StartControlPanel(&app);
     }
     /* No level, thinkers, mission or sidebar exists while choosing New Game. */
 main_menu:
+    ;
+    uint64_t attract_at = SDL_GetTicks64() + 10000;
+    menu_t *attract_menu = currentmenu, *last_menu = currentmenu;
     while (app.running && menuactive) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_KEYDOWN || event.type == SDL_MOUSEBUTTONDOWN ||
+                event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEWHEEL)
+                attract_at = SDL_GetTicks64() + 10000;
             I_GraphicsEvent(&event);
             M_Responder(&app, &event, false);
             if (event.type == SDL_WINDOWEVENT) R_RefreshViewport(&app);
             if (!menuactive || !app.running) break;
         }
         if (!menuactive || !app.running) break;
+        if (currentmenu != last_menu) {
+            last_menu = currentmenu;
+            attract_at = SDL_GetTicks64() + 10000;
+        }
+        if (attract_demo && currentmenu && (currentmenu->attract || currentmenu == attract_menu) && !menumap &&
+            !I_NetMenuSession() && SDL_GetTicks64() >= attract_at) {
+            if (G_OpenDemo(&playback, attract_demo)) {
+                int size = playback.map[0] == '/' ?
+                    snprintf(map_path, sizeof(map_path), "%s", playback.map) :
+                    snprintf(map_path, sizeof(map_path), "%s/%s", data_root, playback.map);
+                if (size > 0 && (size_t)size < sizeof(map_path) && access(map_path, R_OK) == 0) {
+                    snprintf(map_name, sizeof(map_name), "%s", playback.map);
+                    attract_playing = true;
+                    printf("Attract demo: %s\n", attract_demo);
+                    M_ClearMenus();
+                    goto load_level;
+                }
+                G_CloseDemo(&playback);
+            }
+            fprintf(stderr, "Could not open attract demo %s\n", attract_demo);
+            attract_demo = NULL;
+        }
         M_Ticker();
         S_UpdateSounds(&app, NULL);
         renderer_begin_frame(&renderer, (SDL_Color){11, 14, 16, 255});
@@ -304,6 +370,10 @@ main_menu:
         return menuerror ? 1 : 0;
     }
 load_level:
+    paused = false;
+    if (playback.file) D_SetGameSpeed(playback.speed);
+    app.cinematic_view = playback.file && playback.scene;
+    app.cinematic_fog = app.cinematic_view;
     memset(app.groups, 0, sizeof(app.groups));
     if (menumap) {
         snprintf(map_name, sizeof(map_name), "%s", menumap);
@@ -350,7 +420,7 @@ load_level:
     mobjlist_t objects = P_ListMobjs();
     mobj_t **units = objects.items;
     int unit_count = objects.count;
-    apply_actor_defaults(units, unit_count);
+    if (!app.cinematic_view) apply_actor_defaults(units, unit_count);
     for (int i = 0; i < unit_count; ++i)
         if (units[i]->owner != consoleplayer) P_MobjSetSelected(units[i], false);
     P_UpdateSight();
@@ -400,7 +470,7 @@ load_level:
         R_InitSprites(data_root, &level, units, unit_count, &decoration_sprites);
     }
     /* Loading may restore the local player and race used to build the HUD. */
-    menu_t *hud = G_InitHUD(&app, data_root);
+    menu_t *hud = app.cinematic_view || demo_check ? NULL : G_InitHUD(&app, data_root);
     resync.app = &app; resync.ai = &ai; resync.hud = &hud_text;
     resync.objects = &objects; resync.units = &units; resync.unit_count = &unit_count;
     resync.sprites = &decoration_sprites; resync.data_root = data_root;
@@ -477,6 +547,10 @@ load_level:
     if (!G_NetSignature(map_path, &signature)) {
         fprintf(stderr, "Could not fingerprint map %s\n", map_path);
         snprintf(neterror, sizeof(neterror), "Map fingerprint failed");
+    } else if (playback.file && signature != playback.signature) {
+        snprintf(neterror, sizeof(neterror), "Demo map or initial state differs (%08x versus %08x)",
+                 signature, playback.signature);
+        fprintf(stderr, "%s\n", neterror);
     } else {
         D_CheckNetGame(signature);
         if (netgame) {
@@ -493,8 +567,16 @@ load_level:
         }
     }
     uint64_t check_started = SDL_GetTicks64();
+    if (record_demo && !neterror[0] && !G_BeginRecording(&recording, record_demo, map_name, false, 0, signature)) {
+        fprintf(stderr, "Could not record demo %s\n", record_demo);
+        snprintf(neterror, sizeof(neterror), "Demo recording failed");
+    }
+    demorecording = recording.file ? &recording : NULL;
+    bool demo_done = false;
+    double demo_clock = 0;
+    ivec2_t demo_view = {-1, -1};
 
-    while (app.running && !neterror[0]) {
+    while (app.running && !neterror[0] && !demo_done) {
         uint64_t now = SDL_GetPerformanceCounter();
         float frame_dt = (float)((double)(now - prev) / freq);
         if (frame_dt > 0.25f) frame_dt = 0.25f;
@@ -503,6 +585,13 @@ load_level:
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             I_GraphicsEvent(&e);
+            if (playback.file) {
+                if (e.type == SDL_QUIT) app.running = false;
+                else if ((e.type == SDL_KEYDOWN && (attract_playing || e.key.keysym.sym == SDLK_ESCAPE)) ||
+                         (attract_playing && e.type == SDL_MOUSEBUTTONDOWN)) demo_done = true;
+                if (e.type == SDL_WINDOWEVENT) R_RefreshViewport(&app);
+                continue;
+            }
             hudview = (hudview_t){units, unit_count, &decoration_sprites, &hud_text, &tileset};
             if (D_MenuResponder(&app, &e, hud)) {
                 if (menumap || menuleave || !app.running) break;
@@ -514,7 +603,7 @@ load_level:
                     M_StartControlPanel(&app);
                     continue;
                 }
-                if (netgame) continue;
+                if (netgame || recording.file) continue;
                 level.player_resources[consoleplayer][0] += 100;
                 HU_PushMessage(&hud_text, "CHEAT: +100 RESOURCES", 2000);
                 continue;
@@ -522,7 +611,7 @@ load_level:
 #ifndef RTS_ORDER_MODIFIERS
             if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
                 (SDL_GetModState() & KMOD_ALT) != 0) {
-                if (netgame) continue;
+                if (netgame || recording.file) continue;
                 if (spawn_debug_enemy_unit(&level, &app, e.button.x, e.button.y)) {
                     P_FreeMobjList(&objects);
                     objects = P_ListMobjs();
@@ -556,7 +645,7 @@ load_level:
             G_Responder(&app, &level, units, unit_count, &unit_sprite,
                          &decoration_sprites, gameinfo, &e);
         }
-        if (menumap || menuleave || !app.running) break;
+        if (menumap || menuleave || !app.running || demo_done) break;
         if (g_savefile[0]) {
             bool saved = G_GameSave(g_savefile, g_savename, &app, &ai, &hud_text);
             HU_PushMessage(&hud_text, saved ? "Game saved" : "Could not save game", 5000);
@@ -566,26 +655,49 @@ load_level:
         M_Ticker();
         R_ClampCamera(&app, &level, G_WorldViewportWidth(&app), app.win.h);
         /* A menu lobby belongs to the next level, not the paused old world. */
-        int runtics = I_NetMenuSession() ? 0 : TryRunTics();
+        int runtics;
+        if (playback.file) {
+            demo_clock += frame_dt * RTS_TICRATE * game_speed / 100;
+            int64_t due = demo_check ? 512 : (int64_t)demo_clock - gametic;
+            runtics = due > 512 ? 512 : due > 0 ? (int)due : 0;
+        } else runtics = I_NetMenuSession() ? 0 : TryRunTics();
         if (check_tics && runtics > check_tics - gametic) runtics = check_tics - gametic;
         while (runtics-- > 0) {
-            if (!D_RunTiccmds()) break;
+            if (playback.file) {
+                if (!G_ReadDemoTic(&playback, gametic, demo_camera, &app)) {
+                    demo_done = true;
+                    break;
+                }
+            } else if (!D_RunTiccmds()) break;
+            if (recording.file && !menuactive) {
+                irect_t view = G_WorldViewport(&app);
+                cell_t seen = R_ScreenToMapGrid(&app, &level, view.x + view.w / 2, view.y + view.h / 2);
+                ivec2_t center = {seen.x, seen.y};
+                if (L_Contains(&level, center.x, center.y) && !ivec2_equal(center, demo_view)) {
+                    char note[48];
+                    snprintf(note, sizeof(note), "view %d.5 %d.5", center.x, center.y);
+                    if (!G_WriteDemoNote(&recording, gametic, 'N', note)) recording.failed = true;
+                    demo_view = center;
+                }
+            }
             /* Like Doom, menu pause stops the world, not the tic clock.
              * Multiplayer continues so opening a menu cannot stall peers. */
-            if (paused || (menuactive && !netgame)) {
+            if (recording.file && menuactive && !netgame &&
+                !G_WriteDemoNote(&recording, gametic, 'N', "hold")) recording.failed = true;
+            if (paused || playback.hold || (menuactive && !netgame)) {
                 ++gametic;
-                NetUpdate();
+                if (!playback.file) NetUpdate();
                 continue;
             }
             /* A campaign trigger can freeze the world while the mission
              * ticker keeps running (G_WorldFrozen). */
-            bool frozen = G_WorldFrozen();
+            bool frozen = !app.cinematic_view && G_WorldFrozen();
             if (!frozen) P_Ticker();
             P_FreeMobjList(&objects);
             objects = P_ListMobjs();
             units = objects.items;
             unit_count = objects.count;
-            if (level.mission) {
+            if (!app.cinematic_view && level.mission) {
                 int before_count = unit_count;
                 G_MissionTicker(&level, units, &unit_count,
                                 &hud_text, RTS_TICK_MS);
@@ -611,11 +723,11 @@ load_level:
                 }
             }
             /* After the mission, before production, as rts_game_model_tick orders it. */
-            G_OutcomeTicker(units, unit_count);
+            if (!app.cinematic_view) G_OutcomeTicker(units, unit_count);
             int before_production_count = unit_count;
             bool production_spawned;
             /* Every game's computer players buy through the universal AI. */
-            if (!frozen) P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
+            if (!frozen && !app.cinematic_view) P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
             production_spawned = !frozen && G_UpdateProduction(&level, units, &unit_count, RTS_TICK_MS);
             P_FreeMobjList(&objects);
             objects = P_ListMobjs();
@@ -636,7 +748,7 @@ load_level:
                 else M_MenuTicker(hud);
             }
             ++gametic;
-            NetUpdate();
+            if (!playback.file) NetUpdate();
         }
         if (neterror[0]) break;
         if (check_tics && gametic == check_tics) {
@@ -649,7 +761,7 @@ load_level:
             fprintf(stderr, "%s\n", neterror);
             app.running = false;
         }
-        if (check_tics) { SDL_Delay(1); continue; }
+        if (check_tics || demo_check || demo_done) { if (check_tics) SDL_Delay(1); continue; }
         if (level.player_resources[consoleplayer][0] != title_resources) {
             char title[128];
             title_resources = level.player_resources[consoleplayer][0];
@@ -675,6 +787,7 @@ load_level:
         if (hud) M_MenuDrawer(hud);
         M_Drawer(&app);
         renderer_end_frame(&renderer);
+        if (playback.file) SDL_Delay(1);
     }
 
     /* Let bounded-check clients consume the final commands and quit before
@@ -689,7 +802,16 @@ load_level:
             SDL_Delay(1);
         }
     }
-    int exit_code = neterror[0] || menuerror ? 1 : 0;
+    int exit_code = neterror[0] || menuerror || playback.failed ? 1 : 0;
+    if (demo_check && playback.finished)
+        printf("Demo check: gametic=%d consistency=%08x\n", gametic, G_Consistency());
+    if (recording.file && !G_EndRecording(&recording, gametic)) {
+        fprintf(stderr, "Demo recording failed: %s\n", record_demo);
+        exit_code = 1;
+    }
+    demorecording = NULL;
+    record_demo = NULL;
+    G_CloseDemo(&playback);
     if (!neterror[0]) {
         if (!menumap && I_NetMenuSession()) I_CancelNetGame();
         if (!(menumap && I_NetMenuSession())) D_QuitNetGame();
@@ -700,6 +822,14 @@ load_level:
     R_FreeTileset(&tileset);
     P_FreeMobjList(&objects);
     P_FreeLevel(&level);
+    if (attract_playing && app.running) {
+        if (exit_code) attract_demo = NULL;
+        attract_playing = false;
+        neterror[0] = 0;
+        app.cinematic_view = app.cinematic_fog = false;
+        M_StartControlPanel(&app);
+        goto main_menu;
+    }
     if (neterror[0]) goto network_failure;
     if (app.running && menumap && !exit_code) goto load_level;
     if (app.running && menuleave && !exit_code) {
@@ -747,6 +877,10 @@ help:
            "640x480"
 #endif
            ")\n"
+           "  --record-demo <file>   Record an offline match started with --map\n"
+           "  --play-demo <file>     Replay an offline demo's commands\n"
+           "  --demo-check <file>    Replay headlessly and print the final state hash\n"
+           "  --attract-demo <file>  Play a demo after ten seconds in the main menu\n"
            "  --check | --screenshot <file.bmp>   Offline smoke check\n"
            "  --net-check <tics>     Run a bounded headless simulation\n"
            "  --net <1..%d> <peers...>  Legacy manual peer setup\n"

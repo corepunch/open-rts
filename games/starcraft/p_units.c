@@ -688,6 +688,10 @@ void sc_unit_ticker(mobj_t *mo, int frames) {
         if (*timer > 0 && (*timer -= frames) < 0) *timer = 0;
     }
     if (mo->type_id == MT_SCV) {
+        if (mo->hp > 0 && mo->core.state_id > 0 && mo->core.state_id < SC_STATES &&
+            states[mo->core.state_id].group == SC_GROUP_CONSTRUCT &&
+            (mo->sc.queue.active != TC_CONSTRUCT || !mo->target || !sc_foundation(mo->target)))
+            P_SetMobjState(mo, mobjinfo[MT_SCV].spawnstate);
         bool walking = gameinfo && mo->core.state_id > 0 &&
             mo->core.state_id < gameinfo->state_count &&
             gameinfo->states[mo->core.state_id].group == 2;

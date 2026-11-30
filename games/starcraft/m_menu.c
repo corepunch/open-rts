@@ -2007,6 +2007,7 @@ bool G_InitMenus(app_t *app,const char *root) {
     }
     if(!load_screen(&main_screen,app,root,"rez/glumain.bin","glue/palmm/backgnd.pcx",NULL))return false;
     front=main_screen.menu;
+    front.attract=true;
     for(int i=0;i<front.numitems;i++) {
         menuitem_t *item=&front.items[i];
         item->routine=item->id==3?begin:item->id==2?M_MenuQuitGame:item->id==4?open_multi:unavailable;

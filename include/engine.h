@@ -262,6 +262,7 @@ typedef struct app_s {
     bool show_grid;
     bool show_blocked;
     bool cinematic_view; /* Show live world objects without player overlays or fog memory. */
+    bool cinematic_fog; /* Respect player visibility in a cinematic view. */
     bool running;
     bool dragging_select;
     bool panning;
@@ -1115,6 +1116,29 @@ typedef struct {
     waypoints_t path; /* TC_PATH installs the complete route atomically. */
     char text[128]; /* TC_CHAT: bounded UTF-8 message, target is recipient mask. */
 } ticcmd_t;
+
+#define TICCMD_WIRE_MAX (36 + 4 * CONSISTENCY_COUNT + 4 * MAXCOMMANDUNITS + 8 + 8 * MAXWAYPOINTS + 128)
+size_t G_EncodeTiccmd(uint8_t *wire, const ticcmd_t *cmd);
+size_t G_DecodeTiccmd(const uint8_t *wire, size_t size, ticcmd_t *cmd);
+
+typedef struct {
+    FILE *file;
+    char map[1024];
+    int tic, runtime, speed;
+    uint32_t length, signature;
+    uint8_t record;
+    bool scene, failed, finished, hold;
+} demofile_t;
+extern demofile_t *demorecording;
+bool G_BeginRecording(demofile_t *demo, const char *path, const char *map, bool scene, int runtime,
+                      uint32_t signature);
+bool G_OpenDemo(demofile_t *demo, const char *path);
+bool G_WriteDemoTiccmd(demofile_t *demo, int tic, int player, const ticcmd_t *cmd);
+bool G_WriteDemoNote(demofile_t *demo, int tic, char kind, const char *text);
+bool G_RunDemoStage(const char *text);
+bool G_ReadDemoTic(demofile_t *demo, int tic, bool (*note)(const char *, int, void *), void *context);
+bool G_EndRecording(demofile_t *demo, int tic);
+void G_CloseDemo(demofile_t *demo);
 
 extern bool paused;
 
@@ -3172,6 +3196,7 @@ struct menu_s {
      * HUD: it takes hotkeys and the mouse events that land on a visible item,
      * and its focus is the live item under the pointer. */
     bool modal;
+    bool attract;    /* Front page eligible to start the idle demo. */
     isize2_t size;    /* the screen the rects were laid out for; 0 is any */
     bool stretch;     /* rects scale with the screen instead of anchoring */
     bool fit;         /* integer-scale and centre the entire native size */

@@ -159,7 +159,7 @@ bool sc_projectile_trail_repeats(int weapon) {
 }
 enum {
     SC_INIT=0, SC_DEATH=1, SC_GND_ATTACK=2, SC_AIR_ATTACK=3, SC_GND_ATTACK_RPT=5, SC_WALKING=11,
-    SC_LANDING=17, SC_LIFT_OFF=18, SC_STAREDIT_INIT=23, SC_BURROW=25, SC_UNBURROW=26,
+    SC_ALMOST_BUILT=15, SC_LANDING=17, SC_LIFT_OFF=18, SC_STAREDIT_INIT=23, SC_BURROW=25, SC_UNBURROW=26,
 };
 /* The sfxdata.dat ids of the first sound an animation plays, following its
  * gotos and calls: playsnd (0x18), playsndrand (0x19), playsndbtwn (0x1a) or
@@ -388,6 +388,50 @@ static int effect(const sc_effects_t *e,int tail,unsigned image) {
     return -1;
 }
 
+int sc_construction_site_states[SC_TYPES][4], sc_construction_worker_state;
+
+static int hold_animation(const sc_effects_t *e, unsigned script, int anim, int sprite, int slot, bool turns,
+                          int group, int pose) {
+    unsigned pc = sc_iscript_animation(e->script, script, anim);
+    if (!pc || next_state >= SC_STATES) return 0;
+    const cachedsprite_t *entry = &e->cache->entries[slot];
+    const spritesheet_t *sheet = entry->alias ? entry->alias : &entry->sprite;
+    int head = next_state++;
+    if (animation(e->script, pc, sprite, head, turns, group, sheet, NULL, pose) >= 0)
+        return head;
+    --next_state;
+    return 0;
+}
+
+static void load_construction(const sc_effects_t *e, const blob_t *units, const unsigned *body) {
+    enum { CONSTRUCTION = SC_TYPES * (1 + 2 + 2) + (202 - 106) * 2, TERRAN = 2 };
+    memset(sc_construction_site_states, 0, sizeof(sc_construction_site_states));
+    for (int type = 0; type < SC_TYPES; ++type) {
+        if (!(sc_units[type].flags & SC_UNIT_BUILDING) || !(sc_units[type].race & TERRAN)) continue;
+        unsigned image = read_u32_le(units->bytes + CONSTRUCTION + type * 4);
+        int picture = image ? extra_sprite(e, image) : -1;
+        int *stages = sc_construction_site_states[type];
+        if (picture >= 0) {
+            unsigned script = read_u32_le(e->images->bytes + e->ni * 10 + image * 4);
+            bool turns = e->images->bytes[e->ni * 4 + image] != 0;
+            const int anims[] = {SC_INIT, SC_ANIM_SPECIAL1, SC_ANIM_SPECIAL2};
+            int pose = 0;
+            for (int stage = 0; stage < 3; ++stage) {
+                stages[stage] = hold_animation(e, script, anims[stage], SC_TYPES + picture,
+                                               extra_slot[picture], turns, SC_GROUP_HOLD, pose);
+                if (stages[stage]) pose = states[stages[stage]].frame;
+            }
+        }
+        stages[3] = hold_animation(e, (unsigned)sc_unit_script[type], SC_ALMOST_BUILT, type, type,
+                                   e->images->bytes[e->ni * 4 + body[type]] != 0, SC_GROUP_HOLD,
+                                   states[1 + type * 2].frame);
+    }
+    int worker = MT_SCV - 1;
+    sc_construction_worker_state = hold_animation(e, (unsigned)sc_unit_script[worker], SC_ALMOST_BUILT,
+                                                  worker, worker, true, SC_GROUP_CONSTRUCT,
+                                                  states[1 + worker * 2].frame);
+}
+
 /* Native subunit1 + images.dat special-overlay LOL coordinates: each body
  * picture's mount is its pivot plus its first location, where the engine
  * stands the turret subunit's own pivot (games/starcraft/g_game.c names
@@ -451,7 +495,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     memset(sc_unit_script,-1,sizeof(sc_unit_script)); memset(sc_weapon_script,-1,sizeof(sc_weapon_script));
     if(!sc_iscript_load(root) || !load_image_blends(root, map->tileset_name)) goto done;
     for(int i=1;i<NUMMOBJTYPES;i++) mobjinfo[i].deathstate=S_NULL;
-    int loaded=0; unsigned image_ids[SC_TYPES];
+    int loaded=0; unsigned image_ids[SC_SPRITES];
     for(int i=0;i<SC_TYPES;i++) {
         unsigned f=units.bytes[i]; if(f>=nf) goto done;
         unsigned s=read_u16_le(flingy.bytes+f*2); if(s>=ns) goto done;
@@ -609,7 +653,10 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
             }
         }
     }
+    load_construction(&effects, &units, image_ids);
     game_info.sprite_count=SC_TYPES+extra_count;
+    for (int extra = 0; extra < extra_count; ++extra)
+        image_ids[SC_TYPES + extra] = (unsigned)extra_image[extra];
     spritesheet_t ramp={0}; char ramp_path[2048];
     snprintf(ramp_path,sizeof(ramp_path),"%s/native/game/tunit.pcx",root);
     if(!W_LoadIndexedSheet(ramp_path,&ramp))goto done;
@@ -627,7 +674,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     R_FreeSprite(&ramp);
     ok=sc_load_worker_effects(root,&images,&names) &&
        compose_turrets(root,&units,&images,&names,image_ids,cache) &&
-       sc_load_shadows(root,map,&images,&names,&script,image_ids,cache) &&
+       sc_load_shadows(root,map,&images,&names,&script,image_ids,SC_TYPES+extra_count,cache) &&
        sc_load_selection(root,&units,&flingy,&sprites,&images,&names) && R_BindSprites(cache,&game_info);
     printf("StarCraft graphics: %d unit entries, %d unique unit GRPs, %d effect sprites, %d visual states.\n",
            SC_TYPES,loaded,extra_count,next_state);

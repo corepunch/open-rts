@@ -15,7 +15,7 @@ typedef struct {
     ivec2_t offset;
 } shadow_search_t;
 
-static shadow_t shadows[SC_TYPES];
+static shadow_t shadows[SC_SPRITES];
 static uint8_t darken[256];
 static bool shadows_loaded;
 
@@ -31,7 +31,7 @@ static void find_shadow(void *opaque, unsigned pc, unsigned op, const uint8_t *a
 }
 
 bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images, const blob_t *names,
-                     const blob_t *script, const unsigned *body, spritecache_t *cache) {
+                     const blob_t *script, const unsigned *body, int count, spritecache_t *cache) {
     memset(shadows, 0, sizeof(shadows));
     shadows_loaded = false;
     char path[2048];
@@ -50,8 +50,9 @@ bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images,
     if (!seen) return false;
     size_t rows = images->size / 38;
     bool ok = true;
-    for (int type = 0; type < SC_TYPES; ++type) {
-        unsigned init = sc_iscript_animation(script, (unsigned)sc_unit_script[type], SC_ANIM_INIT);
+    for (int type = 0; type < count; ++type) {
+        unsigned script_id = read_u32_le(images->bytes + rows * 10 + body[type] * 4);
+        unsigned init = sc_iscript_animation(script, script_id, SC_ANIM_INIT);
         if (!init) continue;
         shadow_search_t search = {.images = images, .rows = rows, .image = -1};
         memset(seen, 0, script->size);
@@ -87,10 +88,10 @@ bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images,
 
 void sc_draw_shadow(const unitoverlaycontext_t *ctx) {
     const mobj_t *mo = ctx->unit;
-    unsigned type = mo->type_id - 1u;
-    if (!shadows_loaded || type >= SC_TYPES || mo->core.sprite_id != (int)type ||
+    unsigned sprite = (unsigned)mo->core.sprite_id;
+    if (!shadows_loaded || sprite >= SC_SPRITES || !sc_unit(mo) ||
         (mo->sc.flags & (SC_BURROWED | SC_LOADED))) return;
-    const shadow_t *shadow = shadows + type;
+    const shadow_t *shadow = shadows + sprite;
     const spritesheet_t *sheet = shadow->sheet;
     if (!sheet) return;
     int frame = mo->core.frame;

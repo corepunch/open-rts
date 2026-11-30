@@ -58,7 +58,8 @@ enum { SC_BEHAVIOR_APPEAR_TARGET = 2, SC_BEHAVIOR_APPEAR_SOURCE = 5, SC_BEHAVIOR
 enum { SC_BEHAVIOR_BOUNCE = 7 };
 /* Engine groups 2 and 3 move and attack; 4 and 6 are only this game's. A work
  * swing (6) plays once and returns to idle, like an attack without the blow. */
-enum { SC_GROUP_IDLE=0, SC_GROUP_WALK=2, SC_GROUP_ATTACK=3, SC_GROUP_DEATH=4, SC_GROUP_WORK=6, SC_GROUP_HOLD=7 };
+enum { SC_GROUP_IDLE=0, SC_GROUP_WALK=2, SC_GROUP_ATTACK=3, SC_GROUP_DEATH=4, SC_GROUP_WORK=6, SC_GROUP_HOLD=7,
+       SC_GROUP_CONSTRUCT=8 };
 typedef struct {
     const char *name;
     int damage, bonus, cooldown, factor, upgrade, type, explosion, behavior, min_range, max_range;
@@ -149,12 +150,13 @@ void sc_draw_status_bars(const unitoverlaycontext_t *ctx);
  * sparks it throws (bullet\scvspark.grp), drawn over the world. */
 enum { SC_WORK_PERIOD = 19 };
 bool sc_mining(const mobj_t *unit);
+extern int sc_construction_site_states[SC_TYPES][4], sc_construction_worker_state;
 bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t *names);
 void sc_draw_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_shadow(const unitoverlaycontext_t *ctx);
 bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images, const blob_t *names,
-                     const blob_t *script, const unsigned *body, spritecache_t *cache);
+                     const blob_t *script, const unsigned *body, int count, spritecache_t *cache);
 const uint8_t *sc_image_blend(const blob_t *images, unsigned image);
 void sc_spawn_visual(fixed3_t position, int state);
 void sc_asset_path(char *out, size_t size, const char *root, const char *name);

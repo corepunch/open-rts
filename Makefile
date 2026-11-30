@@ -543,8 +543,20 @@ test-starcraft: $(TEST_RUNNER) $(filter-out %/test_ai,$(SC_TEST_BINS)) starcraft
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(filter-out %/test_ai,$(SC_TEST_BINS))
 
 .PHONY: test-cinematic
-test-cinematic: $(BIN_DIR)/cinematic-starcraft
-	SDL_VIDEODRIVER=dummy $< --check data/STARCRAFT 'data/STARCRAFT/maps/(4)tarsonis orbital.scm/staredit/scenario.chk' cinematics/zero-manifest.cue
+test-cinematic: $(BIN_DIR)/cinematic-starcraft $(BIN_DIR)/starcraft
+	@set -e; export SDL_VIDEODRIVER=dummy; \
+	replay_dir=$$(mktemp -d); trap 'rm -f "$$replay_dir/scene.ortsdemo" "$$replay_dir/truncated.ortsdemo"; rmdir "$$replay_dir"' EXIT; \
+	$< --record data/STARCRAFT 'data/STARCRAFT/maps/(4)tarsonis orbital.scm/staredit/scenario.chk' cinematics/zero-manifest.cue "$$replay_dir/scene.ortsdemo"; \
+	$< --verify-demo data/STARCRAFT "$$replay_dir/scene.ortsdemo"; \
+	$(BIN_DIR)/starcraft --demo-check "$$replay_dir/scene.ortsdemo"; \
+	sz=$$(wc -c < "$$replay_dir/scene.ortsdemo"); \
+	dd if="$$replay_dir/scene.ortsdemo" of="$$replay_dir/truncated.ortsdemo" bs=1 count=$$((sz - 1)) 2>/dev/null; \
+	if $(BIN_DIR)/starcraft --demo-check "$$replay_dir/truncated.ortsdemo"; then exit 1; fi
+
+.PHONY: starcraft-attract
+starcraft-attract: $(BIN_DIR)/cinematic-starcraft
+	SDL_VIDEODRIVER=dummy $< --record data/STARCRAFT 'data/STARCRAFT/maps/(4)tarsonis orbital.scm/staredit/scenario.chk' cinematics/starcraft-attract.cue $(BUILD_DIR)/starcraft-attract.ortsdemo
+	cp $(BUILD_DIR)/starcraft-attract.ortsdemo data/STARCRAFT/demo1.ortsdemo
 
 QUICK_TEST_BINS := $(filter-out %/test_ai_skirmish %/test_ai_factions %/test_menu,$(dark-colony_TEST_BINS)) \
     $(dark-reign_TEST_BINS) $(7legion_TEST_BINS) $(kknd_TEST_BINS) \

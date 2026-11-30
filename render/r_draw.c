@@ -1180,7 +1180,7 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
 }
 
 static bool world_actor_visible(const app_t *app, const mobj_t *unit) {
-    return app->cinematic_view
+    return app->cinematic_view && !app->cinematic_fog
         ? unit && !unit->remove && !P_MobjIsHidden(unit)
         : P_VisibleToPlayer(unit);
 }
@@ -1314,7 +1314,7 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
     if (!app->cinematic_view)
         render_unit_overlays(app, map, units, unit_count, cache, game_info,
                              game_info ? game_info->draw_underlays : NULL);
-    if (!app->cinematic_view) draw_sight_memory(app, map, cache, game_info);
+    if (!app->cinematic_view || app->cinematic_fog) draw_sight_memory(app, map, cache, game_info);
     int overlay_count = 0;
     if (map->render_capabilities & MAP_RENDER_CAP_DEPTH_SORTED_TILE_LAYERS) {
         for (int layer = 0; layer < map->tile_overlay_count && layer < MAX_TILE_OVERLAYS; ++layer) {

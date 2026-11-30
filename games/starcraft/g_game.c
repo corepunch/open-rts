@@ -160,5 +160,6 @@ bool G_UpdateProduction(level_t *map,mobj_t *const *units,int *count,int dt_ms) 
     (void)map;(void)units;(void)count; return G_ProductionTicker(dt_ms);
 }
 irect_t G_WorldViewport(const app_t *app) {
+    if (app->cinematic_view) return (irect_t){0,0,app->win.w,app->win.h};
     return (irect_t){0,0,app->win.w,app->win.h-128*app->win.h/480};
 }

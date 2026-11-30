@@ -1991,6 +1991,32 @@ that the Bunker body and explosion initially coexist and rubble appears before
 the explosion ends. In Zero Manifest, inspect simulation times 51.73, 51.80
 and 51.93 for the transition and 224.6 for airborne shadows.
 
+### Terran construction art
+
+**Confirmed in asset data.** The installed `units.dat` (19,192 bytes, SHA-256
+`dc7b8b59bb14a3ba67829926ad50e8d363032a351299e5087f790ed09616619d`)
+stores 228 32-bit construction image IDs starting at `0x534`. Bunker row
+125 at `0x728` refers to image 330. IScript 140's Init, SpecialState1 and
+SpecialState2 select frames 0, 1 and 2 of `terran/TBldSml.grp`; Init adds
+shadow image 331. Bunker body image 304's AlmostBuilt uses frame 1 and Built
+uses frame 0. The SCV's AlmostBuilt script cycles frame set `0x22` with the
+Fusion Cutter, then holds set `0x11` for its native random wait.
+
+**Implementation.** The earlier production path advanced HP and build time
+but rendered the finished body throughout. The SCV now faces its build
+target from the engine's existing approach bay and plays its cutter cycle.
+The Terran site changes to its authored intermediate poses above one fifth
+and two fifths HP, then to the body AlmostBuilt pose above three fifths.
+Completion restores the normal idle state. OpenBW uses these HP thresholds;
+the engine retains its existing approach-bay path rather than porting the
+original's movement around the footprint. The construction states follow the
+previously compiled states, preserving their indices for saves.
+[OpenBW construction order](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L4362-L4464)
+
+Reproduce the lookup with `xxd -s 0x728 -l 4 data/STARCRAFT/native/arr/units.dat`
+and the gameplay animation test. The Zero Manifest demo asserts that Nera's
+site is incomplete at simulation time 355 and complete by 382.
+
 ### Research
 
 `tools/sc_catalog native upgrades` writes `upgrades.inc` from upgrades.dat
