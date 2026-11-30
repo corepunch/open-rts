@@ -7922,8 +7922,9 @@ detection, digging, and deployment timing.
 with raw displacement `(3,7)`. Cells 1–8 contain partial layers.
 `SPRITES/BITS.SPR` cells 7–10 show gray and teal panels. `SPRITES/CRYO.SPR`
 cell 0 depicts a blue pod, 62 × 51 pixels with raw displacement `(10,10)`.
-The film stages the hull with the pod and panel cells. The native HUMAN07
-scenario has no type-93 saucer placement.
+The film stages the hull with the pod and panel cells, using
+`SPRITES/SMOK.SPR` cells 1–7 for smoke. The native HUMAN07 scenario has no
+type-93 saucer placement.
 
 | Input | SHA-256 |
 | --- | --- |
@@ -7934,6 +7935,7 @@ scenario has no type-93 saucer placement.
 | `SPRITES/SAUC.SPR` | `7ccd29b2aa8dc25b21a101d07a8834fd4c0312cd33aa93535e4ddc445d485d5c` |
 | `SPRITES/BITS.SPR` | `d629c471cadd11e4cdc9dcc5832294fdced75c434470cb381e34b5cbc3d39ed2` |
 | `SPRITES/CRYO.SPR` | `0b2a70105ab38e7aa2df728fdce6723fdbd57ca8446e4189811ff297cb1b0396` |
+| `SPRITES/SMOK.SPR` | `eba1db778071b071b8e1acec6ca1051e3ca8d1ec4143a45c1c8fccd5e081d3a6` |
 | `ENCYCLO/SAUC.TXT` | `9cfd2bf200bfefda3132ac588b8a1d6847b4eb6ea6b5d61e3838692396582e21` |
 
 Reproduce with the data and executable hashes in the preceding entry. Read
@@ -7947,4 +7949,5 @@ build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/LENS.SPR
 build/dc_info_conv --label LENSSTAND0 data/DCOLONY/ANIMATE/LENS.FIN
 build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/SAUC.SPR
 build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/CRYO.SPR
+build/dc_info_conv --cell 1 data/DCOLONY/SPRITES/SMOK.SPR
 ```
