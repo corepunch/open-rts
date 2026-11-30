@@ -28,7 +28,10 @@ typedef struct {
 extern sc_unit_t sc_units[SC_TYPES];
 /* Types info.h does not name: units.dat rows plus one. */
 enum { MT_SPIDER_MINE = 14, MT_MAGELLAN = 23, MT_DUKE_TANK = 24, MT_DUKE_SIEGE = 26, MT_HYPERION = 29, MT_NORAD_II = 30,
+       MT_MEDIC = 35,       /* Brood War: Terran Medic (units.dat row 34). */
        MT_MATRIARCH = 50, MT_INFESTED_TERRAN = 51, MT_INFESTED_KERRIGAN = 52, MT_UNCLEAN_ONE = 53,
+       MT_DARK_ARCHON = 56, /* Brood War: Protoss Dark Archon (units.dat row 55). */
+       MT_CORSAIR = 61,     /* Brood War: Protoss Corsair (units.dat row 60). */
        MT_TASSADAR = 80, MT_WARBRINGER = 82,
        MT_GANTRITHOR = 83, MT_LURKER_EGG = 98, MT_INFESTED_COMMAND_CENTER = 131,
        MT_FLOOR_HATCH = 205 };
@@ -99,8 +102,10 @@ const sc_weapon_t *sc_weapon(int id);
 void sc_unit_weapons(int type, mobjtype_t *out);
 /* Sets the combat hooks: damage types, shields, energy and cloaking. */
 void sc_init_combat(void);
-/* upgrades.dat: cost and time are base plus factor per level already held. */
-enum { SC_UPGRADES = 46 };
+/* upgrades.dat: cost and time are base plus factor per level already held.
+ * Rows 0-44: vanilla StarCraft. Row 45: unused. Rows 46-51: Brood War only.
+ * Rows 52-60: unused/reserved. */
+enum { SC_UPGRADES = 61 };
 typedef struct {
     const char *name;
     int minerals, mineral_factor, gas, gas_factor, time, time_factor, icon, race, max_level;
