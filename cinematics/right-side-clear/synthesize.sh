@@ -56,6 +56,6 @@ while IFS=$'\t' read -r start duration actor line; do
         printf 'Cue %s cannot fit in %d seconds (%d PCM bytes).\n' "$id" "$duration" "$bytes" >&2
         exit 1
     fi
-done < "$film/dialogue.tsv"
+done < "${OPEN_RTS_FILM_DIALOGUE:-$film/dialogue.tsv}"
 ((cue > 0))
 rm -- "$output/filter"

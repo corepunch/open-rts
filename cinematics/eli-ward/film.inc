@@ -176,14 +176,16 @@ static bool stage_frame(int frame, int *opening_shots, int *siege_shots) {
     return true;
 }
 
-static bool load_dialogue(void) {
+#include "revised.inc"
+
+static bool load_dialogue(int count) {
     const char *path = getenv("OPEN_RTS_FILM_CUES");
     FILE *file = path ? fopen(path, "r") : NULL;
     if (!file) return false;
     const char *keys[] = {"ELI", "WARDEN", "GUARD"};
     char row[256], key[12];
     bool ok = true;
-    for (int i = 0; i < LINES; ++i) {
+    for (int i = 0; i < count; ++i) {
         line_t *line = &dialogue[i];
         if (!fgets(row, sizeof row, file) ||
             sscanf(row, "%d\t%d\t%11[A-Z]\t%159[^\r\n]", &line->from, &line->duration, key, line->text) != 4) {
@@ -250,18 +252,20 @@ static void reveal_cast(int role, uint32_t mask, int radius) {
     P_RevealSight(cell_of(mo), radius ? radius : normal, mask, false);
 }
 
-static void reveal_scene(uint32_t *fog, int sec) {
+static void reveal_scene(uint32_t *fog, int sec, bool revised) {
     const size_t n = (size_t)level.width * level.height;
     for (size_t i = 0; i < n; ++i) fog[i] &= SIGHT_EXPLORED;
     const uint32_t mask = level.sight.allies[consoleplayer];
-    reveal_cast(sec < 352 ? ELI : TRUCK, mask, 0);
-    if (sec >= 56 && sec < 76) reveal_cast(POST, mask, 1);
-    if (sec >= 76 && sec < 306) {
+    int approach = revised ? 16 : 56, meet = revised ? 21 : 76;
+    int depart = revised ? 136 : 352, last_fire = revised ? 116 : 306;
+    reveal_cast(sec < depart ? ELI : TRUCK, mask, 0);
+    if (sec >= approach && sec < meet) reveal_cast(POST, mask, 1);
+    if (sec >= meet && sec < last_fire) {
         reveal_cast(POST, mask, 0);
         reveal_cast(MAIN_POST, mask, 0);
     }
-    if (sec >= 304 && sec < 306) P_RevealSight((ivec2_t){24,14}, 1, mask, false);
-    if (sec >= 76 && sec < 352) {
+    if (!revised && sec >= 304 && sec < 306) P_RevealSight((ivec2_t){24,14}, 1, mask, false);
+    if (sec >= meet && (revised || sec < depart)) {
         if (close_to(actor(ELI), actor(WARDEN), 8)) reveal_cast(WARDEN, mask, 0);
         if (close_to(actor(ELI), actor(GUARD), 8)) reveal_cast(GUARD, mask, 0);
         if (close_to(actor(ELI), actor(TRUCK), 8)) reveal_cast(TRUCK, mask, 0);
@@ -277,16 +281,16 @@ static void post_light(const app_t *app, int frame) {
     V_FillRect((irect_t){p.x-1,p.y-2,3,5}, amber);
 }
 
-static void follow_cast(app_t *app, int sec, const line_t *line, bool start) {
+static void follow_cast(app_t *app, int sec, const line_t *line, bool start, bool revised) {
     mobj_t *lead = actor(ELI);
-    if (sec >= 348) lead = actor(TRUCK);
+    if (sec >= (revised ? 135 : 348)) lead = actor(TRUCK);
     mobj_t *subject = line ? actor(line->speaker) : lead;
     if (!alive(subject)) subject = lead;
     fvec2_t aim = fixed3_xy_to_fvec2(lead->core.position);
     if (subject != lead) {
         fvec2_t p = fixed3_xy_to_fvec2(subject->core.position);
         aim = fvec2_add(aim, fvec2_scale(fvec2_sub(p, aim), 0.48f));
-    } else if (sec >= 135 && sec < 230 && alive(actor(POST))) {
+    } else if (sec >= (revised ? 56 : 135) && sec < (revised ? 84 : 230) && alive(actor(POST))) {
         fvec2_t anchor = fixed3_xy_to_fvec2(actor(POST)->core.position);
         aim = fvec2_add(aim, fvec2_scale(fvec2_sub(anchor, aim), 0.33f));
     }
@@ -302,8 +306,10 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
                         const char *root, const char *path) {
     const char *proof = getenv("OPEN_RTS_FILM_PROOFS");
     bool combat_proof = getenv("OPEN_RTS_ELI_COMBAT_PROOF") != NULL;
+    bool revised = getenv("OPEN_RTS_ELI_REVISED") != NULL;
+    int lines = revised ? REVISED_LINES : LINES;
     enum { PREVIEW_FROM = 151, PREVIEW_UNTIL = 176, MIX_SAMPLES = 22050 / FILM_FPS };
-    if (!level.sight.cells || !load_dialogue()) return false;
+    if (!level.sight.cells || !load_dialogue(lines)) return false;
     cast[WARDEN] = 23; cast[GUARD] = 24; cast[POST] = 25; cast[MAIN_POST] = 27;
     if (!alive(actor(WARDEN)) || !alive(actor(GUARD)) || !alive(actor(POST)) ||
         actor(POST)->type_id != MT_MOBILE_TOWER || !ivec2_equal(cell_of(actor(POST)), (ivec2_t){24,14}))
@@ -317,8 +323,9 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
     }
     P_FreeMobjList(&native);
     cast[TRUCK] = 26;
-    if (!cast_unit(ELI, MT_TROOPER, (ivec2_t){41,14}, 0) ||
+    if (!cast_unit(ELI, MT_TROOPER, revised ? (ivec2_t){39,15} : (ivec2_t){41,14}, 0) ||
         !cast_unit(TRUCK, MT_EXPLOITER, (ivec2_t){22,11}, 0)) return false;
+    if (revised && !revised_cast()) return false;
 
     uint32_t *simulation = level.sight.cells;
     uint32_t *fog = calloc((size_t)level.width * level.height, sizeof(*fog));
@@ -332,27 +339,29 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
     int cue = 0, opening = 0, siege = 0, painted = 0;
     bool ok = true;
     S_SetMusicVolume(24);
-    if (combat_proof) S_SetVolume(36);
+    if (combat_proof || revised) S_SetVolume(36);
 
-    int end = combat_proof ? PREVIEW_UNTIL : FILM_SECONDS;
+    int end = revised ? REVISED_SECONDS : combat_proof ? PREVIEW_UNTIL : FILM_SECONDS;
     for (int frame = 0; frame < end * FILM_FPS; ++frame) {
         int sec = frame / FILM_FPS;
         bool beat = frame % FILM_FPS == 0;
         level.daylight.weight = 110 + sec / 5;
-        if (!stage_frame(frame, &opening, &siege)) { ok = false; break; }
+        if (!(revised ? revised_stage(frame, &opening, &siege) : stage_frame(frame, &opening, &siege))) {
+            ok = false; break;
+        }
         P_Ticker();
         P_UpdateSight();
         if (!alive(actor(ELI)) || !alive(actor(TRUCK))) {
             fprintf(stderr, "Film lead or transport lost at %ds\n", sec);
             ok = false; break;
         }
-        if (cue < LINES && sec >= dialogue[cue].from + dialogue[cue].duration) ++cue;
-        const line_t *line = cue < LINES && sec >= dialogue[cue].from ? &dialogue[cue] : NULL;
-        follow_cast(app, sec, line, frame == 0);
+        if (cue < lines && sec >= dialogue[cue].from + dialogue[cue].duration) ++cue;
+        const line_t *line = cue < lines && sec >= dialogue[cue].from ? &dialogue[cue] : NULL;
+        follow_cast(app, sec, line, frame == 0, revised);
         if (line && beat && sec == line->from && !proof && !combat_proof) CaptureDialogue(cue+1);
 
         level.sight.cells = fog;
-        reveal_scene(fog, sec);
+        reveal_scene(fog, sec, revised);
         bool cue_start = line && beat && sec == line->from;
         if (cue_start) {
             if (P_VisibleToPlayer(actor(line->speaker))) ++painted;
@@ -388,10 +397,10 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
         P_FreeMobjList(&units);
         if (gameinfo->draw_fog) gameinfo->draw_fog(app, &level, tileset);
         else R_DrawFogTiles(app, &level, tileset);
-        if (sec >= 56 && sec < 95) post_light(app, frame);
+        if (sec >= (revised ? 16 : 56) && sec < (revised ? 32 : 95)) post_light(app, frame);
         if (line) draw_bubble(app, line);
-        if (sec >= 358) {
-            uint32_t opacity = (uint32_t)((frame - 358 * FILM_FPS) * 255 / (2 * FILM_FPS - 1));
+        if (!combat_proof && sec >= end - 2) {
+            uint32_t opacity = (uint32_t)((frame - (end - 2) * FILM_FPS) * 255 / (2 * FILM_FPS - 1));
             V_FillRectTranslucent((irect_t){0,0,app->win.w,app->win.h}, opacity << 24);
         }
         level.sight.cells = simulation;
@@ -406,6 +415,9 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
     free(fog);
     if (!proof && ok) CaptureFinish();
     fprintf(stderr, "Two Seats: %d opening shots, %d tower shots, %d/%d visible dialogue anchors. Status %d.\n",
-            opening, siege, painted, LINES, ok);
-    return ok && opening > 0 && siege > 0 && (combat_proof || painted == LINES);
+            opening, siege, painted, lines, ok);
+    return ok && opening > 0 && siege > 0 && (combat_proof || painted == lines) &&
+        (!revised || (!alive(actor(SCOUT)) && !alive(actor(POST)) &&
+                      close_to(actor(ELI), actor(TRUCK), 6) &&
+                      close_to(actor(GUARD), actor(TRUCK), 6)));
 }

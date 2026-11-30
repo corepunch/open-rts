@@ -9,5 +9,7 @@ if [[ ${1:-} == combat-preview ]]; then
     shift
     export OPEN_RTS_ELI_COMBAT_PROOF=1 OPEN_RTS_FILM_NO_VOICES=1
     set -- render "$@"
+else
+    export OPEN_RTS_ELI_REVISED=1 OPEN_RTS_FILM_DIALOGUE="$film/revised-dialogue.tsv"
 fi
 exec "$repo/cinematics/right-side-clear/render.sh" "$@"

@@ -41,7 +41,7 @@ if [[ $mode == render ]]; then
     piper=${PIPER_BIN:-piper}
     ffmpeg=${FFMPEG_BIN:-ffmpeg}
     command -v "$ffmpeg" >/dev/null
-    if [[ ${OPEN_RTS_FILM_NO_VOICES:-0} != 1 ]]; then
+    if [[ ${OPEN_RTS_FILM_NO_VOICES:-0} != 1 && -z ${OPEN_RTS_FILM_VOICES:-} ]]; then
         command -v "$piper" >/dev/null
         model=${PIPER_MODEL:?Set PIPER_MODEL to the en_US-libritts-high.onnx file}
         [[ $(basename -- "$model") == en_US-libritts-high.onnx ]] || usage
@@ -69,13 +69,14 @@ cp "$film"/*.inc "$engine/driver/"
         SDL_LIBS="$(pkg-config --libs sdl2) -framework CoreFoundation -framework CoreGraphics -framework CoreText"
 ) > "$work/build.log" 2>&1 || { tail -n 45 "$work/build.log" >&2; exit 1; }
 
-if [[ $mode == render && ${OPEN_RTS_FILM_NO_VOICES:-0} != 1 ]]; then
+speech=${OPEN_RTS_FILM_VOICES:-$work/speech}
+if [[ $mode == render && ${OPEN_RTS_FILM_NO_VOICES:-0} != 1 && -z ${OPEN_RTS_FILM_VOICES:-} ]]; then
     "$shared/synthesize.sh" "$piper" "$model" "$work/speech" "$film"
 fi
 run_film() {
     env -u OPEN_RTS_FILM_PROOFS -u OPEN_RTS_FILM_PREVIEW \
         SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy OPEN_RTS_USER_DIR="$work/config" \
-        OPEN_RTS_FILM_CUES="$film/dialogue.tsv" "$@" "$engine/build/bin/dark-colony" \
+        OPEN_RTS_FILM_CUES="${OPEN_RTS_FILM_DIALOGUE:-$film/dialogue.tsv}" "$@" "$engine/build/bin/dark-colony" \
         --software --window "$size" --data "$data" --map "$map"
 }
 
@@ -89,7 +90,7 @@ fi
 
 # Keep the frame stream on a pipe. Only PCM and compressed tracks use disk.
 run_film OPEN_RTS_CAPTURE=- OPEN_RTS_CAPTURE_PCM="$work/mix.pcm" \
-    OPEN_RTS_SPEECH_DIR="$work/speech" 3>&1 > "$work/render.log" 2>&1 |
+    OPEN_RTS_SPEECH_DIR="$speech" 3>&1 > "$work/render.log" 2>&1 |
     "$ffmpeg" -nostdin -hide_banner -loglevel error -f rawvideo -pixel_format bgra \
         -video_size "$size" -framerate 30 -i pipe:0 -c:v libx264 -preset veryfast \
         -b:v 1550k -g 30 -bf 0 -pix_fmt yuv420p "$work/picture.mp4"
