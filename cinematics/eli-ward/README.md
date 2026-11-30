@@ -35,3 +35,15 @@ The check runs the entire timeline and saves proof frames under
 animations, that each speaker is revealed when their cue begins, and that
 the rescue party reaches the transport before it leaves. Output is a local
 MP4 for review.
+
+## Revised cut and combat proof
+
+The [revised script](revision.md) is the plan for the next full cut. To
+review the corrected combat and the raised bubbles while staging it, render
+a 25-second excerpt with native effects and no TTS. This mode uses the same
+fog and battle actors, puts the Human and Taar sides at war, and stops before
+the original retreat choreography needs to be replaced.
+
+```sh
+cinematics/eli-ward/render.sh combat-preview 'build/videos/Two Seats - combat test.mp4'
+```

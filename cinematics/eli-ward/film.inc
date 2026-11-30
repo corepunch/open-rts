@@ -214,20 +214,20 @@ static void draw_bubble(const app_t *app, const line_t *line) {
     mobj_t *speaker = actor(line->speaker);
     if (!alive(speaker) || !P_VisibleToPlayer(speaker)) return;
     ivec2_t ground = screen_position(app, speaker);
-    ivec2_t tip = ivec2_add(ground, (ivec2_t){0,-29});
-    if (tip.x < 8 || tip.x >= app->win.w - 8 || tip.y < 48 || tip.y >= app->win.h) return;
+    ivec2_t tip = ivec2_add(ground, (ivec2_t){0,-37});
+    if (tip.x < 8 || tip.x >= app->win.w - 8 || tip.y < 56 || tip.y >= app->win.h) return;
 
     FilmGlyphs glyphs = FilmText(line->text, 17, 0);
     if (!glyphs.pixels) return;
     int w = glyphs.width + 18, h = glyphs.height + 8;
     int x = tip.x - w / 2;
     x = x < 6 ? 6 : x > app->win.w - 6 - w ? app->win.w - 6 - w : x;
-    irect_t box = {x, tip.y - 10 - h, w, h};
+    int base_y = tip.y - 16;
+    irect_t box = {x, base_y - h, w, h};
     const uint8_t fill = palette_color(0x101920), edge = palette_color(0x819597);
     V_FillRect(box, fill);
     V_DrawRectOutline(box, edge);
     int base_x = tip.x < x + 8 ? x + 8 : tip.x > x + w - 9 ? x + w - 9 : tip.x;
-    int base_y = tip.y - 10;
     for (int offset = -6; offset <= 6; ++offset)
         V_DrawLine((ivec2_t){base_x + offset, base_y - 1}, tip, fill);
     V_DrawLine((ivec2_t){base_x - 6, base_y - 1}, tip, edge);
@@ -301,6 +301,8 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
                         const spritesheet_t *sprite, spritecache_t *cache,
                         const char *root, const char *path) {
     const char *proof = getenv("OPEN_RTS_FILM_PROOFS");
+    bool combat_proof = getenv("OPEN_RTS_ELI_COMBAT_PROOF") != NULL;
+    enum { PREVIEW_FROM = 151, PREVIEW_UNTIL = 176, MIX_SAMPLES = 22050 / FILM_FPS };
     if (!level.sight.cells || !load_dialogue()) return false;
     cast[WARDEN] = 23; cast[GUARD] = 24; cast[POST] = 25; cast[MAIN_POST] = 27;
     if (!alive(actor(WARDEN)) || !alive(actor(GUARD)) || !alive(actor(POST)) ||
@@ -322,11 +324,18 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
     uint32_t *fog = calloc((size_t)level.width * level.height, sizeof(*fog));
     if (!fog) return false;
     level.daylight.duration = 0;
+    if (combat_proof) {
+        /* HUMAN07 starts these slots at peace. Preview the siege with normal
+         * hostile relationships and real projectiles, damage, and sound. */
+        DC_SetAlliance(0, 7, 0, false);
+    }
     int cue = 0, opening = 0, siege = 0, painted = 0;
     bool ok = true;
     S_SetMusicVolume(24);
+    if (combat_proof) S_SetVolume(36);
 
-    for (int frame = 0; frame < FILM_SECONDS * FILM_FPS; ++frame) {
+    int end = combat_proof ? PREVIEW_UNTIL : FILM_SECONDS;
+    for (int frame = 0; frame < end * FILM_FPS; ++frame) {
         int sec = frame / FILM_FPS;
         bool beat = frame % FILM_FPS == 0;
         level.daylight.weight = 110 + sec / 5;
@@ -340,7 +349,7 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
         if (cue < LINES && sec >= dialogue[cue].from + dialogue[cue].duration) ++cue;
         const line_t *line = cue < LINES && sec >= dialogue[cue].from ? &dialogue[cue] : NULL;
         follow_cast(app, sec, line, frame == 0);
-        if (line && beat && sec == line->from && !proof) CaptureDialogue(cue+1);
+        if (line && beat && sec == line->from && !proof && !combat_proof) CaptureDialogue(cue+1);
 
         level.sight.cells = fog;
         reveal_scene(fog, sec);
@@ -349,6 +358,14 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
             if (P_VisibleToPlayer(actor(line->speaker))) ++painted;
             if (proof) fprintf(stderr, "Cue %d at %d: speaker visible %d, Eli at (%d,%d)\n",
                     cue+1, sec, P_VisibleToPlayer(actor(line->speaker)), cell_of(actor(ELI)).x, cell_of(actor(ELI)).y);
+        }
+        if (combat_proof && sec < PREVIEW_FROM) {
+            int16_t discard[2 * MIX_SAMPLES];
+            app->ticks_ms = (uint32_t)((uint64_t)frame * 1000 / FILM_FPS);
+            S_UpdateSounds(app, &level);
+            if (!I_CaptureSound(discard, MIX_SAMPLES)) { ok = false; break; }
+            level.sight.cells = simulation;
+            continue;
         }
         if (proof && (!beat || (!cue_start && sec % 15 && sec != 304 && sec != 352 && sec != 358))) {
             level.sight.cells = simulation;
@@ -390,5 +407,5 @@ static bool film_record(app_t *app, renderer_t *renderer, const tileset_t *tiles
     if (!proof && ok) CaptureFinish();
     fprintf(stderr, "Two Seats: %d opening shots, %d tower shots, %d/%d visible dialogue anchors. Status %d.\n",
             opening, siege, painted, LINES, ok);
-    return ok && opening > 0 && siege > 0 && painted == LINES;
+    return ok && opening > 0 && siege > 0 && (combat_proof || painted == LINES);
 }

@@ -7951,3 +7951,27 @@ build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/SAUC.SPR
 build/dc_info_conv --cell 0 data/DCOLONY/SPRITES/CRYO.SPR
 build/dc_info_conv --cell 1 data/DCOLONY/SPRITES/SMOK.SPR
 ```
+
+### HUMAN07 ceasefire during cinematic combat
+
+**Confirmed from native scenario data and engine trace:** both HUMAN07
+slots are active. The directed alliance rows at SCN lines 21 and 224
+respectively offer peace from slot 0 to 7 and from slot 7 to 0. The
+HUMAN07.SCN fingerprint is recorded in the layout entry above. With
+`DC_InitAlliances` these offers yield `0x40800000` for both effective peace
+masks. This is the game behavior described under “Confirmed diplomacy and
+network dispatch” at executable addresses `0x41aae7..0x41aaf8` and
+`0x418a06`. This check used engine traces and the original map, with no new
+executable trace.
+
+For the first *Two Seats* cut, the director entered firing states with both
+sides at peace. Instrumenting `P_Attack` showed targets in range and visible
+but allied, so no weapon action executed. The combat proof revokes the
+peace offer with `DC_SetAlliance(0, 7, 0, false)`. The retail scenario on
+disk stays intact, and separate fog and sight still apply. Actual combat
+changes the choreography: running the old timeline under hostility lost
+Eli before the evacuation.
+
+Run `OPEN_RTS_DEBUG_EFFECTS=1 cinematics/eli-ward/render.sh combat-preview
+'build/videos/Two Seats combat proof.mp4'` to reproduce native firing and
+projectile-launch traces in the proof's runtime log.

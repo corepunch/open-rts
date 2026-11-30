@@ -41,11 +41,13 @@ if [[ $mode == render ]]; then
     piper=${PIPER_BIN:-piper}
     ffmpeg=${FFMPEG_BIN:-ffmpeg}
     command -v "$ffmpeg" >/dev/null
-    command -v "$piper" >/dev/null
-    model=${PIPER_MODEL:?Set PIPER_MODEL to the en_US-libritts-high.onnx file}
-    [[ $(basename -- "$model") == en_US-libritts-high.onnx ]] || usage
-    model=$(cd -- "$(dirname -- "$model")" && pwd)/$(basename -- "$model")
-    (cd -- "$(dirname -- "$model")" && shasum -a 256 -c "$shared/model.sha256")
+    if [[ ${OPEN_RTS_FILM_NO_VOICES:-0} != 1 ]]; then
+        command -v "$piper" >/dev/null
+        model=${PIPER_MODEL:?Set PIPER_MODEL to the en_US-libritts-high.onnx file}
+        [[ $(basename -- "$model") == en_US-libritts-high.onnx ]] || usage
+        model=$(cd -- "$(dirname -- "$model")" && pwd)/$(basename -- "$model")
+        (cd -- "$(dirname -- "$model")" && shasum -a 256 -c "$shared/model.sha256")
+    fi
 fi
 
 mkdir -p "$work_root"
@@ -67,7 +69,7 @@ cp "$film"/*.inc "$engine/driver/"
         SDL_LIBS="$(pkg-config --libs sdl2) -framework CoreFoundation -framework CoreGraphics -framework CoreText"
 ) > "$work/build.log" 2>&1 || { tail -n 45 "$work/build.log" >&2; exit 1; }
 
-if [[ $mode == render ]]; then
+if [[ $mode == render && ${OPEN_RTS_FILM_NO_VOICES:-0} != 1 ]]; then
     "$shared/synthesize.sh" "$piper" "$model" "$work/speech" "$film"
 fi
 run_film() {
