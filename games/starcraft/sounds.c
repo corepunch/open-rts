@@ -59,6 +59,7 @@ static int briefing_sfx, briefing_channel;
 static int music_sfx, music_channel, music_mode = -1;
 static bool music_missing;
 static char music_root[1024];
+static int music_track[4]; /* Sequential track counter per mode: 0=zerg 1=terran 2=protoss 3=menu. */
 
 void sc_stop_brief_voice(void) {
     S_StopChannel(briefing_channel);
@@ -303,6 +304,7 @@ static bool sc_sound_init(const char *root) {
     sc_dialog_click = 0;
     briefing_sfx = briefing_channel = 0;
     music_sfx = music_channel = 0; music_mode = -1; music_missing = false;
+    memset(music_track, 0, sizeof(music_track));
     snprintf(music_root, sizeof(music_root), "%s", root);
     S_SetMusicVolume(gamesettings.music * 10);
     if (!sc_iscript_load(root) || !sc_read(root, "arr/sfxdata.dat", &t.dat) || !sc_read(root, "arr/sfxdata.tbl", &t.tbl) ||
@@ -343,6 +345,9 @@ done:
     return ok;
 }
 
+/* Bound the sequential search when some tracks are missing. */
+enum { SC_MUSIC_MAX_TRACKS = 20 };
+
 static void sc_music_tick(const app_t *app, const level_t *map) {
     (void)app;
     int mode = map ? sc_player_side(consoleplayer) : 3;
@@ -358,14 +363,32 @@ static void sc_music_tick(const app_t *app, const level_t *map) {
     }
     S_UnloadSound(music_sfx);
     static const char *const races[] = {"zerg", "terran", "protoss"};
+    /* Try each successive track in sequence; skip missing files rather than
+     * going silent on the first miss.  music_missing is set only if none of
+     * the SC_MUSIC_MAX_TRACKS candidates exist at all. */
+    bool loaded = false;
     char name[64];
-    if (mode == 3) snprintf(name, sizeof(name), "music/title.wav");
-    else snprintf(name, sizeof(name), "music/%s%d.wav", races[mode], S_Random() % 3 + 1);
-    char path[2048]; sc_asset_path(path, sizeof(path), music_root, name);
-    blob_t wav = {0};
-    if (access(path, R_OK) || !W_ReadFile(path, &wav)) { music_missing = true; return; }
-    bool loaded = S_LoadSound(music_sfx, wav.bytes, wav.size);
-    W_FreeFile(&wav);
+    for (int tries = 0; tries < SC_MUSIC_MAX_TRACKS && !loaded; ++tries) {
+        int track = 0;
+        if (mode == 3) {
+            snprintf(name, sizeof(name), "music/title.wav");
+        } else {
+            track = ++music_track[mode];
+            if (track > SC_MUSIC_MAX_TRACKS) track = music_track[mode] = 1;
+            snprintf(name, sizeof(name), "music/%s%02d.wav", races[mode], track);
+        }
+        char path[2048]; sc_asset_path(path, sizeof(path), music_root, name);
+        if (track > 0 && track < 10 && access(path, R_OK)) {
+            snprintf(name, sizeof(name), "music/%s%d.wav", races[mode], track);
+            sc_asset_path(path, sizeof(path), music_root, name);
+        }
+        blob_t wav = {0};
+        if (!access(path, R_OK) && W_ReadFile(path, &wav)) {
+            loaded = S_LoadSound(music_sfx, wav.bytes, wav.size);
+            W_FreeFile(&wav);
+        }
+        if (mode == 3) break; /* title.wav is the only menu track */
+    }
     if (!loaded) { music_missing = true; return; }
     snprintf(S_Sfx(music_sfx)->name, sizeof(S_Sfx(music_sfx)->name), "%s", name);
     music_channel = S_StartLocalSound(music_sfx);

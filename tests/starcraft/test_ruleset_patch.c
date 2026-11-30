@@ -61,6 +61,11 @@ static int sections(void) {
     put16(cols+(0*61+7)*2,222); put16(cols+(1*61+7)*2,33);
     put16(cols+(2*61+7)*2,44);  put16(cols+(3*61+7)*2,11);
     put16(cols+(4*61+7)*2,999); put16(cols+(5*61+7)*2,88);
+    /* BW row 47 (0-indexed 46): Charon Boosters – verify extra rows are accepted. */
+    upgx[46]=0;
+    put16(cols+(0*61+46)*2,300); put16(cols+(1*61+46)*2,0);
+    put16(cols+(2*61+46)*2,150); put16(cols+(3*61+46)*2,0);
+    put16(cols+(4*61+46)*2,2000);put16(cols+(5*61+46)*2,0);
     tecx[3]=0; put16(tecx+44+3*2,150);
     /* PUNI: player 1 has its own list without the marine; players 2 and 3 follow
      * the global list, which bans the ghost. */
@@ -73,11 +78,11 @@ static int sections(void) {
     sc_rule_sections_t all={.unix_=unix_,.unix_size=sizeof(unix_),.unis=unis,.unis_size=sizeof(unis),
         .upgx=upgx,.upgx_size=sizeof(upgx),.tecx=tecx,.tecx_size=sizeof(tecx),.puni=puni,.puni_size=sizeof(puni)};
     static rulepatchset_t set; memset(&set,0,sizeof(set));
-    /* 3 units * 6 values, 1 upgrade * 6, 1 tech * 4, player 1's marine and the
-     * ghosts of players 2 and 3. */
+    /* 3 units * 6 values, 2 upgrades * 6 (rows 7 and 46), 1 tech * 4, player 1's
+     * marine and the ghosts of players 2 and 3. */
     int added=sc_decode_rules(&all,&set);
     const int weapon_entries=authored_weapons()*2;
-    CHECK(weapon_entries>=4&&added==3*6+weapon_entries+6+4+1+2&&set.count==added);
+    CHECK(weapon_entries>=4&&added==3*6+weapon_entries+12+4+1+2&&set.count==added);
     /* Without the x section the vanilla one is used; short ones are ignored. */
     static rulepatchset_t vanilla; memset(&vanilla,0,sizeof(vanilla));
     sc_rule_sections_t old={.unis=unis,.unis_size=sizeof(unis)};
@@ -98,6 +103,8 @@ static int sections(void) {
     CHECK(sc_upgrades[7].minerals==222&&sc_upgrades[7].mineral_factor==33&&sc_upgrades[7].gas==44&&
           sc_upgrades[7].gas_factor==11&&sc_upgrades[7].time==999&&sc_upgrades[7].time_factor==88);
     CHECK(sc_upgrades[8].minerals==upgrades[8].minerals);
+    /* BW row 47 (0-indexed 46) patched and readable. */
+    CHECK(sc_upgrades[46].minerals==300&&sc_upgrades[46].gas==150&&sc_upgrades[46].time==2000);
     /* Weapon rows reach every unit that fires them, and the actor's attack; TECx lands in the tech table. */
     int mw=sc_units[MT_MARINE-1].ground_weapon;
     CHECK(sc_weapons[mw].damage==20+mw&&sc_weapons[mw].bonus==3+mw);

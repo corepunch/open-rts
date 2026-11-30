@@ -8,6 +8,7 @@
 enum {
     SC_UPGRADE_U238 = 16, SC_UPGRADE_GROOVED_SPINES = 30, SC_UPGRADE_SINGULARITY = 33,
     SC_UPGRADE_REAVER_CAPACITY = 36, SC_UPGRADE_CARRIER_CAPACITY = 43,
+    SC_UPGRADE_CHARON_BOOSTERS = 46, /* BW: Goliath air range +4 cells */
     SC_SCARAB_FRAMES = 90, /* A scarab that has not struck by then fizzles. */
 };
 #define SC_LEASH FIXED_FROM_INT(12) /* Interceptors turn home past this many cells from the Carrier. */
@@ -220,6 +221,8 @@ fixed_t sc_range_bonus(const mobj_t *attacker, const weapondef_t *weapon) {
     case MT_MARINE: return bonus + FIXED_FROM_INT(sc_upgrade_level(owner, SC_UPGRADE_U238));
     case MT_HYDRALISK: return bonus + FIXED_FROM_INT(sc_upgrade_level(owner, SC_UPGRADE_GROOVED_SPINES));
     case MT_DRAGOON: return bonus + FIXED_FROM_INT(2 * sc_upgrade_level(owner, SC_UPGRADE_SINGULARITY));
+    /* Charon Boosters (BW): Goliath air attack range +4 cells. */
+    case MT_GOLIATH: return bonus + FIXED_FROM_INT(4 * sc_upgrade_level(owner, SC_UPGRADE_CHARON_BOOSTERS));
     default: return bonus;
     }
 }

@@ -44,3 +44,13 @@ SC_UPGRADE(41, "Apial Sensors", 100, 0, 100, 0, 2500, 0, 319, 2, 1)
 SC_UPGRADE(42, "Gravitic Thrusters", 200, 0, 200, 0, 2500, 0, 320, 2, 1)
 SC_UPGRADE(43, "Carrier Capacity", 200, 0, 200, 0, 2500, 0, 321, 2, 1)
 SC_UPGRADE(44, "Khaydarin Core", 150, 0, 150, 0, 2500, 0, 322, 2, 1)
+/* Row 45: unused in both vanilla SC and Brood War (zero-initialised). */
+/* Brood War exclusive upgrades (rows 46-51). Icons are 0: not yet extracted
+ * from BW's cmdicons.grp.  Race: 0 Zerg, 1 Terran, 2 Protoss. */
+SC_UPGRADE(46, "Charon Boosters",    150, 0, 150, 0, 2000, 0, 0, 1, 1)
+SC_UPGRADE(47, "Anabolic Synthesis", 200, 0, 200, 0, 2000, 0, 0, 0, 1)
+SC_UPGRADE(48, "Chitinous Plating",  150, 0, 150, 0, 2000, 0, 0, 0, 1)
+SC_UPGRADE(49, "Argus Jewel",        100, 0, 100, 0, 2500, 0, 0, 2, 1)
+SC_UPGRADE(50, "Argus Talisman",     150, 0, 150, 0, 2500, 0, 0, 2, 1)
+SC_UPGRADE(51, "Caduceus Reactor",   150, 0, 150, 0, 2500, 0, 0, 1, 1)
+/* Rows 52-60: unused/reserved in BW (zero-initialised). */

@@ -5,6 +5,12 @@
  * 1/256 points per 24 Hz frame. */
 enum {
     SC_UPGRADE_PLASMA_SHIELDS = 15,
+    /* Brood War caster-energy upgrades. */
+    SC_UPGRADE_ANABOLIC_SYNTHESIS = 47,  /* Ultralisk speed       */
+    SC_UPGRADE_CHITINOUS_PLATING  = 48,  /* Ultralisk +2 armor    */
+    SC_UPGRADE_ARGUS_JEWEL        = 49,  /* Corsair +50 energy    */
+    SC_UPGRADE_ARGUS_TALISMAN     = 50,  /* Dark Archon +50 energy */
+    SC_UPGRADE_CADUCEUS_REACTOR   = 51,  /* Medic +50 energy      */
     SC_HP_REGEN = 4, SC_BURN_DAMAGE = 20, SC_SHIELD_REGEN = 7, SC_ENERGY_REGEN = 8, SC_CLOAK_DRAIN = 13,
     SC_START_ENERGY = 50 << 8, SC_MAX_ENERGY = 200 << 8, SC_REACTOR_ENERGY = 50 << 8,
     /* An interceptor strikes once a pass; weapons.dat's cooldown of 1 is
@@ -133,6 +139,9 @@ int sc_energy(const mobj_t *mo) {
 static const struct { mobjtype_id_t type; int upgrade; } reactors[] = {
     {MT_SCIENCE_VESSEL, 19}, {MT_GHOST, 21}, {MT_WRAITH, 22}, {MT_BATTLECRUISER, 23}, {MT_QUEEN, 31},
     {MT_DEFILER, 32}, {MT_HIGH_TEMPLAR, 40}, {MT_ARBITER, 44},
+    /* Brood War casters. */
+    {MT_CORSAIR, SC_UPGRADE_ARGUS_JEWEL}, {MT_DARK_ARCHON, SC_UPGRADE_ARGUS_TALISMAN},
+    {MT_MEDIC, SC_UPGRADE_CADUCEUS_REACTOR},
 };
 int sc_max_energy(const mobj_t *mo) {
     const sc_unit_t *unit=sc_unit(mo);
@@ -157,6 +166,7 @@ static bool speed_upgraded(const mobj_t *mo) {
     case MT_SCOUT: upgrade = 42; break;                            /* Gravitic Thrusters */
     case MT_SHUTTLE: upgrade = 37; break;                          /* Gravitic Drive */
     case MT_OBSERVER: upgrade = 39; break;                         /* Gravitic Boosters */
+    case MT_ULTRALISK: upgrade = SC_UPGRADE_ANABOLIC_SYNTHESIS; break; /* Anabolic Synthesis (BW) */
     case HERO_HUNTER_KILLER: case HERO_YGGDRASILL: case HERO_FENIX_ZEALOT: case HERO_MOJO: return true;
     }
     return upgrade >= 0 && sc_upgrade_level(mo->owner, upgrade);
@@ -251,7 +261,13 @@ static int take(mobj_t *target, int type, int dealt) {
         dealt = hit - target->sc.shields;
         target->sc.shields = 0;
     }
-    if (type != SC_DAMAGE_IGNORE_ARMOR) dealt -= (t->armor + sc_upgrade_level(target->owner, t->armor_upgrade)) << 8;
+    if (type != SC_DAMAGE_IGNORE_ARMOR) {
+        int armor = t->armor + sc_upgrade_level(target->owner, t->armor_upgrade);
+        /* Chitinous Plating (BW): adds 2 armor to Ultralisks on top of Zerg Carapace. */
+        if (target->type_id == MT_ULTRALISK)
+            armor += 2 * sc_upgrade_level(target->owner, SC_UPGRADE_CHITINOUS_PLATING);
+        dealt -= armor << 8;
+    }
     dealt = dealt * type_factor[type][t->size & 3] / 100;
     if (dealt < 128) dealt = 128;
     dealt += target->sc.wound;

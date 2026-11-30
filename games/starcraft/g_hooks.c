@@ -2,7 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-uint32_t G_SaveLayout(void) { return 28; }
+/* The Brood War upgrade rows expand the mission record and move tech slots. */
+uint32_t G_SaveLayout(void) { return 29; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 

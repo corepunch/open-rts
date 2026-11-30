@@ -123,6 +123,18 @@ engine's attack and death events.
   Retail's channel count and tie order are as OpenBW has them unless a trace
   of the executable's sound-start routine says otherwise.
 
+## Installed race music filenames
+
+Confirmed in the local retail installation under
+`data/STARCRAFT/install/music/`: the race tracks are `terran1.wav` through
+`terran3.wav`, `zerg1.wav` through `zerg3.wav`, and `protoss1.wav` through
+`protoss3.wav`. The Stargus MPQ list also records unpadded names. A lookup
+that only tries zero-padded numbers leaves this installation without race
+music. The engine's sequential picker accepts both forms and retains
+`title.wav` for the menu. The retail playback order remains unknown.
+To reproduce, list that directory and run `test_sounds` with
+`SDL_VIDEODRIVER=dummy`.
+
 ## Remaining gaps outside this package
 
 Several broader audio omissions remain documented in

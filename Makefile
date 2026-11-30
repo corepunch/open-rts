@@ -536,15 +536,23 @@ starcraft-maps: build/sc_import
 SC_TEST_SOURCES := $(sort $(shell find tests/starcraft -name 'test_*.c'))
 SC_TEST_BINS := $(patsubst tests/starcraft/%.c,$(BIN_DIR)/tests/starcraft/%,$(SC_TEST_SOURCES))
 SC_TEST_OBJS := $(filter-out $(BUILD_DIR)/starcraft/driver/d_main.o,$(ALL_OBJS_starcraft))
-$(BUILD_DIR)/libstarcraft_test.a: $(SC_TEST_OBJS)
+SC_TEST_LIB := $(BUILD_DIR)/libstarcraft_test.a
+# Pull in the game hooks even when engine objects supply weak defaults.
+ifeq ($(shell uname -s),Darwin)
+SC_TEST_LINK := -Wl,-force_load,$(SC_TEST_LIB)
+else
+SC_TEST_LINK := -Wl,--whole-archive $(SC_TEST_LIB) -Wl,--no-whole-archive
+endif
+$(SC_TEST_LIB): $(SC_TEST_OBJS) Makefile
 	@mkdir -p $(dir $@)
-	$(AR) rcs $@ $?
+	rm -f $@
+	$(AR) rcs $@ $(SC_TEST_OBJS)
 $(BUILD_DIR)/starcraft/tests/%.o: tests/starcraft/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT -I./games/starcraft $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $< -o $@
-$(BIN_DIR)/tests/starcraft/%: $(BUILD_DIR)/starcraft/tests/%.o $(BUILD_DIR)/libstarcraft_test.a
+$(BIN_DIR)/tests/starcraft/%: $(BUILD_DIR)/starcraft/tests/%.o $(SC_TEST_LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $< $(BUILD_DIR)/libstarcraft_test.a -o $@ $(SDL_LIBS) -lm
+	$(CC) $< $(SC_TEST_LINK) -o $@ $(SDL_LIBS) -lm
 -include $(wildcard $(BUILD_DIR)/starcraft/tests/*.d)
 .PHONY: test-starcraft
 test-starcraft: $(TEST_RUNNER) $(filter-out %/test_ai,$(SC_TEST_BINS)) starcraft-maps
