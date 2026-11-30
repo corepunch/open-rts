@@ -303,14 +303,17 @@ static int worth(const mobj_t *caster, int spell, const mobj_t *target, mobj_t *
         int n = enemy ? clump(caster, units, count, cell_of(target)) : 0;
         return n >= 3 ? n : 0;
     }
+    case W2_SPELL_DEATH_COIL: return enemy && organic && warrior ? target->hp : 0;
+    case W2_SPELL_FIREBALL: return enemy && warrior ? s->priority : 0;
     default: return 0;
     }
 }
 
 static bool cast_best(mobj_t *caster, mobj_t *const *units, int count) {
     static const w2_spell_id_t order[] = {
-        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY, W2_SPELL_POLYMORPH,
-        W2_SPELL_BLOODLUST, W2_SPELL_HASTE, W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD, W2_SPELL_WHIRLWIND,
+        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY, W2_SPELL_DEATH_COIL,
+        W2_SPELL_POLYMORPH, W2_SPELL_BLOODLUST, W2_SPELL_HASTE, W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD,
+        W2_SPELL_WHIRLWIND, W2_SPELL_FIREBALL,
     };
     bool battle = false;
     for (int i = 0; i < count && !battle; ++i)

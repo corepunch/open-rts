@@ -562,8 +562,9 @@ static int w2_ai_level(const level_t *map, int owner) {
     if (netgame ? D_PlayerIsHuman(owner) : owner == consoleplayer) return AI_LEVEL_NONE;
     const w2_pud_t *pud = map ? map->native_data : NULL;
     if (pud && pud->owners[owner] != 4 && pud->owners[owner] != 5) return AI_LEVEL_NONE;
-    if (W2_AiScript(map, owner) == W2_AI_PASSIVE) return AI_LEVEL_NONE;
-    return AI_LEVEL_NORMAL;
+    int script = W2_AiScript(map, owner);
+    if (script == W2_AI_PASSIVE) return AI_LEVEL_NONE;
+    return (script >= 2 && script < W2_AI_SEA) ? AI_LEVEL_PLUS : AI_LEVEL_NORMAL;
 }
 
 /* A cell the owner's land units stand on, if it has any. */
@@ -830,8 +831,7 @@ static int unlock(int owner, int ui, int depth) {
 
 /* Research for sight alone, and spells the computer never casts. */
 static bool ai_skips(int id) {
-    return id == W2_UPGRADE_RANGER_SCOUTING || id == W2_UPGRADE_BERSERKER_SCOUTING ||
-        id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RUNES || id == W2_UPGRADE_RAISE_DEAD ||
+    return id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RUNES || id == W2_UPGRADE_RAISE_DEAD ||
         id == W2_UPGRADE_UNHOLY_ARMOR;
 }
 

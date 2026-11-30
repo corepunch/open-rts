@@ -1639,7 +1639,7 @@ static void tick_actor(mobj_t *u) {
     W2_TickGroundAttack(u);
     if (u->hp > 0 && W2_TickTransport(u)) return;
     if (u->hp > 0 && u->hp < u->max_hp && leveltime % (2 * RTS_TICRATE) == 0 &&
-        (u->type_id == MT_AXETHROWER || u->type_id == MT_BERSERKER) &&
+        (u->type_id == MT_AXETHROWER || u->type_id == MT_BERSERKER || u->type_id == MT_ZULJIN) &&
         W2_HasResearch(u->owner, W2_UPGRADE_REGENERATION)) ++u->hp;
 #endif
     if (u->core.state_id <= 0) P_InitMobj(game_info, u);
