@@ -9,19 +9,21 @@ compete with the cue sheet. The spectator camera sees the live world while
 normal player visibility still applies to combat. It draws no selection,
 status, memory or fog overlays.
 
-See [Right Side Clear](right-side-clear/README.md) for the Dark Colony
+Follow the [video production guide](../docs/VIDEO_PRODUCTION.md) for framing
+and dialogue. See [Right Side Clear](right-side-clear/README.md) for the Dark Colony
 film's staging, voice settings, and independent macOS rebuild command.
 
 ## Zero Manifest
 
-The 6:24 English cut uses the original StarCraft map **Tarsonis Orbital**. The cast
+The 5:54 English cut uses the original StarCraft map **Tarsonis Orbital**. The cast
 has three named civilian passengers representing the larger evacuation group.
 They board and leave the same Dropship as live units. Scheduled damage to
 structures stages the off-screen battery strikes through the engine's death
 and effect states. The tighter edit retains a continuous simulation and cuts
 forward between orders, contact, repairs, boarding, and the escape. Camera
-zoom applies to the world. Speech bubbles and titles use native 1:1 glyphs
-on the final frame.
+zoom applies to the world. Speech bubbles are antialiased and drawn at 1:1
+in the final frame. Late arrivals are staged during omitted intervals and
+revealed on new shots.
 
 ```sh
 make build/bin/cinematic-starcraft
@@ -31,14 +33,18 @@ SDL_VIDEODRIVER=dummy build/bin/cinematic-starcraft --check data/STARCRAFT "$map
 SDL_VIDEODRIVER=dummy build/bin/cinematic-starcraft --frame data/STARCRAFT "$map" "$cues" 504.3 /tmp/strike.bmp
 ```
 
-For video, stream 768×432 BGRA at 24 fps to an encoder and write the engine's
+Building the cinematic runner requires FreeType via `pkg-config`. It uses a
+system outline font at render time. Set `OPEN_RTS_CINEMATIC_FONT` to a font
+file if the default Helvetica Neue or DejaVu Sans is unavailable.
+
+For video, stream 1280×720 BGRA at 24 fps to an encoder and write the engine's
 stereo WAV separately. The standalone tool can link against other game plugins
 with `make build/bin/cinematic-<game>`. Game-specific commands still require
 support from the selected plugin.
 
 ```sh
 SDL_VIDEODRIVER=dummy build/bin/cinematic-starcraft --render data/STARCRAFT "$map" "$cues" - /tmp/manifest.wav |
-  ffmpeg -f rawvideo -pixel_format bgra -video_size 768x432 -framerate 24 -i - \
+  ffmpeg -f rawvideo -pixel_format bgra -video_size 1280x720 -framerate 24 -i - \
     -c:v libx264 -pix_fmt yuv420p /tmp/manifest-picture.mp4
 ffmpeg -i /tmp/manifest-picture.mp4 -i /tmp/manifest.wav \
   -c:v copy -c:a aac -movflags +faststart manifest.mp4

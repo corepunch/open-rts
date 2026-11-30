@@ -842,6 +842,7 @@ struct gameinfo_s {
     /* Either callback replaces the engine selection and health overlay. */
     unitoverlaydrawf_t draw_underlays; /* Ground marks drawn before all world sprites. */
     unitoverlaydrawf_t draw_overlays; /* Marks drawn after all world sprites. */
+    unitoverlaydrawf_t draw_shadow; /* Ground shadows are drawn before actor sprites. */
     unitoverlaydrawf_t draw_world_overlays; /* World attachments for a cinematic view. */
     /* Sprite shadows need at least this detail setting; translucency likewise. 0: always drawn. */
     int shadow_detail_min, blend_detail_min;

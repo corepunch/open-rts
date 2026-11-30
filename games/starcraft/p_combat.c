@@ -285,7 +285,6 @@ bool sc_projectile_weapon(int id) {
         w->explosion==1&&w->movement==1&&w->speed>0&&w->acceleration>0;
 }
 
-static void projectile_visual(fixed3_t position,int state);
 
 static bool weapon_misses(const mobj_t *source,const mobj_t *target) {
     unsigned src=sc_terrain_flags(fixed3_xy(source->core.position));
@@ -615,7 +614,7 @@ static void projectile_impact(mobj_t *shot) {
             int sprite=states[hit_state].sprite;
             if(sprite>=SC_TYPES&&sprite<SC_SPRITES&&sprnames[sprite]&&
                !strcmp(sprnames[sprite],"sc-img-512")) {
-                projectile_visual(shot->core.position,hit_state);
+                sc_spawn_visual(shot->core.position,hit_state);
                 break;
             }
             int following=states[hit_state].nextstate;
@@ -635,7 +634,7 @@ static fixed2_t projectile_map_bounds(fixed2_t point) {
                       point.y<0?0:point.y>max_y?max_y:point.y};
 }
 
-static void projectile_visual(fixed3_t position,int state) {
+void sc_spawn_visual(fixed3_t position,int state) {
     if(state<=0)return;
     mobj_t *effect=P_SpawnMobj(position,MT_SC_PROJECTILE);
     if(!effect)return;
@@ -652,7 +651,7 @@ static void projectile_tick(mobj_t *shot,int frames) {
         if(++shot->missile.age<=1)continue; /* IScript Init waits one frame before sigorder. */
         if(shot->missile.wait){projectile_impact(shot);return;}
         if(p->trail_state>0&&(p->trail_repeat||!p->trail_emitted)) {
-            projectile_visual(shot->core.position,p->trail_state);
+            sc_spawn_visual(shot->core.position,p->trail_state);
             p->trail_emitted=true;
         }
         bool expired=w->behavior!=SC_BEHAVIOR_BOUNCE&&shot->missile.age-1>w->lifetime;

@@ -1248,6 +1248,8 @@ static void render_unit_overlays(app_t *app, const level_t *map, mobj_t *const *
 void R_DrawThings(app_t *app, mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
                   const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
     render_unit_overlays(app, &level, units, unit_count, cache, game_info,
+                         game_info ? game_info->draw_shadow : NULL);
+    render_unit_overlays(app, &level, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_underlays : NULL);
     for (int i = 0; i < unit_count; ++i)
         render_unit_sprite(app, &level, units[i], fallback_sprite, cache, game_info, ticks);
@@ -1305,6 +1307,8 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
                           mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
                           const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
     if (!app || !map) return;
+    render_unit_overlays(app, map, units, unit_count, cache, game_info,
+                         game_info ? game_info->draw_shadow : NULL);
     unitoverlaydrawf_t overlays = game_info ?
         (app->cinematic_view ? game_info->draw_world_overlays : game_info->draw_overlays) : NULL;
     if (!app->cinematic_view)

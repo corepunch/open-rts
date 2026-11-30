@@ -1949,13 +1949,47 @@ briefing actions), and Stargus's decompiled `doc/iscript.txt` and unit Lua.
 - Attack scripts put A_Attack on the frame after their first attack opcode
   (`attack`, `attackwith`, `useweapon`, `attackmelee`, `domissiledmg`,
   `dogrddamage`); scripts with none strike on their first frame as before.
-- Death (entry 1) is compiled. Overlay opcodes (`imgol` family) and sprite
-  opcodes (`lowsprul`, `sprol`, ...) become extra sprites, `sc-img-NNN`, whose
-  Init scripts follow the death: Marine → tmaDeath remnant, SCV/Probe →
-  explosion, Drone → own frames then corpse, Terran buildings → explosion then
-  rubble. The original plays overlay and remnant at once; here they run one
-  after the other. The chain ends in S_NULL, which removes the unit.
+- Death (entry 1) compiles body frames and remnant sprites, such as Marine
+  `tmaDeath`, Drone corpse and Terran rubble. The chain ends in `S_NULL`.
+  The earlier implementation ran a death's explosion and remnant in sequence
+  on the same object. See the correction below.
 - Workers mine with AlmostBuilt (entry 15), set as the engine's harvest state.
+
+### Native ground shadows and overlapping deaths
+
+**Confirmed in asset data.** Marine IScript 78 initializes with
+`imgul 240 0 0` (`terran/tmaShad.grp`). Dropship IScript 68 initializes with
+`imgul 224 0 42`; its shadow reuses the same GRP as the body. Image DAT draw
+function 10 identifies both images as shadows. OpenBW applies the 18th
+zero-based row of the tileset's 256×32 `dark.pcx` as a destination-index
+lookup under each nontransparent GRP pixel.
+[OpenBW shadow blitter](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L887-L892)
+
+The loader resolves the Init image and offsets from DAT and IScript, and the
+ground pass draws the GRP mask using the unit's frame and facing. It uses the
+ground position for aircraft, plus the authored shadow offset. The previous
+loader kept only the body picture and omitted this image entirely.
+
+**Confirmed in asset data.** The Bunker uses the shared `AcademyDeath` sequence
+at `iscript.bin:0x7923`. It starts image 334 (`thingy/tBangX.grp`), waits
+3 native frames, skips the rubble on the airborne branch, otherwise starts
+sprite 273 and waits one frame before ending the body script. Sprite 273's
+DAT entry at `0x222` selects image 335 (`thingy/RubbleS.grp`). The explosion
+therefore starts over the building and continues over the rubble.
+
+The compiler now starts the death overlay on an independent visual mobj at
+the state corresponding to its IScript wait. The dying unit runs its own
+chain into the remnant. The remnant is still represented as the last portion
+of the body chain, so it starts when that chain leaves the native one-frame
+wait. The compiler still follows the ground branch in this sequence.
+
+The asset set used here has SHA-256 `03f596ed97f47ec7278af3633d73717ecbc59f729d99456a0a6df46be220e7e0`
+for `arr/images.dat`, `e62ecef8b5f7785d937c3125b90d1164fdc09db6c0cd6ef5d0e5d0761bafd0ca`
+for `scripts/iscript.bin` and `bf3177595dad0c9ee353a618e4490fdf27f6a409ca69037d9300c5b296a68db8`
+for `tileset/platform/dark.pcx`. Run the StarCraft projectile test to check
+that the Bunker body and explosion initially coexist and rubble appears before
+the explosion ends. In Zero Manifest, inspect simulation times 51.73, 51.80
+and 51.93 for the transition and 224.6 for airborne shadows.
 
 ### Research
 

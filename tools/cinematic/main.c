@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "engine.h"
+#include <ft2build.h>
+#include FT_FREETYPE_H
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
@@ -8,7 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { WIDTH = 768, HEIGHT = 432, FPS = 24, MAX_ACTORS = 128 };
+enum { WIDTH = 1280, HEIGHT = 720, FPS = 24, MAX_ACTORS = 128 };
 enum { NAME_SIZE = 32 };
 
 typedef struct {
@@ -47,7 +49,8 @@ static renderer_t renderer;
 static tileset_t tiles;
 static spritesheet_t fallback;
 static spritecache_t sprites;
-static bitmapfont_t font;
+static FT_Library font_library;
+static FT_Face font;
 static uint32_t pixels[WIDTH * HEIGHT];
 static uint8_t world[WIDTH * HEIGHT];
 static bool *omitted;
@@ -334,66 +337,130 @@ static void move_camera(int tic) {
     R_ClampCamera(&app, &level, WIDTH, HEIGHT);
 }
 
-static int text_width(const char *text) {
-    return font.sprite.lumps ? V_TextWidth(&font, text) : (int)strlen(text) * 6;
-}
-
-static void draw_text(ivec2_t at, const char *text) {
-    if (font.sprite.lumps) {
-        V_DrawText(at, &font, text, font.own_palette ? V_RemapPalette(font.sprite.source_palette) : NULL);
-    } else {
-        V_DrawSmallText((irect_t){at.x, at.y, text_width(text), 7}, text, 0xffeff4f6,
-                        (isize2_t){WIDTH, HEIGHT});
-    }
+static bool load_font(void) {
+    if (FT_Init_FreeType(&font_library)) return false;
+    const char *path = getenv("OPEN_RTS_CINEMATIC_FONT");
+    if (path && *path) return !FT_New_Face(font_library, path, 0, &font);
+    static const char *const defaults[] = {
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    };
+    for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); ++i)
+        if (!FT_New_Face(font_library, defaults[i], 0, &font)) return true;
+    return false;
 }
 
 static int clampi(int value, int low, int high) {
     return value < low ? low : value > high ? high : value;
 }
 
+static uint32_t blend(uint32_t below, uint32_t ink, unsigned alpha) {
+    unsigned back = 255 - alpha;
+    unsigned r = ((((below >> 16) & 255) * back + ((ink >> 16) & 255) * alpha + 127) / 255) << 16;
+    unsigned g = ((((below >> 8) & 255) * back + ((ink >> 8) & 255) * alpha + 127) / 255) << 8;
+    unsigned b = ((below & 255) * back + (ink & 255) * alpha + 127) / 255;
+    return UINT32_C(0xff000000) | r | g | b;
+}
+
+static void caption_pixel(int x, int y, uint32_t ink, unsigned alpha) {
+    if ((unsigned)x < WIDTH && (unsigned)y < HEIGHT)
+        pixels[y * WIDTH + x] = blend(pixels[y * WIDTH + x], ink, alpha);
+}
+
+/* Cue text is UTF-8. FreeType's Unicode charmap expects one scalar at a time. */
+static unsigned codepoint(const char **text) {
+    const unsigned char *s = (const unsigned char *)*text;
+    unsigned ch = *s++;
+    int n = ch >= 0xf0 && ch <= 0xf4 ? 3 : ch >= 0xe0 && ch < 0xf0 ? 2 :
+            ch >= 0xc2 && ch < 0xe0 ? 1 : 0;
+    if (ch >= 128 && !n) ch = 0xfffd;
+    if (n) ch &= (1u << (6 - n)) - 1;
+    while (n--) {
+        if ((*s & 0xc0) != 0x80) { ch = 0xfffd; break; }
+        ch = (ch << 6) | (*s++ & 0x3f);
+    }
+    *text = (const char *)s;
+    return ch;
+}
+
+static int caption_line(const char *text, int size, int x, int baseline, uint32_t ink) {
+    if (FT_Set_Pixel_Sizes(font, 0, (FT_UInt)size)) return 0;
+    int advance = 0;
+    FT_UInt previous = 0;
+    while (*text) {
+        FT_UInt index = FT_Get_Char_Index(font, codepoint(&text));
+        if (FT_Load_Glyph(font, index, baseline >= 0 ? FT_LOAD_RENDER : FT_LOAD_DEFAULT)) continue;
+        FT_Vector offset;
+        if (previous && index && !FT_Get_Kerning(font, previous, index, FT_KERNING_DEFAULT, &offset))
+            advance += (int)(offset.x / 64);
+        FT_GlyphSlot glyph = font->glyph;
+        if (baseline >= 0 && glyph->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
+            const FT_Bitmap *mask = &glyph->bitmap;
+            for (unsigned row = 0; row < mask->rows; ++row) {
+                const uint8_t *line = mask->buffer + (ptrdiff_t)row * mask->pitch;
+                for (unsigned col = 0; col < mask->width; ++col)
+                    if (line[col]) caption_pixel(x + advance + glyph->bitmap_left + (int)col,
+                        baseline - glyph->bitmap_top + (int)row, ink, line[col]);
+            }
+        }
+        advance += (int)(glyph->advance.x / 64);
+        previous = index;
+    }
+    return advance;
+}
+
+static void caption_box(int x, int y, int w, int h, uint32_t ink) {
+    for (int row = y; row < y + h; ++row)
+        for (int col = x; col < x + w; ++col)
+            pixels[row * WIDTH + col] = ink;
+}
+
 static void draw_caption(int tic) {
     if (tic >= caption.until) return;
-    enum { MARGIN_X = 12, MARGIN_Y = 10, PADDING = 10 };
-    uint8_t back = V_NearestIndex(0xff0a1421), rule = V_NearestIndex(0xff87aabb);
-    int line_height = font.sprite.lumps ? font.line_h : 10;
+    enum { MARGIN = 16, PADDING = 12, LABEL = 13, BODY = 18, LINE = 23, MAX_LINE = 460 };
+    const uint32_t back = 0xff101928, label_ink = 0xffafc3d4, body_ink = 0xfff0f4fa;
     if (caption.title) {
-        int y = HEIGHT - 54;
-        V_FillRectTranslucent((irect_t){0, y - 10, WIDTH, line_height + 20}, 0xe00a1421);
-        draw_text((ivec2_t){(WIDTH - text_width(caption.text)) / 2, y}, caption.text);
+        int w = caption_line(caption.text, BODY, 0, -1, 0);
+        caption_box(0, HEIGHT - 75, WIDTH, 40, back);
+        caption_line(caption.text, BODY, (WIDTH - w) / 2, HEIGHT - 49, body_ink);
         return;
     }
-    int w = clampi((int)fmax(text_width(caption.name), text_width(caption.text)) + 2 * PADDING,
-                   2 * PADDING, WIDTH - 2 * MARGIN_X);
-    int body_width = w - 2 * PADDING;
-    int body_height = font.sprite.lumps ?
-        V_TextWrappedHeight(body_width, &font, caption.text) : line_height;
-    int h = 12 + line_height + body_height;
+    char first[sizeof(caption.text)];
+    snprintf(first, sizeof(first), "%s", caption.text);
+    const char *second = NULL;
+    int body_w = caption_line(first, BODY, 0, -1, 0);
+    if (body_w > MAX_LINE) {
+        for (size_t i = strlen(first); i > 0; --i) {
+            if (first[i] != ' ') continue;
+            first[i] = 0;
+            if (caption_line(first, BODY, 0, -1, 0) <= MAX_LINE) {
+                second = caption.text + i + 1;
+                body_w = (int)fmax(caption_line(first, BODY, 0, -1, 0),
+                                   caption_line(second, BODY, 0, -1, 0));
+                break;
+            }
+            first[i] = ' ';
+        }
+    }
+    int w = clampi((int)fmax(body_w, caption_line(caption.name, LABEL, 0, -1, 0))
+                   + 2 * PADDING, 2 * PADDING, WIDTH - 2 * MARGIN);
+    int h = 31 + (second ? 2 : 1) * LINE;
     mobj_t *speaker = P_MobjById(caption.speaker);
-    float sx = WIDTH * .5f, sy = MARGIN_Y + h + 18;
+    float sx = WIDTH * .5f, sy = MARGIN + h + 20;
     if (speaker && !P_MobjIsHidden(speaker)) {
         R_MapPositionToScreen(&app, &level, speaker->core.position, &sx, &sy);
         sx = WIDTH / 2 + (sx - WIDTH / 2) * camera.zoom;
         sy = HEIGHT / 2 + (sy - HEIGHT / 2) * camera.zoom;
     } else speaker = NULL;
-    int x = clampi((int)lroundf(sx) - w / 2, MARGIN_X, WIDTH - MARGIN_X - w);
-    int y = clampi((int)lroundf(sy) - h - 28, MARGIN_Y, HEIGHT - MARGIN_Y - h - 10);
-    V_FillRect((irect_t){x, y, w, h}, back);
-    V_FillRect((irect_t){x, y, 2, h}, rule);
-    if (speaker) {
-        int stem = clampi((int)sx, x + 7, x + w - 7);
-        ivec2_t end = {clampi((int)sx, MARGIN_X, WIDTH - MARGIN_X), clampi((int)sy - 12, y + h, y + h + 22)};
-        V_DrawLine((ivec2_t){stem, y + h - 1}, end, rule);
-    }
-    draw_text((ivec2_t){x + PADDING, y + 4}, caption.name);
-    ivec2_t body = {x + PADDING, y + 6 + line_height};
-    if (font.sprite.lumps)
-        V_DrawTextWrapped((irect_t){body.x, body.y, body_width, body_height}, &font, caption.text,
-                          font.own_palette ? V_RemapPalette(font.sprite.source_palette) : NULL, 0);
-    else {
-        V_SetClip((irect_t){body.x, body.y, body_width, body_height});
-        draw_text(body, caption.text);
-        V_SetClip((irect_t){0});
-    }
+    int x = clampi((int)lroundf(sx) - w / 2, MARGIN, WIDTH - MARGIN - w);
+    int y = clampi((int)lroundf(sy) - h - 32, MARGIN, HEIGHT - MARGIN - h - 24);
+    caption_box(x, y, w, h, back);
+    if (speaker && sx >= x && sx < x + w)
+        caption_box((int)sx, y + h, 1, clampi((int)sy - y - h - 12, 0, 22), label_ink);
+    caption_line(caption.name, LABEL, x + PADDING, y + 20, label_ink);
+    caption_line(first, BODY, x + PADDING, y + 42, body_ink);
+    if (second) caption_line(second, BODY, x + PADDING, y + 42 + LINE, body_ink);
 }
 
 static uint32_t *draw_frame(int tic) {
@@ -414,8 +481,8 @@ static uint32_t *draw_frame(int tic) {
         }
     }
     /* The camera resamples the world. Glyphs are written once at output resolution. */
-    draw_caption(tic);
     V_ReadPixels(pixels, WIDTH * (int)sizeof(*pixels));
+    draw_caption(tic);
     return pixels;
 }
 
@@ -500,7 +567,10 @@ static bool setup(const char *root, const char *map, bool video, bool audio) {
         R_RefreshViewport(&app);
         if (screens[0].w != WIDTH || screens[0].h != HEIGHT) return false;
         R_SetLevelPalette(&tiles);
-        HU_LoadFont(root, &font);
+        if (!load_font()) {
+            fprintf(stderr, "Could not load an outline font. Set OPEN_RTS_CINEMATIC_FONT.\n");
+            return false;
+        }
     }
     if (audio) {
         if (!S_InitCapture(root)) return false;
@@ -540,7 +610,8 @@ int main(int argc, char **argv) {
     if (video && fclose(video)) ok = false;
     if (wav && fclose(wav)) ok = false;
     S_Shutdown();
-    HU_FreeFont(&font);
+    if (font) FT_Done_Face(font);
+    if (font_library) FT_Done_FreeType(font_library);
     R_FreeSpriteCache(&sprites);
     R_FreeSprite(&fallback);
     R_FreeTileset(&tiles);

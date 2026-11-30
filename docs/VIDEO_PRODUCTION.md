@@ -63,12 +63,22 @@ and reproduce them.
 
 ## Dialogue, voices and review
 
-Keep speech bubbles at output scale when changing camera zoom. Start with the
-game’s native HUD portrait, aligned to the top left, and use the native font
-where it stays readable. For *Right Side Clear*, a compact high-contrast font
-replaced the hard-to-read block lettering. Check wrapped lines on a phone-size
-preview, and keep the bubble clear of the action. That film opens directly on
-the base, with no title card.
+Open directly on the scene. Leave the video title in the listing metadata
+and omit opening title cards and title overlays. Frame the action by moving
+the camera. Start at the game's native scale and keep close shots at or below
+1.5×.
+
+Stage late arrivals outside the shot or during an omitted interval. Reveal
+them on a new shot, already moving or in position. Keep engine-driven arrivals
+such as unloading on screen when they explain the action. Inspect destruction
+at frame level so the blast, the dying object and the remains read as one
+event.
+
+Render speech bubbles at 1:1 in the final output raster, after all camera
+zoom and resizing. Use a legible antialiased outline font for film dialogue.
+Keep the bubble clear of the action and check wrapped lines in a phone-size
+preview. For films with portraits, use the game's native HUD portrait aligned
+to the top left.
 
 For the English cuts, use English for both the text and voices. We used local
 Piper with an English LibriTTS voice model. Keep a cue list with the start

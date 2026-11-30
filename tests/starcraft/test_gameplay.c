@@ -187,13 +187,13 @@ static int animations(void) {
         if (states[s].nextstate == 1 + zealot * 2) break;
     }
     CHECK(strikes == 1 && actor_types[MT_ZEALOT - 1].attack.hits == 2);
-    /* SCV and probe explode; the drone plays its own frames, then leaves a corpse. */
-    CHECK(chain(mobjinfo[MT_SCV].deathstate, &extras, &exact, NULL) > 0 && extras == 1);
-    CHECK(chain(mobjinfo[MT_PROBE].deathstate, &extras, &exact, NULL) > 0 && extras == 1);
+    /* SCV and Probe spawn separate explosions; the Drone keeps its corpse chain. */
+    CHECK(chain(mobjinfo[MT_SCV].deathstate, &extras, &exact, NULL) > 0 && extras == 0);
+    CHECK(chain(mobjinfo[MT_PROBE].deathstate, &extras, &exact, NULL) > 0 && extras == 0);
     CHECK(chain(mobjinfo[MT_DRONE].deathstate, &extras, &exact, NULL) > 0 && extras == 1);
     CHECK(states[mobjinfo[MT_DRONE].deathstate].frame >= 10);
-    /* A Terran building explodes and leaves rubble. */
-    CHECK(chain(mobjinfo[MT_COMMAND_CENTER].deathstate, &extras, &exact, NULL) > 0 && extras == 2);
+    /* The building's chain retains the rubble; the blast runs in another thinker. */
+    CHECK(chain(mobjinfo[MT_COMMAND_CENTER].deathstate, &extras, &exact, NULL) > 0 && extras == 1);
     /* Mining is one cutter swing: a tick in pose, then 0x22 and 0x11, back to idle. */
     int mine = actor_types[MT_SCV - 1].harvest.state_id;
     int cut = mine > 0 ? states[mine].nextstate : 0, rest = cut ? states[cut].nextstate : 0;

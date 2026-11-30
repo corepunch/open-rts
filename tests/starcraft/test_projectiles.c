@@ -70,6 +70,22 @@ static int effect_blend(void) {
     }
     return 0;
 }
+static int building_death(void) {
+    mobj_t *bunker=spawn(MT_BUNKER,FIXED2_LIT(10,10),0);
+    CHECK(bunker);
+    int body=bunker->core.sprite_id;
+    P_DamageMobj(bunker,NULL,bunker->hp+1);
+    mobj_t *blast=effect_for_image(334);
+    CHECK(blast&&blast!=bunker&&bunker->hp==0&&!bunker->remove);
+    CHECK(bunker->core.sprite_id==body);
+    for(int i=0;i<12&&bunker->core.sprite_id==body;++i) {
+        P_TickMobjState(bunker);
+        P_TickMobjState(blast);
+    }
+    CHECK(!bunker->remove&&bunker->core.sprite_id!=body&&effect_for_image(334)==blast);
+    CHECK(!strcmp(sprnames[bunker->core.sprite_id],"sc-img-335"));
+    return 0;
+}
 static int trail_lifecycle(void) {
     CHECK(G_DoLoadLevel(map,&level)&&P_InitSight());
     mobj_t *muta=spawn(MT_MUTALISK,FIXED2_LIT(5,5),0),*target=spawn(MT_MARINE,FIXED2_LIT(7,5),1);
@@ -331,6 +347,7 @@ int main(void) {
     mobjlist_t units=P_ListMobjs();
     CHECK(R_InitSprites(root,&level,units.items,units.count,&cache));
     CHECK(!effect_blend());
+    CHECK(!building_death());
     P_FreeMobjList(&units);P_FreeThinkers();P_InitThinkers();CHECK(P_InitSight());
     CHECK(!scenario());P_InitThinkers();CHECK(!bounce());P_InitThinkers();CHECK(!trail_lifecycle());P_InitThinkers();CHECK(!homing());
     P_InitThinkers();CHECK(!bounce_lifetimes());P_InitThinkers();CHECK(!bounce_order());

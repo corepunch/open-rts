@@ -152,7 +152,11 @@ bool sc_mining(const mobj_t *unit);
 bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t *names);
 void sc_draw_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx);
+void sc_draw_shadow(const unitoverlaycontext_t *ctx);
+bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images, const blob_t *names,
+                     const blob_t *script, const unsigned *body, spritecache_t *cache);
 const uint8_t *sc_image_blend(const blob_t *images, unsigned image);
+void sc_spawn_visual(fixed3_t position, int state);
 void sc_asset_path(char *out, size_t size, const char *root, const char *name);
 bool sc_briefing(const char *path, char *text, size_t text_size, char *objectives, size_t objectives_size);
 /* MBRF actions in order (PyMS TRG.py briefing table). Text and wav are

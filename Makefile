@@ -113,7 +113,7 @@ $(BIN_DIR)/$(1): $$(ALL_OBJS_$(1)) | $(BIN_DIR)
 
 $(BIN_DIR)/cinematic-$(1): $$(CINEMATIC_SOURCES) $$(filter-out $(BUILD_DIR)/$(1)/driver/d_main.o,$$(ALL_OBJS_$(1)))
 	@mkdir -p $$(dir $$@)
-	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(SDL_CFLAGS) $$^ -o $$@ $(SDL_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(SDL_CFLAGS) $$$$($(PKG_CONFIG) --cflags freetype2) $$^ -o $$@ $(SDL_LIBS) $$$$($(PKG_CONFIG) --libs freetype2) -lm
 
 $(BUILD_DIR)/$(1)/%.o: %.c Makefile
 	@mkdir -p $$(dir $$@)

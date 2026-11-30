@@ -197,7 +197,10 @@ static int script_frame(const spritesheet_t *sheet,bool turns,unsigned arg,bool 
     int turning=(sheet->numlumps+16)/17;
     return !fixed&&arg%17==0?(int)arg/17:turning+(int)arg;
 }
-typedef struct { int image, sprite, sprite_count; } sc_trail_t; /* What a death leaves, or a projectile emits. */
+typedef struct {
+    int image, sprite, sprite_count, image_state;
+    ivec2_t image_offset;
+} sc_trail_t;
 /* Returns the last state compiled, or -1. A death or effect ends in S_NULL
  * unless the caller chains a trail onto it. */
 /* A script that waits before its first playfram keeps showing frame, the
@@ -241,6 +244,7 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             /* A random wait rolls its length, then runs the action this wait replaces. */
             if(op==6) action=action?A_WaitRandAction:A_WaitRand;
             if(strike) { strike=false; struck=true; }
+            if(trail&&trail->image>=0&&!trail->image_state) trail->image_state=id;
             states[id]=(state_t){.sprite=sprite,.frame=frame,.tics=ticks,.tics_max=ticks_max,
                 .group=group,.nextstate=head,.action=action,.dir1=dir1,.flip=flip};
             if(last>=0) states[last].nextstate=id;
@@ -249,7 +253,10 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
         else if(op==0x35) { if(sp==16) break; stack[sp++]=at; at=read_u16_le(arg); }
         else if(op==0x36) { if(!sp) break; at=stack[--sp]; }
         else if(op==27||op==28||op==37||op==38||op==40||op==68) strike=!struck;
-        else if(trail&&(op==8||op==9||op==13||op==14)&&trail->image<0) trail->image=read_u16_le(arg);
+        else if(trail&&(op==8||op==9||op==13||op==14)&&trail->image<0) {
+            trail->image=read_u16_le(arg);
+            trail->image_offset=(ivec2_t){(int8_t)arg[2],(int8_t)arg[3]};
+        }
         else if(trail&&(op==15||op==16||op==17||op==19||op==20||op==21||op==66)) {
             if(trail->sprite<0)trail->sprite=read_u16_le(arg);
             if(trail->sprite==read_u16_le(arg))++trail->sprite_count;
@@ -264,6 +271,7 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             .action=group==SC_GROUP_WALK?A_Chase:group==SC_GROUP_IDLE?A_Look:NULL,.dir1=dir1,.flip=flip};
         last=head;
     }
+    if(trail&&trail->image>=0&&!trail->image_state) trail->image_state=last;
     /* Attack scripts without an attack opcode still strike on their first frame. */
     if(group==SC_GROUP_ATTACK&&!struck)
         states[head].action=states[head].action==A_WaitRand?A_WaitRandAction:A_Attack;
@@ -273,10 +281,9 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
     return last;
 }
 
-/* Death overlays (explosions) and remnants (corpses, rubble) are images.dat
- * entries outside the unit table. Each becomes an extra sprite, decoded once,
- * and plays its Init script after the death that spawns it. The original runs
- * an overlay and the remnant side by side; here they follow one another. */
+/* Death overlays and remnants are images.dat entries outside the unit table.
+ * The overlay is a separate thinker, so the parent's death and remnant advance
+ * while the explosion plays its own IScript. */
 typedef struct {
     const char *root;
     const blob_t *script,*images,*sprites,*names;
@@ -286,6 +293,16 @@ typedef struct {
 static sc_effects_t effects;
 static int extra_count,extra_image[SC_EXTRA_SPRITES],extra_head[SC_EXTRA_SPRITES],extra_slot[SC_EXTRA_SPRITES];
 static char extra_names[SC_EXTRA_SPRITES][16];
+static struct { int head; ivec2_t offset; bool random_wait; } death_overlay[SC_STATES];
+
+static void A_DeathOverlay(mobj_t *actor) {
+    int state=actor->core.state_id;
+    if(death_overlay[state].random_wait) A_WaitRand(actor);
+    ivec2_t offset=death_overlay[state].offset;
+    fixed3_t at=fixed3_add(actor->core.position,
+        fixed3_from_fixed2((fixed2_t){SC_PIXELS(offset.x),SC_PIXELS(offset.y)},0));
+    sc_spawn_visual(at,death_overlay[state].head);
+}
 /* images.dat draw function 9 selects these tileset-specific PCX2D tables.
  * The maps borrow this storage for the life of the active level. */
 static struct {
@@ -350,22 +367,25 @@ static int extra_sprite(const sc_effects_t *e,unsigned image) {
     extra_image[k]=(int)image; extra_head[k]=0;
     return k;
 }
-/* Chains image's Init script after state tail and returns its last state.
- * A shared copy serves every death it ends; one that a remnant must follow
- * is compiled again so the chain stays its own. */
-static int effect(const sc_effects_t *e,int tail,unsigned image,bool followed) {
+static int effect_state(const sc_effects_t *e,unsigned image,bool per_actor) {
     int k=extra_sprite(e,image);
-    if(k<0) return tail;
-    if(!followed&&extra_head[k]) { states[tail].nextstate=extra_head[k]; return -1; }
-    if(next_state>=SC_STATES) return tail;
+    if(k<0) return 0;
+    if(!per_actor&&extra_head[k]) return extra_head[k];
+    if(next_state>=SC_STATES) return 0;
     const spritesheet_t *sheet=&e->cache->entries[extra_slot[k]].sprite;
     int head=next_state++;
     int last=animation(e->script,sc_iscript_animation(e->script,read_u32_le(e->images->bytes+e->ni*10+image*4),SC_INIT),
                        SC_TYPES+k,head,e->images->bytes[e->ni*4+image]!=0,SC_GROUP_DEATH,sheet,NULL,0);
-    if(last<0) { next_state--; return tail; }
+    if(last<0) { next_state--; return 0; }
+    if(!per_actor) extra_head[k]=head;
+    return head;
+}
+
+static int effect(const sc_effects_t *e,int tail,unsigned image) {
+    int head=effect_state(e,image,false);
+    if(!head) return tail;
     states[tail].nextstate=head;
-    if(!followed) extra_head[k]=head;
-    return last;
+    return -1;
 }
 
 /* Native subunit1 + images.dat special-overlay LOL coordinates: each body
@@ -426,6 +446,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     unsigned ns=sprites.size==2081?386:130+((unsigned)sprites.size-520)/7;
     next_state=SC_SCRIPT_STATES;
     memset(sc_flight_states,0,sizeof(sc_flight_states));
+    memset(death_overlay,0,sizeof(death_overlay));
     extra_count=0;
     memset(sc_unit_script,-1,sizeof(sc_unit_script)); memset(sc_weapon_script,-1,sizeof(sc_weapon_script));
     if(!sc_iscript_load(root) || !load_image_blends(root, map->tileset_name)) goto done;
@@ -501,8 +522,19 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
             if(tail>=0) {
                 mobjinfo[i+1].deathstate=head;
                 bool remnant=trail.sprite>=0&&(unsigned)trail.sprite<ns;
-                if(trail.image>=0) tail=effect(&effects,tail,(unsigned)trail.image,remnant);
-                if(remnant&&tail>=0) effect(&effects,tail,read_u16_le(sprites.bytes+trail.sprite*2),false);
+                if(trail.image_state>0) {
+                    /* Preserve the old allocation order: saved mobjs refer to
+                     * the compiled state table by index. */
+                    int overlay=effect_state(&effects,(unsigned)trail.image,remnant);
+                    if(overlay) {
+                        int attach=trail.image_state;
+                        death_overlay[attach].head=overlay;
+                        death_overlay[attach].offset=trail.image_offset;
+                        death_overlay[attach].random_wait=states[attach].action==A_WaitRand;
+                        states[attach].action=A_DeathOverlay;
+                    }
+                }
+                if(remnant) effect(&effects,tail,read_u16_le(sprites.bytes+trail.sprite*2));
             }
         }
         /* A worker mines with its ground attack's repeat: the cutter swings. */
@@ -569,10 +601,10 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
             int death_tail=animation(&script,death,SC_TYPES+k,death_head,
                 images.bytes[ni*4+image]!=0,SC_GROUP_DEATH,sheet,&impact,0);
             if(death_tail>=0) {
-                if(impact.image>=0) death_tail=effect(&effects,death_tail,(unsigned)impact.image,false);
+                if(impact.image>=0) death_tail=effect(&effects,death_tail,(unsigned)impact.image);
                 if(impact.sprite>=0&&(unsigned)impact.sprite<ns)
                     death_tail=effect(&effects,death_tail,
-                        read_u16_le(sprites.bytes+(size_t)impact.sprite*2),false);
+                        read_u16_le(sprites.bytes+(size_t)impact.sprite*2));
                 projectile_death_states[w]=death_head;
             }
         }
@@ -595,9 +627,10 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     R_FreeSprite(&ramp);
     ok=sc_load_worker_effects(root,&images,&names) &&
        compose_turrets(root,&units,&images,&names,image_ids,cache) &&
+       sc_load_shadows(root,map,&images,&names,&script,image_ids,cache) &&
        sc_load_selection(root,&units,&flingy,&sprites,&images,&names) && R_BindSprites(cache,&game_info);
-    printf("StarCraft graphics: %d/228 unit entries, %d unique native GRPs, %d death effect sprites, %d visual states.\n",
-           cache->count-extra_count,loaded,extra_count,next_state);
+    printf("StarCraft graphics: %d unit entries, %d unique unit GRPs, %d effect sprites, %d visual states.\n",
+           SC_TYPES,loaded,extra_count,next_state);
     if(!ok) goto done;
     ok=false;
     const blob_t *chk=map->mission;
