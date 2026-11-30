@@ -5,7 +5,7 @@ shared=$(cd -- "$(dirname -- "$0")" && pwd)
 film=${OPEN_RTS_FILM_PROFILE:-$shared}
 size=${OPEN_RTS_FILM_SIZE:-1280x720}
 repo=$(cd -- "$shared/../.." && pwd)
-engine_commit=0e0d68006210c8d85fc929f250020b6f10f317f3
+engine_commit=9d857148778e75c014e265ab72d3957c67934f22
 work_root=${RIGHT_SIDE_CLEAR_BUILD:-"$repo/build/right-side-clear"}
 
 usage() {

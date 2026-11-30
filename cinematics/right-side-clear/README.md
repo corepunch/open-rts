@@ -22,7 +22,7 @@ time and display duration in seconds, speaker key, and caption for each line.
 ## Rebuild on macOS
 
 Use Xcode Command Line Tools, Make, Git, `pkg-config`, and SDL2. Keep the
-history containing engine commit `0e0d68006210c8d85fc929f250020b6f10f317f3`
+history containing engine commit `9d857148778e75c014e265ab72d3957c67934f22`
 available in the clone. The script extracts and patches that engine revision
 in a fresh directory under `build/right-side-clear/`. This preserves the
 film's simulation and leaves the current engine sources alone.
