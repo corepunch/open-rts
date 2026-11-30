@@ -532,6 +532,9 @@ void sc_brief_voice(const char *scenario, const char *wav);
 void sc_stop_brief_voice(void);
 bool sc_brief_voice_playing(void);
 int sc_placement_sound(bool success, int owner);
+int sc_weapon_sound(int weapon);
 bool sc_unit_speech_muted(void);
 extern int sc_dialog_click;
+/* p_aiscript.c: advance AI scripts for the scenario. */
+void sc_aiscript_tick(sc_mission_t *m, int dt_ms);
 #endif

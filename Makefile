@@ -495,8 +495,8 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 
-# Headless/layout/command test objects also depend on shared runtime headers.
--include $(sort $(shell find $(BUILD_DIR) -name '*.d' 2>/dev/null))
+# Per-game GAME_TARGET and MODEL_TESTS_FOR_GAME templates include their own
+# .d files; no global find needed.
 
 # One-time OpenKrush economy and sidebar import; runtime uses committed C rows.
 KKND_RULES_IMPORT_SOURCES := $(sort $(shell find tools/kknd_rules_import -name '*.c'))
@@ -535,9 +535,17 @@ starcraft-maps: build/sc_import
 
 SC_TEST_SOURCES := $(sort $(shell find tests/starcraft -name 'test_*.c'))
 SC_TEST_BINS := $(patsubst tests/starcraft/%.c,$(BIN_DIR)/tests/starcraft/%,$(SC_TEST_SOURCES))
-$(BIN_DIR)/tests/starcraft/%: tests/starcraft/%.c $(filter-out $(BUILD_DIR)/starcraft/driver/d_main.o,$(ALL_OBJS_starcraft))
+SC_TEST_OBJS := $(filter-out $(BUILD_DIR)/starcraft/driver/d_main.o,$(ALL_OBJS_starcraft))
+$(BUILD_DIR)/libstarcraft_test.a: $(SC_TEST_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT -I./games/starcraft $(CFLAGS) $(SDL_CFLAGS) $^ -o $@ $(SDL_LIBS) -lm
+	$(AR) rcs $@ $?
+$(BUILD_DIR)/starcraft/tests/%.o: tests/starcraft/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT -I./games/starcraft $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $< -o $@
+$(BIN_DIR)/tests/starcraft/%: $(BUILD_DIR)/starcraft/tests/%.o $(BUILD_DIR)/libstarcraft_test.a
+	@mkdir -p $(dir $@)
+	$(CC) $< $(BUILD_DIR)/libstarcraft_test.a -o $@ $(SDL_LIBS) -lm
+-include $(wildcard $(BUILD_DIR)/starcraft/tests/*.d)
 .PHONY: test-starcraft
 test-starcraft: $(TEST_RUNNER) $(filter-out %/test_ai,$(SC_TEST_BINS)) starcraft-maps
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(filter-out %/test_ai,$(SC_TEST_BINS))
