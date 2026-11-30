@@ -580,6 +580,41 @@ int main(void) {
     CHECK(G_LoadLevelData(g_game_default_root,&level));
     CHECK(P_LoadThings(level.map_path)>0&&P_InitSight());
     netgame = false; consoleplayer = player; menuleave = false;
+    /* File-based save: G_SaveGame writes a .sav to disk, G_SaveInfo verifies
+     * the header (mission name and map path), and G_LoadGame restores the full
+     * game state so that G_Consistency() matches the hash taken before saving.
+     * A one-bit corruption is also verified to be rejected without altering
+     * the running state. */
+    {
+        char save_path[1200];
+        snprintf(save_path, sizeof(save_path),
+                 "/private/tmp/open-rts-sc-fsave-%ld.sav", (long)getpid());
+        uint32_t fsave_hash = G_Consistency();
+        CHECK(G_SaveGame(save_path, "checkpoint", &app, &ai, &hud));
+        saveinfo_t file_info;
+        CHECK(G_SaveInfo(save_path, &file_info));
+        CHECK(!strcmp(file_info.name, "checkpoint") &&
+              !strcmp(file_info.map, level.map_path));
+        /* Corrupt the last byte; both query and load must be rejected. */
+        FILE *corrupt = fopen(save_path, "r+b");
+        CHECK(corrupt && !fseek(corrupt, -1, SEEK_END));
+        int corrupt_byte = fgetc(corrupt);
+        CHECK(!fseek(corrupt, -1, SEEK_END) &&
+              fputc(corrupt_byte ^ 1, corrupt) != EOF && !fclose(corrupt));
+        CHECK(!G_SaveInfo(save_path, &file_info));
+        CHECK(!G_LoadGame(save_path, &app, &ai, &hud) &&
+              G_Consistency() == fsave_hash);
+        /* Write a clean copy and do the full file round-trip. */
+        CHECK(G_SaveGame(save_path, "checkpoint", &app, &ai, &hud));
+        P_FreeLevel(&level);
+        sc_set_map_mode(SC_MAP_MELEE); sc_set_custom_slots(kinds, races);
+        CHECK(G_DoLoadLevel(map, &level));
+        CHECK(G_LoadLevelData(g_game_default_root, &level));
+        CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
+        CHECK(G_LoadGame(save_path, &app, &ai, &hud));
+        CHECK(G_Consistency() == fsave_hash);
+        unlink(save_path);
+    }
     CHECK(SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO) == 0);
     CHECK(M_Init(&app, "data/STARCRAFT"));
     menu_t *bar = G_InitHUD(&app, "data/STARCRAFT"); CHECK(bar);
@@ -593,6 +628,6 @@ int main(void) {
     CHECK(!memcmp(f10->sheet->lumps[1].indices, expected.lumps[1].indices, pixels));
     R_FreeSprite(&expected); W_FreeFile(&art); G_ShutdownHUD(); M_Shutdown(); SDL_Quit();
     free(saved); P_FreeLevel(&level);
-    puts("PASS: StarCraft mission save round trip and malformed runtime rejection");
+    puts("PASS: StarCraft mission save round trip, malformed runtime rejection, and file-based save/load");
     return 0;
 }
