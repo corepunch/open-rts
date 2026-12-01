@@ -361,6 +361,9 @@ kknd: $(BIN_DIR)/kknd
 warcraft-2: $(BIN_DIR)/warcraft-2
 	$(BIN_DIR)/warcraft-2
 
+dune2000: $(BIN_DIR)/dune2000
+	$(BIN_DIR)/dune2000
+
 z: $(BIN_DIR)/z
 	$(BIN_DIR)/z data/Z LEVEL01/LEVEL01.MAP
 
@@ -454,6 +457,7 @@ help:
 	@echo "  7legion              7th Legion"
 	@echo "  kknd                 KKnD"
 	@echo "  warcraft-2           Warcraft II (data/WAR2/ALAMO.PUD)"
+	@echo "  dune2000             Dune 2000 (Data/Maps/2play1.map)"
 	@echo "  z                    Z (data/Z/LEVEL01)"
 	@echo ""
 	@echo "Tools:"
@@ -479,6 +483,7 @@ help:
 	@echo "Smoke tests (headless):"
 	@echo "  env SDL_VIDEODRIVER=dummy build/bin/dark-colony --check"
 	@echo "  env SDL_VIDEODRIVER=dummy build/bin/dark-reign --check"
+	@echo "  env SDL_VIDEODRIVER=dummy build/bin/dune2000 --check"
 	@echo "  env SDL_VIDEODRIVER=dummy build/bin/dark-colony --screenshot /tmp/dc.bmp"
 	@echo ""
 	@echo "Tools:"

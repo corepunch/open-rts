@@ -213,7 +213,7 @@ docs/               per-game findings, formats, and fidelity limits
 data/               retail files you provide (gitignored)
 ```
 
-`make` builds six binaries. The engine sources are compiled into each one
+`make` builds one binary per game. The engine sources are compiled into each one
 with that game's directory on the include path. `build/bin/dark-colony` is
 the Dark Colony program; it cannot load Warcraft II. Adding a file under
 `games/<id>/` or under an engine directory picks it up automatically.
@@ -324,6 +324,7 @@ save also stores the mission script. A game with retail audio fills a
 | Warcraft II | `build/bin/warcraft-2` | `data/WAR2` | `.PUD` maps, `DATA/MAINDAT.WAR` |
 | StarCraft | `build/bin/starcraft` | `data/STARCRAFT` | unpacked `CHK`, `GRP`, `PCX`, `FNT`, `DAT`, `TBL`, terrain |
 | Z | `build/bin/z` | `data/Z` | `.MAP` levels, native sprites and animation |
+| Dune 2000 | `build/bin/dune2000` | `data/DUNE2000` (see [layout](docs/D2K_DATA.md)) | `.MAP` terrain, `.R8` tiles, VGA palette |
 
 ### Dark Reign
 
@@ -465,6 +466,19 @@ findings are documented in [docs/Z_FORMATS.md](docs/Z_FORMATS.md) and
 ```sh
 make z
 ```
+
+### Dune 2000
+
+The scaffold in `games/dune2000/` displays terrain from the native map,
+tileset, and palette. It defaults to `Data/Maps/2play1.map`.
+
+```sh
+make dune2000
+build/bin/dune2000 --map Data/Maps/2play1.map
+```
+
+See the [data layout and smoke check](docs/D2K_DATA.md) and the
+[pinned source references](REFERENCES.md#dune-2000).
 
 ## Build
 

@@ -1,5 +1,44 @@
 # Reverse Engineering References
 
+## Dune 2000
+
+- [OpenD2K, GPL-3.0-or-later](https://github.com/OpenD2K/opend2k/tree/3442f92642d1c95e8de5d60d63c8e602cb837edb)
+  is the primary behavioral reference. Its C++ reimplementation reads the
+  original PC game data. Start with `docs/formats.md` and `src/formats/` for
+  file readers, then `src/game/` for executable-derived rules, timing, AI, and
+  mission dispatch. Source comments identify original routines and addresses.
+  Confirm those leads against the matching binary and use the original-mode
+  paths for comparison, since OpenD2K also implements new behavior.
+- [D2kEditor, MIT](https://github.com/jkoncick/D2kEditor/tree/3f2285d59692d017b6297c7914d2f4b348770f8c)
+  is the format cross-check. Start with `_map.pas`, `_mission.pas`,
+  `_tileset.pas`, and `_gamestructs.pas` for map cells, mission records, tileset
+  attributes, and game tables. Verify fields exposed for patched executables
+  before using them to interpret original files.
+- [CnCNet d2k-patches, GPL-3.0](https://github.com/CnCNet/d2k-patches/tree/39ab3cf53b038b6086f5bddf693ae60c6e873f58)
+  provides executable landmarks in `sym.asm` and declarations under `inc/`.
+  For example, `Mission__LoadObjectives` (`0x0044F8E0`) and
+  `Mission__CheckEvents` (`0x00453B90`) match the addresses cited by OpenD2K's
+  `src/game/mission.cpp`. Check addresses against the fingerprinted executable
+  and treat patched routines as evidence of CnCNet behavior.
+- [OpenRA's d2k mod, GPL-3.0](https://github.com/OpenRA/OpenRA/tree/b70cab2b43d831039b21528ac88f46180ae02b88/mods/d2k)
+  is a secondary comparison for how a modern engine models Dune 2000. Its
+  rules, units, and scripted missions reflect OpenRA's reimagining.
+
+Keep the first three sources as optional, gitignored checkouts under
+`reference/opend2k`, `reference/d2keditor`, and `reference/d2k-patches`.
+The OpenRA link is sufficient for comparison. To reproduce a pin, use the
+upstream repository URL and full revision from the corresponding link:
+
+```sh
+git init reference/opend2k
+git -C reference/opend2k fetch --depth=1 https://github.com/OpenD2K/opend2k.git 3442f92642d1c95e8de5d60d63c8e602cb837edb
+git -C reference/opend2k checkout --detach FETCH_HEAD
+```
+
+Open-RTS uses these sources for study. Its C implementation lives in
+`games/dune2000/` and loads locally provided game files as described in
+[D2K_DATA.md](docs/D2K_DATA.md).
+
 ### Z95 Replay Expansion Kit task 7 (2026-11-12)
 
 - Abandonware France lists the [Windows 95 CD-ROM](https://www.abandonware-france.org/ltf_abandon/ltf_jeu.php?fic=liens&id=1043)

@@ -1,7 +1,8 @@
 # Reverse Engineering Games
 
 Use this workflow when reproducing behavior or metadata from the original game
-executables. It applies to Dark Colony, Dark Reign, 7th Legion, Warcraft II and Z.
+executables. It applies to Dark Colony, Dark Reign, 7th Legion, Warcraft II, Z,
+and Dune 2000.
 
 ## Source of truth
 

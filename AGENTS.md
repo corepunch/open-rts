@@ -35,6 +35,9 @@ build/bin/open-rts --game 7legion data/7LEGION
 
 # Warcraft II (per-game binary; defaults to data/WAR2/ALAMO.PUD)
 build/bin/warcraft-2
+
+# Dune 2000 (per-game binary; defaults to Data/Maps/2play1.map)
+build/bin/dune2000
 ```
 
 Makefile convenience targets fill in the default paths:
@@ -44,6 +47,7 @@ make dark-reign
 make dark-colony
 make 7legion
 make warcraft-2
+make dune2000
 ```
 
 ## Smoke tests (no display required)
@@ -68,6 +72,9 @@ env SDL_VIDEODRIVER=dummy build/bin/open-rts --screenshot /private/tmp/open-rts-
 # Warcraft II
 env SDL_VIDEODRIVER=dummy build/bin/warcraft-2 --check
 env SDL_VIDEODRIVER=dummy build/bin/warcraft-2 --screenshot /private/tmp/open-rts-warcraft-2.bmp
+
+# Dune 2000
+env SDL_VIDEODRIVER=dummy build/bin/dune2000 --check
 ```
 
 ## Software renderer workaround
@@ -88,6 +95,7 @@ data/REIGN/dark    — Dark Reign game files
 data/DCOLONY       — Dark Colony game files
 data/7LEGION       — 7th Legion game files (GFX/TILES*.BIM, GFX/*.COL, SFX/)
 data/WAR2          — Warcraft II game files (DATA/MAINDAT.WAR, loose PUDs)
+data/DUNE2000      — Dune 2000 game files (see docs/D2K_DATA.md for the installation root)
 data/OpenDR        — Dark Reign reference (OpenDR)
 data/OpenKrush     — KKnD reference (OpenKrush)
 ```
@@ -241,6 +249,9 @@ reference/DOOM95/source/ — Doom95 source reconstruction (reference only)
 reference/DOOM95/dump/   — Doom95 debug info and decompilation evidence
 reference/wargus/        — Wargus (GPL-2); Warcraft II format reference, not copied
 reference/warcraft2000/  — Warcraft 2000; behavioral reference, map format not used
+reference/opend2k/       — Dune 2000 executable-derived behavior
+reference/d2keditor/     — Dune 2000 map, mission and tileset formats
+reference/d2k-patches/   — Dune 2000 executable symbols and structure declarations
 ```
 
 Use GZDoom as the main reference for modern rendering architecture, especially

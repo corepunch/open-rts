@@ -30,6 +30,7 @@ the directory below. Keep the retail files out of commits and pull requests.
 | Warcraft II | `warcraft-2` | `data/WAR2` |
 | StarCraft | `starcraft` | `data/STARCRAFT` (unpacked assets) |
 | Z | `z` | `data/Z` |
+| Dune 2000 | `dune2000` | [Dune 2000 installation layout](docs/D2K_DATA.md) |
 
 Set `game` to the ID you chose. This example builds and runs Dark Colony
 and runs its headless suite.
