@@ -92,6 +92,8 @@ bool RF_Deploy(mobj_t *unit);                        /* now, where it stands; fa
 bool RF_AntiAir(uint16_t type);                      /* its weapon reaches aircraft */
 bool RF_CanTargetHook(const mobj_t *attacker, const mobj_t *victim);    /* gameinfo_t.can_target */
 bool RF_AttackBlockedHook(const mobj_t *attacker, const mobj_t *target); /* gameinfo_t.attack_blocked */
+bool RF_CanBoardHook(const mobj_t *passenger, const mobj_t *carrier);  /* gameinfo_t.can_board */
+void RF_CarrierLostHook(mobj_t *passenger, mobj_t *carrier);           /* gameinfo_t.on_carrier_lost */
 bool RF_UnitCommand(const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target);
 void RF_AiUnits(int owner, mobj_t *const *units, int count);         /* g_ai.c's tactics */
 bool RF_Phased(const mobj_t *unit);

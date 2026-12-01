@@ -70,7 +70,7 @@ bool RF_Phased(const mobj_t *unit) {
 /* gameinfo_t.can_target: nobody shoots a soldier inside an APC or a phased Phantom, and only
  * anti-air weapons shoot at aircraft. */
 static bool can_target(const mobj_t *attacker, const mobj_t *victim) {
-    if (victim->rf_boarded || RF_Phased(victim)) return false;
+    if (victim->transport.boarded || RF_Phased(victim)) return false;
     if ((victim->traits & MF_FLY) && !RF_AntiAir(attacker->type_id)) return false;
     return true;
 }
@@ -89,57 +89,32 @@ bool RF_AttackBlockedHook(const mobj_t *attacker, const mobj_t *target) { return
 /* A unit the outside world must not see: a soldier aboard. */
 bool G_ViewerSees(const mobj_t *target, int owner, int team) {
     (void)owner; (void)team;
-    return !target->rf_boarded;
+    return !target->transport.boarded;
 }
 
 /* ── transports: the Directorate APC (Dark Reign's, C&C's) ──────────────────
  * It carries five soldiers. Told to board, a soldier walks to the APC and climbs in: it is
  * hidden, takes no orders and cannot be hurt. Unloaded, they step out round the APC; if the
- * APC is destroyed they bail out, hurt. */
+ * APC is destroyed they bail out, hurt. The shared engine (play/p_transport.c) handles the
+ * boarding tick, embark/disembark, and unload bay search; the hooks below specialise it. */
 bool RF_IsTransport(const mobj_t *unit) {
-    return unit && unit->type_id == MT_APC;
+    return P_IsTransport(unit);
 }
 
 int RF_Passengers(const mobj_t *transport, uint32_t *ids, int max) {
-    int n = 0;
-    if (!transport) return 0;
-    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        const mobj_t *u = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || !live(u) || !u->rf_boarded || u->rf_carrier != transport->id) continue;
-        if (ids && n < max) ids[n] = u->id;
-        ++n;
-    }
-    return n;
-}
-
-/* Aboard, plus those on their way. */
-static int spoken_for(const mobj_t *transport, const mobj_t *except) {
-    int n = 0;
-    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        const mobj_t *u = (const mobj_t *)th;
-        if (th->function == P_MobjThinker && u != except && live(u) && u->rf_carrier == transport->id) ++n;
-    }
-    return n;
+    return P_PassengerIds(transport, ids, max);
 }
 
 bool G_UnitCommandable(const mobj_t *unit) {
-    return !unit->rf_boarded;
+    return !unit->transport.boarded;
 }
 
 bool RF_BoardOrder(mobj_t *soldier, mobj_t *transport) {
-    if (!live(soldier) || !live(transport) || soldier->rf_boarded || !RF_IsInfantry(soldier->type_id) ||
-        !RF_IsTransport(transport) || soldier->owner != transport->owner ||
-        spoken_for(transport, soldier) >= RF_APC_SEATS) return false;
-    P_ClearMove(soldier);
-    soldier->attack.target = NULL;
-    soldier->movement.order_id = 0;
-    soldier->waypoints = (waypoints_t){0};
-    soldier->rf_carrier = transport->id;
-    P_MoveUnitTo(&level, soldier, fixed3_xy(transport->core.position));
-    return true;
+    return P_BoardOrder(soldier, transport);
 }
 
-/* A cell beside the transport a soldier can stand in: rings outward, clear ground, nobody there. */
+/* A cell beside the transport a soldier can stand in: rings outward, clear ground, nobody there.
+ * Kept for RF_UnitLost's bail-out, which searches further than the engine's footprint ring. */
 static bool free_spot(const mobj_t *soldier, const mobj_t *transport, fixed2_t *out) {
     ivec2_t c = {transport->core.position.x >> FIXED_FRAC_BITS, transport->core.position.y >> FIXED_FRAC_BITS};
     for (int r = 1; r <= 3; ++r)
@@ -153,7 +128,7 @@ static bool free_spot(const mobj_t *soldier, const mobj_t *transport, fixed2_t *
                 bool taken = false;
                 for (thinker_t *th = thinkercap.next; th && th != &thinkercap && !taken; th = th->next) {
                     const mobj_t *o = (const mobj_t *)th;
-                    if (th->function != P_MobjThinker || o == soldier || !unit_of_world(o) || o->rf_boarded ||
+                    if (th->function != P_MobjThinker || o == soldier || !unit_of_world(o) || o->transport.boarded ||
                         (o->traits & (MF_FLY | MF_NOBLOCKMAP)) || o->type_id == MT_CL_MINE) continue;
                     taken = near(o, at, FIXED_LIT(0.45));
                 }
@@ -162,21 +137,9 @@ static bool free_spot(const mobj_t *soldier, const mobj_t *transport, fixed2_t *
     return false;
 }
 
-static void embark(mobj_t *soldier, const mobj_t *transport) {
-    P_ClearMove(soldier);
-    soldier->movement.order_id = 0;
-    soldier->attack.target = NULL;
-    soldier->rf_boarded = true;
-    P_MobjSetSelected(soldier, false);
-    P_MobjSetHidden(soldier, true);
-    soldier->traits &= ~(MF_MOBILE | MF_SELECTABLE | MF_RENDERABLE | MF_ATTACK);
-    soldier->traits |= MF_NOBLOCKMAP;
-    soldier->core.position = transport->core.position;
-}
-
-static void disembark(mobj_t *soldier, fixed2_t at) {
-    soldier->rf_boarded = false;
-    soldier->rf_carrier = 0;
+static void rf_disembark(mobj_t *soldier, fixed2_t at) {
+    soldier->transport.boarded = false;
+    soldier->transport.carrier = 0;
     soldier->core.position = fixed3_from_fixed2(at, 0);
     soldier->core.momentum = fixed3_zero();
     soldier->traits = soldier->info->traits;
@@ -189,39 +152,35 @@ bool RF_Unload(mobj_t *transport) {
     bool any = false;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *u = (mobj_t *)th;
-        if (th->function != P_MobjThinker || !live(u) || !u->rf_boarded || u->rf_carrier != transport->id) continue;
+        if (th->function != P_MobjThinker || !live(u) || !u->transport.boarded || u->transport.carrier != transport->id) continue;
         fixed2_t at;
         if (!free_spot(u, transport, &at)) break;
-        disembark(u, at);
+        rf_disembark(u, at);
         any = true;
     }
     return any;
 }
 
-static void tick_boarding(mobj_t *soldier) {
-    mobj_t *transport = P_MobjById(soldier->rf_carrier);
-    if (soldier->rf_boarded) {
-        if (live(transport)) soldier->core.position = transport->core.position;
-        else disembark(soldier, fixed3_xy(soldier->core.position));
-        return;
-    }
-    if (!live(transport) || transport->owner != soldier->owner) { soldier->rf_carrier = 0; return; }
-    if (near(soldier, fixed3_xy(transport->core.position), FIXED_LIT(1.1))) {
-        if (RF_Passengers(transport, NULL, 0) < RF_APC_SEATS) embark(soldier, transport);
-        else { soldier->rf_carrier = 0; P_ClearMove(soldier); }
-        return;
-    }
-    /* The APC may be driving: follow it, a fresh path every half second. */
-    if (!P_HasMoveOrder(soldier) || (leveltime + soldier->id) % (RTS_TICRATE / 2) == 0)
-        if (!P_MoveUnitTo(&level, soldier, fixed3_xy(transport->core.position)) && !P_HasMoveOrder(soldier))
-            soldier->rf_carrier = 0;
+/* gameinfo_t.can_board: only infantry boards an APC. */
+bool RF_CanBoardHook(const mobj_t *passenger, const mobj_t *carrier) {
+    (void)carrier;
+    return RF_IsInfantry(passenger->type_id);
+}
+
+/* gameinfo_t.on_carrier_lost: RF_UnitLost (G_UnitKilled) handles the bail-out at death time
+ * while the carrier is still present; this hook is the fallback if P_TickTransport finds an
+ * orphan later — just kill and remove them. */
+void RF_CarrierLostHook(mobj_t *passenger, mobj_t *carrier) {
+    (void)carrier;
+    P_DamageMobj(passenger, NULL, passenger->hp);
+    P_RemoveMobj(passenger);
 }
 
 /* An order that replaces what a soldier was doing calls off its boarding. */
 void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, bool late) {
     if (late || cmd->order == TC_BOARD) return;
     for (int i = 0; i < count; ++i)
-        if (units[i] && !units[i]->rf_boarded) units[i]->rf_carrier = 0;
+        P_InterruptBoarding(units[i]);
 }
 
 /* ── deploying: the Sentry Truck and the Drill Rig ──────────────────────────
@@ -249,7 +208,7 @@ static bool ground_clear(const mobj_t *self, irect_t cells) {
         }
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *o = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || o == self || !unit_of_world(o) || o->rf_boarded ||
+        if (th->function != P_MobjThinker || o == self || !unit_of_world(o) || o->transport.boarded ||
             (o->traits & MF_FLY) || o->type_id == MT_CL_MINE) continue;
         irect_t at = RF_IsStructure(o) ? P_MobjCells(o) :
             (irect_t){o->core.position.x >> FIXED_FRAC_BITS, o->core.position.y >> FIXED_FRAC_BITS, 1, 1};
@@ -262,7 +221,7 @@ static bool ground_clear(const mobj_t *self, irect_t cells) {
 bool RF_Deploy(mobj_t *unit) {
     uint16_t to = live(unit) ? deploys_to(unit->type_id) : 0;
     const mobjtype_t *type = to ? P_ActorType(to) : NULL;
-    if (!type || unit->rf_boarded) return false;
+    if (!type || unit->transport.boarded) return false;
     if (type->footprint.w > 0) {
         ivec2_t corner = fixed2_footprint_corner(fixed3_xy(unit->core.position), type->footprint);
         irect_t cells = {corner.x, corner.y, type->footprint.w, type->footprint.h};
@@ -309,7 +268,7 @@ static void tick_crane(mobj_t *crane, mobj_t *const *mobjs, int count) {
     mobj_t *best = NULL;
     for (int i = 0; i < count; ++i) {
         mobj_t *u = mobjs[i];
-        if (u == crane || !unit_of_world(u) || u->team != crane->team || u->hp >= u->max_hp || u->rf_boarded ||
+        if (u == crane || !unit_of_world(u) || u->team != crane->team || u->hp >= u->max_hp || u->transport.boarded ||
             RF_IsInfantry(u->type_id) || u->type_id == MT_CL_MINE || RF_IsSite(u) ||
             !near(u, fixed3_xy(crane->core.position), reach_to(u, FIXED_LIT(2.0)))) continue;
         if (!best || (int64_t)u->hp * best->max_hp < (int64_t)best->hp * u->max_hp) best = u;
@@ -332,7 +291,7 @@ static void tick_cantor(mobj_t *cantor, mobj_t *const *mobjs, int count) {
     for (int i = 0; i < count; ++i) {
         mobj_t *u = mobjs[i];
         if (!unit_of_world(u) || u->team != cantor->team || !RF_IsInfantry(u->type_id) || u->hp >= u->max_hp ||
-            u->rf_boarded || !near(u, fixed3_xy(cantor->core.position), FIXED_LIT(3.0))) continue;
+            u->transport.boarded || !near(u, fixed3_xy(cantor->core.position), FIXED_LIT(3.0))) continue;
         for (int k = 0; k < 3; ++k) {
             if (hurt[k] && (int64_t)hurt[k]->hp * u->max_hp <= (int64_t)u->hp * hurt[k]->max_hp) continue;
             for (int m = 2; m > k; --m) hurt[m] = hurt[m - 1];
@@ -352,7 +311,7 @@ static void tick_crusher(mobj_t *crusher, mobj_t *const *mobjs, int count) {
     if (!P_HasMoveOrder(crusher) && crusher->core.momentum.x == 0 && crusher->core.momentum.y == 0) return;
     for (int i = 0; i < count; ++i) {
         mobj_t *u = mobjs[i];
-        if (!unit_of_world(u) || u->team == crusher->team || !RF_IsInfantry(u->type_id) || u->rf_boarded ||
+        if (!unit_of_world(u) || u->team == crusher->team || !RF_IsInfantry(u->type_id) || u->transport.boarded ||
             u->allegiance == ALLEGIANCE_NEUTRAL || !near(u, fixed3_xy(crusher->core.position), FIXED_LIT(0.6))) continue;
         P_DamageMobj(u, crusher, u->hp);
     }
@@ -396,7 +355,7 @@ static void blast_at(mobj_t *source, fixed2_t at, fixed_t radius, int damage, in
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *o = (mobj_t *)th;
         if (th->function != P_MobjThinker || o == spare || o == source || !unit_of_world(o) || o->team == team ||
-            o->rf_boarded || (o->traits & MF_FLY) || o->allegiance == ALLEGIANCE_NEUTRAL) continue;
+            o->transport.boarded || (o->traits & MF_FLY) || o->allegiance == ALLEGIANCE_NEUTRAL) continue;
         if (near(o, at, reach_to(o, radius))) P_DamageMobj(o, source, RF_ShieldDamage(o, damage));
     }
 }
@@ -406,7 +365,7 @@ static void tick_mine(mobj_t *mine, mobj_t *const *mobjs, int count) {
     for (int i = 0; i < count; ++i) {
         mobj_t *u = mobjs[i];
         if (!unit_of_world(u) || u->team == mine->team || !(u->traits & MF_MOBILE) || (u->traits & MF_FLY) ||
-            u->rf_boarded || u->allegiance == ALLEGIANCE_NEUTRAL || !near(u, at, FIXED_LIT(0.55))) continue;
+            u->transport.boarded || u->allegiance == ALLEGIANCE_NEUTRAL || !near(u, at, FIXED_LIT(0.55))) continue;
         P_DamageMobj(u, mine, RF_ShieldDamage(u, 180));
         blast_at(mine, at, FIXED_LIT(1.25), 90, mine->team, u);
         mobj_t *boom = spawn_fx(MT_FX_BOOM, at, 0);
@@ -535,7 +494,7 @@ bool RF_PlayRite(int owner, int slot, fixed2_t at) {
     case RF_RITE_WARD:
         for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
             mobj_t *u = (mobj_t *)th;
-            if (th->function != P_MobjThinker || !unit_of_world(u) || u->team != team || u->rf_boarded ||
+            if (th->function != P_MobjThinker || !unit_of_world(u) || u->team != team || u->transport.boarded ||
                 u->type_id == MT_CL_MINE || !near(u, at, reach_to(u, radius))) continue;
             if (rite == RF_RITE_WARD) {
                 if (!RF_IsStructure(u)) u->rf_ward = WARD_TICS;
@@ -585,7 +544,7 @@ static void tick_strikes(void) {
         s->used = 0;
         for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
             mobj_t *o = (mobj_t *)th;
-            if (th->function != P_MobjThinker || !unit_of_world(o) || o->team == s->team || o->rf_boarded ||
+            if (th->function != P_MobjThinker || !unit_of_world(o) || o->team == s->team || o->transport.boarded ||
                 o->allegiance == ALLEGIANCE_NEUTRAL || !near(o, s->at, reach_to(o, RF_RiteRadius(RF_RITE_STRIKE)))) continue;
             P_DamageMobj(o, NULL, RF_ShieldDamage(o, STRIKE_DAMAGE));
         }
@@ -633,8 +592,7 @@ void RF_UnitsTicker(level_t *map, mobj_t *const *mobjs, int count) {
     for (int i = 0; i < count; ++i) {
         mobj_t *u = mobjs[i];
         if (!unit_of_world(u)) continue;
-        if (u->rf_carrier) tick_boarding(u);
-        if (u->rf_boarded) continue;
+        if (u->transport.boarded) continue;
         tick_phase(u);
         /* Aircraft draw over everything on the ground (the renderer sorts by height first). */
         if (u->traits & MF_FLY) u->core.position.z = FIXED_ONE / 64;
@@ -656,10 +614,10 @@ void RF_UnitLost(mobj_t *victim) {
     if (!RF_IsTransport(victim)) return;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *u = (mobj_t *)th;
-        if (th->function != P_MobjThinker || !live(u) || !u->rf_boarded || u->rf_carrier != victim->id) continue;
+        if (th->function != P_MobjThinker || !live(u) || !u->transport.boarded || u->transport.carrier != victim->id) continue;
         fixed2_t at;
         bool room = free_spot(u, victim, &at);
-        disembark(u, room ? at : fixed3_xy(victim->core.position));
+        rf_disembark(u, room ? at : fixed3_xy(victim->core.position));
         if (room) u->hp = u->hp / 2 > 0 ? u->hp / 2 : 1;
         else P_DamageMobj(u, NULL, u->hp);
     }
@@ -689,7 +647,7 @@ static int crowd(mobj_t *const *units, int count, fixed2_t at, fixed_t reach, in
     int n = 0;
     for (int i = 0; i < count; ++i) {
         const mobj_t *o = units[i];
-        if (!unit_of_world(o) || o->team == team || o->rf_boarded || o->allegiance == ALLEGIANCE_NEUTRAL ||
+        if (!unit_of_world(o) || o->team == team || o->transport.boarded || o->allegiance == ALLEGIANCE_NEUTRAL ||
             o->type_id == MT_CL_MINE || !near(o, at, reach_to(o, reach))) continue;
         n += RF_IsStructure(o) ? 2 : 1;
     }
@@ -713,7 +671,7 @@ void RF_AiUnits(int owner, mobj_t *const *units, int count) {
         int best_score = 0;
         for (int i = 0; i < count; ++i) {
             const mobj_t *u = units[i];
-            if (!unit_of_world(u) || u->rf_boarded || u->type_id == MT_CL_MINE) continue;
+            if (!unit_of_world(u) || u->transport.boarded || u->type_id == MT_CL_MINE) continue;
             fixed2_t at = fixed3_xy(u->core.position);
             int score = 0;
             if (rite == RF_RITE_STRIKE) {
@@ -727,7 +685,7 @@ void RF_AiUnits(int owner, mobj_t *const *units, int count) {
                 int missing = 0, threatened = crowd(units, count, at, FIXED_LIT(5), team);
                 for (int j = 0; j < count; ++j) {
                     const mobj_t *f = units[j];
-                    if (unit_of_world(f) && f->team == team && !RF_IsStructure(f) && !f->rf_boarded &&
+                    if (unit_of_world(f) && f->team == team && !RF_IsStructure(f) && !f->transport.boarded &&
                         f->type_id != MT_CL_MINE && near(f, at, FIXED_LIT(3))) missing += f->max_hp - f->hp;
                 }
                 score = rite == RF_RITE_MENDING ? (missing >= 700 ? missing : 0)

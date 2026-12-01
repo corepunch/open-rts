@@ -96,7 +96,7 @@ bool W2_ReturnGoods(mobj_t *unit) {
     }
     W2_InterruptHarvest(unit);
     W2_InterruptRepair(unit); W2_InterruptBuild(unit);
-    unit->w2.carrier = 0;
+    unit->transport.carrier = 0;
     unit->w2.stand_ground = false;
     P_ClearMove(unit);
     unit->attack.target = NULL;
@@ -117,7 +117,7 @@ bool W2_HarvestOrder(mobj_t *unit, fixed2_t goal) {
         if (!P_ApproachFootprint(unit, vent->cell, vent->footprint, &bay)) return false;
         W2_InterruptHarvest(unit);
         W2_InterruptRepair(unit); W2_InterruptBuild(unit);
-        unit->w2.carrier = 0;
+        unit->transport.carrier = 0;
         unit->w2.stand_ground = false;
         unit->attack.target = NULL;
         unit->harvest.target = i;

@@ -726,6 +726,7 @@ typedef struct mobjtype_s {
      * ground but leaves it passable, 'x' blocks it. NULL fills the rectangle. */
     const char *foundation;
     bool corner_anchor; /* Native object position is the footprint's top-left. */
+    uint8_t transport_capacity; /* Max passengers; 0 = not a transport. */
 } mobjtype_t;
 
 /* A state is a run of `count` consecutive sprite frames sharing one action,
@@ -891,6 +892,12 @@ struct gameinfo_s {
     /* Optional per-object palette translation. Used when a game's sprite
      * owner can differ from its sight/AI team after ownership changes. */
     int (*mobj_palette)(const struct mobj_s *mobj);
+    /* Optional transport hooks. can_board returns false to block a boarding
+     * order the engine would otherwise accept (wrong domain, not infantry,
+     * etc.). on_carrier_lost runs for each boarded passenger when its
+     * carrier dies: the game may bail them out (RF) or kill them (WC2). */
+    bool (*can_board)(const struct mobj_s *passenger, const struct mobj_s *carrier);
+    void (*on_carrier_lost)(struct mobj_s *passenger, struct mobj_s *carrier);
 };
 
 /* State-machine and presentation fields of an ordinary mobj. */
@@ -988,6 +995,12 @@ struct mobj_s {
         bool plan_pending;   /* Order accepted; the planner has not produced a route yet. */
         uint32_t plan_seq;   /* FIFO position in the time-sliced planning queue. */
     } movement;
+    struct {
+        uint32_t carrier;
+        bool boarded;
+        bool unloading;
+        uint32_t unload_one;
+    } transport;
     MOBJ_GAME_FIELDS
 };
 
@@ -3011,6 +3024,27 @@ bool P_HarvesterWorksOutside(const mobj_t *unit, const resourcevent_t *vent);
 /* Scales a harvested credit amount by the owner's 8.8 income_scale. */
 int P_ScaleIncome(const level_t *map, int owner, int amount);
 void P_AddResource(level_t *map, int owner, int resource, int amount);
+
+/* Chebyshev distance in cells between two footprint rectangles; 0 when
+ * they overlap or touch, 1 when separated by one cell, etc. */
+static inline int P_CellDistance(const mobj_t *a, const mobj_t *b) {
+    irect_t ac = P_MobjCells(a), bc = P_MobjCells(b);
+    int dx = ac.x > bc.x ? ac.x - bc.x - bc.w + 1 : bc.x - ac.x - ac.w + 1;
+    int dy = ac.y > bc.y ? ac.y - bc.y - bc.h + 1 : bc.y - ac.y - ac.h + 1;
+    int d = dx > dy ? dx : dy;
+    return d > 0 ? d : 0;
+}
+
+/* ── transport / boarding ─────────────────────────────────────────────── */
+bool P_IsTransport(const mobj_t *unit);
+int  P_PassengerCount(const mobj_t *carrier);
+int  P_PassengerIds(const mobj_t *carrier, uint32_t *ids, int max);
+bool P_BoardOrder(mobj_t *passenger, mobj_t *carrier);
+bool P_UnloadOrder(mobj_t *carrier, fixed2_t goal);
+bool P_UnloadPassengerOrder(mobj_t *carrier, uint32_t passenger, fixed2_t goal);
+bool P_TickTransport(mobj_t *unit);
+bool P_FindUnloadBay(mobj_t *passenger, const mobj_t *carrier, fixed2_t *bay);
+void P_InterruptBoarding(mobj_t *unit);
 
 void debug_effects_log(const char *fmt, ...);
 

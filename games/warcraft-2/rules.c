@@ -85,6 +85,23 @@ static const factionvariant_t orc_variants[] = {
     [W2_VARIANT_AIR] = VARIANT(orc_air_opening, ROSTER(orc_air_roster), .defenses = 2),
 };
 
+static const AiDoctrine human_plus = {
+    .workers = 20, .supply_buffer = 4, .defenses = 2, .research = 70,
+    .counter = 60, .attack_ratio = 100, .retreat_ratio = 45,
+    .roster = { {3,0},{W2_UI_FARM,0},{1,35},{5,30},{9,25},{7,10},{200 + MT_MAGE,12},
+                {200 + MT_GRYPHON_RIDER,8},{200 + MT_HUMAN_GUARD_TOWER,0},
+                {200 + MT_HUMAN_CANNON_TOWER,0},{W2_UI_HUMAN_WATCH_TOWER,0} },
+    .roster_count = 11,
+};
+static const AiDoctrine orc_plus = {
+    .workers = 20, .supply_buffer = 4, .defenses = 2, .research = 60,
+    .counter = 60, .attack_ratio = 70, .retreat_ratio = 25,
+    .roster = { {4,0},{W2_UI_PIG_FARM,0},{2,40},{6,25},{10,30},{8,12},{200 + MT_DEATH_KNIGHT,10},
+                {200 + MT_DRAGON,8},{200 + MT_ORC_GUARD_TOWER,0},
+                {200 + MT_ORC_CANNON_TOWER,0},{W2_UI_ORC_WATCH_TOWER,0} },
+    .roster_count = 11,
+};
+
 static const faction_t factions[2] = {
     [0] = { .name = "Human", START(human_start), OPENING(human_opening),
         .wave_interval_ms = 60000, .wave_min_size = 6, .wave_max_size = 16,
@@ -95,7 +112,8 @@ static const faction_t factions[2] = {
             .roster = { {3,0},{W2_UI_FARM,0},{1,40},{5,30},{9,25},{7,10},{200 + MT_MAGE,10},
                         {200 + MT_GRYPHON_RIDER,5},{200 + MT_HUMAN_GUARD_TOWER,0},
                         {200 + MT_HUMAN_CANNON_TOWER,0},{W2_UI_HUMAN_WATCH_TOWER,0} },
-            .roster_count = 11 } },
+            .roster_count = 11 },
+        .level_doctrine = { [AI_LEVEL_PLUS] = &human_plus } },
     [1] = { .name = "Orc", START(orc_start), OPENING(orc_opening),
         .wave_interval_ms = 45000, .wave_min_size = 4, .wave_max_size = 16,
         .variants = orc_variants, .variant_count = 2,
@@ -105,7 +123,8 @@ static const faction_t factions[2] = {
             .roster = { {4,0},{W2_UI_PIG_FARM,0},{2,45},{6,25},{10,30},{8,10},{200 + MT_DEATH_KNIGHT,8},
                         {200 + MT_DRAGON,5},{200 + MT_ORC_GUARD_TOWER,0},
                         {200 + MT_ORC_CANNON_TOWER,0},{W2_UI_ORC_WATCH_TOWER,0} },
-            .roster_count = 11 } },
+            .roster_count = 11 },
+        .level_doctrine = { [AI_LEVEL_PLUS] = &orc_plus } },
 };
 
 /* The PUD names each slot's side; a map without one tells by what the owner

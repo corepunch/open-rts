@@ -141,10 +141,10 @@ static int shore(void) {
     CHECK(fixed2_near(fixed3_xy(transport->core.position), FIXED2_LIT(11, 13), FIXED_LIT(0.01)));
     mobj_t *passenger = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 12.5));
     CHECK(W2_BoardOrder(passenger, transport));
-    P_Ticker(); CHECK(passenger->w2.boarded);
+    P_Ticker(); CHECK(passenger->transport.boarded);
     CHECK(W2_UnloadOrder(transport, fixed3_xy(transport->core.position)));
     for (int i = 0; i < 10; ++i) P_Ticker();
-    CHECK(!passenger->w2.boarded);
+    CHECK(!passenger->transport.boarded);
     fixed2_t at = fixed3_xy(passenger->core.position);
     CHECK(P_CheckPosition(&level, passenger, at));
     return 0;
@@ -196,6 +196,7 @@ static int fleet(int side) {
     }
     return 0;
 }
+
 
 /* Ships cover 2x2 tiles: they plan, sail and dock on tile corners, need a
  * channel two tiles wide, and land units still use tile centres. */

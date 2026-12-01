@@ -125,7 +125,7 @@ static void call_transport(mobj_t *const *troops, int count, ivec2_t goal) {
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *unit = (mobj_t *)th;
         if (th->function != P_MobjThinker || !alive(unit) || unit->owner != troops[0]->owner ||
-            !stats(unit)->transport_capacity || unit->w2.ferry.phase || unit->w2.unloading) continue;
+            !stats(unit)->transport_capacity || unit->w2.ferry.phase || unit->transport.unloading) continue;
         int64_t d = fixed2_distance_squared64(centre, fixed3_xy(unit->core.position));
         if (!ship || d < best) { ship = unit; best = d; }
     }
@@ -166,8 +166,8 @@ static int aboard(const mobj_t *ship, bool *boarding) {
     *boarding = false;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *unit = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || !alive(unit) || unit->w2.carrier != ship->id) continue;
-        if (unit->w2.boarded) ++count;
+        if (th->function != P_MobjThinker || !alive(unit) || unit->transport.carrier != ship->id) continue;
+        if (unit->transport.boarded) ++count;
         else *boarding = true;
     }
     return count;
@@ -194,7 +194,7 @@ static void run_ferry(mobj_t *ship, mobj_t *const *units, int count) {
     int loaded = aboard(ship, &boarding);
     int room = stats(ship)->transport_capacity - loaded;
     if (ship->w2.ferry.phase == FERRY_SAIL) {
-        if (ship->w2.unloading || loaded) return;
+        if (ship->transport.unloading || loaded) return;
         mobj_t *landed[count > 0 ? count : 1];
         int n = 0;
         for (int i = 0; i < count; ++i)
@@ -219,7 +219,7 @@ static void run_ferry(mobj_t *ship, mobj_t *const *units, int count) {
     for (int i = 0; i < count && room > 0; ++i) {
         mobj_t *unit = units[i];
         if (!alive(unit) || unit->owner != ship->owner || !land_unit(unit) || !(unit->traits & MF_ATTACK) ||
-            (unit->traits & MF_NOAUTOTARGET) || unit->w2.carrier || unit->w2.build_phase ||
+            (unit->traits & MF_NOAUTOTARGET) || unit->transport.carrier || unit->w2.build_phase ||
             P_HasMoveOrder(unit) || fighting(unit) || W2_Distance(unit, ship) > FERRY_REACH ||
             (stats(unit)->attributes & W2_HERO) || reach(unit, ship->w2.ferry.to, 3, NULL)) continue;
         if (W2_BoardOrder(unit, ship)) { boarding = true; --room; }
@@ -228,8 +228,8 @@ static void run_ferry(mobj_t *ship, mobj_t *const *units, int count) {
     if (boarding && room > 0 && !late) return;
     /* Out of patience: sail with whoever is aboard and let the rest go. */
     for (int i = 0; i < count && late; ++i)
-        if (units[i]->w2.carrier == ship->id && !units[i]->w2.boarded) {
-            units[i]->w2.carrier = 0;
+        if (units[i]->transport.carrier == ship->id && !units[i]->transport.boarded) {
+            units[i]->transport.carrier = 0;
             P_ClearMove(units[i]);
         }
     if (!loaded) {
@@ -303,14 +303,17 @@ static int worth(const mobj_t *caster, int spell, const mobj_t *target, mobj_t *
         int n = enemy ? clump(caster, units, count, cell_of(target)) : 0;
         return n >= 3 ? n : 0;
     }
+    case W2_SPELL_DEATH_COIL: return enemy && organic && warrior ? target->hp : 0;
+    case W2_SPELL_FIREBALL: return enemy && warrior ? s->priority : 0;
     default: return 0;
     }
 }
 
 static bool cast_best(mobj_t *caster, mobj_t *const *units, int count) {
     static const w2_spell_id_t order[] = {
-        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY, W2_SPELL_POLYMORPH,
-        W2_SPELL_BLOODLUST, W2_SPELL_HASTE, W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD, W2_SPELL_WHIRLWIND,
+        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY, W2_SPELL_DEATH_COIL,
+        W2_SPELL_POLYMORPH, W2_SPELL_BLOODLUST, W2_SPELL_HASTE, W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD,
+        W2_SPELL_WHIRLWIND, W2_SPELL_FIREBALL,
     };
     bool battle = false;
     for (int i = 0; i < count && !battle; ++i)
@@ -372,7 +375,7 @@ static void rally(level_t *map, int owner, mobj_t *const *units, int count) {
         const mobj_t *unit = units[i];
         if (!alive(unit) || unit->owner != owner) continue;
         if (!hall && (stats(unit)->flags & W2_HALL)) hall = unit;
-        if (!walker && land_unit(unit) && !unit->w2.boarded) walker = unit;
+        if (!walker && land_unit(unit) && !unit->transport.boarded) walker = unit;
     }
     ivec2_t spot;
     if (!hall || !walker || !rally_spot(owner, hall, walker, &spot)) return;
@@ -385,7 +388,7 @@ static void rally(level_t *map, int owner, mobj_t *const *units, int count) {
     for (int i = 0; i < count; ++i) {
         mobj_t *unit = units[i];
         if (!alive(unit) || unit->owner != owner || !land_unit(unit) || !(unit->traits & MF_ATTACK) ||
-            (unit->traits & MF_NOAUTOTARGET) || unit->w2.carrier || unit->w2.build_phase || unit->w2.cast.spell ||
+            (unit->traits & MF_NOAUTOTARGET) || unit->transport.carrier || unit->w2.build_phase || unit->w2.cast.spell ||
             P_HasMoveOrder(unit) || fighting(unit)) continue;
         fixed2_t at = fixed3_xy(unit->core.position);
         if (fixed2_distance_squared64(at, fixed2_cell_center(spot)) > fixed_sq64(FIXED_FROM_INT(RALLY_SPREAD)) &&
@@ -401,7 +404,7 @@ void w2_ai_tactics(level_t *map, int owner, mobj_t *const *units, int count) {
         mobj_t *unit = units[i];
         if (!alive(unit) || unit->owner != owner) continue;
         if (unit->w2.ferry.phase) run_ferry(unit, units, count);
-        else if (stats(unit)->mana.max && !unit->w2.cast.spell && !unit->w2.boarded &&
+        else if (stats(unit)->mana.max && !unit->w2.cast.spell && !unit->transport.boarded &&
                  (unit->traits & MF_MOBILE)) cast_best(unit, units, count);
     }
 }

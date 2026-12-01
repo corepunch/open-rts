@@ -1,0 +1,5 @@
+#ifndef GAME_CONFIG_H
+#define GAME_CONFIG_H
+#define RTS_MAX_PRODUCTION_QUEUE 9
+#define LEVEL_GAME_FIELDS
+#endif

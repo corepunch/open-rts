@@ -2249,6 +2249,8 @@ void w2_build_info(void) {
         .draw_overlays = w2_draw_buffs,
         .sound = &w2_soundinfo,
         .draw_fog = w2_draw_fog,
+        .can_board = w2_can_board,
+        .on_carrier_lost = w2_on_carrier_lost,
     };
 }
 

@@ -207,7 +207,7 @@ bool W2_TransformUnit(mobj_t *unit, uint16_t type) {
     unit->speed = unit->info->speed;
     if (!unit->w2.mana && to->w2.mana.max) unit->w2.mana = to->w2.mana.initial;
     unit->traits = (unit->traits & (MF_SELECTED | MF_DONTDRAW)) | unit->info->traits;
-    if (unit->w2.boarded) {
+    if (unit->transport.boarded) {
         unit->traits &= ~(MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE);
         unit->traits |= MF_NOBLOCKMAP;
     }
@@ -562,8 +562,9 @@ static int w2_ai_level(const level_t *map, int owner) {
     if (netgame ? D_PlayerIsHuman(owner) : owner == consoleplayer) return AI_LEVEL_NONE;
     const w2_pud_t *pud = map ? map->native_data : NULL;
     if (pud && pud->owners[owner] != 4 && pud->owners[owner] != 5) return AI_LEVEL_NONE;
-    if (W2_AiScript(map, owner) == W2_AI_PASSIVE) return AI_LEVEL_NONE;
-    return AI_LEVEL_NORMAL;
+    int script = W2_AiScript(map, owner);
+    if (script == W2_AI_PASSIVE) return AI_LEVEL_NONE;
+    return (script >= 2 && script < W2_AI_SEA) ? AI_LEVEL_PLUS : AI_LEVEL_NORMAL;
 }
 
 /* A cell the owner's land units stand on, if it has any. */
@@ -741,7 +742,7 @@ static bool w2_ai_is_town(const mobj_t *unit) {
 /* A worker with a building job is spoken for, and so is a soldier
  * boarding or aboard a transport, and a transport on a ferry job. */
 static bool w2_ai_busy(const mobj_t *unit) {
-    return unit && (unit->w2.build_phase != W2_BUILD_NONE || unit->w2.carrier || unit->w2.ferry.phase);
+    return unit && (unit->w2.build_phase != W2_BUILD_NONE || unit->transport.carrier || unit->w2.ferry.phase);
 }
 
 /* The depot the worker's trips will run from: its owner's nearest store
@@ -830,8 +831,7 @@ static int unlock(int owner, int ui, int depth) {
 
 /* Research for sight alone, and spells the computer never casts. */
 static bool ai_skips(int id) {
-    return id == W2_UPGRADE_RANGER_SCOUTING || id == W2_UPGRADE_BERSERKER_SCOUTING ||
-        id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RUNES || id == W2_UPGRADE_RAISE_DEAD ||
+    return id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RUNES || id == W2_UPGRADE_RAISE_DEAD ||
         id == W2_UPGRADE_UNHOLY_ARMOR;
 }
 

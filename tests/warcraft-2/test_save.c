@@ -32,7 +32,7 @@ int main(void) {
     first->w2.cast.spell = W2_SPELL_HASTE;
     first->w2.cast.target = other->id;
     first->w2.repair.target = other->id;
-    first->w2.carrier = other->id;
+    first->transport.carrier = other->id;
     level.w2_research[consoleplayer] = UINT64_C(1) << W2_UPGRADE_DEATH_AND_DECAY;
     level.player_resources[consoleplayer][0] = 1234;
     level.w2_tally[consoleplayer] = (w2_tally_t){.units = 4, .buildings = 2, .resources = {900, 450, 70},
@@ -106,7 +106,7 @@ int main(void) {
           W2_Tally(consoleplayer)->razings == 1 && W2_Tally(consoleplayer)->score == 640);
     CHECK(first->w2.mana == 123 && first->w2.buffs[W2_BUFF_HASTE] == 456);
     CHECK(first->w2.cast.spell == W2_SPELL_HASTE && first->w2.cast.target == other_id);
-    CHECK(first->w2.repair.target == other_id && first->w2.carrier == other_id);
+    CHECK(first->w2.repair.target == other_id && first->transport.carrier == other_id);
     CHECK(W2_HasResearch(consoleplayer, W2_UPGRADE_DEATH_AND_DECAY));
     shot = by_id(shot_id);
     CHECK(shot && shot->target == first && shot->w2.fx.subject == other_id && shot->w2.fx.basic == 12);

@@ -101,8 +101,8 @@ bool W2_GroundOrder(mobj_t *unit, fixed3_t point) {
     W2_InterruptRepair(unit);
     W2_InterruptHarvest(unit);
     W2_InterruptBuild(unit);
-    unit->w2.carrier = 0;
-    unit->w2.unloading = false;
+    unit->transport.carrier = 0;
+    unit->transport.unloading = false;
     unit->w2.stand_ground = false;
     unit->w2.cast.spell = 0;
     unit->waypoints = (waypoints_t){0};

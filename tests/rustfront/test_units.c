@@ -98,7 +98,7 @@ static int test_transport(void) {
     for (int t = 0; t < 20 * RTS_TICRATE && RF_Passengers(apc, NULL, 0) < 3; ++t) run(model, 1);
     CHECK(RF_Passengers(apc, NULL, 0) == 3);
     for (int i = 0; i < 3; ++i) {
-        CHECK(men[i]->rf_boarded && !G_UnitCommandable(men[i]) && !(men[i]->traits & MF_SELECTABLE));
+        CHECK(men[i]->transport.boarded && !G_UnitCommandable(men[i]) && !(men[i]->traits & MF_SELECTABLE));
         CHECK(!RF_CanTargetHook(tank, men[i]));
     }
     /* They ride along. */
@@ -112,12 +112,16 @@ static int test_transport(void) {
     order(0, TC_BOARD, more, 3, apc, fixed3_xy(apc->core.position));
     run(model, 10 * RTS_TICRATE);
     CHECK(RF_Passengers(apc, NULL, 0) == RF_APC_SEATS);
-    CHECK(!more[2]->rf_boarded && more[2]->rf_carrier == 0);
+    { int rejected = 0;
+      for (int i = 0; i < 3; ++i)
+          rejected += !more[i]->transport.boarded && more[i]->transport.carrier == 0;
+      CHECK(rejected == 1);
+    }
     /* Unloaded, they stand round it, visible and in command again. */
     order(0, TC_UNLOAD, &apc, 1, NULL, (fixed2_t){0});
     CHECK(RF_Passengers(apc, NULL, 0) == 0);
     for (int i = 0; i < 3; ++i) {
-        CHECK(!men[i]->rf_boarded && (men[i]->traits & MF_SELECTABLE) && !P_MobjIsHidden(men[i]));
+        CHECK(!men[i]->transport.boarded && (men[i]->traits & MF_SELECTABLE) && !P_MobjIsHidden(men[i]));
         CHECK(fixed2_distance_squared64(fixed3_xy(men[i]->core.position), fixed3_xy(apc->core.position)) <=
               (int64_t)FIXED_LIT(3.5) * FIXED_LIT(3.5));
     }
@@ -128,7 +132,7 @@ static int test_transport(void) {
     int hp = men[0]->hp;
     P_DamageMobj(apc, tank, apc->hp);
     run(model, 2);
-    for (int i = 0; i < 3; ++i) CHECK(live(men[i]) && !men[i]->rf_boarded);
+    for (int i = 0; i < 3; ++i) CHECK(live(men[i]) && !men[i]->transport.boarded);
     CHECK(men[0]->hp == hp / 2);
     rts_game_model_destroy(model);
     puts("PASS: the APC carries five soldiers out of reach, unloads them, and they bail out of its wreck");

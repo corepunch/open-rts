@@ -5,13 +5,7 @@
 
 /* Wargus repairs once per complete worker animation, using the TARGET's
  * RepairHp/RepairCosts. The worker pays, including when helping an ally. */
-int W2_Distance(const mobj_t *a, const mobj_t *b) {
-    irect_t ac = P_MobjCells(a), bc = P_MobjCells(b);
-    int dx = ac.x > bc.x ? ac.x - bc.x - bc.w + 1 : bc.x - ac.x - ac.w + 1;
-    int dy = ac.y > bc.y ? ac.y - bc.y - bc.h + 1 : bc.y - ac.y - ac.h + 1;
-    int distance = dx > dy ? dx : dy;
-    return distance > 0 ? distance : 0;
-}
+int W2_Distance(const mobj_t *a, const mobj_t *b) { return P_CellDistance(a, b); }
 
 static bool repairable(const mobj_t *worker, const mobj_t *target) {
     return worker && target && worker != target && worker->owner < 8 &&
@@ -42,7 +36,7 @@ bool W2_RepairOrder(mobj_t *worker, mobj_t *target) {
     W2_InterruptBuild(worker);
     W2_InterruptHarvest(worker);
     W2_InterruptRepair(worker);
-    worker->w2.carrier = 0;
+    worker->transport.carrier = 0;
     worker->harvest.phase = HARVEST_PHASE_NONE;
     worker->harvest.target = -1;
     worker->harvest.base = NULL;
