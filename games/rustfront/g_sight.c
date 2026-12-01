@@ -33,7 +33,7 @@ int RF_SightCells(uint16_t type) {
 
 /* A site sees only its own surroundings until it is finished. Effects and shots see nothing. */
 bool G_SightRadius(const mobj_t *actor, int *radius) {
-    if (actor->rf_boarded) { *radius = 0; return true; } /* a soldier inside an APC */
+    if (actor->transport.boarded) { *radius = 0; return true; } /* a soldier inside an APC */
     int cells = RF_SightCells(actor->type_id);
     if (!cells) return *radius > 0;
     *radius = RF_IsSite(actor) ? 3 : cells;

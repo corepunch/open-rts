@@ -277,7 +277,7 @@ static int commands(command_t out[3]) {
         if (th->function != P_MobjThinker || !own_selected(u)) continue;
         if (u->type_id == MT_SENTRY_TRUCK || u->type_id == MT_CL_DRILL) has[CMD_DEPLOY] = true;
         if (u->type_id == MT_SENTRY) has[CMD_PACK] = true;
-        if (RF_IsInfantry(u->type_id) && !u->rf_boarded) has[CMD_LOAD] = true;
+        if (RF_IsInfantry(u->type_id) && !u->transport.boarded) has[CMD_LOAD] = true;
         if (RF_IsTransport(u) && RF_Passengers(u, NULL, 0) > 0) has[CMD_UNLOAD] = true;
     }
     int n = 0;

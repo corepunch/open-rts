@@ -55,7 +55,7 @@ static mobj_t *loaded_ship(mobj_t *passengers[6], mobj_t **spare) {
     }
     P_Ticker();
     *spare = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 12.5), 0, ALLEGIANCE_PLAYER);
-    for (int i = 0; i < 6; ++i) if (!passengers[i]->w2.boarded) return NULL;
+    for (int i = 0; i < 6; ++i) if (!passengers[i]->transport.boarded) return NULL;
     return ship;
 }
 
@@ -76,18 +76,18 @@ static int unload_one(void) {
     ticcmd_t stranger = {.order = TC_UNLOAD, .count = 1, .units = {ship->id}, .target = spare->id, .position = shore};
     G_RunTiccmd(0, &stranger);
     for (int i = 0; i < 10; ++i) P_Ticker();
-    CHECK(aboard(ship, ids) == 6 && !spare->w2.boarded);
+    CHECK(aboard(ship, ids) == 6 && !spare->transport.boarded);
 
     mobj_t *chosen = passengers[2];
     uint32_t chosen_id = chosen->id;
     ticcmd_t one = {.order = TC_UNLOAD, .count = 1, .units = {ship->id}, .target = chosen_id, .position = shore};
     G_RunTiccmd(0, &one);
     for (int i = 0; i < 40; ++i) P_Ticker();
-    CHECK(!chosen->w2.boarded && !chosen->w2.carrier && !(chosen->traits & MF_NOBLOCKMAP) &&
+    CHECK(!chosen->transport.boarded && !chosen->transport.carrier && !(chosen->traits & MF_NOBLOCKMAP) &&
           P_MobjById(chosen_id) == chosen);
-    CHECK(!ship->w2.unloading && ship->w2.unload_one == 0);
+    CHECK(!ship->transport.unloading && ship->transport.unload_one == 0);
     CHECK(aboard(ship, ids) == 5 && !in_list(chosen_id, ids, 5));
-    for (int i = 0; i < 6; ++i) if (i != 2) CHECK(passengers[i]->w2.boarded && passengers[i]->w2.carrier == ship->id);
+    for (int i = 0; i < 6; ++i) if (i != 2) CHECK(passengers[i]->transport.boarded && passengers[i]->transport.carrier == ship->id);
     CHECK(P_CheckPosition(&level, chosen, fixed3_xy(chosen->core.position)));
     P_FreeLevel(&level);
     return 0;
@@ -111,8 +111,8 @@ static int unload_all(void) {
         .position = fixed3_from_fixed2(fixed3_xy(ship->core.position), 0)};
     G_RunTiccmd(0, &all);
     for (int i = 0; i < 40; ++i) P_Ticker();
-    CHECK(aboard(ship, ids) == 0 && !ship->w2.unloading && ship->w2.unload_one == 0);
-    for (int i = 0; i < 4; ++i) CHECK(!passengers[i]->w2.boarded && !passengers[i]->w2.carrier);
+    CHECK(aboard(ship, ids) == 0 && !ship->transport.unloading && ship->transport.unload_one == 0);
+    for (int i = 0; i < 4; ++i) CHECK(!passengers[i]->transport.boarded && !passengers[i]->transport.carrier);
     P_FreeLevel(&level);
     return 0;
 }
@@ -169,7 +169,7 @@ static int allies(void) {
     G_RunTiccmd(1, &board);
     P_Ticker();
     uint32_t ids[9];
-    CHECK(ally->w2.boarded && ally->w2.carrier == ship->id && !enemy->w2.boarded);
+    CHECK(ally->transport.boarded && ally->transport.carrier == ship->id && !enemy->transport.boarded);
     CHECK(aboard(ship, ids) == 1 && ids[0] == ally->id);
     P_FreeLevel(&level);
     return 0;

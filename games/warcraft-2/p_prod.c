@@ -207,7 +207,7 @@ bool W2_TransformUnit(mobj_t *unit, uint16_t type) {
     unit->speed = unit->info->speed;
     if (!unit->w2.mana && to->w2.mana.max) unit->w2.mana = to->w2.mana.initial;
     unit->traits = (unit->traits & (MF_SELECTED | MF_DONTDRAW)) | unit->info->traits;
-    if (unit->w2.boarded) {
+    if (unit->transport.boarded) {
         unit->traits &= ~(MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE);
         unit->traits |= MF_NOBLOCKMAP;
     }
@@ -742,7 +742,7 @@ static bool w2_ai_is_town(const mobj_t *unit) {
 /* A worker with a building job is spoken for, and so is a soldier
  * boarding or aboard a transport, and a transport on a ferry job. */
 static bool w2_ai_busy(const mobj_t *unit) {
-    return unit && (unit->w2.build_phase != W2_BUILD_NONE || unit->w2.carrier || unit->w2.ferry.phase);
+    return unit && (unit->w2.build_phase != W2_BUILD_NONE || unit->transport.carrier || unit->w2.ferry.phase);
 }
 
 /* The depot the worker's trips will run from: its owner's nearest store

@@ -66,6 +66,7 @@ SC_GAME_SOURCES   := $(sort $(shell find games/starcraft third_party/libsmacker 
 W2_GAME_SOURCES   := $(sort $(shell find games/warcraft-2   -name '*.c'))
 Z_GAME_SOURCES    := $(sort $(shell find games/z            -name '*.c'))
 RF_GAME_SOURCES   := $(sort $(shell find games/rustfront    -name '*.c'))
+D2K_GAME_SOURCES  := $(sort $(shell find games/dune2000    -name '*.c'))
 
 # ── model engine sources (headless: no SDL display entry point or HUD) ───────
 MODEL_ENGINE_SOURCES := $(sort $(shell find game driver play render hud sound -name '*.c' ! -name 'd_main.c'))
@@ -85,7 +86,7 @@ DC_LAYOUT_TEST_SOURCE := tests/test_dark_colony_sprite_layout.c
         test-warcraft-2 test-headless test-model-commands test-ai test-layout test-loaders dark-reign dark-colony \
         dark-colony-human02 dark-colony-human03 dark-colony-info dark-colony-gamestat 7legion kknd warcraft-2 z \
 		kknd-check anim-extract dc-info-conv dr-info-gen dr-units-extract dark-reign-units 7legion-units 7legion-info-gen kknd-info-gen test-info-gen \
-		dark-reign-info 7legion-info kknd-info dc-spr-extract dc-fin-extract clean help
+		dark-reign-info 7legion-info kknd-info dc-spr-extract dc-fin-extract dune2000 clean help
 
 TEST_RUNNER := $(BUILD_DIR)/test_runner
 TEST_RUNNER_SOURCES := $(sort $(shell find tools/test_runner -name '*.c'))
@@ -125,6 +126,7 @@ $(eval $(call GAME_TARGET,kknd,$(KKND_GAME_SOURCES),kknd,-DRTS_WORLD_Y_UP=0))
 $(eval $(call GAME_TARGET,warcraft-2,$(W2_GAME_SOURCES),warcraft-2,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_WARCRAFT_2))
 $(eval $(call GAME_TARGET,z,$(Z_GAME_SOURCES),z,-DRTS_WORLD_Y_UP=0))
 $(eval $(call GAME_TARGET,rustfront,$(RF_GAME_SOURCES),rustfront,-DRTS_WORLD_Y_UP=0))
+$(eval $(call GAME_TARGET,dune2000,$(D2K_GAME_SOURCES),dune2000,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DUNE2000))
 
 # Rustfront's art is generated, not retail data: this rebuilds every sprite, icon, effect and
 # 8-bit sheet from the Scener prefabs (needs scener, python3 with Pillow and xmllint; see
@@ -146,7 +148,7 @@ rustfront-audio:
 
 $(eval $(call GAME_TARGET,starcraft,$(SC_GAME_SOURCES),starcraft,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT))
 
-all: $(BIN_DIR)/starcraft $(BIN_DIR)/dark-colony $(BIN_DIR)/dark-reign $(BIN_DIR)/7legion $(BIN_DIR)/kknd $(BIN_DIR)/warcraft-2 $(BIN_DIR)/z $(BIN_DIR)/rustfront
+all: $(BIN_DIR)/starcraft $(BIN_DIR)/dark-colony $(BIN_DIR)/dark-reign $(BIN_DIR)/7legion $(BIN_DIR)/kknd $(BIN_DIR)/warcraft-2 $(BIN_DIR)/z $(BIN_DIR)/rustfront $(BIN_DIR)/dune2000
 
 .SECONDARY:
 

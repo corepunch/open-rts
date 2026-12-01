@@ -105,7 +105,7 @@ static void blast(mobj_t *source, fixed2_t at, fixed_t radius, int damage, int t
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *other = (mobj_t *)th;
         if (th->function != P_MobjThinker || other == spare || other == source || other->remove || other->hp <= 0 ||
-            other->type_id >= MT_FX_HIT || other->team == team || other->rf_boarded) continue;
+            other->type_id >= MT_FX_HIT || other->team == team || other->transport.boarded) continue;
         fixed_t reach = radius + (RF_IsStructure(other) ? other->info->footprint.w * (FIXED_ONE / 2) : 0);
         if (within(other, at, reach)) P_DamageMobj(other, source, RF_ShieldDamage(other, damage));
     }
@@ -158,7 +158,7 @@ void A_RfImpact(mobj_t *shot) {
         for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
             mobj_t *other = (mobj_t *)th;
             if (th->function != P_MobjThinker || other == victim || other == shot || other->remove ||
-                other->hp <= 0 || other->type_id >= MT_FX_HIT || other->team == shot->team || other->rf_boarded ||
+                other->hp <= 0 || other->type_id >= MT_FX_HIT || other->team == shot->team || other->transport.boarded ||
                 ((other->traits & MF_FLY) && shot->type_id == MT_BOMB)) continue;
             if (within(other, at, FIXED_LIT(1.5))) P_DamageMobj(other, source, RF_ShieldDamage(other, damage / 2));
         }
@@ -181,7 +181,7 @@ void RF_TrailRockets(mobj_t *const *mobjs, int count) {
 /* gameinfo_t.mobj_ticker: a standing soldier keeps looking for targets every tic, whatever
  * frame of its slow idle loop is showing. */
 void RF_MobjTicker(mobj_t *mobj) {
-    if (RF_IsInfantry(mobj->type_id) && mobj->hp > 0 && !mobj->rf_boarded && mobj->type_id != MT_LC_CANTOR &&
+    if (RF_IsInfantry(mobj->type_id) && mobj->hp > 0 && !mobj->transport.boarded && mobj->type_id != MT_LC_CANTOR &&
         mobj->core.state_id == mobjinfo[mobj->type_id].spawnstate)
         A_Look(mobj);
 }

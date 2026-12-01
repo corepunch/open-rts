@@ -5,6 +5,18 @@
 /* Warcraft II's share of the engine's game hooks: orders only it has, the
  * state it adds to the lockstep checksum, and how it interrupts a unit. */
 
+bool w2_can_board(const mobj_t *passenger, const mobj_t *carrier) {
+    (void)carrier;
+    return mobjinfo[passenger->type_id].w2.domain == W2_DOMAIN_LAND;
+}
+
+void w2_on_carrier_lost(mobj_t *passenger, mobj_t *carrier) {
+    (void)carrier;
+    passenger->w2.buffs[W2_BUFF_ARMOR] = 0;
+    P_DamageMobj(passenger, NULL, passenger->hp);
+    P_RemoveMobj(passenger);
+}
+
 uint32_t G_ConsistencyExtra(uint32_t hash) {
     hash = G_HashValue(hash, W2_CombatState());
     for (int p = 0; p < 8; ++p) {
@@ -14,7 +26,7 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
     return W2_WallHash(W2_TallyHash(hash));
 }
 
-bool G_UnitCommandable(const mobj_t *unit) { return !unit->w2.boarded; }
+bool G_UnitCommandable(const mobj_t *unit) { return !unit->transport.boarded; }
 
 bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units,
                        int count, mobj_t *target) {
@@ -76,14 +88,14 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
         units[i]->w2.stand_ground = false;
         units[i]->w2.ground.active = false;
         units[i]->w2.cast.spell = 0;
-        if (!units[i]->w2.boarded) units[i]->w2.carrier = 0;
-        units[i]->w2.unloading = false;
+        P_InterruptBoarding(units[i]);
+        units[i]->transport.unloading = false;
     }
 }
 
 /* A unit aboard a ship sees nothing; the rest see by their stats. */
 bool G_SightRadius(const mobj_t *actor, int *radius) {
-    if (actor->w2.boarded) return false;
+    if (actor->transport.boarded) return false;
     *radius = W2_SightRange(actor);
     return true;
 }

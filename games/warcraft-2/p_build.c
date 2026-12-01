@@ -263,7 +263,7 @@ bool W2_ConstructOrder(mobj_t *builder, uint16_t type, ivec2_t cell) {
     for (int r = 0; r < 3; ++r) if (stock[r] < price[r]) return false;
     W2_InterruptRepair(builder);
     W2_InterruptHarvest(builder);
-    builder->w2.carrier = 0;
+    builder->transport.carrier = 0;
     builder->w2.stand_ground = false;
     builder->attack.target = NULL;
     builder->harvest.target = -1;

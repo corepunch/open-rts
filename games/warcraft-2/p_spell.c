@@ -64,7 +64,7 @@ bool W2_CastOrder(mobj_t *unit, w2_spell_id_t spell, mobj_t *target, fixed3_t po
     if (target) position = target->core.position;
     if (!L_Contains(&level, position.x >> FIXED_FRAC_BITS, position.y >> FIXED_FRAC_BITS)) return false;
     W2_InterruptRepair(unit);
-    unit->w2.carrier = 0;
+    unit->transport.carrier = 0;
     P_ClearMove(unit);
     unit->attack.target = NULL;
     unit->waypoints = (waypoints_t){0};

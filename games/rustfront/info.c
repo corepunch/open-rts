@@ -299,4 +299,6 @@ const gameinfo_t game_info = {
     .draw_overlays = RF_DrawMarks,
     .can_target = RF_CanTargetHook,
     .attack_blocked = RF_AttackBlockedHook,
+    .can_board = RF_CanBoardHook,
+    .on_carrier_lost = RF_CarrierLostHook,
 };

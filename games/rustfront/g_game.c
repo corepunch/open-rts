@@ -67,7 +67,7 @@ static const mobjtype_t ACTOR_TYPES[] = {
      .turn_step = ANG45 / 8, .max_hp = 900,
      /* 50 ore a second from a field cell (w_rustfront.c), 500 to a load. */
      .harvest = {.resources = {{.capacity = 500}}}},
-    VEHICLE(MT_APC, "APC", "apc", "hull", 450, 3.2, 4, 18, 700,
+    VEHICLE(MT_APC, "APC", "apc", "hull", 450, 3.2, 4, 18, 700, .transport_capacity = RF_APC_SEATS,
             .turret = {.sprite_name = "apc_turret", .turn_step = ANG45 / 6, .frame = 0, .fire_frame = TURRET_SHOT}),
     VEHICLE(MT_RIFLEMAN, "Rifleman", "rifleman", "body", 50, 1.0, 3.5, 8, 900, .move_class = 0),
     VEHICLE(MT_ROCKET, "Rocket Soldier", "rocket", "body", 45, 0.9, 5, 40, 2500, .move_class = 0),

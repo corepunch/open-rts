@@ -202,6 +202,8 @@ bool w2_load_assets(const char *data_root, const level_t *map, const char *sprit
 bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
                              mobj_t *const *units, int unit_count, spritecache_t *cache);
 int w2_era_palette(int era);
+bool w2_can_board(const mobj_t *passenger, const mobj_t *carrier);
+void w2_on_carrier_lost(mobj_t *passenger, mobj_t *carrier);
 void w2_mark_footprint(int x, int y, isize2_t foot);
 void w2_clear_footprint(int x, int y, isize2_t foot);
 bool w2_cache_unit_sprite(const char *root, spritecache_t *cache, int pud);

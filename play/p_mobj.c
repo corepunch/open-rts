@@ -692,7 +692,7 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
         (attacker->move_only && P_HasMoveOrder(attacker))) return NULL;
 #endif
 #ifdef RTS_MODULE_WARCRAFT_2
-    if (attacker->w2.cast.spell || attacker->w2.repair.target || attacker->w2.carrier ||
+    if (attacker->w2.cast.spell || attacker->w2.repair.target || attacker->transport.carrier ||
         attacker->w2.ground.active) return NULL;
 #endif
     if (attacker->move_only && P_HasMoveOrder(attacker) && !attacker->attack.target) return NULL;
@@ -1637,11 +1637,11 @@ static void tick_actor(mobj_t *u) {
     W2_UpgradeUnit(u);
     W2_TickSpells(u);
     W2_TickGroundAttack(u);
-    if (u->hp > 0 && W2_TickTransport(u)) return;
     if (u->hp > 0 && u->hp < u->max_hp && leveltime % (2 * RTS_TICRATE) == 0 &&
         (u->type_id == MT_AXETHROWER || u->type_id == MT_BERSERKER || u->type_id == MT_ZULJIN) &&
         W2_HasResearch(u->owner, W2_UPGRADE_REGENERATION)) ++u->hp;
 #endif
+    if (u->hp > 0 && P_TickTransport(u)) return;
     if (u->core.state_id <= 0) P_InitMobj(game_info, u);
     P_TickMobjState(u);
     if (u->remove || u->hp <= 0) return;
@@ -1681,7 +1681,7 @@ static void tick_actor(mobj_t *u) {
             (u->move_only && moving)) enemy = NULL;
 #endif
 #ifdef RTS_MODULE_WARCRAFT_2
-        if (u->w2.stand_ground || u->w2.cast.spell || u->w2.carrier || u->w2.ground.active) enemy = NULL;
+        if (u->w2.stand_ground || u->w2.cast.spell || u->transport.carrier || u->w2.ground.active) enemy = NULL;
 #endif
         if (!in_attack && (u->traits & (MF_ATTACK | MF_MOBILE)) == (MF_ATTACK | MF_MOBILE) &&
             enemy && !enemy->remove && enemy->hp > 0 &&

@@ -61,6 +61,7 @@ static void fill_actors(void) {
                             ((src->w2.target_mask & ((1 << W2_DOMAIN_LAND) | (1 << W2_DOMAIN_SEA))) ?
                              MOBJ_TARGET_GROUND : 0)) },
             .move_class = move,
+            .transport_capacity = src->w2.transport_capacity,
             .footprint = src->w2.footprint,
             .damage_action = W2_Burning,
         };

@@ -77,7 +77,7 @@ static int repair_and_fire(void) {
     CHECK(W2_ConstructOrder(worker, MT_FARM, (ivec2_t){12, 5}) && !worker->w2.repair.target);
     mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(15, 15), 0);
     CHECK(W2_BoardOrder(worker, ship) && worker->w2.build_phase == W2_BUILD_NONE);
-    CHECK(W2_RepairOrder(worker, farm) && !worker->w2.carrier);
+    CHECK(W2_RepairOrder(worker, farm) && !worker->transport.carrier);
     return 0;
 }
 
@@ -250,17 +250,17 @@ static int naval(void) {
         CHECK(W2_BoardOrder(passengers[i], ship) == (i < 6));
         tick(1);
     }
-    CHECK(passengers[0]->w2.boarded && (passengers[0]->traits & MF_NOBLOCKMAP));
+    CHECK(passengers[0]->transport.boarded && (passengers[0]->traits & MF_NOBLOCKMAP));
     CHECK(!W2_BoardOrder(ship, ship));
     P_RemoveMobj(passengers[6]);
     CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
     tick(2);
     int unloaded = 0;
-    for (int i = 0; i < 6; ++i) unloaded += !passengers[i]->w2.boarded;
+    for (int i = 0; i < 6; ++i) unloaded += !passengers[i]->transport.boarded;
     CHECK(unloaded > 0);
     mobj_t *inside = NULL;
     for (int i = 0; i < 6; ++i) {
-        if (!passengers[i]->w2.boarded) P_RemoveMobj(passengers[i]);
+        if (!passengers[i]->transport.boarded) P_RemoveMobj(passengers[i]);
         else inside = passengers[i];
     }
     if (!inside) {

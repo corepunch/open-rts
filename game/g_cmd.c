@@ -298,6 +298,8 @@ void G_ConsistencyVector(uint32_t out[CONSISTENCY_COUNT]) {
         for (int i = 0; i < u->waypoints.count; ++i) {
             HASH(u->waypoints.points[i].x); HASH(u->waypoints.points[i].y);
         }
+        HASH(u->transport.carrier); HASH(u->transport.boarded);
+        HASH(u->transport.unloading); HASH(u->transport.unload_one);
 #ifdef MOBJ_GAME_CHECKSUM
         MOBJ_GAME_CHECKSUM(HASH, u);
 #endif
