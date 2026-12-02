@@ -77,3 +77,68 @@ r2 -q -c 'pD 220 @ 0x4697f1' -c 'pD 105 @ 0x44ee98' \
 The headless check loaded all 79 MAP files under the local `Data/Maps` and
 `Missions` directories, including duplicates distributed in both locations.
 The [data guide](D2K_DATA.md) lists representative checks.
+
+## Scenario objects and actor data
+
+- **Confirmed in data and reference.** `TILEDATA.BIN` contains 1,000
+  four-byte rows. An ordinary MAP special indexes the table, and its row
+  holds a 16-bit group, an 8-bit side, and an 8-bit kind. Kind 0 is a unit
+  and kind 128 is a building. The native setup at `0x469790` queues map
+  objects after it copies the terrain flags. The shared-engine path spawns
+  the imported placements as mobjs after level loading.
+- **Confirmed in data.** The installed templates file is 133140 bytes
+  with 30 unit and 62 building rows in use. Unit records are 256 bytes.
+  Buildings begin at 15360 with 268-byte records. The group and house mask
+  bytes are at 1 and 0 for units, and 136 and 4 for buildings. The first
+  row for a group is the fallback, and the last row matching the current
+  house mask wins. Cross-check OpenD2K's `computeHouseVersions` and
+  `MyVersionOfUnit` / `MyVersionOfBuilding` at `0x46c570` / `0x46c450`.
+  The patched MAP format's explicit unit and building placements carry
+  template indices directly.
+- **Confirmed in data.** The 8 MIS house bytes start at 80, and the
+  directed 8×8 diplomacy table starts at 60952. Byte 0 is ally, 1 enemy,
+  2 neutral. `_a4v1.mis` has house bytes `00 01 01 03 04 05 06 07`,
+  with side 0 allied to side 4. The C engine uses the house for both art
+  and faction, and stores the ally bits in its sight and alliance masks.
+  The original campaign map stems select the local player slot. Custom
+  mission INI side selection and neutral relationship semantics remain
+  outside this import.
+- **Confirmed in data and reference.** Unit hit points and speed are
+  32-bit values at +4 and +8. Buildings store hit points at +0 and 4×4
+  occupancy and solid masks at +80 and +84. Weapon selection is a byte
+  at +12 in both records. The 28-byte weapon records start at 42160,
+  with damage at +4 and range in pixels at +24. The port authors the
+  roster in C and converts movement from 16.16 pixels per native
+  20 Hz tick to 16.16 cells per second. It applies the primary damage
+  and range through the shared attack action. Secondary weapons, armor
+  multipliers, terrain speed percentages and special behaviors remain
+  outside this implementation.
+
+## Indexed world sprites
+
+- **Confirmed in data.** The local `DATA.R8` archive scans to EOF with
+  6555 entries. Empty entries are one byte and still consume a frame
+  index. Nonempty entries begin with the 29-byte image header used by
+  terrain, with signed x and y anchors at +9 and +13. The archive has
+  optional 520-byte palette blocks, which the reader skips for framing.
+- **Confirmed in data and reference.** World art starts at frame 206.
+  Unit art counts and direction counts are at 44464 and 44824 of
+  `Templates.bin`. Unit art advances by phases × directions and
+  building art by 2 × directions + 1. The unit direction table starts at
+  +60 of its template. Native blits place unit body and barrel on the
+  same anchor and start the building base and normal layers at the
+  building corner plus its +134 art height. The renderer composes those
+  layers into indexed sheets. Imported barrels turn with their hull.
+  The native sandworm template has art ID −1 and starts without body art.
+- **Confirmed in data.** The 128 RGB555 shades in `COLOURS.BIN` match
+  VGA palette entries 128–255 when the palette is converted to 5-bit
+  channels. The port maps pixel indices 240–255 to the matching
+  house ramp. The relationship between the R8 archive's optional
+  embedded palettes and the retail VGA gameplay path remains unverified.
+  The port uses the indexed terrain and sprite path with
+  `Data/Bin/PALETTE.BIN`.
+
+`make test-dune2000` checks both first campaign sides, 14 placements per
+map, keyboard launch, sprite ramps, movement, and blocking removal.
+All 79 local MAP files also passed headless terrain, placement, and
+sprite initialization.

@@ -74,7 +74,7 @@ bool P_BuildingCellClear(uint16_t type, ivec2_t cell, const mobj_t *builder) {
 /* Bit zero belongs to authored terrain. Bit one is rebuilt from live mobjs,
  * so destruction releases a foundation without erasing native obstacles. */
 void P_SyncBuildingBlocking(void) {
-#if defined(RTS_MODULE_7LEGION) || defined(RTS_MODULE_STARCRAFT)
+#if defined(RTS_MODULE_7LEGION) || defined(RTS_MODULE_STARCRAFT) || defined(RTS_DYNAMIC_BUILDING_BLOCKING)
     size_t cells = (size_t)level.width * level.height;
     if (!cells) return;
     if (!level.cell_solid) level.cell_solid = calloc(cells, 1);

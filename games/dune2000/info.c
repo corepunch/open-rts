@@ -1,22 +1,165 @@
-#include "engine.h"
-#include "info.h"
+#include "d2k_local.h"
 
-const char *const sprnames[1] = { NULL };
+/* Retail Templates.bin unit and building rows, in template-index order.
+ * Movement speed converts from 16.16 pixels/tick at 20 Hz and 32 px/cell.
+ * Weapons use the primary weapon row and native reload delay. */
+#define D2K_ROSTER(UNIT, BUILDING) \
+    UNIT(1, "LIGHT INF", 600, 65536, 2, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 125, 80, 30, 0) \
+    UNIT(2, "TROOPER", 700, 49152, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 300, 96, 40, 0) \
+    UNIT(3, "ENGINEER", 500, 49152, 1, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 0, 0, 0, 0) \
+    UNIT(4, "THUMPER", 375, 65536, 1, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 0, 0, 0, 0) \
+    UNIT(5, "SARDAUKAR", 1000, 49152, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 125, 80, 40, 0) \
+    UNIT(6, "TRIKE", 900, 196608, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 180, 96, 20, 0) \
+    UNIT(7, "RAIDER", 1000, 229376, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 180, 96, 18, 0) \
+    UNIT(8, "QUAD", 1100, 147456, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 250, 112, 30, 0) \
+    UNIT(9, "HARVESTER", 4500, 65536, 1, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 0, 0, 0, 0) \
+    UNIT(10, "ATREIDES COMBAT TANK", 2100, 114688, 4, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 270, 128, 50, 0) \
+    UNIT(11, "HARKONNEN COMBAT TANK", 2700, 98304, 4, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 270, 128, 55, 0) \
+    UNIT(12, "ORDOS COMBAT TANK", 1800, 131072, 4, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 270, 128, 45, 0) \
+    UNIT(13, "MCV", 4500, 49152, 1, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 0, 0, 60, 0) \
+    UNIT(14, "MISSILE TANK", 1300, 98304, 5, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 600, 192, 115, 1) \
+    UNIT(15, "DEVIATOR", 1100, 81920, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 500, 160, 160, 0) \
+    UNIT(16, "SIEGE TANK", 1200, 65536, 5, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 450, 176, 80, 0) \
+    UNIT(17, "SONIC TANK", 3000, 49152, 4, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 80, 160, 90, 0) \
+    UNIT(18, "DEVASTATOR TANK", 5000, 49152, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 650, 128, 75, 0) \
+    UNIT(19, "CARRYALL", 4800, 262144, 0, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE | MF_FLY, 0, 0, 0, 0, 0) \
+    UNIT(20, "CARRYALL2", 4800, 262144, 0, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE | MF_FLY, 0, 0, 0, 0, 0) \
+    UNIT(21, "ORNITHOPTER", 900, 442368, 0, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE | MF_FLY, 0, 400, 32, 10, 0) \
+    UNIT(22, "FREMEN", 700, 65536, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 125, 80, 40, 0) \
+    UNIT(23, "FR NON STEALTH", 700, 65536, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 125, 80, 40, 0) \
+    UNIT(24, "SABOTEUR", 400, 65536, 2, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 0, 0, 0, 0) \
+    UNIT(25, "DEATH HAND ROCKET", 1500, 491520, 0, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE | MF_FLY, 0, 225, 32, 10, 0) \
+    UNIT(26, "SANDWORM", 9990, 40960, 2, MF_MOBILE | MF_NOAUTOTARGET, D2K_DRIVE, 100000, 32, 40, 0) \
+    UNIT(27, "CHOAM FRIGATE", 9990, 294912, 0, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE | MF_FLY, 0, 0, 0, 40, 0) \
+    UNIT(28, "GRENADIER", 600, 65536, 2, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 150, 128, 50, 0) \
+    UNIT(29, "STEALTH RAIDER", 1000, 229376, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_DRIVE, 180, 96, 18, 0) \
+    UNIT(30, "MP SARDAUKAR", 1000, 49152, 3, MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE, D2K_WALK, 125, 80, 50, 0) \
+    BUILDING(31, "ATREIDES CONSTRUCTION YARD", 3000, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(32, "HARKONNEN CONSTRUCTION YARD", 3000, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(33, "ORDOS CONSTRUCTION YARD", 3000, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(34, "IMPERIAL CONSTRUCTION YARD", 3000, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(35, "ATREIDES CONCRETE", 500, 0, 1, 1, "=", MF_RENDERABLE | MF_NOBLOCKMAP, 0, 0, 0, 0) \
+    BUILDING(36, "HARKONNEN CONCRETE", 500, 0, 1, 1, "=", MF_RENDERABLE | MF_NOBLOCKMAP, 0, 0, 0, 0) \
+    BUILDING(37, "ORDOS CONCRETE", 500, 0, 1, 1, "=", MF_RENDERABLE | MF_NOBLOCKMAP, 0, 0, 0, 0) \
+    BUILDING(38, "ATREIDES TEST CONCRETE", 500, 0, 1, 1, "=", MF_RENDERABLE | MF_NOBLOCKMAP, 0, 0, 0, 0) \
+    BUILDING(39, "HARKONNEN TEST CONCRETE", 500, 0, 1, 1, "=", MF_RENDERABLE | MF_NOBLOCKMAP, 0, 0, 0, 0) \
+    BUILDING(40, "ORDOS TEST CONCRETE", 500, 0, 1, 1, "=", MF_RENDERABLE | MF_NOBLOCKMAP, 0, 0, 0, 0) \
+    BUILDING(41, "ATREIDES WIND TRAP", 3000, 2, 2, 3, "xxxx==", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(42, "HARKONNEN WIND TRAP", 3000, 2, 2, 3, "xxxx==", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(43, "ORDOS WIND TRAP", 3000, 2, 2, 3, "xxxx==", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(44, "ATREIDES BARRACKS", 3200, 3, 2, 3, "xxxx==", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(45, "HARKONNEN BARRACKS", 3200, 3, 2, 3, "xxxx==", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(46, "ORDOS BARRACKS", 3200, 3, 2, 3, "xxxx==", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(47, "FREMEN BARRACKS", 6000, 3, 2, 2, "xxxx", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(48, "ATREIDES WALL", 2000, 0, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(49, "HARKONNEN WALL", 2000, 0, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(50, "ORDOS WALL", 2000, 0, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(51, "ATREIDES REFINERY", 3000, 2, 3, 3, "=xxxx====", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(52, "HARKONNEN REFINERY", 3000, 2, 3, 3, "=xxxx====", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(53, "ORDOS REFINERY", 3000, 2, 3, 3, "=xxxx====", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(54, "ATREIDES MEDIUM GUN TURRET", 2700, 5, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 290, 160, 35, 0) \
+    BUILDING(55, "HARKONNEN MEDIUM GUN TURRET", 2700, 5, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 290, 160, 35, 0) \
+    BUILDING(56, "ORDOS MEDIUM GUN TURRET", 2700, 5, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 290, 160, 35, 0) \
+    BUILDING(57, "ATREIDES OUTPOST", 3500, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(58, "HARKONNEN OUTPOST", 3500, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(59, "ORDOS OUTPOST", 3500, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(60, "ATREIDES LARGE GUN TURRET", 3000, 6, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 480, 176, 60, 1) \
+    BUILDING(61, "HARKONNEN LARGE GUN TURRET", 3000, 6, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 480, 176, 60, 1) \
+    BUILDING(62, "ORDOS LARGE GUN TURRET", 3000, 6, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 480, 176, 60, 1) \
+    BUILDING(63, "ATREIDES HIGH TECH FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(64, "HARKONNEN HIGH TECH FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(65, "ORDOS HIGH TECH FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(66, "ATREIDES LIGHT FACTORY", 3300, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(67, "HARKONNEN LIGHT FACTORY", 3300, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(68, "ORDOS LIGHT FACTORY", 3300, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(69, "ATREIDES SILO", 1500, 1, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(70, "HARKONNEN SILO", 1500, 1, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(71, "ORDOS SILO", 1500, 1, 1, 1, "x", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(72, "ATREIDES HEAVY FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(73, "HARKONNEN HEAVY FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(74, "ORDOS HEAVY FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(75, "MERCENARY HEAVY FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(76, "IMPERIAL HEAVY FACTORY", 3500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(77, "ATREIDES STAR PORT", 3500, 2, 3, 3, "xxxxxx=x=", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(78, "HARKONNEN STAR PORT", 3500, 2, 3, 3, "xxxxxx=x=", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(79, "ORDOS STAR PORT", 3500, 2, 3, 3, "xxxxxx=x=", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(80, "SMUGGLER STAR PORT", 3500, 2, 3, 3, "xxxxxx=x=", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(81, "ATREIDES REPAIR PAD", 3000, 2, 3, 3, "=x=xxx=x=", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(82, "HARKONNEN REPAIR PAD", 3000, 2, 3, 3, "=x=xxx=x=", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(83, "ORDOS REPAIR PAD", 3000, 2, 3, 3, "=x=xxx=x=", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(84, "ATREIDES RESEARCH CENTRE", 2500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(85, "HARKONNEN RESEARCH CENTRE", 2500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(86, "ORDOS RESEARCH CENTRE", 2500, 3, 3, 4, " x xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(87, "ATREIDES PALACE", 4000, 3, 3, 3, "xx=xxx=xx", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(88, "HARKONNEN PALACE", 4000, 3, 3, 3, "xx=xxx=xx", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(89, "ORDOS PALACE", 4000, 3, 3, 3, "xx=xxx=xx", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(90, "IMPERIAL PALACE", 6000, 3, 3, 3, "=x=xxxxxx", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(91, "SPECIAL HARKONNEN OUTPOST", 3500, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0) \
+    BUILDING(92, "SPECIAL ORDOS OUTPOST", 3500, 4, 3, 3, "xxxxxx===", MF_RENDERABLE | MF_SELECTABLE, 0, 0, 0, 0)
 
-const state_t states[NUMSTATES] = {
-    [S_NULL] = { 0, 0, 0, -1, NULL, S_NULL, 0, NULL },
+#define SPRITE_ID(id) ((id) - 1)
+#define SPRITE_NAME(id) "d2k-actor-" #id
+#define S_IDLE(id) (1 + SPRITE_ID(id) * 3)
+#define S_MOVE(id) (S_IDLE(id) + 1)
+#define S_FIRE(id) (S_IDLE(id) + 2)
+
+#define UNIT_NAME(id, ...) [SPRITE_ID(id)] = SPRITE_NAME(id),
+const char *const sprnames[NUMSPRITES] = {
+    D2K_ROSTER(UNIT_NAME, UNIT_NAME)
 };
+#undef UNIT_NAME
 
-const mobjinfo_t mobjinfo[1] = { { 0 } };
+#define ACTOR_STATES(id, ...) \
+    [S_IDLE(id)] = {.sprite = SPRITE_ID(id), .tics = 1, .action = A_Look, .nextstate = S_IDLE(id)}, \
+    [S_MOVE(id)] = {.sprite = SPRITE_ID(id), .tics = 1, .action = A_Chase, .nextstate = S_MOVE(id), .group = 2}, \
+    [S_FIRE(id)] = {.sprite = SPRITE_ID(id), .tics = 1, .action = A_Attack, .nextstate = S_IDLE(id), .group = 3},
+const state_t states[NUMSTATES] = {
+    [S_NULL] = {.tics = -1},
+    D2K_ROSTER(ACTOR_STATES, ACTOR_STATES)
+};
+#undef ACTOR_STATES
+
+#define ACTOR_INFO(id, label, hp, ...) \
+    [id] = {.doomednum = id, .spawnhealth = hp, .spawnstate = S_IDLE(id), \
+            .seestate = S_MOVE(id), .missilestate = S_FIRE(id)},
+const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
+    D2K_ROSTER(ACTOR_INFO, ACTOR_INFO)
+};
+#undef ACTOR_INFO
+
+#define WEAPON(dmg, reach, reload, air) \
+    {.damage = dmg, .range = FIXED_FROM_INT(reach) / D2K_CELL_SIZE, \
+     .cooldown_ms = (reload) * (1000 / D2K_NATIVE_TICRATE), \
+     .targets = MOBJ_TARGET_GROUND | ((air) ? MOBJ_TARGET_AIR : 0)}
+#define DEFINE_UNIT(id_, label, hp, spd, vis, flags, movement, dmg, reach, reload, air) \
+    [SPRITE_ID(id_)] = {.id = id_, .name = label, .sprite_name = SPRITE_NAME(id_), \
+        .max_hp = hp, .speed = (spd) * D2K_NATIVE_TICRATE / D2K_CELL_SIZE, \
+        .sight = {.day = vis, .night = vis, .airborne = ((flags) & MF_FLY) != 0}, \
+        .traits = (flags) | ((dmg) ? MF_ATTACK : 0), .move_class = movement, \
+        .attack = WEAPON(dmg, reach, reload, air)},
+#define DEFINE_BUILDING(id_, label, hp, vis, w_, h_, mask, flags, dmg, reach, reload, air) \
+    [SPRITE_ID(id_)] = {.id = id_, .name = label, .sprite_name = SPRITE_NAME(id_), \
+        .max_hp = hp, .sight = {.day = vis, .night = vis}, .sight_from_footprint = true, \
+        .traits = (flags) | ((dmg) ? MF_ATTACK | MF_TURRET : 0), \
+        .footprint = {w_, h_}, .foundation = mask, .corner_anchor = true, \
+        .attack = WEAPON(dmg, reach, reload, air)},
+const mobjtype_t d2k_actor_types[NUMSPRITES] = {
+    D2K_ROSTER(DEFINE_UNIT, DEFINE_BUILDING)
+};
+#undef DEFINE_UNIT
+#undef DEFINE_BUILDING
+#undef WEAPON
+
+static int house_palette(const mobj_t *unit) {
+    return unit->team < 8 ? level.player_colors[unit->team] : -1;
+}
 
 const gameinfo_t game_info = {
-    sprnames,
-    0,
-    states,
-    NUMSTATES,
-    mobjinfo,
-    0,
-    S_NULL,
-    RTS_STATE_COORDS_GROUND_OFFSET,
-    { .style = SELECTION_STYLE_DEFAULT },
+    .sprnames = sprnames, .sprite_count = NUMSPRITES,
+    .states = states, .state_count = NUMSTATES,
+    .mobjinfo = mobjinfo, .mobj_type_count = NUMMOBJTYPES,
+    .null_state = S_NULL,
+    .state_coord_mode = RTS_STATE_COORDS_GROUND_OFFSET,
+    .selection_marker = {.style = SELECTION_STYLE_DEFAULT},
+    .mobj_palette = house_palette,
 };

@@ -1,9 +1,25 @@
 # OpenD2K integration
 
-The goal is to launch OpenD2K from this repository with an existing
-Dune 2000 installation. Use its pinned upstream engine for campaign and
-skirmish gameplay. The C target under `games/dune2000/` serves as the
-shared engine's terrain reader.
+## Shared C engine
+
+Use the Warcraft II integration as the engine reference for map placements,
+indexed sprite caches, and the table-driven front end. Read OpenD2K and
+the installed data to cross-check the native formats.
+
+- [x] Load mission-selected terrain, walking and driving permissions,
+  house identities, and map object placements.
+- [x] Spawn campaign units and structures through the shared thinker
+  lifecycle and bind indexed art and house ramps to those objects.
+- [x] Open campaign and skirmish maps through the shared menu and verify
+  keyboard launch, movement, and building collision.
+
+The in-engine target is `make dune2000`. Format checks, asset evidence
+and implementation gaps are in the [data guide](../docs/D2K_DATA.md).
+
+## Upstream comparison
+
+The optional upstream targets run the pinned OpenD2K engine from this
+repository with the same Dune 2000 installation for comparison.
 
 - [x] Add optional targets to build and start the pinned upstream executable
   with the repository's existing game data root.

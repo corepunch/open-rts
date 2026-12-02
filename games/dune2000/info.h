@@ -30,23 +30,20 @@ typedef struct mobjinfo_s {
     fixed_t spawnz;
 } mobjinfo_t;
 
-typedef enum {
-    NUMSPRITES = 0
-} spritenum_t;
-
-typedef enum {
-    S_NULL,
-    NUMSTATES
-} statenum_t;
-
 enum {
     MT_NONE,
-    NUMMOBJTYPES
+    D2K_UNIT_TYPES = 30,
+    D2K_BUILDING_TYPES = 62,
+    NUMSPRITES = D2K_UNIT_TYPES + D2K_BUILDING_TYPES,
+    NUMMOBJTYPES = 1 + NUMSPRITES,
+    S_NULL = 0,
+    NUMSTATES = 1 + NUMSPRITES * 3,
 };
 
-extern const char *const sprnames[NUMSPRITES > 0 ? NUMSPRITES : 1];
+extern const char *const sprnames[NUMSPRITES];
 extern const state_t states[NUMSTATES];
-extern const mobjinfo_t mobjinfo[NUMMOBJTYPES > 0 ? NUMMOBJTYPES : 1];
+extern const mobjinfo_t mobjinfo[NUMMOBJTYPES];
+extern const mobjtype_t d2k_actor_types[NUMSPRITES];
 extern const gameinfo_t game_info;
 
 #endif

@@ -1,5 +1,6 @@
-#ifndef GAME_CONFIG_H
-#define GAME_CONFIG_H
+#ifndef __D2K_GAME_CONFIG__
+#define __D2K_GAME_CONFIG__
 #define RTS_MAX_PRODUCTION_QUEUE 9
+#define RTS_DYNAMIC_BUILDING_BLOCKING
 #define LEVEL_GAME_FIELDS
 #endif

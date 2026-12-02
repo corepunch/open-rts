@@ -1,5 +1,4 @@
-#include "engine.h"
-#include "info.h"
+#include "d2k_local.h"
 
 /* ── game identity ────────────────────────────────────────────────────────── */
 
@@ -9,21 +8,16 @@ const char *const g_game_default_root   =
     "data/DUNE2000/Dune_2000_Long_Live_The_Fighters/Dune_2000";
 const char *const g_game_default_map    = "Data/Maps/2play1.map";
 const char *const g_game_default_sprite = NULL;
-const int g_cell_w = 32;
-const int g_cell_h = 32;
+const int g_cell_w = D2K_CELL_SIZE;
+const int g_cell_h = D2K_CELL_SIZE;
 const uint16_t g_debug_enemy_type = MT_NONE;
 const gameinfo_t *gameinfo = &game_info;
-const mobjtype_t *const actor_types = NULL;
-const int num_actor_types = 0;
+const mobjtype_t *const actor_types = d2k_actor_types;
+const int num_actor_types = NUMSPRITES;
 
 /* ── G_* / R_* interface ─────────────────────────────────────────────────── */
 
 void G_InitGame(void) {
-}
-
-int P_LoadThings(const char *path) {
-    (void)path;
-    return 0;
 }
 
 void G_MissionTicker(level_t *map, mobj_t *const *mobjs, int *count,

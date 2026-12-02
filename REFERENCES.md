@@ -35,9 +35,10 @@ git -C reference/opend2k fetch --depth=1 https://github.com/OpenD2K/opend2k.git 
 git -C reference/opend2k checkout --detach FETCH_HEAD
 ```
 
-The optional `make opend2k` target builds this OpenD2K checkout as its own
-executable. The C terrain reader lives in `games/dune2000/`. Both read
-locally provided game files. [Build and launch instructions](docs/D2K_DATA.md)
+The shared-engine Dune 2000 implementation in `games/dune2000/` uses
+these sources to cross-check the native file layout. The optional
+`make opend2k` target builds that checkout for comparison.
+[Build and launch instructions](docs/D2K_DATA.md)
 
 ### Z95 Replay Expansion Kit task 7 (2026-11-12)
 

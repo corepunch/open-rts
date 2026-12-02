@@ -324,7 +324,7 @@ save also stores the mission script. A game with retail audio fills a
 | Warcraft II | `build/bin/warcraft-2` | `data/WAR2` | `.PUD` maps, `DATA/MAINDAT.WAR` |
 | StarCraft | `build/bin/starcraft` | `data/STARCRAFT` | unpacked `CHK`, `GRP`, `PCX`, `FNT`, `DAT`, `TBL`, terrain |
 | Z | `build/bin/z` | `data/Z` | `.MAP` levels, native sprites and animation |
-| Dune 2000 | `build/bin/dune2000` | `data/DUNE2000` (see [layout](docs/D2K_DATA.md)) | `.MAP` terrain, `.R8` tiles, VGA palette |
+| Dune 2000 | `build/bin/dune2000` | `data/DUNE2000` (see [layout](docs/D2K_DATA.md)) | `.MAP` / `.MIS`, `TILEDATA.BIN`, indexed terrain and object sprites |
 
 ### Dark Reign
 
@@ -469,20 +469,14 @@ make z
 
 ### Dune 2000
 
-Use OpenD2K for campaign and skirmish gameplay. The optional target builds
-the upstream C++20 engine against SDL3 and uses the local Dune 2000
-installation.
-
-```sh
-make opend2k
-make opend2k-check
-```
-
-The shared C engine's terrain reader defaults to `Data/Maps/2play1.map`.
+Open-RTS runs installed Dune 2000 maps through the shared engine. The
+front end offers campaign and skirmish map selection. Campaign maps
+spawn their preplaced units and buildings with native indexed art.
 
 ```sh
 make dune2000
-build/bin/dune2000 --map Data/Maps/2play1.map
+build/bin/dune2000 --map Missions/A1v1.map
+make test-dune2000
 ```
 
 See the [setup, data layout, and smoke checks](docs/D2K_DATA.md) and the

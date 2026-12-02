@@ -1,5 +1,5 @@
 #define _DEFAULT_SOURCE
-#include "engine.h"
+#include "d2k_local.h"
 
 #include <dirent.h>
 #include <stdlib.h>
@@ -8,29 +8,26 @@
 
 enum {
     MAP_HEADER = 4,
-    MAP_CELL_BYTES = 4,
     MAP_TILE_MASK = 0xfff,
     MIS_SIZE = 68066,
     MIS_TILESET = 66968,
     MIS_ATTRIBUTES = 67168,
     MIS_NAME_BYTES = 200,
     MIS_CREDITS = 8,
+    MIS_HOUSES = 80,
+    MIS_DIPLOMACY = 60952,
     TILE_COUNT = 800,
-    TILE_SIZE = 32,
+    TILE_SIZE = D2K_CELL_SIZE,
     R8_HEADER = 29,
     R8_FRAME = R8_HEADER + TILE_SIZE * TILE_SIZE,
     TILE_DRIVE = 0x2000,
     TILE_WALK = 0x4000,
-    SPECIAL_THIN_SPICE = 1,
-    SPECIAL_THICK_SPICE = 2,
-    SPECIAL_START = 23,
-    SPECIAL_BLOOM_FIRST = 41,
-    SPECIAL_BLOOM_LAST = 45,
 };
 
-static bool resolve_path(char *path) {
+bool D2K_ResolvePath(char *path, bool directory) {
     struct stat st;
-    if (stat(path, &st) == 0) return S_ISREG(st.st_mode);
+    if (stat(path, &st) == 0)
+        return directory ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode);
 
     /* Installation file names originate on a case-insensitive filesystem. */
     char *component = path + (path[0] == '/');
@@ -58,15 +55,15 @@ static bool resolve_path(char *path) {
         *end = '/';
         component = end + 1;
     }
-    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+    return stat(path, &st) == 0 && (directory ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode));
 }
 
 static bool find_asset(char path[1024], const char *dir, const char *name) {
     int length = snprintf(path, 1024, "%s/%s", dir, name);
-    return length > 0 && length < 1024 && resolve_path(path);
+    return length > 0 && length < 1024 && D2K_ResolvePath(path, false);
 }
 
-static bool read_asset(const char *dir, const char *name, blob_t *out) {
+bool D2K_ReadAsset(const char *dir, const char *name, blob_t *out) {
     char path[1024];
     if (find_asset(path, dir, name)) return W_ReadFile(path, out);
     fprintf(stderr, "Dune 2000: missing %s/%s\n", dir, name);
@@ -92,7 +89,7 @@ static bool read_mission(const char *root, const char *map, blob_t *out) {
         find_asset(path, root, M_va("Missions/%s", mission)) ||
         find_asset(path, root, "Data/Maps/_SPAWN.MIS"))
         return W_ReadFile(path, out);
-    return read_asset(root, "Data/Maps/_PRAC.MIS", out);
+    return D2K_ReadAsset(root, "Data/Maps/_PRAC.MIS", out);
 }
 
 static bool read_mission_name(const uint8_t *field, char *out, size_t capacity) {
@@ -111,7 +108,7 @@ static bool read_mission_name(const uint8_t *field, char *out, size_t capacity) 
 bool G_DoLoadLevel(const char *path, level_t *out) {
     char resolved[sizeof(out->map_path)];
     int length = snprintf(resolved, sizeof(resolved), "%s", path);
-    if (length <= 0 || (size_t)length >= sizeof(resolved) || !resolve_path(resolved)) {
+    if (length <= 0 || (size_t)length >= sizeof(resolved) || !D2K_ResolvePath(resolved, false)) {
         fprintf(stderr, "Dune 2000: map not found: %s\n", path);
         return false;
     }
@@ -122,7 +119,7 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
         int width = read_u16_le(map.bytes);
         int height = read_u16_le(map.bytes + 2);
         if (width > 0 && height > 0 && width <= 512 && height <= 512 &&
-            map.size >= MAP_HEADER + (size_t)width * height * MAP_CELL_BYTES) {
+            map.size >= MAP_HEADER + (size_t)width * height * D2K_MAP_CELL_BYTES) {
             out->width = width;
             out->height = height;
             strcpy(out->map_path, resolved);
@@ -137,13 +134,13 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
 }
 
 static unsigned map_special(const uint8_t *cells, size_t cell) {
-    return read_u16_le(cells + cell * MAP_CELL_BYTES + 2);
+    return read_u16_le(cells + cell * D2K_MAP_CELL_BYTES + 2);
 }
 
 static int spice_at(const uint8_t *cells, size_t cell) {
     unsigned special = map_special(cells, cell);
-    if (special >= SPECIAL_BLOOM_FIRST && special <= SPECIAL_BLOOM_LAST) return 1;
-    return special == SPECIAL_THIN_SPICE || special == SPECIAL_THICK_SPICE ? (int)special : 0;
+    if (special >= D2K_SPECIAL_BLOOM_FIRST && special <= D2K_SPECIAL_BLOOM_LAST) return 1;
+    return special == D2K_SPECIAL_THIN_SPICE || special == D2K_SPECIAL_THICK_SPICE ? (int)special : 0;
 }
 
 /* UpdateSpiceInRegion: mask bits go NW, N, NE, W, E, SW, S, SE. */
@@ -207,6 +204,17 @@ static void init_thick_spice(uint16_t pattern[64]) {
     }
 }
 
+int D2K_CampaignSide(const char *path) {
+    const char *name = M_FileName(path);
+    if (strlen(name) != 8 || name[1] < '1' || name[1] > '9' ||
+        (name[2] != 'V' && name[2] != 'v') || name[3] < '1' || name[3] > '9' ||
+        strcasecmp(name + 4, ".map") != 0) return -1;
+    if (name[0] == 'A' || name[0] == 'a') return 0;
+    if (name[0] == 'H' || name[0] == 'h') return 1;
+    if (name[0] == 'O' || name[0] == 'o') return 2;
+    return -1;
+}
+
 bool G_LoadLevelData(const char *root, level_t *map) {
     blob_t mission;
     if (!read_mission(root, map->map_path, &mission)) return false;
@@ -215,8 +223,16 @@ bool G_LoadLevelData(const char *root, level_t *map) {
         read_mission_name(mission.bytes + MIS_TILESET, map->tileset_name, sizeof(map->tileset_name)) &&
         read_mission_name(mission.bytes + MIS_ATTRIBUTES, attributes, sizeof(attributes));
     if (valid) {
-        for (int side = 0; side < 8; ++side)
+        map->player_teams = true;
+        for (int side = 0; side < 8; ++side) {
+            unsigned house = mission.bytes[MIS_HOUSES + side];
+            map->player_colors[side] = house < 8 ? (uint8_t)house : (uint8_t)side;
             map->player_resources[side][0] = read_i32_le(mission.bytes + MIS_CREDITS + side * 4);
+            for (int ally = 0; ally < 8; ++ally) {
+                if (mission.bytes[MIS_DIPLOMACY + side * 8 + ally] == 0)
+                    map->sight.allies[side] |= UINT32_C(0x40000000) >> ally;
+            }
+        }
     }
     W_FreeFile(&mission);
     if (!valid) {
@@ -225,7 +241,7 @@ bool G_LoadLevelData(const char *root, level_t *map) {
     }
 
     blob_t tileatr;
-    if (!read_asset(root, M_va("Data/Bin/%s.BIN", attributes), &tileatr)) return false;
+    if (!D2K_ReadAsset(root, M_va("Data/Bin/%s.BIN", attributes), &tileatr)) return false;
     if (tileatr.size < TILE_COUNT * 8) {
         fprintf(stderr, "Dune 2000: truncated tile attributes: %s\n", attributes);
         W_FreeFile(&tileatr);
@@ -235,10 +251,17 @@ bool G_LoadLevelData(const char *root, level_t *map) {
     size_t count = (size_t)map->width * map->height;
     map->tile_ids = malloc(count * sizeof(*map->tile_ids));
     map->blocked = malloc(count * sizeof(*map->blocked));
-    if (!map->tile_ids || !map->blocked) {
+    map->cell_terrain = malloc(count * sizeof(*map->cell_terrain));
+    map->speeds = malloc(sizeof(*map->speeds));
+    if (!map->tile_ids || !map->blocked || !map->cell_terrain || !map->speeds) {
         W_FreeFile(&tileatr);
         return false;
     }
+    /* Index by the two movement permission bits in TILEATR. */
+    *map->speeds = (terrainspeeds_t){
+        .class_count = D2K_MOVE_CLASSES,
+        .terrain = {[D2K_WALK] = {0, 0, 100, 100}, [D2K_DRIVE] = {0, 100, 0, 100}},
+    };
 
     uint16_t thick_spice[64];
     init_thick_spice(thick_spice);
@@ -246,7 +269,7 @@ bool G_LoadLevelData(const char *root, level_t *map) {
     for (int y = 0; y < map->height; ++y) {
         for (int x = 0; x < map->width; ++x) {
             size_t i = L_Index(map, x, y);
-            unsigned tile = read_u16_le(cells + i * MAP_CELL_BYTES) & MAP_TILE_MASK;
+            unsigned tile = read_u16_le(cells + i * D2K_MAP_CELL_BYTES) & MAP_TILE_MASK;
             if (tile >= TILE_COUNT) {
                 fprintf(stderr, "Dune 2000: invalid tile %u at (%d,%d) in %s\n",
                         tile, x, y, map->map_path);
@@ -256,16 +279,16 @@ bool G_LoadLevelData(const char *root, level_t *map) {
             uint32_t flags = read_u32_le(tileatr.bytes + tile * 4);
             ivec2_t cell = {x, y};
             switch (spice_at(cells, i)) {
-            case SPECIAL_THIN_SPICE:
+            case D2K_SPECIAL_THIN_SPICE:
                 tile = thin_spice_tiles[thin_spice_mask(map, cells, cell)];
                 flags = TILE_WALK | TILE_DRIVE;
                 break;
-            case SPECIAL_THICK_SPICE:
+            case D2K_SPECIAL_THICK_SPICE:
                 tile = thick_spice[(y & 7) * 8 + (x & 7)];
                 flags = TILE_WALK | TILE_DRIVE;
                 break;
             default:
-                if (!map->has_camera && map_special(cells, i) == SPECIAL_START) {
+                if (!map->has_camera && map_special(cells, i) == D2K_SPECIAL_START) {
                     map->has_camera = true;
                     map->camera = fvec2_add((fvec2_t){x, y}, (fvec2_t){0.5f, 0.5f});
                 }
@@ -273,19 +296,25 @@ bool G_LoadLevelData(const char *root, level_t *map) {
             }
             map->tile_ids[i] = (uint16_t)tile;
             map->blocked[i] = !(flags & (TILE_WALK | TILE_DRIVE));
+            map->cell_terrain[i] = (uint8_t)((flags & (TILE_WALK | TILE_DRIVE)) / TILE_DRIVE);
         }
     }
 
     W_FreeFile(&tileatr);
+    if (!D2K_LoadThings(root, map, cells)) return false;
+    if (!netgame) {
+        int side = D2K_CampaignSide(map->map_path);
+        consoleplayer = side < 0 ? 0 : side;
+    }
     free(map->native_data);
     map->native_data = NULL;
     map->destroy_native_data = NULL;
     return true;
 }
 
-static bool load_palette(const char *root, uint32_t palette[256]) {
+bool D2K_LoadPalette(const char *root, uint32_t palette[256]) {
     blob_t file;
-    if (!read_asset(root, "Data/Bin/PALETTE.BIN", &file)) return false;
+    if (!D2K_ReadAsset(root, "Data/Bin/PALETTE.BIN", &file)) return false;
     if (file.size < 256 * 3) {
         fprintf(stderr, "Dune 2000: truncated VGA palette\n");
         W_FreeFile(&file);
@@ -304,9 +333,9 @@ bool W_LoadAssets(const char *root, const level_t *map, const char *sprite,
                   tileset_t *tileset, spritesheet_t *unit_sprite) {
     (void)sprite;
     (void)unit_sprite;
-    if (!load_palette(root, tileset->palette)) return false;
+    if (!D2K_LoadPalette(root, tileset->palette)) return false;
     blob_t file;
-    if (!read_asset(root, M_va("Data/%s.R8", map->tileset_name), &file)) return false;
+    if (!D2K_ReadAsset(root, M_va("Data/%s.R8", map->tileset_name), &file)) return false;
     bool valid = file.size == TILE_COUNT * R8_FRAME;
     for (int i = 0; valid && i < TILE_COUNT; ++i) {
         const uint8_t *header = file.bytes + (size_t)i * R8_FRAME;

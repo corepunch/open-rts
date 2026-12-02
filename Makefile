@@ -369,6 +369,14 @@ warcraft-2: $(BIN_DIR)/warcraft-2
 dune2000: $(BIN_DIR)/dune2000
 	$(BIN_DIR)/dune2000
 
+.PHONY: test-dune2000
+test-dune2000: $(BIN_DIR)/tests/dune2000/test_native_import
+	env SDL_VIDEODRIVER=dummy $<
+
+$(BIN_DIR)/tests/dune2000/test_native_import: $(BUILD_DIR)/dune2000/tests/dune2000/test_native_import.o $(filter-out $(BUILD_DIR)/dune2000/driver/d_main.o,$(ALL_OBJS_dune2000))
+	@mkdir -p $(dir $@)
+	$(CC) $^ -o $@ $(SDL_LIBS) -lm
+
 opend2k-build:
 	@build_dir="$(OPEND2K_BUILD)"; case "$$build_dir" in /*) ;; *) build_dir="$(CURDIR)/$$build_dir";; esac; \
 	$(CMAKE) -S "$(OPEND2K_SOURCE)" -B "$$build_dir" \
@@ -501,6 +509,7 @@ help:
 	@echo ""
 	@echo "Test / check:"
 	@echo "  opend2k-check        Run OpenD2K headless campaign and multiplayer checks"
+	@echo "  test-dune2000       Verify native map selection, placement, sprites, and movement"
 	@echo "  test                 Run quick headless tests in parallel (5s per test)"
 	@echo "  test-soak            Run full-game AI, menu animation and network stress tests"
 	@echo "  test-info-gen        Verify generated info.c and info.h files are current"
