@@ -1,11 +1,6 @@
 #include "engine.h"
 #include "info.h"
 
-/* Forward declarations from w_map.c */
-bool D2K_LoadMap(const char *path, tileset_t *tileset, level_t *out);
-bool D2K_LoadAssets(const char *root, const level_t *map,
-                    tileset_t *tileset, spritesheet_t *unit_sprite);
-
 /* ── game identity ────────────────────────────────────────────────────────── */
 
 const char *const g_game_id             = "dune2000";
@@ -24,19 +19,6 @@ const int num_actor_types = 0;
 /* ── G_* / R_* interface ─────────────────────────────────────────────────── */
 
 void G_InitGame(void) {
-}
-
-bool G_DoLoadLevel(const char *path, level_t *out) {
-    memset(out, 0, sizeof(*out));
-    if (!D2K_LoadMap(path, NULL, out)) return false;
-    snprintf(out->map_path, sizeof(out->map_path), "%s", path);
-    return true;
-}
-
-bool W_LoadAssets(const char *root, const level_t *map, const char *sprite,
-                  tileset_t *tileset, spritesheet_t *unit_sprite) {
-    (void)sprite;
-    return D2K_LoadAssets(root, map, tileset, unit_sprite);
 }
 
 int P_LoadThings(const char *path) {

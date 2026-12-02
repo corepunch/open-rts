@@ -1,45 +1,54 @@
 # Dune 2000 data
 
-`games/dune2000/` builds as `build/bin/dune2000` against the shared C engine.
-`w_map.c` reads the map dimensions and terrain indices, loads the 32×32 tile
-pixels from `Bloxbase.r8`, and reads the VGA palette from `PALETTE.BIN`.
-The scaffold uses a fixed tileset and a generic front end. Map objects, mission
-scripts, unit sprites, and native menus and HUD are future work.
+The C engine builds the Dune 2000 target as `build/bin/dune2000`. It
+loads campaign and multiplayer terrain from an installed copy of the game.
+The map's companion mission selects the tileset and tile attributes and
+supplies initial credits. Terrain setup reads movement flags, draws thin and
+thick spice, and uses the first multiplayer start marker as the initial
+camera target when present.
+
+Map objects, mission events, unit art and gameplay, and the native interface
+are outside the current terrain implementation.
 
 ## Installation layout
 
-The default root matches the existing local installation under the ignored
-`data/DUNE2000` directory. From that root the loader expects these files:
+The default root matches the local installation under the ignored
+`data/DUNE2000` directory. From that root the default map uses these files:
 
 ```text
 data/DUNE2000/Dune_2000_Long_Live_The_Fighters/Dune_2000/
   Data/Maps/2play1.map
-  Data/Bloxbase.r8
+  Data/Maps/_prac.mis
+  Data/Bloxbgbs.r8
+  Data/Bin/TILEATR3.BIN
   Data/Bin/PALETTE.BIN
 ```
 
-For a different installation, pass its root (the directory containing `Data`)
-as the first positional argument. Map paths are relative to that root.
+Campaign maps use their own `_NAME.MIS` or `NAME.MIS`. Maps without
+a companion use `Data/Maps/_SPAWN.MIS` when available and `_PRAC.MIS`
+otherwise. Native paths are matched case-insensitively. Terrain assets use
+indexed `.R8` archives and the installed VGA palette.
+
+For another installation, pass its root (the directory containing `Data`)
+as the first positional argument. Map paths are relative to that root or
+absolute.
 
 ```sh
 make dune2000
-build/bin/dune2000 /path/to/installation --map Data/Maps/2play1.map
+build/bin/dune2000 /path/to/installation --map Missions/A1v1.map
 ```
 
-## Smoke check
+## Smoke checks
 
 ```sh
 make build/bin/dune2000
 env SDL_VIDEODRIVER=dummy build/bin/dune2000 --check
+env SDL_VIDEODRIVER=dummy build/bin/dune2000 --check --map Missions/A1v1.map
+env SDL_VIDEODRIVER=dummy build/bin/dune2000 --check --map Missions/O1v1.map
 ```
 
-The default map loads as 64×64 with 800 terrain tiles and no units. This
-checks the terrain scaffold with the default data set.
+The default map loads 64×64 cells and 800 `Bloxbgbs` tiles. The campaign
+examples load 28×24 cells each with `BLOXTREE` and `BLOXICE`, respectively.
 
-## Source references
-
-Start with OpenD2K for executable-derived behavior and D2kEditor for file
-layouts. Use CnCNet's symbols to locate routines in the corresponding executable
-build. Confirm format and behavior details against the original data or
-executable before adopting them. See the [pinned revisions and source
-paths](../REFERENCES.md#dune-2000).
+See [terrain findings](D2K_EXE_FINDINGS.md) for executable addresses and
+[reference revisions](../REFERENCES.md#dune-2000) for source provenance.
