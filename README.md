@@ -469,15 +469,23 @@ make z
 
 ### Dune 2000
 
-The scaffold in `games/dune2000/` displays terrain from the native map,
-tileset, and palette. It defaults to `Data/Maps/2play1.map`.
+Use OpenD2K for campaign and skirmish gameplay. The optional target builds
+the upstream C++20 engine against SDL3 and uses the local Dune 2000
+installation.
+
+```sh
+make opend2k
+make opend2k-check
+```
+
+The shared C engine's terrain reader defaults to `Data/Maps/2play1.map`.
 
 ```sh
 make dune2000
 build/bin/dune2000 --map Data/Maps/2play1.map
 ```
 
-See the [data layout and smoke check](docs/D2K_DATA.md) and the
+See the [setup, data layout, and smoke checks](docs/D2K_DATA.md) and the
 [pinned source references](REFERENCES.md#dune-2000).
 
 ## Build

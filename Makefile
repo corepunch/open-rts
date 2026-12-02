@@ -8,6 +8,7 @@ build/dc_sight_gen: $(DC_SIGHT_GEN_SOURCES)
 CC ?= cc
 AR ?= ar
 PKG_CONFIG ?= pkg-config
+CMAKE ?= cmake
 
 # Android uses the NDK and the same per-game source directories through CMake.
 # ANDROID_TASK can select one game, e.g. assembleDarkColonyDebug.
@@ -27,7 +28,7 @@ ifeq ($(NATIVE_WORLD),1)
 CPPFLAGS += -DRTS_NATIVE_WORLD
 endif
 DEPFLAGS = -MMD -MP
-ifneq ($(MAKECMDGOALS),android)
+ifneq ($(filter-out android opend2k-build opend2k opend2k-check,$(or $(MAKECMDGOALS),all)),)
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2)
 SDL_LIBS := $(shell $(PKG_CONFIG) --libs sdl2)
 endif
@@ -53,6 +54,10 @@ DARK_REIGN_ROOT  := $(DATA_DIR)/REIGN/dark
 DARK_COLONY_ROOT := $(DATA_DIR)/DCOLONY
 SEVENTH_LEGION_ROOT := $(DATA_DIR)/7LEGION
 KKND_ROOT        := $(DATA_DIR)/KKND
+DUNE2000_ROOT    ?= $(DATA_DIR)/DUNE2000/Dune_2000_Long_Live_The_Fighters/Dune_2000
+OPEND2K_SOURCE   ?= reference/opend2k
+OPEND2K_BUILD    ?= $(BUILD_DIR)/opend2k
+OPEND2K_JOBS     ?= 4
 
 # ── per-game engine sources (shared by all game binaries) ────────────────────
 ENGINE_SOURCES := $(sort $(shell find driver render hud interface play game sound -name '*.c'))
@@ -86,7 +91,7 @@ DC_LAYOUT_TEST_SOURCE := tests/test_dark_colony_sprite_layout.c
         test-warcraft-2 test-headless test-model-commands test-ai test-layout test-loaders dark-reign dark-colony \
         dark-colony-human02 dark-colony-human03 dark-colony-info dark-colony-gamestat 7legion kknd warcraft-2 z \
 		kknd-check anim-extract dc-info-conv dr-info-gen dr-units-extract dark-reign-units 7legion-units 7legion-info-gen kknd-info-gen test-info-gen \
-		dark-reign-info 7legion-info kknd-info dc-spr-extract dc-fin-extract dune2000 clean help
+		dark-reign-info 7legion-info kknd-info dc-spr-extract dc-fin-extract dune2000 opend2k-build opend2k opend2k-check clean help
 
 TEST_RUNNER := $(BUILD_DIR)/test_runner
 TEST_RUNNER_SOURCES := $(sort $(shell find tools/test_runner -name '*.c'))
@@ -364,6 +369,29 @@ warcraft-2: $(BIN_DIR)/warcraft-2
 dune2000: $(BIN_DIR)/dune2000
 	$(BIN_DIR)/dune2000
 
+opend2k-build:
+	@build_dir="$(OPEND2K_BUILD)"; case "$$build_dir" in /*) ;; *) build_dir="$(CURDIR)/$$build_dir";; esac; \
+	$(CMAKE) -S "$(OPEND2K_SOURCE)" -B "$$build_dir" \
+		-DCMAKE_BUILD_TYPE=Release -DD2K_APP_BUNDLE=OFF -DD2K_SERVER=OFF \
+		-DD2K_FETCH_SDL=OFF -DD2K_FETCH_ZLIB=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+		-DCMAKE_REQUIRE_FIND_PACKAGE_SDL3=ON \
+		-DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$$build_dir/bin" \
+		-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE="$$build_dir/bin"
+	$(CMAKE) --build "$(OPEND2K_BUILD)" --config Release --target d2k --parallel $(OPEND2K_JOBS)
+
+# Resolve paths before changing directory; Make's abspath splits paths with spaces.
+define OPEND2K_PATHS
+build_dir="$(OPEND2K_BUILD)"; case "$$build_dir" in /*) ;; *) build_dir="$(CURDIR)/$$build_dir";; esac; \
+data_dir="$(DUNE2000_ROOT)"; case "$$data_dir" in /*) ;; *) data_dir="$(CURDIR)/$$data_dir";; esac;
+endef
+
+opend2k: opend2k-build
+	@$(OPEND2K_PATHS) cd "$(OPEND2K_SOURCE)" && "$$build_dir/bin/d2k" --data "$$data_dir" $(OPEND2K_ARGS)
+
+opend2k-check: opend2k-build
+	@$(OPEND2K_PATHS) cd "$(OPEND2K_SOURCE)" && env SDL_VIDEODRIVER=dummy "$$build_dir/bin/d2k" --user-dir "$$build_dir/check-user" --data "$$data_dir" --map A1V1.MAP --balance-probe --ticks 1000 --pilot idle
+	@$(OPEND2K_PATHS) cd "$(OPEND2K_SOURCE)" && env SDL_VIDEODRIVER=dummy "$$build_dir/bin/d2k" --user-dir "$$build_dir/check-user" --data "$$data_dir" --map 4PLAY1.MAP --mp-selftest
+
 z: $(BIN_DIR)/z
 	$(BIN_DIR)/z data/Z LEVEL01/LEVEL01.MAP
 
@@ -458,6 +486,8 @@ help:
 	@echo "  kknd                 KKnD"
 	@echo "  warcraft-2           Warcraft II (data/WAR2/ALAMO.PUD)"
 	@echo "  dune2000             Dune 2000 (Data/Maps/2play1.map)"
+	@echo "  opend2k-build        Build the separate OpenD2K engine (requires CMake and SDL3)"
+	@echo "  opend2k              Run OpenD2K with Dune 2000 data"
 	@echo "  z                    Z (data/Z/LEVEL01)"
 	@echo ""
 	@echo "Tools:"
@@ -470,6 +500,7 @@ help:
 	@echo "  kknd-info            Regenerate KKnD info.c and info.h"
 	@echo ""
 	@echo "Test / check:"
+	@echo "  opend2k-check        Run OpenD2K headless campaign and multiplayer checks"
 	@echo "  test                 Run quick headless tests in parallel (5s per test)"
 	@echo "  test-soak            Run full-game AI, menu animation and network stress tests"
 	@echo "  test-info-gen        Verify generated info.c and info.h files are current"
