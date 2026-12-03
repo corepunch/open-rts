@@ -11,6 +11,7 @@ PKG_CONFIG ?= pkg-config
 CMAKE ?= cmake
 
 RF_FONT_SOURCES := $(sort $(shell find tools/rf_font -name '*.c'))
+RF_TERRAIN_SOURCES := $(sort $(shell find tools/rf_terrain -name '*.c'))
 .PHONY: rustfront-fonts
 rustfront-fonts: build/rf_font
 	$<
@@ -41,6 +42,10 @@ ifneq ($(filter-out android opend2k-build opend2k opend2k-check,$(or $(MAKECMDGO
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2)
 SDL_LIBS := $(shell $(PKG_CONFIG) --libs sdl2)
 endif
+
+build/rf_terrain: $(RF_TERRAIN_SOURCES)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) $^ $(SDL_LIBS) -lm -o $@
 
 BUILD_DIR := build
 BIN_DIR   := $(BUILD_DIR)/bin

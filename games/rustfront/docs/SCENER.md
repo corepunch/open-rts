@@ -509,7 +509,8 @@ one palette (`art/previews/palette.png` shows it):
 A pixel is team-coloured where the team mask is at least 48, and its ramp
 shade is the mask level. A pixel under half coverage becomes transparent,
 because indexed art has no partial alpha. `assets/terrain.pcx` is the 48×32 tile
-atlas of `art/terrain.py` in the same palette, with its table `assets/terrain.txt`
+atlas produced by the art packer and the C terrain repainter in the same palette,
+with its table `assets/terrain.txt`
 (see [TERRAIN.md](TERRAIN.md)); transition tiles use index 0 where the ground shows through.
 `sprites.inc` is the C table the game compiles in: per sheet, the frame size,
 columns, count, pivot and turret mounts in whole pixels.

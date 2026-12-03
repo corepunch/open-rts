@@ -3926,6 +3926,19 @@ at byte 8, then records starting at byte 776, each a four-byte key followed by
 1024 pixel indices. Retain those native pixel bytes once per tile, with a
 separate palette. Neither BTS loading nor SPR loading now needs a renderer.
 
+**December 3 art reference:** Loading `SCENARIO/HUMAN/HUMAN01.MAP` in
+open-rts with the default Dark Colony data selects `DESERT.BTS` (1382 tiles).
+The startup view shows a low-contrast, rust-colored canyon floor inside
+distinct shaded rock faces, with small plants and stones providing scale.
+This is a visual observation of the engine rendering the native assets.
+Rustfront borrows the contrast hierarchy and indexed tile technique for its
+original terrain art. Its PCX keeps the Rustfront grid dimensions and palette.
+
+```sh
+env SDL_VIDEODRIVER=dummy build/bin/dark-colony \
+  --map SCENARIO/HUMAN/HUMAN01.MAP --screenshot /private/tmp/dc-terrain-reference.bmp
+```
+
 The previous engine loader (`86ef7e8`) added synthetic keys and full pixel
 copies for every water phase. DESERT had 1382 native tiles expanded to 2222
 atlas entries, occupying 768x2976x4 = 9,142,272 bytes (8.72 MiB). The indexed
