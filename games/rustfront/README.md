@@ -102,7 +102,7 @@ build/bin/rustfront --map maps/skirmish.txt        # Directorate against Directo
 build/bin/rustfront --map maps/triad.txt           # you lead the Directorate against the Clans and the Concord
 build/bin/rustfront --map maps/triad-clans.txt     # you lead the Scrap Clans
 build/bin/rustfront --map maps/triad-concord.txt   # you lead the Lumen Concord
-build/bin/rustfront --map maps/badlands.txt        # rock barriers, river crossings and every terrain
+build/bin/rustfront --map maps/badlands.txt        # scattered rock outcrops, pools and every terrain
 build/bin/rustfront --map maps/crossroads.txt      # a multiplayer map: every start a side, you the first
 build/bin/rustfront --map maps/campaign/clans-1.txt  # a campaign mission: the Scrap Clans' first
 build/bin/rustfront --map maps/duel.txt            # one against one on point-symmetric ground
@@ -119,19 +119,19 @@ middle.
 ground, each base with an ore field beside it and another down its flank, a rich field in the
 middle between gravel ridges. The balance harness plays on it.
 
-`maps/badlands.txt` (64 x 44) shows every terrain. A river winds between painted
-cliffs and has two gravel fords. Rock barriers, meadow, scrap wrecks and ore fields
-surround the Directorate's and the Clans' concrete bases.
+`maps/badlands.txt` (64 x 44) shows every terrain. Scattered rock outcrops and
+small pools break up the open ground between the Directorate and Clans bases.
+Gravel, meadow, wrecks and ore fields occupy the gaps between rock clusters.
 
 **Multiplayer maps** have neutral starts instead of bases (see [Multiplayer](#multiplayer)):
 
 | Map | Players | Size | Symmetry | Layout |
 |---|---|---|---|---|
 | Ironbridge (`ironbridge.txt`) | 2 | 64 x 40 | mirrored | a river with three fords, ore by the outer fords and an ore field south of each base |
-| Mesa Duel (`mesa-duel.txt`) | 2 | 56 x 56 | turned 180° | a central ore field with gaps in its rock ring and silt basins in the empty corners |
-| Three Crowns (`three-crowns.txt`) | 3 | 71 x 64 | mirrored | two bases north, one south; a central rock enclosure with one opening per base |
+| Mesa Duel (`mesa-duel.txt`) | 2 | 56 x 56 | turned 180° | a central ore field, scattered rocks and silt basins in the empty corners |
+| Three Crowns (`three-crowns.txt`) | 3 | 71 x 64 | mirrored | two bases north, one south, with scattered obstacles between them |
 | Crossroads (`crossroads.txt`) | 4 | 72 x 56 | mirrored both ways | a cross of canyons with rivers, fords and a plaza of ore where they meet; a mesa in every quarter; good for 2 v 2 |
-| Highland Ring (`highland-ring.txt`) | 4 | 64 x 64 | turned 90° | each base has two openings to a ring of plain; a lake and ore in the middle |
+| Highland Ring (`highland-ring.txt`) | 4 | 64 x 64 | turned 90° | a ring of plain around a central lake and ore |
 
 Edit multiplayer maps directly in `maps/`. Start placement and connectivity are
 covered by `tests/rustfront/test_starts.c` and the Rustfront terrain tests.
@@ -181,7 +181,7 @@ one plane. Cliff artwork draws in a separate indexed foreground grid, and the ma
 the obstacle cells explicitly. Water, rocks, wrecks and marked obstacles block movement
 and building.
 
-![Terrain in game with cliff artwork, a ford and an ore island](art/previews/terrain.png)
+![Terrain in game with freestanding rock outcrops and separate pools](art/previews/terrain.png)
 
 **Fog of war.** Ground none of your units or structures has seen is black. Ground seen before
 but out of sight now is dimmed, and keeps the enemy structures as you last saw them (built,

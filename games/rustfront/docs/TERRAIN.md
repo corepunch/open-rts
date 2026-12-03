@@ -11,7 +11,7 @@ Tiberian Dawn (compare `games/dark-reign/w_map.c`).
 The map is one plane. Painted cliffs occupy the foreground grid and maps mark specific
 cells as obstacles, independently of the visible footprint of the art.
 
-![Rock faces, a ford and an ore island in Badlands](../art/previews/terrain.png)
+![Freestanding outcrops and pools in Badlands](../art/previews/terrain.png)
 
 ## Files
 
@@ -19,8 +19,7 @@ cells as obstacles, independently of the visible footprint of the art.
 art/terrain.txt          the config: every terrain, its letter, layer, tiles and blend (hand-written)
 art/terrain.py           makes the tiles: texture recipes, Scener renders, transition masks
 art/terrain-materials.bmp original painted swatches (3 columns × 2 rows)
-art/cliff-face.bmp       original crest-to-foot cliff illustration
-art/cliff-tiles.bmp      authored 48×32 cliff tiles, with magenta transparency
+art/rock-outcrops.bmp    eight original rock silhouettes with alpha
 tools/rf_terrain         packs the paintings into indexed background and foreground tiles
 art/prefabs/terrain/     the modelled tiles: rocks.blk, wreck.blk, concrete.blk
 sprites/terrain.png      the RGBA atlas terrain.py writes, with terrain.json
@@ -37,7 +36,7 @@ C repainter. To run just the repaint stage with a freshly packed base PCX:
 ```sh
 make build/rf_terrain
 build/rf_terrain /path/to/packed-base.pcx /path/to/packed-base.txt \
-  games/rustfront/art/terrain-materials.bmp games/rustfront/art/cliff-tiles.bmp \
+  games/rustfront/art/terrain-materials.bmp games/rustfront/art/rock-outcrops.bmp \
   /tmp/painted-terrain.pcx /tmp/painted-terrain.txt
 ```
 
@@ -111,7 +110,7 @@ procedural sheets supplying the material detail masks and base palette for the r
 
 A new texture is a new function in `RECIPES` and a `texture=` line in the config. The terrain
 shares the palette with every sprite, but pack8 gives each ground type a few colours of its
-own (8 for a texture, 4 more for ore's crystals, 4 for a modelled tile, 6 for the cliff rock)
+own (8 for a texture, extra colors for the ore crystals, 4 for a modelled tile)
 before the sprites' median cut, so a hue the sprites seldom use, like grass green, survives.
 
 ## Modelled tiles
@@ -155,14 +154,20 @@ and `level.render_transitions`, the hook Dark Reign uses). `level.cell_terrain` 
 cell's terrain, so a mined-out ore cell that turns to sand changes its neighbours' edges at
 once.
 
-## Cliff tiles
+## Rock outcrops
 
-The original cliff illustration was cut into a catalogue of keyed 48×32 pieces,
-including intersections and loose stone at the base. The C packer reads
-`art/cliff-tiles.bmp`, quantizes it into the game palette, and appends the pieces
-to `assets/terrain.pcx`. The source sheet's slot 0 is empty. The other slots are
-numbered left to right, then top to bottom. Keep existing slot numbers when
-adding new artwork. The packed table records the offset and count.
+The C packer takes the eight alpha silhouettes from `art/rock-outcrops.bmp`
+in source order, four columns and two rows. It crops each silhouette, resamples
+it as a single-cell rock and a two-by-two outcrop, then quantizes the results
+into the terrain palette with a transparent index. The packer slices the large
+outcrops after sampling the complete image so the tile boundaries align. Editing
+the source sheet and rebuilding keeps the map-local IDs stable.
+
+IDs 1–8 are the small rocks. IDs 9–40 are the large outcrops. Each large
+outcrop occupies four successive 48×32 tiles in row-major order. Place a large
+outcrop as a two-by-two foreground block and mark the ground-contact row with
+`!` so the rock can project over the adjacent cell. Keep a gap between rock
+clusters so units can drive around either side.
 
 An optional `foreground Y CELL...` row gives one entry per column at zero-based
 row Y. Use `0` for no art, a catalogue number for art, and a `!` prefix to mark
@@ -178,12 +183,11 @@ The map stores the foreground and collision choices directly. The shared terrain
 renderer draws the ground and then the keyed foreground, as it does for Dark Colony.
 
 <details>
-<summary>ImageGen cliff prompt</summary>
+<summary>ImageGen outcrop source prompt</summary>
 
-Built-in ImageGen used a composited native Human01 crop from zero-based map cell
-`(32,19)` through `(55,38)` as its visual reference.
+The eight source silhouettes were generated together. The C packer produces the game tile variants from this sheet.
 
-> Paint an original cliff-face texture for Rustfront, a 1990s-style 2D strategy game. The input image is a visual reference only for the graphic structure and contrast of the escarpment seen at the lower edge: create new rock shapes, new fracture placement, and your own sandstone geology. Output one wide continuous rectangular cliff-face material, edge-to-edge artwork. It will be mapped onto a curved cliff mesh at 35–55 game pixels in height. Organize the painting by height: top 12% is a thin, irregular, very light tan weathered stone cap with hard sunlit chips; below is a dark undercut and a deep rust, burned orange and iron-red rock face cut into big irregular angled plates. Dramatic wedge-shaped almost-black crevices separate hard facets; long angled fractures fall in different directions. Add occasional slate-gray planes and copper highlights. Bottom 20% changes gradually into fragmented ochre and charcoal talus partially lost in dark contact shadow, with irregular boulder chips rising into the wall. Draw enough large distinct formations across the width for varied game tiles, with just enough small texture to read as hand-painted at native pixel scale. Shallow elevated orthographic game camera looking at a south-facing wall, consistent warm upper-left light. The wall is horizontal across the entire image, and touches all four image bounds. No separate objects, upper plateau surface, floor plane, background, sky, plants, interface, lettering, border, framed composition or cutouts. Avoid orderly parallel columns, evenly repeated flutes, smooth vertical brush grooves and rounded canyon stripes. The crest-to-toe organization will serve as texture coordinates.
+> Original game sprite atlas for Rustfront, a 1990s 2D real-time strategy game. Transparent background. Exactly four columns and two rows of equal rectangle slots, eight separate cutout sprites, each centered in its own slot with clear transparent margins on all sides. In each slot a freestanding cluster of rugged rusty sandstone boulders and upturned shards emerging from a flat desert floor, fully visible front, back, and both ends. The silhouette is a small standalone rock obstacle, never a long cliff wall or plateau edge. No terrain or floor slab, no ramp, no steps, no flat top, no background pixels except a small opaque dark contact shade tucked under each rock. Dark Colony-era hand-painted/pre-rendered pixel game asset sensibility, original shapes, earthy rusty ochre, rust red and dark umber, sharp diagonal fissures and muted creamy highlights on small slanted planes. 3/4 overhead orthographic game camera, light from upper left, roughly 42-degree down angle. Top row from left to right: squat long broken ridge, diagonal splintered ridge running upper left to lower right, diagonal splintered ridge running lower left to upper right, low row of three irregular upright slabs. Bottom row: bulky triangular cluster, pointed pair of angular split boulders, curved crook of scattered medium rocks, squat scattered group with two large rocks. Distinct asymmetrical specimens with uneven peaks and clearly tapered ends. Readable as rocks at 70 x 45 pixels each. No lettering, rings, labels, grid lines, dividers, gradients behind items, borders, extra sprites, trees or props.
 
 </details>
 

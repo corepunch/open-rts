@@ -1,4 +1,4 @@
-/* Repaint the packed Rustfront terrain and append extra cliff pieces while
+/* Repaint the packed Rustfront terrain and pack rock outcrops while
  * preserving the existing tile IDs and the shared palette. */
 #include <SDL.h>
 #include <math.h>
@@ -21,7 +21,10 @@ static terrain_t terrains[32];
 static int terrain_count;
 static SDL_Surface *art;
 static uint8_t *original, *painted;
-static int cliff_count, used_tiles;
+static int used_tiles;
+
+enum { OUTCROP_COLS = 4, OUTCROP_ROWS = 2, OUTCROPS = OUTCROP_COLS * OUTCROP_ROWS,
+       OUTCROP_TILES = OUTCROPS + 4 * OUTCROPS, RESAMPLE_STEPS = 4 };
 static int stride, columns, tile_count;
 
 static int word(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -114,10 +117,10 @@ static bool write_table(FILE *in, FILE *out) {
     char line[512];
     rewind(in);
     while (fgets(line, sizeof(line), in)) {
-        if (!strncmp(line, "tiles ", 6)) fprintf(out, "tiles %d\n", used_tiles + cliff_count);
+        if (!strncmp(line, "tiles ", 6)) fprintf(out, "tiles %d\n", used_tiles + OUTCROP_TILES);
         else fputs(line, out);
     }
-    fprintf(out, "foreground %d %d\n", used_tiles, cliff_count);
+    fprintf(out, "foreground %d %d\n", used_tiles, OUTCROP_TILES);
     return !ferror(in) && !ferror(out);
 }
 
@@ -254,72 +257,112 @@ static void paint_details(void) {
     }
 }
 
-/* Slot zero is the empty tile. Preserve the authored order so map-local tile
- * numbers survive palette and ground-atlas rebuilds. Magenta keys out the sky
- * between silhouettes and the gaps in the broken rock. */
-static bool append_cliffs(const SDL_Surface *image, uint8_t header[128]) {
-    int cols = image->w / TILE_W;
-    int rows = image->h / TILE_H;
-    int slots = cols * rows;
-    if (cols < 1 || rows < 1 || image->w % TILE_W || image->h % TILE_H ||
-        slots > UINT16_MAX - used_tiles + 1) return false;
-    tile_count = (used_tiles + slots - 1 + columns - 1) / columns * columns;
-    int bottom = tile_count / columns * TILE_H - 1 + word(header + 6);
-    if (bottom > UINT16_MAX) return false;
-    size_t tile_size = TILE_W * TILE_H;
-    uint8_t *expanded = realloc(painted, (size_t)tile_count * tile_size);
-    if (!expanded) return false;
-    painted = expanded;
-    for (int tile = 1; tile < slots; ++tile) {
-        bool nonempty = false;
-        point_t origin = {tile % cols * TILE_W, tile / cols * TILE_H};
-        for (int y = 0; y < TILE_H; ++y)
-            for (int x = 0; x < TILE_W; ++x) {
-                point_t p = {x, y};
-                rgb_t color = sample(image, (point_t){origin.x + x, origin.y + y});
-                bool clear = color.r == 255 && color.g == 0 && color.b == 255;
-                painted[tile_pixel(used_tiles + tile - 1, p)] = clear ? 0 : index_color(color, p);
-                nonempty |= !clear;
-            }
-        if (nonempty) cliff_count = tile;
-    }
-    tile_count = (used_tiles + cliff_count + columns - 1) / columns * columns;
-    for (int tile = used_tiles + cliff_count; tile < tile_count; ++tile)
-        for (int y = 0; y < TILE_H; ++y)
-            memset(painted + tile_pixel(tile, (point_t){0, y}), 0, TILE_W);
-    bottom = tile_count / columns * TILE_H - 1 + word(header + 6);
-    header[10] = (uint8_t)bottom;
-    header[11] = (uint8_t)(bottom >> 8);
-    return cliff_count > 0;
+static const uint8_t *rgba_at(const SDL_Surface *image, int x, int y) {
+    return (const uint8_t *)image->pixels + (size_t)y * image->pitch + 4 * x;
 }
 
-static SDL_Surface *load_art(const char *path) {
+static SDL_Rect outcrop_bounds(const SDL_Surface *image, int variant) {
+    int col = variant % OUTCROP_COLS, row = variant / OUTCROP_COLS;
+    int x0 = col * image->w / OUTCROP_COLS, x1 = (col + 1) * image->w / OUTCROP_COLS;
+    int y0 = row * image->h / OUTCROP_ROWS, y1 = (row + 1) * image->h / OUTCROP_ROWS;
+    int left = x1, top = y1, right = x0 - 1, bottom = y0 - 1;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+            if (rgba_at(image, x, y)[3] < 128) continue;
+            left = SDL_min(left, x);
+            right = SDL_max(right, x);
+            top = SDL_min(top, y);
+            bottom = SDL_max(bottom, y);
+        }
+    return (SDL_Rect){left, top, right - left + 1, bottom - top + 1};
+}
+
+/* Sample the cutout before indexing so pixels on either side of a tile join
+ * use the same filter. Alpha-weighted RGB keeps transparent margins neutral. */
+static uint8_t outcrop_pixel(const SDL_Surface *image, SDL_Rect crop, SDL_Rect dst, point_t p) {
+    if (p.x < dst.x || p.x >= dst.x + dst.w || p.y < dst.y || p.y >= dst.y + dst.h) return 0;
+    rgb_t color = {0};
+    int alpha = 0;
+    for (int y = 0; y < RESAMPLE_STEPS; ++y)
+        for (int x = 0; x < RESAMPLE_STEPS; ++x) {
+            double u = (p.x - dst.x + (x + .5) / RESAMPLE_STEPS) / dst.w;
+            double v = (p.y - dst.y + (y + .5) / RESAMPLE_STEPS) / dst.h;
+            const uint8_t *rgba = rgba_at(image, crop.x + (int)(u * crop.w), crop.y + (int)(v * crop.h));
+            alpha += rgba[3];
+            color.r += rgba[0] * rgba[3];
+            color.g += rgba[1] * rgba[3];
+            color.b += rgba[2] * rgba[3];
+        }
+    if (alpha < 128 * RESAMPLE_STEPS * RESAMPLE_STEPS) return 0;
+    return index_color((rgb_t){color.r / alpha, color.g / alpha, color.b / alpha}, p);
+}
+
+static void paint_outcrop(const SDL_Surface *image, SDL_Rect crop, int first, int size) {
+    int w = size * TILE_W, h = size * TILE_H;
+    double scale = fmin((w - 4.0) / crop.w, (h - 3.0) / crop.h);
+    int dst_w = (int)round(scale * crop.w);
+    int dst_h = (int)round(scale * crop.h);
+    SDL_Rect dst = {(w - dst_w) / 2, h - 2 - dst_h, dst_w, dst_h};
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            int tile = first + y / TILE_H * size + x / TILE_W;
+            painted[tile_pixel(tile, (point_t){x % TILE_W, y % TILE_H})] =
+                outcrop_pixel(image, crop, dst, (point_t){x, y});
+        }
+}
+
+/* IDs 1–8 are single tiles. Each 2x2 sprite then occupies four consecutive
+ * tiles, left to right and top to bottom. Maps refer to those stable IDs. */
+static bool append_outcrops(const SDL_Surface *image, uint8_t header[128]) {
+    if (image->w < OUTCROP_COLS || image->h < OUTCROP_ROWS || used_tiles > UINT16_MAX - OUTCROP_TILES + 1)
+        return false;
+    tile_count = (used_tiles + OUTCROP_TILES + columns - 1) / columns * columns;
+    int bottom = tile_count / columns * TILE_H - 1 + word(header + 6);
+    if (bottom > UINT16_MAX) return false;
+    uint8_t *expanded = realloc(painted, (size_t)tile_count * TILE_W * TILE_H);
+    if (!expanded) return false;
+    painted = expanded;
+    for (int variant = 0; variant < OUTCROPS; ++variant) {
+        SDL_Rect crop = outcrop_bounds(image, variant);
+        if (crop.w < 1 || crop.h < 1) return false;
+        paint_outcrop(image, crop, used_tiles + variant, 1);
+        paint_outcrop(image, crop, used_tiles + OUTCROPS + 4 * variant, 2);
+    }
+    for (int tile = used_tiles + OUTCROP_TILES; tile < tile_count; ++tile)
+        for (int y = 0; y < TILE_H; ++y)
+            memset(painted + tile_pixel(tile, (point_t){0, y}), 0, TILE_W);
+    header[10] = (uint8_t)bottom;
+    header[11] = (uint8_t)(bottom >> 8);
+    return true;
+}
+
+static SDL_Surface *load_art(const char *path, uint32_t format) {
     SDL_Surface *bmp = SDL_LoadBMP(path);
     if (!bmp) return NULL;
-    SDL_Surface *rgb = SDL_ConvertSurfaceFormat(bmp, SDL_PIXELFORMAT_RGB24, 0);
+    SDL_Surface *rgb = SDL_ConvertSurfaceFormat(bmp, format, 0);
     SDL_FreeSurface(bmp);
     return rgb;
 }
 
 int main(int argc, char **argv) {
     if (argc != 7 || !strcmp(argv[1], argv[5]) || !strcmp(argv[2], argv[6])) {
-        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp CLIFF_TILES.bmp OUTPUT.pcx OUTPUT.txt\n");
+        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp OUTCROPS.bmp OUTPUT.pcx OUTPUT.txt\n");
         return EXIT_FAILURE;
     }
     uint8_t header[128], colors[769];
     FILE *atlas = fopen(argv[1], "rb"), *table = fopen(argv[2], "r");
-    art = load_art(argv[3]);
-    SDL_Surface *cliff_art = load_art(argv[4]);
+    art = load_art(argv[3], SDL_PIXELFORMAT_RGB24);
+    SDL_Surface *outcrop_art = load_art(argv[4], SDL_PIXELFORMAT_RGBA32);
     bool ok = atlas && table && art && art->w >= 96 && art->h >= 64 &&
               art->w % 3 == 0 && art->h % 2 == 0 &&
-              cliff_art &&
+              outcrop_art &&
               read_atlas(atlas, header, colors) && read_table(table);
     if (atlas) fclose(atlas);
     static const char *names[] = {"sand", "silt", "gravel", "grass", "stone", "water"};
     for (int i = 0; ok && i < 6; ++i) ok = paint_material(names[i], (point_t){i % 3, i / 3});
     if (ok) {
         paint_details();
-        ok = append_cliffs(cliff_art, header);
+        ok = append_outcrops(outcrop_art, header);
     }
     if (ok) {
         FILE *out = fopen(argv[5], "wb"), *metadata = fopen(argv[6], "w");
@@ -329,7 +372,7 @@ int main(int argc, char **argv) {
     }
     if (table) fclose(table);
     SDL_FreeSurface(art);
-    SDL_FreeSurface(cliff_art);
+    SDL_FreeSurface(outcrop_art);
     free(original);
     free(painted);
     if (!ok) fprintf(stderr, "rf_terrain: could not produce %s from %s\n", argv[5], argv[1]);

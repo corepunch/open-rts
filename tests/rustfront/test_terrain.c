@@ -34,7 +34,7 @@ static int test_map(void) {
         if (level.tile_overlays[0][i]) ++foreground;
         CHECK(level.blocked[i] == RF_CellBlocks(&level, i));
     }
-    CHECK(foreground > 100);
+    CHECK(foreground > 60);
     for (const char *l = "~:.#,^*Rx="; *l; ++l) CHECK(seen[RF_TerrainOfLetter(*l)] > 0);
     int blockers = 0, passable_art = 0;
     for (int i = 0; i < level.width * level.height; ++i) {
@@ -45,8 +45,8 @@ static int test_map(void) {
             ++passable_art;
         }
     }
-    CHECK(blockers > 100 && passable_art > 0);
-    /* The fords and gaps in the rock connect both sides. */
+    CHECK(blockers > 30 && passable_art > 0);
+    /* The open ground between the rock clusters connects both sides. */
     static int queue[64 * 64];
     static bool seen_cell[64 * 64];
     memset(seen_cell, 0, sizeof(seen_cell));
@@ -65,7 +65,7 @@ static int test_map(void) {
             queue[tail++] = n;
         }
     }
-    CHECK(seen_cell[L_Index(&level, 55, 40)] && seen_cell[L_Index(&level, 22, 6)]);
+    CHECK(seen_cell[L_Index(&level, 55, 40)] && seen_cell[L_Index(&level, 20, 10)]);
     CHECK(P_LoadThings(BADLANDS) > 0);
     RF_SyncBlocking(&level);
     for (int i = 0; i < level.width * level.height; ++i)
