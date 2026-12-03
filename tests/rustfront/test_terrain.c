@@ -11,6 +11,13 @@
 static const char *const BADLANDS = "games/rustfront/maps/badlands.txt";
 static tileset_t tiles;
 static uint32_t pixels[640 * 480];
+enum { RIDGE_FIRST = 41, RIDGE_LAST = 85, RIDGE_VARIANTS = 3 };
+static const ivec2_t sides[] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+
+static int ridge_mask(int tile) {
+    int first = RF_ForegroundTile(RIDGE_FIRST), last = RF_ForegroundTile(RIDGE_LAST);
+    return tile >= first && tile <= last ? 1 + (tile - first) / RIDGE_VARIANTS : 0;
+}
 
 /* Every letter of the badlands map is a terrain: water, rocks and wrecks block, and keep
  * blocking when the structures' footprints are synced; every cell's tile is in the atlas. */
@@ -36,7 +43,7 @@ static int test_map(void) {
     }
     CHECK(foreground > 60);
     for (const char *l = "~:.#,^*Rx="; *l; ++l) CHECK(seen[RF_TerrainOfLetter(*l)] > 0);
-    int blockers = 0, passable_art = 0;
+    int blockers = 0, passable_art = 0, ridge_count = 0;
     for (int i = 0; i < level.width * level.height; ++i) {
         if (level.cell_solid[i]) {
             CHECK(level.blocked[i] && level.tile_overlays[0][i]);
@@ -46,6 +53,22 @@ static int test_map(void) {
         }
     }
     CHECK(blockers > 30 && passable_art > 0);
+    for (int y = 0; y < level.height; ++y)
+        for (int x = 0; x < level.width; ++x) {
+            int i = L_Index(&level, x, y);
+            int mask = ridge_mask(level.tile_overlays[0][i]);
+            if (!mask) continue;
+            int neighbours = 0;
+            for (int side = 0; side < 4; ++side) {
+                int nx = x + sides[side].x, ny = y + sides[side].y;
+                if (L_Contains(&level, nx, ny) &&
+                    ridge_mask(level.tile_overlays[0][L_Index(&level, nx, ny)]))
+                    neighbours |= 1 << side;
+            }
+            CHECK(mask == neighbours && level.blocked[i]);
+            ++ridge_count;
+        }
+    CHECK(ridge_count > 20);
     /* The open ground between the rock clusters connects both sides. */
     static int queue[64 * 64];
     static bool seen_cell[64 * 64];
@@ -72,6 +95,31 @@ static int test_map(void) {
         if (RF_CellBlocks(&level, i)) CHECK(level.blocked[i]);
     P_FreeLevel(&level);
     puts("PASS: every badlands letter is a terrain; foreground artwork and obstacle flags are independent");
+    return 0;
+}
+
+static int test_ridge_joins(void) {
+    int ew = RF_ForegroundTile(RIDGE_FIRST + (10 - 1) * RIDGE_VARIANTS);
+    int ns = RF_ForegroundTile(RIDGE_FIRST + (5 - 1) * RIDGE_VARIANTS);
+    CHECK(ew > 0 && ew < tiles.count && ns > 0 && ns < tiles.count);
+    const uint8_t *horizontal = tiles.indices + (size_t)ew * 48 * 32;
+    const uint8_t *vertical = tiles.indices + (size_t)ns * 48 * 32;
+    CHECK(horizontal[16 * 48] && vertical[24]);
+    for (int id = RIDGE_FIRST; id <= RIDGE_LAST; ++id) {
+        int tile = RF_ForegroundTile(id);
+        CHECK(tile > 0 && tile < tiles.count);
+        int mask = ridge_mask(tile);
+        const uint8_t *pixel = tiles.indices + (size_t)tile * 48 * 32;
+        for (int x = 0; x < 48; ++x) {
+            CHECK(pixel[x] == ((mask & 1) ? vertical[x] : 0));
+            CHECK(pixel[31 * 48 + x] == ((mask & 4) ? vertical[x] : 0));
+        }
+        for (int y = 0; y < 32; ++y) {
+            CHECK(pixel[y * 48] == ((mask & 8) ? horizontal[y * 48] : 0));
+            CHECK(pixel[y * 48 + 47] == ((mask & 2) ? horizontal[y * 48] : 0));
+        }
+    }
+    puts("PASS: all ridge straights, corners and ends share exact indexed joins");
     return 0;
 }
 
@@ -189,6 +237,7 @@ static int test_transitions(void) {
 
 int main(void) {
     RTS_RUN(test_map());
+    RTS_RUN(test_ridge_joins());
     RTS_RUN(test_transitions());
     RTS_RUN(test_cliff());
     return 0;

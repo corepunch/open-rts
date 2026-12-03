@@ -24,7 +24,8 @@ static uint8_t *original, *painted;
 static int used_tiles;
 
 enum { OUTCROP_COLS = 4, OUTCROP_ROWS = 2, OUTCROPS = OUTCROP_COLS * OUTCROP_ROWS,
-       OUTCROP_TILES = OUTCROPS + 4 * OUTCROPS, RESAMPLE_STEPS = 4 };
+       OUTCROP_TILES = OUTCROPS + 4 * OUTCROPS, RESAMPLE_STEPS = 4,
+       RIDGE_VARIANTS = 3, FOREGROUND_TILES = OUTCROP_TILES + MASK_COUNT * RIDGE_VARIANTS };
 static int stride, columns, tile_count;
 
 static int word(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -117,10 +118,10 @@ static bool write_table(FILE *in, FILE *out) {
     char line[512];
     rewind(in);
     while (fgets(line, sizeof(line), in)) {
-        if (!strncmp(line, "tiles ", 6)) fprintf(out, "tiles %d\n", used_tiles + OUTCROP_TILES);
+        if (!strncmp(line, "tiles ", 6)) fprintf(out, "tiles %d\n", used_tiles + FOREGROUND_TILES);
         else fputs(line, out);
     }
-    fprintf(out, "foreground %d %d\n", used_tiles, OUTCROP_TILES);
+    fprintf(out, "foreground %d %d\n", used_tiles, FOREGROUND_TILES);
     return !ferror(in) && !ferror(out);
 }
 
@@ -311,24 +312,114 @@ static void paint_outcrop(const SDL_Surface *image, SDL_Rect crop, int first, in
         }
 }
 
-/* IDs 1–8 are single tiles. Each 2x2 sprite then occupies four consecutive
- * tiles, left to right and top to bottom. Maps refer to those stable IDs. */
-static bool append_outcrops(const SDL_Surface *image, uint8_t header[128]) {
-    if (image->w < OUTCROP_COLS || image->h < OUTCROP_ROWS || used_tiles > UINT16_MAX - OUTCROP_TILES + 1)
+static double rock_lattice(int x, int y, int frequency, unsigned seed) {
+    x = (x % frequency + frequency) % frequency;
+    y = (y % frequency + frequency) % frequency;
+    uint32_t hash = (uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ seed * 83492791u;
+    hash = (hash ^ (hash >> 16)) * 0x45d9f3bu;
+    return (double)(hash & 255) / 255.0 - .5;
+}
+
+/* Piecewise planar noise gives the rock fractured faces. Every octave wraps
+ * across the tile. The variant-dependent detail fades inside its edge. */
+static double rock_noise(double u, double v, int frequency, unsigned seed) {
+    double x = (u + 1) * frequency / 2, y = (v + 1) * frequency / 2;
+    int i = (int)floor(x), j = (int)floor(y);
+    double a = x - i, b = y - j;
+    double p = rock_lattice(i, j, frequency, seed);
+    double q = rock_lattice(i + 1, j + 1, frequency, seed);
+    return a > b ? p * (1 - a) + q * b + rock_lattice(i + 1, j, frequency, seed) * (a - b) :
+                   p * (1 - b) + q * a + rock_lattice(i, j + 1, frequency, seed) * (b - a);
+}
+
+static double ridge_height(int mask, int variant, double u, double v) {
+    double d = hypot(u, v);
+    if ((mask & 1) && v < 0) d = fmin(d, fabs(u));
+    if ((mask & 2) && u > 0) d = fmin(d, fabs(v));
+    if ((mask & 4) && v > 0) d = fmin(d, fabs(u));
+    if ((mask & 8) && u < 0) d = fmin(d, fabs(v));
+    /* A corner follows a quarter arc tangent to both adjoining straights. */
+    if (mask == 3 || mask == 6 || mask == 9 || mask == 12) {
+        double x = mask & 2 ? u : -u;
+        double y = mask & 4 ? v : -v;
+        d = fabs(hypot(1 - x, 1 - y) - 1);
+    }
+    double interior = fmax(0, .90 - fabs(u)) * fmax(0, .90 - fabs(v));
+    double facet = rock_noise(u, v, 4, 17) + interior * rock_noise(u, v, 3, 91 + variant);
+    double chips = rock_noise(u, v, 11, 23);
+    double width = fmin(.90, .70 + .52 * facet + .23 * chips);
+    double cross = fmax(0, 1 - d / width);
+    return pow(cross, .80) * (.77 + .71 * facet + .24 * chips);
+}
+
+static void paint_ridge(const SDL_Surface *image, SDL_Rect stone, SDL_Rect peak,
+                        int mask, int variant, int tile) {
+    const double du = 2.0 / (TILE_W - 1), dv = 2.0 / (TILE_H - 1);
+    int sx = (mask & 2) != 0 ? 1 : -1;
+    int sy = (mask & 4) != 0 ? 1 : -1;
+    bool corner = mask == 3 || mask == 6 || mask == 9 || mask == 12;
+    int cx = TILE_W / 2 + (corner ? sx * 6 : 0);
+    int cy = TILE_H / 2 + (corner ? sy * 5 : 0);
+    double scale = fmin((37.0 - 4 * variant) / peak.w, (25.0 - 2 * variant) / peak.h);
+    int w = (int)round(scale * peak.w), h = (int)round(scale * peak.h);
+    SDL_Rect boulders = {SDL_clamp(cx - w / 2, 2, TILE_W - w - 2),
+                         SDL_clamp(cy - h / 2 - 2, 2, TILE_H - h - 2), w, h};
+    for (int y = 0; y < TILE_H; ++y)
+        for (int x = 0; x < TILE_W; ++x) {
+            double u = x * du - 1, v = y * dv - 1;
+            int profile = mask;
+            /* A connected border uses its straight profile, including lighting. */
+            if ((x == 0 && (mask & 8)) || (x == TILE_W - 1 && (mask & 2))) profile = 10;
+            if ((y == 0 && (mask & 1)) || (y == TILE_H - 1 && (mask & 4))) profile = 5;
+            double height = ridge_height(profile, variant, u, v);
+            uint8_t index = 0;
+            if (height > .025) {
+                double dx = ridge_height(profile, variant, u + du, v) - ridge_height(profile, variant, u - du, v);
+                double dy = ridge_height(profile, variant, u, v + dv) - ridge_height(profile, variant, u, v - dv);
+                double light = (.34 * dx + .92 * dy + .028) / sqrt(dx * dx + dy * dy + .004);
+                double cleft = rock_noise(u, v, 7, 37);
+                double tone = fmax(0, fmin(1, .32 + .44 * light + .42 * cleft + .22 * height));
+                double tex_x = .5 + .32 * rock_noise(u, v, 5, 51);
+                double tex_y = .65 + .39 * rock_noise(u, v, 4, 83);
+                const uint8_t *tex = rgba_at(image, stone.x + (int)(tex_x * stone.w),
+                                                    stone.y + (int)(tex_y * stone.h));
+                rgb_t color = mix((rgb_t){31, 16, 12}, (rgb_t){158, 85, 43}, tone);
+                if (tex[3] >= 128)
+                    color = mix(color, (rgb_t){tex[0], tex[1], tex[2]}, .16);
+                index = index_color(color, (point_t){x % (TILE_W - 1), y % (TILE_H - 1)});
+            }
+            uint8_t rock = outcrop_pixel(image, peak, boulders, (point_t){x, y});
+            if (rock) index = rock;
+            painted[tile_pixel(tile, (point_t){x, y})] = index;
+        }
+}
+
+/* The old outcrop IDs stay stable. Ridge IDs start at 41, with three
+ * variants per N/E/S/W connection mask in ascending order. */
+static bool append_foreground(const SDL_Surface *image, uint8_t header[128]) {
+    if (image->w < OUTCROP_COLS || image->h < OUTCROP_ROWS || used_tiles > UINT16_MAX - FOREGROUND_TILES + 1)
         return false;
-    tile_count = (used_tiles + OUTCROP_TILES + columns - 1) / columns * columns;
+    tile_count = (used_tiles + FOREGROUND_TILES + columns - 1) / columns * columns;
     int bottom = tile_count / columns * TILE_H - 1 + word(header + 6);
     if (bottom > UINT16_MAX) return false;
     uint8_t *expanded = realloc(painted, (size_t)tile_count * TILE_W * TILE_H);
     if (!expanded) return false;
     painted = expanded;
+    SDL_Rect sources[OUTCROPS];
     for (int variant = 0; variant < OUTCROPS; ++variant) {
-        SDL_Rect crop = outcrop_bounds(image, variant);
-        if (crop.w < 1 || crop.h < 1) return false;
-        paint_outcrop(image, crop, used_tiles + variant, 1);
-        paint_outcrop(image, crop, used_tiles + OUTCROPS + 4 * variant, 2);
+        sources[variant] = outcrop_bounds(image, variant);
+        if (sources[variant].w < 1 || sources[variant].h < 1) return false;
+        paint_outcrop(image, sources[variant], used_tiles + variant, 1);
+        paint_outcrop(image, sources[variant], used_tiles + OUTCROPS + 4 * variant, 2);
     }
-    for (int tile = used_tiles + OUTCROP_TILES; tile < tile_count; ++tile)
+    static const int horizontal[] = {0, 7, 3}, vertical[] = {2, 6, 5};
+    for (int mask = 1; mask <= MASK_COUNT; ++mask)
+        for (int variant = 0; variant < RIDGE_VARIANTS; ++variant) {
+            int tile = used_tiles + OUTCROP_TILES + (mask - 1) * RIDGE_VARIANTS + variant;
+            int shape = mask & 5 ? vertical[variant] : horizontal[variant];
+            paint_ridge(image, sources[OUTCROP_COLS], sources[shape], mask, variant, tile);
+        }
+    for (int tile = used_tiles + FOREGROUND_TILES; tile < tile_count; ++tile)
         for (int y = 0; y < TILE_H; ++y)
             memset(painted + tile_pixel(tile, (point_t){0, y}), 0, TILE_W);
     header[10] = (uint8_t)bottom;
@@ -362,7 +453,7 @@ int main(int argc, char **argv) {
     for (int i = 0; ok && i < 6; ++i) ok = paint_material(names[i], (point_t){i % 3, i / 3});
     if (ok) {
         paint_details();
-        ok = append_outcrops(outcrop_art, header);
+        ok = append_foreground(outcrop_art, header);
     }
     if (ok) {
         FILE *out = fopen(argv[5], "wb"), *metadata = fopen(argv[6], "w");

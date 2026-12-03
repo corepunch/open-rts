@@ -119,8 +119,8 @@ middle.
 ground, each base with an ore field beside it and another down its flank, a rich field in the
 middle between gravel ridges. The balance harness plays on it.
 
-`maps/badlands.txt` (64 x 44) shows every terrain. Scattered rock outcrops and
-small pools break up the open ground between the Directorate and Clans bases.
+`maps/badlands.txt` (64 x 44) shows every terrain. Open-ended rock ridges, scattered
+outcrops and small pools break up the ground between the Directorate and Clans bases.
 Gravel, meadow, wrecks and ore fields occupy the gaps between rock clusters.
 
 **Multiplayer maps** have neutral starts instead of bases (see [Multiplayer](#multiplayer)):

@@ -11,7 +11,7 @@ Tiberian Dawn (compare `games/dark-reign/w_map.c`).
 The map is one plane. Painted cliffs occupy the foreground grid and maps mark specific
 cells as obstacles, independently of the visible footprint of the art.
 
-![Freestanding outcrops and pools in Badlands](../art/previews/terrain.png)
+![Connected rock ridges, outcrops and pools in Badlands](../art/previews/terrain.png)
 
 ## Files
 
@@ -168,6 +168,28 @@ outcrop occupies four successive 48×32 tiles in row-major order. Place a large
 outcrop as a two-by-two foreground block and mark the ground-contact row with
 `!` so the rock can project over the adjacent cell. Keep a gap between rock
 clusters so units can drive around either side.
+
+### Connected rock ridges
+
+`make build/rf_terrain` builds the C generator. In addition to the outcrops, its
+normal atlas command generates three variants of every nonempty north/east/
+south/west connection mask (45 tiles). The centerline runs along the enabled
+directions, with a rounded tip for an end and a tangent arc for a corner.
+Faceted shading and small fragments of the existing outcrop sheet give each
+variant a different rocky silhouette. At a shared edge every variant has the
+same indexed pixels. Disconnected edges are transparent.
+
+| Section | Mask |
+|---|---|
+| Ends north, east, south, west | 1, 2, 4, 8 |
+| Straights north–south, east–west | 5, 10 |
+| Corners NE, SE, SW, NW | 3, 6, 12, 9 |
+| Branches and a crossing | 7, 11, 13, 14, 15 |
+
+Add the bits N=1, E=2, S=4, W=8 for the neighboring sections. The map-local
+tile ID is `41 + 3 × (mask − 1) + variant` with variant 0–2. Mark each ridge
+cell with `!`. Badlands has five separate runs, with open ground between and
+around them.
 
 An optional `foreground Y CELL...` row gives one entry per column at zero-based
 row Y. Use `0` for no art, a catalogue number for art, and a `!` prefix to mark
