@@ -44,7 +44,7 @@ FIXED = [(255, 46, 26), (115, 242, 255), (255, 230, 158), (255, 140, 38), (255, 
 FIXED_BASE = 2
 FREE_BASE = TEAM_BASE + TEAM_SHADES * len(TEAMS)          # 80
 FREE_COUNT = 256 - FREE_BASE
-TERRAIN_COLOURS, MODEL_COLOURS, CLIFF_COLOURS, ORE_COLOURS = 8, 4, 6, 6   # each ground type's own (see below)
+TERRAIN_COLOURS, MODEL_COLOURS, ORE_COLOURS = 8, 4, 6   # each ground type's own (see below)
 TEAM_MIN_MASK = 48            # mask at or above this: the pixel is team-coloured
 ALPHA_MIN = 128               # coverage at or above this: the pixel is drawn
 SHADOW_MIN = 40               # shadow alpha at or above this: in shadow
@@ -115,18 +115,7 @@ def write_terrain_table(meta):
             words.append("blend=%s" % t["blend"])
         if "edges" in t:
             words += ["edges=%d" % t["edges"], "corners=%d" % t["corners"]]
-        if "tops" in t:
-            words.append("tops=%d" % t["tops"])
         out.append(" ".join(words + t["flags"]))
-    rel = meta.get("relief")
-    if rel:
-        out += ["# relief: a cliff SHAPE (its high corners) VARIANT, a ramp DIR (high side N E S W)",
-                "# SIDES (rock flanks), then its pieces for the cell and the two below it (-1: none).",
-                "# A plateau terrain's tops= holds its ground through each shape's top mask: cliff",
-                "# shape m variant v at tops+(m-1)*variants+v, ramp d sides s after the 14 cliffs.",
-                "relief height=%d variants=%d" % (rel["height"], rel["variants"])]
-        out += ["cliff %d %d %d %d %d" % tuple(c) for c in rel["cliffs"]]
-        out += ["ramp %d %d %d %d %d" % tuple(r) for r in rel["ramps"]]
     (DATA / "terrain.txt").write_text("\n".join(out) + "\n")
 
 
@@ -160,8 +149,7 @@ def main():
     terrain_meta = json.loads((SPRITES / "terrain.json").read_text())
     # Terrain covers the screen, and a ground type whose hue the sprites seldom use (grass,
     # water) would lose it in one median cut over everything. So each ground type gets colours
-    # of its own: TERRAIN_COLOURS from its sheet, MODEL_COLOURS for a modelled one, and the cliff
-    # rock CLIFF_COLOURS. The sprites share the rest, and every image maps to the whole palette.
+    # of its own. The sprites share the rest.
     cols = terrain_meta["columns"]
 
     def tile(i):
@@ -180,11 +168,6 @@ def main():
         pixels = [c for i in range(t["base"], t["base"] + t["variants"]) for c in tile(i).convert("RGB").getdata()]
         n = TERRAIN_COLOURS if t.get("period") else MODEL_COLOURS
         ground_colours += cut(pixels, n + ORE_COLOURS if "ore" in t["flags"] else n)  # crystals over the sand
-    faces = terrain_meta.get("relief", {}).get("faces", [])
-    rock = [c for i in faces for c, a in zip(tile(i).convert("RGB").getdata(), tile(i).getchannel("A").getdata())
-            if a >= 128]
-    if rock:
-        ground_colours += cut(rock, CLIFF_COLOURS)
     ground_colours = list(dict.fromkeys(ground_colours))[:FREE_COUNT // 2]
     free = cut(samples, FREE_COUNT - len(ground_colours))
     free_colors = ground_colours + free

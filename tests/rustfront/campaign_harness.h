@@ -516,14 +516,14 @@ static int bot_play(int faction, int index, int minutes) {
     mobj_t *buf[256];
     start_army = idle_army(buf, 256);
     int waves = 0;
-    /* RF_CAMPAIGN_TRACE=blocked also prints the blocked cells ('#'), cliffs ('c') and ramps ('/'). */
+    /* RF_CAMPAIGN_TRACE=blocked also prints the blocked cells ('#') and rock blockers ('c'). */
     const char *trace = getenv("RF_CAMPAIGN_TRACE");
     for (int y = 0; trace && !strcmp(trace, "blocked") && y < level.height; ++y) {
         char row[256];
         for (int x = 0; x < level.width && x < 255; ++x) {
-            int relief = RF_CellRelief(&level, x, y);
-            row[x] = relief == RF_RELIEF_RAMP ? '/' : relief == RF_RELIEF_CLIFF ? 'c' :
-                     level.blocked[L_Index(&level, x, y)] ? '#' : '.';
+            int cell = L_Index(&level, x, y);
+            row[x] = level.cell_solid && (level.cell_solid[cell] & 1) ? 'c' :
+                     level.blocked[cell] ? '#' : '.';
             row[x + 1] = '\0';
         }
         printf("  %2d %s\n", y, row);

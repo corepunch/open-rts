@@ -88,6 +88,36 @@ void RF_ClearMinedOre(level_t *map) {
     }
 }
 
+static bool load_foreground(level_t *map, const char *row) {
+    char *end;
+    long y = strtol(row, &end, 10);
+    if (end == row || !isspace((unsigned char)*end) || y < 0 || y >= map->height) return false;
+    const char *p = end;
+    if (!map->tile_overlays[0]) {
+        size_t cells = (size_t)map->width * map->height;
+        map->tile_overlays[0] = calloc(cells, sizeof(*map->tile_overlays[0]));
+        map->cell_solid = calloc(cells, 1);
+        if (!map->tile_overlays[0] || !map->cell_solid) return false;
+        map->tile_overlay_count = 1;
+    }
+    for (int x = 0; x < map->width; ++x) {
+        while (isspace((unsigned char)*p)) ++p;
+        bool blocked = *p == '!';
+        if (blocked) ++p;
+        if (!isdigit((unsigned char)*p)) return false;
+        long id = strtol(p, &end, 10);
+        if (id > UINT16_MAX || (*end && !isspace((unsigned char)*end))) return false;
+        int tile = RF_ForegroundTile((int)id);
+        if (tile < 0) return false;
+        int i = L_Index(map, x, (int)y);
+        map->tile_overlays[0][i] = (uint16_t)tile;
+        map->cell_solid[i] = blocked;
+        p = end;
+    }
+    while (isspace((unsigned char)*p)) ++p;
+    return !*p;
+}
+
 bool RF_LoadLevel(const char *path, level_t *out) {
     RF_UnitsReset();
     RF_ResetStats();
@@ -134,7 +164,7 @@ bool RF_LoadLevel(const char *path, level_t *out) {
     out->tile_ids = calloc((size_t)w * h, sizeof(*out->tile_ids));
     out->blocked = calloc((size_t)w * h, 1);
     out->cell_terrain = calloc((size_t)w * h, 1);
-    if (!out->tile_ids || !out->blocked || !out->cell_terrain || !RF_BeginRelief(out)) {
+    if (!out->tile_ids || !out->blocked || !out->cell_terrain) {
         free(text);
         P_FreeLevel(out);
         return false;
@@ -144,8 +174,8 @@ bool RF_LoadLevel(const char *path, level_t *out) {
     snprintf(out->tileset_name, sizeof(out->tileset_name), "terrain");
     for (int owner = 0; owner < MAXPLAYERS; ++owner) out->player_resources[owner][0] = START_CREDITS;
 
-    /* Second pass: cells, levels and things. */
-    int y = 0, level_row = 0;
+    /* Second pass: ground, foreground and things. */
+    int y = 0;
     for (char *line = text; *line;) {
         char *end = strchr(line, '\n');
         int len = end ? (int)(end - line) : (int)strlen(line);
@@ -162,19 +192,14 @@ bool RF_LoadLevel(const char *path, level_t *out) {
                 }
             }
             y++;
-        } else if (!strncmp(line, "level ", 6)) {
-            /* a row of levels: digits, '/' for a ramp */
-            if (len - 6 != w || level_row >= h) {
-                fprintf(stderr, "rustfront: %s level row %d is not %d cells\n", path, level_row + 1, w);
+        } else if (!strncmp(line, "foreground ", 11)) {
+            line[len] = '\0';
+            if (!load_foreground(out, line + 11)) {
+                fprintf(stderr, "rustfront: %s: invalid foreground row\n", path);
                 free(text);
                 P_FreeLevel(out);
                 return false;
             }
-            for (int x = 0; x < w; ++x) {
-                char c = line[6 + x];
-                RF_SetCellLevel(out, x, level_row, c >= '0' && c <= '9' ? c - '0' : 0, c == '/');
-            }
-            level_row++;
         } else {
             char name[24];
             int owner, x, cy, facing = 0;
@@ -213,7 +238,6 @@ bool RF_LoadLevel(const char *path, level_t *out) {
     }
     free(text);
     RF_CampaignEndLoad(path);
-    RF_BuildRelief(out);
     for (int i = 0; i < w * h; ++i) out->blocked[i] = RF_CellBlocks(out, i);
     /* In a network game every side is its own, for the computer players too (p_ai.c asks
      * player_teams, where P_IsAlly asks netgame); a map with starts is always free-for-all. */
@@ -287,9 +311,13 @@ bool RF_LoadAssets(const char *root, const level_t *map, tileset_t *tileset) {
     tileset->tile_w = RF_TILE_W;
     tileset->tile_h = RF_TILE_H;
     R_FreeSprite(&atlas);
-    if (!RF_BakeRelief(map, tileset)) {
-        R_FreeTileset(tileset);
-        return false;
+    if (map && map->tile_overlays[0]) {
+        for (size_t i = 0; i < (size_t)map->width * map->height; ++i) {
+            if (map->tile_overlays[0][i] < count) continue;
+            fprintf(stderr, "rustfront: foreground tile %u is outside %s\n", map->tile_overlays[0][i], path);
+            R_FreeTileset(tileset);
+            return false;
+        }
     }
     return true;
 }

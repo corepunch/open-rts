@@ -26,7 +26,6 @@ typedef struct {
 /* What the first twin saw happen, so a passing comparison is known to have covered it. */
 typedef struct {
     int tics, structures_built, units_trained, kills, mined_out, ore_taken; /* units_trained: things made */
-    int on_ramp, low_level, high_level; /* seconds with a unit on a ramp, in a canyon, up a mesa */
     int owner0_refinery, owner0_barracks, owner0_trained; /* owner 0 ever had them; its soldiers at the end */
 } twin_report_t;
 
@@ -98,17 +97,6 @@ static void twin_observe(twin_report_t *r) {
         r->ore_taken += 1000 - v->amount;
         if (level.cell_terrain[L_Index(&level, v->cell.x, v->cell.y)] == RF_DefaultTerrain()) r->mined_out++;
     }
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        const mobj_t *u = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || u->remove || u->hp <= 0 || !(u->traits & MF_MOBILE) || u->owner >= 8)
-            continue;
-        ivec2_t c = fixed2_cell(fixed3_xy(u->core.position));
-        if (!L_Contains(&level, c.x, c.y)) continue;
-        if (RF_CellRelief(&level, c.x, c.y) == RF_RELIEF_RAMP) r->on_ramp++;
-        int lv = RF_CellLevel(&level, c.x, c.y);
-        r->low_level += lv == 0;
-        r->high_level += lv >= 2;
-    }
 }
 
 static int twin_count_structures(int *trained) {
@@ -164,9 +152,6 @@ static void twin_run(const twin_game_t *game, int second, int out) {
         if (tic % 30 == 0) { /* once a second */
             twin_report_t now = {0};
             twin_observe(&now);
-            report.on_ramp += now.on_ramp > 0;
-            report.low_level += now.low_level > 0;
-            report.high_level += now.high_level > 0;
             report.kills = now.kills;
             report.mined_out = now.mined_out;
             report.ore_taken = now.ore_taken;
@@ -245,10 +230,9 @@ static int twin_compare(const twin_game_t *game, uint32_t *subsystems, twin_repo
 
 static void twin_print(const char *what, const twin_report_t *r) {
     printf("%s: %d structures and %d things made, %d units lost, %d ore mined, %d cells mined out; "
-           "seconds with units on a ramp %d, in a canyon %d, up a mesa %d; owner 0 refinery %d, barracks %d, "
-           "%d soldiers\n",
-           what, r->structures_built, r->units_trained, r->kills, r->ore_taken, r->mined_out, r->on_ramp,
-           r->low_level, r->high_level, r->owner0_refinery, r->owner0_barracks, r->owner0_trained);
+           "owner 0 refinery %d, barracks %d, %d soldiers\n",
+           what, r->structures_built, r->units_trained, r->kills, r->ore_taken, r->mined_out,
+           r->owner0_refinery, r->owner0_barracks, r->owner0_trained);
 }
 
 static void twin_explain(int tic, uint32_t subsystems) {

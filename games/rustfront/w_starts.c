@@ -90,21 +90,20 @@ static int facing_toward(ivec2_t from, ivec2_t to) {
     return best;
 }
 
-static bool cell_free(ivec2_t c, const uint8_t *taken, int level_of_hq) {
+static bool cell_free(ivec2_t c, const uint8_t *taken) {
     if (!L_Contains(&level, c.x, c.y)) return false;
     int i = L_Index(&level, c.x, c.y);
-    return !level.blocked[i] && !taken[i] && RF_CellRelief(&level, c.x, c.y) == RF_RELIEF_FLAT &&
-           RF_CellLevel(&level, c.x, c.y) == level_of_hq;
+    return !level.blocked[i] && !taken[i];
 }
 
-/* The free cell nearest `want` (ring by ring, in a fixed order) on the headquarters' level. */
-static bool nearest_free(ivec2_t want, const uint8_t *taken, int level_of_hq, ivec2_t *out) {
+/* The free cell nearest `want` (ring by ring, in a fixed order). */
+static bool nearest_free(ivec2_t want, const uint8_t *taken, ivec2_t *out) {
     for (int r = 0; r < 8; ++r)
         for (int dy = -r; dy <= r; ++dy)
             for (int dx = -r; dx <= r; ++dx) {
                 if (abs(dx) != r && abs(dy) != r) continue;
                 ivec2_t c = {want.x + dx, want.y + dy};
-                if (cell_free(c, taken, level_of_hq)) { *out = c; return true; }
+                if (cell_free(c, taken)) { *out = c; return true; }
             }
     return false;
 }
@@ -114,12 +113,10 @@ bool RF_SpawnStart(int owner, int faction, int x, int y) {
     const mobjtype_t *hq_info = P_ActorType(hq_type);
     if (owner < 0 || owner >= MAXPLAYERS || !hq_info || !level.blocked) return false;
     isize2_t foot = hq_info->footprint;
-    int hq_level = RF_CellLevel(&level, x, y);
     for (int cy = y; cy < y + foot.h; ++cy)
         for (int cx = x; cx < x + foot.w; ++cx)
-            if (!L_Contains(&level, cx, cy) || level.blocked[L_Index(&level, cx, cy)] ||
-                RF_CellRelief(&level, cx, cy) != RF_RELIEF_FLAT || RF_CellLevel(&level, cx, cy) != hq_level) {
-                fprintf(stderr, "rustfront: start at %d %d has no flat, open ground for its headquarters\n", x, y);
+            if (!L_Contains(&level, cx, cy) || level.blocked[L_Index(&level, cx, cy)]) {
+                fprintf(stderr, "rustfront: start at %d %d has no open ground for its headquarters\n", x, y);
                 return false;
             }
     ivec2_t centre = {level.width / 2, level.height / 2};
@@ -138,7 +135,7 @@ bool RF_SpawnStart(int owner, int faction, int x, int y) {
         int row = i / 3, col = i % 3 - 1;
         ivec2_t want = abs(fdy) >= abs(fdx) ? (ivec2_t){front.x + col, front.y + (fdy > 0 ? row : -row)}
                                             : (ivec2_t){front.x + (fdx > 0 ? row : -row), front.y + col}, at;
-        if (!nearest_free(want, taken, hq_level, &at)) continue;
+        if (!nearest_free(want, taken, &at)) continue;
         taken[L_Index(&level, at.x, at.y)] = 1;
         RF_SpawnThing(FORCES[f].types[i], owner, facing, at);
     }

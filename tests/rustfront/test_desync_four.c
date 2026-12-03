@@ -45,7 +45,6 @@ int main(int argc, char **argv) {
     twin_print(long_game ? "crossroads, 4 minutes" : "crossroads, 2 minutes", &r);
     CHECK(r.structures_built >= 8 && r.owner0_refinery && r.owner0_barracks);
     CHECK(r.ore_taken > 5000 && r.mined_out > 0 && r.kills > 0);
-    CHECK(r.on_ramp > 0 && r.low_level > 0 && r.high_level > 0);
     printf("PASS: twins play %s of Crossroads with two computer players identically\n",
            long_game ? "four minutes" : "two minutes");
     return 0;

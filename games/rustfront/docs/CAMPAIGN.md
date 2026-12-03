@@ -5,7 +5,6 @@ Three campaigns, one per faction, of five missions each. Every campaign opens wi
 credits), grows through raids, sieges and river crossings, and ends in an all-out assault.
 
 ```
-maps/campaign/missions.py        writes the fifteen missions (python3 games/rustfront/maps/campaign/missions.py)
 maps/campaign/<faction>-<n>.txt  the missions: directorate-1 … concord-5
 g_campaign.c                     mission keys, triggers, objectives, win and loss, progress, the front end's API
 tests/rustfront/test_campaign*.c every mission loads, parses, can be reached, and is won and lost by its rules
@@ -13,7 +12,7 @@ tests/rustfront/test_campaign*.c every mission loads, parses, can be reached, an
 
 ## The mission format
 
-A mission is an ordinary Rustfront map (cell rows, `level` rows, `unit`, `credits` and
+A mission is an ordinary Rustfront map (ground and foreground rows, `unit`, `credits` and
 `camera` lines: see the README and [TERRAIN.md](TERRAIN.md)) with mission keys added. The map
 loader (`w_rustfront.c`) hands every line it does not know to `g_campaign.c`. A map without a
 `mission` line is a skirmish map and plays as before, decided by elimination.
@@ -133,7 +132,7 @@ any other map.
   most every 20 seconds. Every mission must be won by it; it is a floor for difficulty, not
   a measure of it (a person plays far better).
   `RF_CAMPAIGN_TRACE=1` prints its economy and army each minute, `=where` a coarse map of the
-  armies, `=blocked` the map's blocked cells, cliffs and ramps.
+  armies, `=blocked` the map's blocked cells and rock obstacles.
 
 ## The story
 
@@ -161,7 +160,7 @@ peoples come for it.
    ford, hold it a minute, and burn the War Camp on the far bank. *Hold, destroy; the War
    Factory opens.*
 4. **Glasswater.** The Concord's Spire on the Glasswater mesa drinks the ore for leagues. One
-   ramp leads up, guarded by beam towers; artillery outranges them. *Destroy the Spire.*
+   pass leads through the rocks, guarded by beam towers; artillery outranges them. *Destroy the Spire.*
 5. **Iron Dawn.** The Clans and the Concord have joined against the Mandate. With the Mastodon
    at last, destroy them both. *Destroy all.*
 
@@ -175,7 +174,7 @@ peoples come for it.
 3. **Junkyard Siege.** The Mandate comes for revenge. Hold the Grand Junkyard and the Clan
    Hall for six minutes against riflemen, tanks and artillery. *Protect, survive.*
 4. **Snuff the Light.** The Concord's light on the Fallow Mesa eats the Clans' ore. Break the
-   beam tower at the ramp and destroy the Fusion Core; rocket rigs outrange the towers.
+   beam tower at the pass and destroy the Fusion Core; rocket rigs outrange the towers.
    *Destroy two targets.*
 5. **Scrapfall.** Every clan rides behind the Warboss. Raze the Directorate's Iron Hill across
    the canyon. *Destroy all.*
@@ -196,15 +195,11 @@ peoples come for it.
 
 ## Writing a mission
 
-Add a function to `maps/campaign/missions.py` and list it in `MISSIONS`. A `Mission` has the
-map's cells and levels (`blob`, `rect`, `plateau` with ramps, `canyon` with fords) and its
-things (`unit`, `squad`, `base`, which lays out a faction's base as `maps/triad.py` does).
-`header`, `tech`, `objective`, `trigger`, `spawn` and `message` write the mission keys.
-`write()` settles one-cell spurs that would sink (see TERRAIN.md), scatters wrecks and rocks
-clear of every thing, and checks that every thing stands on open, flat ground away from a cliff,
-that no two placed together overlap, and that every tag an objective names is placed. Then:
+Edit the map directly in `maps/campaign/`. Ground letters set the terrain, and
+`foreground` rows place cliff art and fixed obstacles. Use the mission keys above
+to add briefing, objectives, triggers, spawns and messages. Give each referenced unit
+its tag and place it on open ground with room for its footprint. Verify the campaign with:
 
 ```sh
-python3 games/rustfront/maps/campaign/missions.py
 make test-rustfront test-rustfront-campaign
 ```

@@ -102,7 +102,7 @@ build/bin/rustfront --map maps/skirmish.txt        # Directorate against Directo
 build/bin/rustfront --map maps/triad.txt           # you lead the Directorate against the Clans and the Concord
 build/bin/rustfront --map maps/triad-clans.txt     # you lead the Scrap Clans
 build/bin/rustfront --map maps/triad-concord.txt   # you lead the Lumen Concord
-build/bin/rustfront --map maps/badlands.txt        # every terrain, a canyon with ramps, a mesa
+build/bin/rustfront --map maps/badlands.txt        # rock barriers, river crossings and every terrain
 build/bin/rustfront --map maps/crossroads.txt      # a multiplayer map: every start a side, you the first
 build/bin/rustfront --map maps/campaign/clans-1.txt  # a campaign mission: the Scrap Clans' first
 build/bin/rustfront --map maps/duel.txt            # one against one on point-symmetric ground
@@ -119,33 +119,29 @@ middle.
 ground, each base with an ore field beside it and another down its flank, a rich field in the
 middle between gravel ridges. The balance harness plays on it.
 
-`maps/badlands.txt` (64 x 44, written by `maps/badlands.py`) shows every terrain and the
-relief: a river at the bottom of a canyon, a level below the plain, with ramps down its walls
-to two gravel fords; a stone mesa a level above, with one ramp up its south face; grass
-meadows, rock outcrops, scrap wrecks, and concrete pads under the Directorate's and the Clans'
-bases.
+`maps/badlands.txt` (64 x 44) shows every terrain. A river winds between painted
+cliffs and has two gravel fords. Rock barriers, meadow, scrap wrecks and ore fields
+surround the Directorate's and the Clans' concrete bases.
 
 **Multiplayer maps** have neutral starts instead of bases (see [Multiplayer](#multiplayer)):
 
 | Map | Players | Size | Symmetry | Layout |
 |---|---|---|---|---|
-| Ironbridge (`ironbridge.txt`) | 2 | 64 x 40 | mirrored | a canyon with a river down the middle, three fords with ramps, canyon ore by the outer fords, a mesa of ore in each base's south |
-| Mesa Duel (`mesa-duel.txt`) | 2 | 56 x 56 | turned 180° | a mesa of rich ore in the middle with a ramp up each face; silt basins with ponds in the empty corners |
-| Three Crowns (`three-crowns.txt`) | 3 | 71 x 64 | mirrored | two bases north, one south, about 52 cells apart each; a plateau with one ramp facing each base; ravines; an expansion between every two bases |
+| Ironbridge (`ironbridge.txt`) | 2 | 64 x 40 | mirrored | a river with three fords, ore by the outer fords and an ore field south of each base |
+| Mesa Duel (`mesa-duel.txt`) | 2 | 56 x 56 | turned 180° | a central ore field with gaps in its rock ring and silt basins in the empty corners |
+| Three Crowns (`three-crowns.txt`) | 3 | 71 x 64 | mirrored | two bases north, one south; a central rock enclosure with one opening per base |
 | Crossroads (`crossroads.txt`) | 4 | 72 x 56 | mirrored both ways | a cross of canyons with rivers, fords and a plaza of ore where they meet; a mesa in every quarter; good for 2 v 2 |
-| Highland Ring (`highland-ring.txt`) | 4 | 64 x 64 | turned 90° | each base on a highland with two ramps down to a ring of plain; a basin with a lake and ore in the middle |
+| Highland Ring (`highland-ring.txt`) | 4 | 64 x 64 | turned 90° | each base has two openings to a ring of plain; a lake and ore in the middle |
 
-Each is written by its own script (`maps/ironbridge.py` ...) on `maps/mp.py`, which draws the
-terrain and relief, makes the map symmetric and refuses to write it unless every start stands
-on flat open ground with room for its force, every start can drive to every other, and every
-start has the same ore at the same distance. Rerun a script after changing it.
+Edit multiplayer maps directly in `maps/`. Start placement and connectivity are
+covered by `tests/rustfront/test_starts.c` and the Rustfront terrain tests.
 
 ## Campaign
 
 Fifteen missions, five for each faction, from a tutorial (a headquarters and a squad: build
 power, a refinery and a barracks, bank some credits) through raids, sieges and a river
 crossing to an all-out assault ([docs/CAMPAIGN.md](docs/CAMPAIGN.md) has the format and the
-story). `maps/campaign/missions.py` writes them into `maps/campaign/`.
+story). The missions are in `maps/campaign/`.
 
 | | Directorate: The Iron Mandate | Scrap Clans: Rust and Fury | Lumen Concord: The Lumen Path |
 |---|---|---|---|
@@ -180,12 +176,12 @@ and lost by losing; `make test-rustfront-campaign` has a bot play them all for r
 **Terrain** (`art/terrain.txt`, [docs/TERRAIN.md](docs/TERRAIN.md)): each map letter is a
 ground type. Silt, sand, gravel, grass, stone, ore and water are procedural textures; rocks,
 wrecks and concrete are modelled in Scener. Where two meet, the higher layer spills over the
-lower one's edge with a ragged border, the way Dark Reign layers its ground. A map can also
-give every cell a height level: where the level changes the ground breaks in a rock cliff
-whose face hangs down the screen, as in KKnD, or slopes down a ramp. Water, rocks, wrecks and
-cliffs block movement and building.
+lower one's edge with a ragged border, the way Dark Reign layers its ground. The map is
+one plane. Cliff artwork draws in a separate indexed foreground grid, and the map marks
+the obstacle cells explicitly. Water, rocks, wrecks and marked obstacles block movement
+and building.
 
-![Terrain in game: a mesa with its ramp, the canyon's walls, a ford and an ore island](art/previews/terrain.png)
+![Terrain in game with cliff artwork, a ford and an ore island](art/previews/terrain.png)
 
 **Fog of war.** Ground none of your units or structures has seen is black. Ground seen before
 but out of sight now is dimmed, and keeps the enemy structures as you last saw them (built,
@@ -348,7 +344,7 @@ game; `OPEN_RTS_RF_UI_SHOTS=DIR` writes every page as a BMP.
 |---|---|
 | `g_game.c` | Gameplay rows (hit points, speeds, weapons, footprints, turret and shadow sheets), identity and entry points |
 | `info.h`, `info.c` | Sprite names, state runs (vehicles: stand, move, fire; infantry: idle, 6-frame walk, fire, death, corpse), mobjinfo |
-| `w_terrain.c` | The terrain table (`assets/terrain.txt`): map letters, tiles, blocking, ore, the transition overlays, and the relief: levels, cliffs and ramps |
+| `w_terrain.c` | The terrain table (`assets/terrain.txt`), ground transitions, obstacle flags and foreground tile IDs |
 | `w_rustfront.c` | Text map loader, terrain atlas, and the sprite loader that cuts the packed BMPs into lumps with pivots, turret mounts, rotation slots, team maps and half-alpha shadows |
 | `sprites.inc` | Generated by `art/pack8.py`: sheet grids, pivots, mounts and infantry animations |
 | `p_prod.c` | The production catalog: costs, build times, makers, prerequisites, icons |
@@ -374,8 +370,8 @@ game; `OPEN_RTS_RF_UI_SHOTS=DIR` writes every page as a BMP.
 
 **Map format:** rows of terrain letters (`art/terrain.txt`: `.` sand, `:` silt, `*` ore,
 `#` gravel, `,` grass, `^` stone, `~` water, `R` rocks, `x` wreck, `=` concrete), optionally
-`level ROW` lines, one per row, of height levels `0`–`9` with `/` for a ramp (all 0 when
-absent), then `unit NAME OWNER X Y [FACING]` lines. Each `*` cell is an ore deposit. X and Y are the cell (a building's
+`foreground Y CELL...` lines containing one tile number per column (`0` is empty,
+`!` marks an obstacle), then `unit NAME OWNER X Y [FACING]` lines. Each `*` cell is an ore deposit. X and Y are the cell (a building's
 top-left), and FACING is 0–15, counter-clockwise from east. Owner 0 is the
 player and the others are enemies, each in its team colour (blue, red, green,
 yellow). A side plays the faction of its headquarters. An optional
@@ -384,9 +380,7 @@ end in `@TAG` to name the thing for a mission, and a campaign mission adds its m
 ([docs/CAMPAIGN.md](docs/CAMPAIGN.md)).
 `title NAME` names the map for the map list, and `start N X Y [FACTION]` marks a neutral start
 (see [Multiplayer](#multiplayer)).
-`maps/triad.py` writes the three-way maps, `maps/duel.py` the duels, `maps/badlands.py` the
-badlands and
-`maps/campaign/missions.py` the campaign.
+`maps/triad.py` writes the three-way maps and `maps/duel.py` the duels.
 
 ## Multiplayer
 
@@ -448,8 +442,8 @@ every tic. The second twin is another local player, has units selected, a differ
 game played and thrown away before; none of it may change the world.
 
 - `test_desync`: four minutes of Ironbridge, two people mirrored: building, training,
-  harvesting until ore cells run dry, down the ramps into the canyon and up the mesa, and
-  fighting across the fords. Two canaries prove that a changed unit, or a changed cell of
+  harvesting until ore cells run dry and fighting across the fords. Two canaries prove
+  that a changed unit, or a changed cell of
   ground, is caught on its tic and in its subsystem.
 - `test_desync_four`: Crossroads with two people and two computer players, two minutes
   (`build/bin/tests/rustfront/test_desync_four --long`: four).

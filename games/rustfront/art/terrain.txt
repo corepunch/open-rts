@@ -31,14 +31,7 @@
 #
 #   default NAME   the ground that mined-out ore becomes.
 #
-#   relief key=value...   the cliffs and ramps between height levels (tools/rf_relief):
-#     height=PX    how far a cliff's face hangs down the screen (40 px: about 2 m)
-#     variants=N   cliff tiles per shape; a cell picks one by a hash of its position
-#     wall=CELLS   the face's footprint on the ground; jag=F how far its lip wanders
-#     seed=N       the rock's noise
-
 default sand
-relief height=32 variants=3 wall=0.24 jag=0.30 seed=900
 
 terrain water    ~  layer=0  texture=water    period=3  seed=10  blocked
 terrain silt     :  layer=1  texture=silt     period=3  seed=600 edge=0.34 jag=0.70 grain=7  rim=0.78

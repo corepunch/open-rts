@@ -3,78 +3,16 @@
 # Tiles are indices into terrain.pcx, 48 x 32 each, 16 across. Edge tile edges+m-1 covers
 # the sides in m (N 1, E 2, S 4, W 8); corner tile corners+m-1 the corners in m
 # (NE 1, SE 2, SW 4, NW 8). See art/terrain.py.
-tiles 751
+tiles 557
 default sand
 terrain water ~ layer=0 base=0 variants=9 period=3 blocked
-terrain silt : layer=1 base=9 variants=9 period=3 edges=94 corners=109 tops=373
-terrain sand . layer=2 base=18 variants=16 period=4 edges=124 corners=139 tops=431
-terrain gravel # layer=3 base=34 variants=4 period=2 edges=154 corners=169 tops=489
-terrain grass , layer=4 base=38 variants=16 period=4 edges=184 corners=199 tops=547
-terrain stone ^ layer=5 base=54 variants=9 period=3 edges=214 corners=229 tops=605
-terrain ore * layer=6 base=63 variants=16 period=4 edges=244 corners=259 tops=663 ore
+terrain silt : layer=1 base=9 variants=9 period=3 edges=94 corners=109
+terrain sand . layer=2 base=18 variants=16 period=4 edges=124 corners=139
+terrain gravel # layer=3 base=34 variants=4 period=2 edges=154 corners=169
+terrain grass , layer=4 base=38 variants=16 period=4 edges=184 corners=199
+terrain stone ^ layer=5 base=54 variants=9 period=3 edges=214 corners=229
+terrain ore * layer=6 base=63 variants=16 period=4 edges=244 corners=259 ore
 terrain rocks R layer=5 base=79 variants=4 blend=stone blocked solid
 terrain wreck x layer=2 base=83 variants=3 blend=sand blocked solid
 terrain concrete = layer=7 base=86 variants=8 solid
-# relief: a cliff SHAPE (its high corners) VARIANT, a ramp DIR (high side N E S W)
-# SIDES (rock flanks), then its pieces for the cell and the two below it (-1: none).
-# A plateau terrain's tops= holds its ground through each shape's top mask: cliff
-# shape m variant v at tops+(m-1)*variants+v, ramp d sides s after the 14 cliffs.
-relief height=32 variants=3
-cliff 1 0 274 275 721
-cliff 1 1 276 277 722
-cliff 1 2 278 279 723
-cliff 2 0 280 281 -1
-cliff 2 1 282 283 -1
-cliff 2 2 284 285 -1
-cliff 3 0 286 287 724
-cliff 3 1 288 289 725
-cliff 3 2 290 291 726
-cliff 4 0 292 293 -1
-cliff 4 1 294 295 -1
-cliff 4 2 296 297 -1
-cliff 5 0 298 299 727
-cliff 5 1 300 301 728
-cliff 5 2 302 303 729
-cliff 6 0 730 -1 -1
-cliff 6 1 731 -1 -1
-cliff 6 2 732 -1 -1
-cliff 7 0 304 -1 -1
-cliff 7 1 305 -1 -1
-cliff 7 2 306 -1 -1
-cliff 8 0 307 308 733
-cliff 8 1 309 310 734
-cliff 8 2 311 312 735
-cliff 9 0 313 314 736
-cliff 9 1 315 316 737
-cliff 9 2 317 318 738
-cliff 10 0 319 320 739
-cliff 10 1 321 322 740
-cliff 10 2 323 324 741
-cliff 11 0 325 326 742
-cliff 11 1 327 328 743
-cliff 11 2 329 330 744
-cliff 12 0 331 332 745
-cliff 12 1 333 334 746
-cliff 12 2 335 336 747
-cliff 13 0 337 338 748
-cliff 13 1 339 340 749
-cliff 13 2 341 342 750
-cliff 14 0 343 -1 -1
-cliff 14 1 344 -1 -1
-cliff 14 2 345 -1 -1
-ramp 0 0 346 347 -1
-ramp 0 1 348 349 -1
-ramp 0 2 350 351 -1
-ramp 0 3 352 353 -1
-ramp 1 0 354 355 -1
-ramp 1 1 356 357 -1
-ramp 1 2 358 359 -1
-ramp 1 3 360 361 -1
-ramp 2 0 -1 -1 -1
-ramp 2 1 362 -1 -1
-ramp 2 2 363 -1 -1
-ramp 2 3 364 -1 -1
-ramp 3 0 365 366 -1
-ramp 3 1 367 368 -1
-ramp 3 2 369 370 -1
-ramp 3 3 371 372 -1
+foreground 274 283

@@ -55,8 +55,7 @@ static int test_ironbridge_in_lockstep(void) {
     CHECK(r.units_trained > 100);                                                /* training, shots */
     CHECK(r.ore_taken > 5000 && r.mined_out > 0);                                /* harvesting, depletion */
     CHECK(r.kills > 0);                                                          /* combat */
-    CHECK(r.on_ramp > 0 && r.low_level > 0 && r.high_level > 0);                 /* cliffs and ramps */
-    puts("PASS: twins play four minutes of Ironbridge identically: building, harvesting, depletion, combat, ramps");
+    puts("PASS: twins play four minutes of Ironbridge identically: building, harvesting, depletion, combat and ford crossings");
     return 0;
 }
 

@@ -29,17 +29,14 @@ import json
 import math
 import random
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 ART = Path(__file__).resolve().parent
 sys.path.insert(0, str(ART))
 import layout as L  # noqa: E402
-import tempfile
-import io
 import sprites as S  # noqa: E402
 
 CONFIG = ART / "terrain.txt"
@@ -50,7 +47,6 @@ ATLAS_COLS = 16
 EDGE_BITS = {"n": 1, "e": 2, "s": 4, "w": 8}
 CORNER_BITS = {"ne": 1, "se": 2, "sw": 4, "nw": 8}
 RIM_WIDTH = 0.05          # cells: how deep the rim shading reaches into a spill
-RELIEF = None             # the config's relief line: cliffs and ramps (tools/rf_relief)
 
 
 # ── config ─────────────────────────────────────────────────────────────────
@@ -58,7 +54,6 @@ RELIEF = None             # the config's relief line: cliffs and ramps (tools/rf
 def parse_config(path=CONFIG):
     """[terrain dicts in file order], default name."""
     terrains, default = [], None
-    global RELIEF
     for n, raw in enumerate(path.read_text().splitlines(), 1):
         line = raw.strip()       # comments are whole lines: '#' is also a map letter
         if not line or line.startswith("#"):
@@ -66,9 +61,6 @@ def parse_config(path=CONFIG):
         words = line.split()
         if words[0] == "default" and len(words) == 2:
             default = words[1]
-            continue
-        if words[0] == "relief":
-            RELIEF = {k: float(v) if "." in v else int(v) for k, v in (w.split("=", 1) for w in words[1:])}
             continue
         if words[0] != "terrain" or len(words) < 4 or len(words[2]) != 1:
             sys.exit("%s:%d: expected 'terrain NAME CHAR key=value...'" % (path, n))
@@ -495,60 +487,6 @@ def spill_field(t):
     return periodic_noise(TILE_W, TILE_H, t["seed"] + 77, ((g, 1.0), (g * 2, 0.5), (g * 4, 0.25)))
 
 
-# ── relief ─────────────────────────────────────────────────────────────────
-
-def add_relief(terrains, textures, tiles, meta, by_name):
-    """Cliff and ramp pieces (tools/rf_relief) and, for every ground a plateau can be made of, its
-    texture through each shape's top mask. Empty pieces are -1."""
-    V = RELIEF["variants"]
-    rel = {"height": RELIEF["height"], "variants": V, "cliffs": [], "ramps": []}
-    with tempfile.TemporaryDirectory() as tmp:
-        exe = Path(tmp) / "relief"
-        subprocess.run(["cc", "-O2", ART.parents[2] / "tools/rf_relief/main.c",
-                        "-lm", "-o", exe], check=True)
-        args = [str(RELIEF[k]) for k in ("height", "variants", "wall", "jag", "seed")]
-        data = io.BytesIO(subprocess.check_output([exe] + args))
-
-    def read_shape():
-        pieces = [Image.frombytes("RGBA", (48, 32), data.read(48*32*4)) for _ in range(3)]
-        return pieces, Image.frombytes("L", (48, 32), data.read(48*32))
-
-    faces = []
-
-    def place(pieces):
-        out = []
-        for p in pieces:
-            if not p.getbbox():
-                out.append(-1)
-            else:
-                out.append(len(tiles))
-                faces.append(len(tiles))
-                tiles.append(p)
-        return out
-
-    shapes = []
-    for m in range(1, 15):
-        for v in range(V):
-            pieces, top = read_shape()
-            rel["cliffs"].append([m, v] + place(pieces))
-            shapes.append(top)
-    for d in range(4):
-        for sides in range(4):
-            pieces, top = read_shape()
-            rel["ramps"].append([d, sides] + place(pieces))
-            shapes.append(top)
-    for t in terrains:
-        if "texture" not in t or "blocked" in t["flags"]:
-            continue
-        by_name[t["name"]]["tops"] = len(tiles)
-        for mask in shapes:
-            tile = Image.new("RGBA", mask.size)
-            tile.paste(textures[t["name"]][0], mask=mask)
-            tiles.append(tile)
-    rel["faces"] = faces
-    meta["relief"] = rel
-
-
 # ── main ───────────────────────────────────────────────────────────────────
 
 def main(argv):
@@ -595,9 +533,6 @@ def main(argv):
         tiles += [transition_tile(t, source, m, 0, field) for m in range(1, 16)]
         rec["corners"] = len(tiles)
         tiles += [transition_tile(t, source, 0, m, field) for m in range(1, 16)]
-
-    if RELIEF is not None:
-        add_relief(terrains, textures, tiles, meta, by_name)
 
     rows = (len(tiles) + ATLAS_COLS - 1) // ATLAS_COLS
     atlas = Image.new("RGBA", (ATLAS_COLS * TILE_W, rows * TILE_H), (0, 0, 0, 0))

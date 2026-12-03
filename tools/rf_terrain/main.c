@@ -13,17 +13,15 @@ typedef struct { double r, g, b; } rgb_t;
 typedef struct { int x, y; } point_t;
 typedef struct {
     char name[16], ground[16];
-    int base, variants, period, edges, corners, tops;
+    int base, variants, period, edges, corners;
 } terrain_t;
 
 static rgb_t palette[256];
 static terrain_t terrains[32];
-static int terrain_count, top_count;
+static int terrain_count;
 static SDL_Surface *art;
 static uint8_t *original, *painted;
-static uint8_t *ramp_tiles;
-static struct { int piece[3], shape, variant; } cliffs[14 * 8];
-static int cliff_count, used_tiles, base_tiles, relief_variants;
+static int cliff_count, used_tiles;
 static int stride, columns, tile_count;
 
 static int word(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -42,12 +40,10 @@ static bool read_atlas(FILE *in, uint8_t header[128], uint8_t colors[769]) {
     if (width <= 0 || height <= 0 || width % TILE_W || height % TILE_H || stride != width) return false;
     columns = width / TILE_W;
     tile_count = columns * (height / TILE_H);
-    base_tiles = tile_count;
     size_t size = (size_t)stride * height;
     original = malloc(size);
     painted = malloc(size);
-    ramp_tiles = calloc((size_t)tile_count, 1);
-    if (!original || !painted || !ramp_tiles) return false;
+    if (!original || !painted) return false;
     for (size_t i = 0; i < size;) {
         if (end-- <= 128) return false;
         int value = fgetc(in), run = 1;
@@ -90,34 +86,12 @@ static bool read_table(FILE *in) {
     char line[512];
     while (fgets(line, sizeof(line), in)) {
         if (sscanf(line, "tiles %d", &used_tiles) == 1) continue;
-        if (sscanf(line, "relief %*s variants=%d", &relief_variants) == 1) continue;
         char *token = strtok(line, " \t\r\n");
         if (!token) continue;
-        bool cliff = !strcmp(token, "cliff");
-        if (cliff || !strcmp(token, "ramp")) {
-            int pieces[3], shape, variant;
-            char *record = strtok(NULL, "\r\n");
-            if (!record || sscanf(record, "%d %d %d %d %d",
-                                  &shape, &variant, &pieces[0], &pieces[1], &pieces[2]) != 5 ||
-                variant < 0 || variant >= 8 || shape < 0 || shape > 14)
-                return false;
-            for (int k = 0; k < 3; ++k) {
-                if (pieces[k] == -1) continue;
-                if (!span(pieces[k], 1)) return false;
-                if (!cliff) ramp_tiles[pieces[k]] = 1;
-            }
-            if (cliff) {
-                if (cliff_count == (int)(sizeof(cliffs) / sizeof(*cliffs))) return false;
-                memcpy(cliffs[cliff_count].piece, pieces, sizeof(pieces));
-                cliffs[cliff_count].shape = shape;
-                cliffs[cliff_count++].variant = variant;
-            }
-            continue;
-        }
         if (strcmp(token, "terrain")) continue;
         if (terrain_count == (int)(sizeof(terrains) / sizeof(*terrains))) return false;
         terrain_t *t = &terrains[terrain_count++];
-        t->base = t->edges = t->corners = t->tops = -1;
+        t->base = t->edges = t->corners = -1;
         token = strtok(NULL, " \t\r\n");
         if (!token || strlen(token) >= sizeof(t->name)) return false;
         strcpy(t->name, token);
@@ -127,43 +101,23 @@ static bool read_table(FILE *in) {
                 sscanf(token, "period=%d", &t->period) == 1 ||
                 sscanf(token, "edges=%d", &t->edges) == 1 ||
                 sscanf(token, "corners=%d", &t->corners) == 1 ||
-                sscanf(token, "tops=%d", &t->tops) == 1 ||
                 sscanf(token, "blend=%15s", t->ground) == 1) continue;
         }
         if (!span(t->base, t->variants) ||
             (t->edges >= 0 && !span(t->edges, MASK_COUNT)) ||
             (t->corners >= 0 && !span(t->corners, MASK_COUNT))) return false;
     }
-    if (relief_variants < 0 || relief_variants > 8 || used_tiles < 1 || used_tiles > base_tiles)
-        return false;
-    top_count = relief_variants ? 14 * relief_variants + 16 : 0;
-    for (int t = 0; t < terrain_count; ++t)
-        if (terrains[t].tops >= 0 && !span(terrains[t].tops, top_count)) return false;
-    for (int i = 0; i < cliff_count; ++i) {
-        if (cliffs[i].shape == 0 || cliffs[i].variant >= relief_variants)
-            return false;
-        for (int k = 0; k < 3; ++k)
-            if (cliffs[i].piece[k] >= used_tiles) return false;
-    }
-    return terrain_count && used_tiles <= UINT16_MAX - 3 * cliff_count &&
-           (base_tiles + 3 * cliff_count + columns - 1) / columns * TILE_H <= 65536 && !ferror(in);
+    return terrain_count && used_tiles > 0 && used_tiles <= tile_count && !ferror(in);
 }
 
 static bool write_table(FILE *in, FILE *out) {
     char line[512];
-    int cliff = 0;
     rewind(in);
     while (fgets(line, sizeof(line), in)) {
-        if (!strncmp(line, "tiles ", 6)) {
-            fprintf(out, "tiles %d\n", used_tiles);
-        } else if (!strncmp(line, "cliff ", 6)) {
-            const int *p = cliffs[cliff].piece;
-            fprintf(out, "cliff %d %d %d %d %d\n", cliffs[cliff].shape, cliffs[cliff].variant, p[0], p[1], p[2]);
-            ++cliff;
-        } else {
-            fputs(line, out);
-        }
+        if (!strncmp(line, "tiles ", 6)) fprintf(out, "tiles %d\n", used_tiles + cliff_count);
+        else fputs(line, out);
     }
+    fprintf(out, "foreground %d %d\n", used_tiles, cliff_count);
     return !ferror(in) && !ferror(out);
 }
 
@@ -287,10 +241,9 @@ static void paint_details(void) {
     }
     for (int i = 0; i < terrain_count; ++i) {
         terrain_t *t = &terrains[i];
-        const int base[] = {t->edges, t->corners, t->tops};
-        const int count[] = {MASK_COUNT, MASK_COUNT, top_count};
-        for (int group = 0; group < 3; ++group)
-            for (int m = 0; base[group] >= 0 && m < count[group]; ++m)
+        const int base[] = {t->edges, t->corners};
+        for (int group = 0; group < 2; ++group)
+            for (int m = 0; base[group] >= 0 && m < MASK_COUNT; ++m)
                 for (int y = 0; y < TILE_H; ++y)
                     for (int x = 0; x < TILE_W; ++x) {
                         point_t p = {x, y};
@@ -301,89 +254,43 @@ static void paint_details(void) {
     }
 }
 
-static void paint_cliff_run(const SDL_Surface *image, int pieces[3], int x, int u, int rim,
-                            int first, int last, double depth) {
-    int height = last - first + 1;
-    for (int y = first; y <= last; ++y) {
-        int *tile = &pieces[y / TILE_H];
-        if (*tile < 0) *tile = used_tiles++;
-        point_t p = {x, y % TILE_H};
-        double v = rim + (image->h - 1 - rim) * depth * (y - first + .5) / height;
-        painted[tile_pixel(*tile, p)] = index_color(sample(image, (point_t){u, (int)v}), p);
-    }
-}
-
-/* Bake one illustration across the whole crest-to-foot stamp. Shape masks give
- * the placement of the high ground and the base atlas gives the facing. The
- * generated RGB illustration supplies the crest, fracture and talus artwork. */
-static bool paint_cliffs(const SDL_Surface *image, uint8_t header[128]) {
-    int capacity = (base_tiles + 3 * cliff_count + columns - 1) / columns * columns;
+/* Slot zero is the empty tile. Preserve the authored order so map-local tile
+ * numbers survive palette and ground-atlas rebuilds. Magenta keys out the sky
+ * between silhouettes and the gaps in the broken rock. */
+static bool append_cliffs(const SDL_Surface *image, uint8_t header[128]) {
+    int cols = image->w / TILE_W;
+    int rows = image->h / TILE_H;
+    int slots = cols * rows;
+    if (cols < 1 || rows < 1 || image->w % TILE_W || image->h % TILE_H ||
+        slots > UINT16_MAX - used_tiles + 1) return false;
+    tile_count = (used_tiles + slots - 1 + columns - 1) / columns * columns;
+    int bottom = tile_count / columns * TILE_H - 1 + word(header + 6);
+    if (bottom > UINT16_MAX) return false;
     size_t tile_size = TILE_W * TILE_H;
-    uint8_t *expanded = realloc(painted, (size_t)capacity * tile_size);
+    uint8_t *expanded = realloc(painted, (size_t)tile_count * tile_size);
     if (!expanded) return false;
     painted = expanded;
-    memset(painted + (size_t)base_tiles * tile_size, 0, (size_t)(capacity - base_tiles) * tile_size);
-    const terrain_t *sand = find_terrain("sand");
-    if (!sand || sand->tops < 0) return false;
-    for (int stamp = 0; stamp < cliff_count; ++stamp) {
-        int *pieces = cliffs[stamp].piece;
-        int original_pieces[3];
-        memcpy(original_pieces, pieces, sizeof(original_pieces));
-        int variant = cliffs[stamp].variant;
-        int span = image->w / 3;
-        int top = sand->tops + (cliffs[stamp].shape - 1) * relief_variants + variant;
-        for (int x = 0; x < TILE_W; ++x) {
-            int first = 3 * TILE_H, last = -1;
-            for (int y = 0; y < 3 * TILE_H; ++y) {
-                int tile = original_pieces[y / TILE_H];
-                if (tile < 0 || !original[tile_pixel(tile, (point_t){x, y % TILE_H})]) continue;
-                if (first > y) first = y;
-                last = y;
-            }
-            int u = (variant % 3) * span + (2 * x + 1) * span / (2 * TILE_W);
-            int rim = 0;
-            double lightest = 0;
-            /* The upper eighth contains the illuminated lip and backing color. */
-            for (int v = 0; v < image->h / 8; ++v) {
-                double g = sample(image, (point_t){u, v}).g;
-                if (g > lightest) { lightest = g; rim = v; }
-            }
-            for (int y = 1; y < TILE_H && y + 3 < first; ++y) {
-                if (!original[tile_pixel(top, (point_t){x, y - 1})] &&
-                    original[tile_pixel(top, (point_t){x, y})])
-                    paint_cliff_run(image, pieces, x, u, rim, y - 1, y + 2, .14);
-            }
-            if (first > last) continue;
-            int height = last - first + 1;
-            double depth = fmin(1.0, height / (double)TILE_H);
-            /* The painted talus projects below front-facing walls. A thin flank
-             * only shows the crest and shoulder of the illustration. */
-            int toe = (int)fmin(3 * TILE_H - 1, last + height * depth / 2);
-            paint_cliff_run(image, pieces, x, u, rim, first, toe, depth);
-        }
-    }
-    tile_count = (used_tiles + columns - 1) / columns * columns;
-    int bottom = tile_count / columns * TILE_H - 1;
-    if (bottom > UINT16_MAX - word(header + 6)) return false;
-    bottom += word(header + 6);
-    header[10] = (uint8_t)bottom;
-    header[11] = (uint8_t)(bottom >> 8);
-    return true;
-}
-
-static void paint_ramps(void) {
-    for (int tile = 0; tile < base_tiles; ++tile) {
-        if (!ramp_tiles[tile]) continue;
+    for (int tile = 1; tile < slots; ++tile) {
+        bool nonempty = false;
+        point_t origin = {tile % cols * TILE_W, tile / cols * TILE_H};
         for (int y = 0; y < TILE_H; ++y)
             for (int x = 0; x < TILE_W; ++x) {
                 point_t p = {x, y};
-                size_t at = tile_pixel(tile, p);
-                if (!original[at]) continue;
-                rgb_t c = palette[original[at]];
-                rgb_t ochre = {c.r * 1.12 - 9, c.g * .91 - 7, c.b * .78 - 4};
-                painted[at] = index_color(mix(c, ochre, .35), p);
+                rgb_t color = sample(image, (point_t){origin.x + x, origin.y + y});
+                bool clear = color.r == 255 && color.g == 0 && color.b == 255;
+                painted[tile_pixel(used_tiles + tile - 1, p)] = clear ? 0 : index_color(color, p);
+                nonempty |= !clear;
             }
+        if (nonempty) cliff_count = tile;
     }
+    tile_count = (used_tiles + cliff_count + columns - 1) / columns * columns;
+    for (int tile = used_tiles + cliff_count; tile < tile_count; ++tile)
+        for (int y = 0; y < TILE_H; ++y)
+            memset(painted + tile_pixel(tile, (point_t){0, y}), 0, TILE_W);
+    bottom = tile_count / columns * TILE_H - 1 + word(header + 6);
+    header[10] = (uint8_t)bottom;
+    header[11] = (uint8_t)(bottom >> 8);
+    return cliff_count > 0;
 }
 
 static SDL_Surface *load_art(const char *path) {
@@ -396,7 +303,7 @@ static SDL_Surface *load_art(const char *path) {
 
 int main(int argc, char **argv) {
     if (argc != 7 || !strcmp(argv[1], argv[5]) || !strcmp(argv[2], argv[6])) {
-        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp CLIFF.bmp OUTPUT.pcx OUTPUT.txt\n");
+        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp CLIFF_TILES.bmp OUTPUT.pcx OUTPUT.txt\n");
         return EXIT_FAILURE;
     }
     uint8_t header[128], colors[769];
@@ -405,15 +312,14 @@ int main(int argc, char **argv) {
     SDL_Surface *cliff_art = load_art(argv[4]);
     bool ok = atlas && table && art && art->w >= 96 && art->h >= 64 &&
               art->w % 3 == 0 && art->h % 2 == 0 &&
-              cliff_art && cliff_art->w >= 3 * TILE_W && cliff_art->h >= TILE_H &&
+              cliff_art &&
               read_atlas(atlas, header, colors) && read_table(table);
     if (atlas) fclose(atlas);
     static const char *names[] = {"sand", "silt", "gravel", "grass", "stone", "water"};
     for (int i = 0; ok && i < 6; ++i) ok = paint_material(names[i], (point_t){i % 3, i / 3});
     if (ok) {
         paint_details();
-        paint_ramps();
-        ok = paint_cliffs(cliff_art, header);
+        ok = append_cliffs(cliff_art, header);
     }
     if (ok) {
         FILE *out = fopen(argv[5], "wb"), *metadata = fopen(argv[6], "w");
@@ -426,7 +332,6 @@ int main(int argc, char **argv) {
     SDL_FreeSurface(cliff_art);
     free(original);
     free(painted);
-    free(ramp_tiles);
     if (!ok) fprintf(stderr, "rf_terrain: could not produce %s from %s\n", argv[5], argv[1]);
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

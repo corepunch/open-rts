@@ -8,7 +8,7 @@
 #   4. icons.py                the sidebar's build icons                (sprites/icons.png)
 #      ui.py                   painted panels, wells and buttons (sprites/ui.png, assets/ui.pcx)
 #      worldmap.py             the campaign's world map and its territories (assets/worldmap*.pcx, worldmap.txt)
-#   5. terrain.py              ground tiles, model tiles, transitions, cliffs and ramps (tools/rf_relief)
+#   5. terrain.py              ground tiles, model tiles and transitions
 #                              (sprites/terrain.png, terrain.json)
 #   6. pack8.py                256-colour PCX sheets and the C tables   (assets/*.pcx, terrain.txt, sprites.inc)
 #      rf_terrain              paint original materials into the packed terrain atlas
@@ -39,7 +39,7 @@ terrain_output=$(mktemp ../assets/terrain.pcx.XXXXXX)
 trap 'rm -f "$terrain_output"' EXIT
 terrain_table=$(mktemp ../assets/terrain.txt.XXXXXX)
 trap 'rm -f "$terrain_output" "$terrain_table"' EXIT
-../../../build/rf_terrain ../assets/terrain.pcx ../assets/terrain.txt terrain-materials.bmp cliff-face.bmp "$terrain_output" "$terrain_table"
+../../../build/rf_terrain ../assets/terrain.pcx ../assets/terrain.txt terrain-materials.bmp cliff-tiles.bmp "$terrain_output" "$terrain_table"
 mv "$terrain_output" ../assets/terrain.pcx
 mv "$terrain_table" ../assets/terrain.txt
 step "contact sheet (contact.py)";        python3 contact.py
