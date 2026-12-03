@@ -3951,6 +3951,13 @@ od -An -v -tu2 -j $((8+(34*96+38)*4)) -N 24 data/DCOLONY/SCENARIO/HUMAN/HUMAN01.
 
 Human01 MAP SHA-256 `09d712271c8deca56521a82988e75e44caa6c04dcff83e7e581bae61511f09f9`.
 
+The curved outline in the composite of top-down cells (32,19)–(55,38)
+crosses tile boundaries at varying heights and inclinations. The loader
+uses the authored background and foreground IDs and their flip bits
+directly. Rustfront can bake an original Bézier curve into its foreground
+atlas before slicing it into cells. The curve is an authoring input for
+Rustfront. The retail author's method remains unknown.
+
 The foreground flank at map columns 42–43 spans top-down rows 34–37.
 Its visible tile pairs are `353/354`, `363/364`, `373/374`, and `383/384`
 from crest to foot. In the native composite the shoulder bends over several

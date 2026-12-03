@@ -12,7 +12,8 @@ static const char *const BADLANDS = "games/rustfront/maps/badlands.txt";
 static tileset_t tiles;
 static uint32_t pixels[640 * 480];
 enum { RIDGE_FIRST = 41, RIDGE_LAST = 220, RIDGE_VARIANTS = 3, RIDGE_PIECES = 4,
-       TILE_W = 48, TILE_H = 32, RIDGE_W = 2 * TILE_W, RIDGE_H = 2 * TILE_H };
+       TILE_W = 48, TILE_H = 32, RIDGE_W = 2 * TILE_W, RIDGE_H = 2 * TILE_H,
+       CURVE_FIRST = 221, CURVE_COLS = 8, CURVE_ROWS = 5 };
 static const ivec2_t sides[] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
 
 static int ridge_mask(int tile) {
@@ -46,7 +47,7 @@ static int test_map(void) {
     }
     CHECK(foreground > 60);
     for (const char *l = "~:.#,^*Rx="; *l; ++l) CHECK(seen[RF_TerrainOfLetter(*l)] > 0);
-    int blockers = 0, passable_art = 0, ridge_count = 0;
+    int blockers = 0, passable_art = 0, ridge_count = 0, curve_count = 0;
     for (int i = 0; i < level.width * level.height; ++i) {
         if (level.cell_solid[i]) {
             CHECK(level.blocked[i] && level.tile_overlays[0][i]);
@@ -59,7 +60,14 @@ static int test_map(void) {
     for (int y = 0; y < level.height; ++y)
         for (int x = 0; x < level.width; ++x) {
             int i = L_Index(&level, x, y);
-            int mask = ridge_mask(level.tile_overlays[0][i]);
+            int tile = level.tile_overlays[0][i];
+            int start = RF_ForegroundTile(CURVE_FIRST);
+            if (start > 0 && tile >= start && tile < start + CURVE_COLS * CURVE_ROWS) {
+                CHECK(x == 17 + (tile - start) % CURVE_COLS);
+                CHECK(y == 10 + (tile - start) / CURVE_COLS);
+                ++curve_count;
+            }
+            int mask = ridge_mask(tile);
             if (!mask) continue;
             int neighbours = 0, rock = 0;
             CHECK(L_Contains(&level, x + 1, y + 1));
@@ -78,7 +86,7 @@ static int test_map(void) {
             CHECK(mask == neighbours && rock >= 2);
             ++ridge_count;
         }
-    CHECK(ridge_count > 20);
+    CHECK(ridge_count > 15 && curve_count > 12);
     /* The open ground between the rock clusters connects both sides. */
     static int queue[64 * 64];
     static bool seen_cell[64 * 64];
@@ -111,6 +119,29 @@ static int test_map(void) {
 static uint8_t ridge_pixel(int first, int x, int y) {
     int tile = first + 2 * (y / TILE_H) + x / TILE_W;
     return tiles.indices[((size_t)tile * TILE_H + y % TILE_H) * TILE_W + x % TILE_W];
+}
+
+static int test_curve(void) {
+    int first = RF_ForegroundTile(CURVE_FIRST);
+    CHECK(first > 0 && first + CURVE_COLS * CURVE_ROWS <= tiles.count);
+    int first_y = -1, last_y = -1;
+    for (int col = 1; col < CURVE_COLS; ++col) {
+        int joined_y = -1;
+        for (int y = 0; y < CURVE_ROWS * TILE_H; ++y) {
+            int left = first + y / TILE_H * CURVE_COLS + col - 1;
+            size_t row = ((size_t)left * TILE_H + y % TILE_H) * TILE_W;
+            if (tiles.indices[row + TILE_W - 1] && tiles.indices[row + TILE_W * TILE_H]) {
+                joined_y = y;
+                break;
+            }
+        }
+        CHECK(joined_y >= 0);
+        if (first_y < 0) first_y = joined_y;
+        last_y = joined_y;
+    }
+    CHECK(last_y - first_y > 2 * TILE_H);
+    puts("PASS: curved ribbon crosses seven tile joins and bends over two rows");
+    return 0;
 }
 
 static int test_ridge_joins(void) {
@@ -254,6 +285,7 @@ static int test_transitions(void) {
 int main(void) {
     RTS_RUN(test_map());
     RTS_RUN(test_ridge_joins());
+    RTS_RUN(test_curve());
     RTS_RUN(test_transitions());
     RTS_RUN(test_cliff());
     return 0;

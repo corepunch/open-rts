@@ -30,6 +30,20 @@ enum { OUTCROP_COLS = 4, OUTCROP_ROWS = 2, OUTCROPS = OUTCROP_COLS * OUTCROP_ROW
        FOREGROUND_TILES = OUTCROP_TILES + MASK_COUNT * RIDGE_VARIANTS * RIDGE_PIECES };
 static int stride, columns, tile_count;
 
+enum { CURVE_STEPS = 48, CURVE_MAX_CUBICS = 8, CURVE_MAX_SIDE = 12 };
+typedef struct { double x, y; } curve_point_t;
+typedef struct {
+    curve_point_t start, direction;
+    double length, offset;
+} curve_segment_t;
+typedef struct {
+    point_t tiles;
+    double radius;
+    int count;
+    bool stamp;
+    curve_segment_t segments[CURVE_STEPS * CURVE_MAX_CUBICS];
+} curve_t;
+
 static int word(const uint8_t *p) { return p[0] | p[1] << 8; }
 
 /* Rustfront's art packer emits PCX v5, a single 8-bit plane with row RLE.
@@ -116,14 +130,14 @@ static bool read_table(FILE *in) {
     return terrain_count && used_tiles > 0 && used_tiles <= tile_count && !ferror(in);
 }
 
-static bool write_table(FILE *in, FILE *out) {
+static bool write_table(FILE *in, FILE *out, int foreground_tiles) {
     char line[512];
     rewind(in);
     while (fgets(line, sizeof(line), in)) {
-        if (!strncmp(line, "tiles ", 6)) fprintf(out, "tiles %d\n", used_tiles + FOREGROUND_TILES);
+        if (!strncmp(line, "tiles ", 6)) fprintf(out, "tiles %d\n", used_tiles + foreground_tiles);
         else fputs(line, out);
     }
-    fprintf(out, "foreground %d %d\n", used_tiles, FOREGROUND_TILES);
+    fprintf(out, "foreground %d %d\n", used_tiles, foreground_tiles);
     return !ferror(in) && !ferror(out);
 }
 
@@ -415,12 +429,92 @@ static void paint_ridge(const SDL_Surface *image, SDL_Rect stone, SDL_Rect peak,
         }
 }
 
-/* Outcrop IDs stay stable. From 41, each N/E/S/W mask has three
- * variants in ascending order, with four row-major tiles per variant. */
-static bool append_foreground(const SDL_Surface *image, uint8_t header[128]) {
-    if (image->w < OUTCROP_COLS || image->h < OUTCROP_ROWS || used_tiles > UINT16_MAX - FOREGROUND_TILES + 1)
+static bool curve_point(FILE *file, const curve_t *curve, curve_point_t *point) {
+    return fscanf(file, "%lf %lf", &point->x, &point->y) == 2 &&
+           point->x >= curve->radius && point->x <= curve->tiles.x * TILE_W - curve->radius &&
+           point->y >= curve->radius && point->y <= curve->tiles.y * TILE_H - curve->radius;
+}
+
+static bool read_curve(FILE *file, curve_t *curve) {
+    char kind[8], mode[8];
+    if (fscanf(file, "%7s %d %d %7s", kind, &curve->tiles.x, &curve->tiles.y, mode) != 4 ||
+        strcmp(kind, "tiles") ||
+        curve->tiles.x < 1 || curve->tiles.x > CURVE_MAX_SIDE ||
+        curve->tiles.y < 1 || curve->tiles.y > CURVE_MAX_SIDE)
         return false;
-    tile_count = (used_tiles + FOREGROUND_TILES + columns - 1) / columns * columns;
+    if (!strcmp(mode, "stamp")) {
+        curve->stamp = true;
+        return fscanf(file, "%7s", kind) == EOF && !ferror(file);
+    }
+    if (strcmp(mode, "radius") || fscanf(file, "%lf %7s", &curve->radius, kind) != 2 ||
+        !(curve->radius >= 1) || strcmp(kind, "start"))
+        return false;
+    curve_point_t start;
+    if (!curve_point(file, curve, &start)) return false;
+    double offset = 0;
+    for (int cubic = 0; fscanf(file, "%7s", kind) == 1; ++cubic) {
+        curve_point_t a, b, end;
+        if (cubic == CURVE_MAX_CUBICS || strcmp(kind, "cubic") ||
+            !curve_point(file, curve, &a) || !curve_point(file, curve, &b) || !curve_point(file, curve, &end))
+            return false;
+        curve_point_t previous = start;
+        for (int step = 1; step <= CURVE_STEPS; ++step) {
+            double t = (double)step / CURVE_STEPS, s = 1 - t;
+            double w0 = s*s*s, w1 = 3*s*s*t, w2 = 3*s*t*t, w3 = t*t*t;
+            curve_point_t point = {w0*start.x + w1*a.x + w2*b.x + w3*end.x,
+                                   w0*start.y + w1*a.y + w2*b.y + w3*end.y};
+            curve_point_t delta = {point.x - previous.x, point.y - previous.y};
+            double length = hypot(delta.x, delta.y);
+            if (length > 0) {
+                curve->segments[curve->count++] = (curve_segment_t){
+                    previous, {delta.x / length, delta.y / length}, length, offset
+                };
+                offset += length;
+            }
+            previous = point;
+        }
+        start = end;
+    }
+    return curve->count > 0 && !ferror(file);
+}
+
+/* Find a single pair of texture coordinates in canvas space, before cutting
+ * the canvas into tiles. U is arc length, V runs across the path. */
+static uint8_t curve_pixel(const curve_t *curve, const SDL_Surface *ribbon, point_t p) {
+    if (curve->stamp) {
+        const uint8_t *pixel = rgba_at(ribbon, p.x, p.y);
+        return pixel[3] < 128 ? 0 : index_color((rgb_t){pixel[0], pixel[1], pixel[2]}, p);
+    }
+    double best = curve->radius * curve->radius;
+    double along = 0, across = 0;
+    bool covered = false;
+    for (int i = 0; i < curve->count; ++i) {
+        const curve_segment_t *s = &curve->segments[i];
+        double x = p.x + .5 - s->start.x, y = p.y + .5 - s->start.y;
+        double t = fmax(0, fmin(s->length, x * s->direction.x + y * s->direction.y));
+        double dx = x - t * s->direction.x, dy = y - t * s->direction.y;
+        double d = dx * dx + dy * dy;
+        if (d >= best) continue;
+        best = d;
+        along = s->offset + t;
+        across = y * s->direction.x - x * s->direction.y;
+        covered = true;
+    }
+    if (!covered) return 0;
+    int u = (int)fmod(along, ribbon->w);
+    int v = (int)((.5 + .5 * across / curve->radius) * (ribbon->h - 1) + .5);
+    const uint8_t *pixel = rgba_at(ribbon, u, v);
+    return pixel[3] < 128 ? 0 : index_color((rgb_t){pixel[0], pixel[1], pixel[2]}, p);
+}
+
+/* Existing foreground IDs remain stable. Curved art follows them in row-major
+ * order and uses the same keyed terrain pass as every other foreground tile. */
+static bool append_foreground(const SDL_Surface *image, const SDL_Surface *ribbon,
+                              const curve_t *curve, int foreground_tiles, uint8_t header[128]) {
+    if (image->w < OUTCROP_COLS || image->h < OUTCROP_ROWS ||
+        used_tiles > UINT16_MAX - foreground_tiles + 1)
+        return false;
+    tile_count = (used_tiles + foreground_tiles + columns - 1) / columns * columns;
     int bottom = tile_count / columns * TILE_H - 1 + word(header + 6);
     if (bottom > UINT16_MAX) return false;
     uint8_t *expanded = realloc(painted, (size_t)tile_count * TILE_W * TILE_H);
@@ -441,7 +535,13 @@ static bool append_foreground(const SDL_Surface *image, uint8_t header[128]) {
             paint_ridge(image, sources[OUTCROP_COLS], sources[shape], sources[OUTCROPS - 1 - variant],
                         mask, variant, tile);
         }
-    for (int tile = used_tiles + FOREGROUND_TILES; tile < tile_count; ++tile)
+    for (int y = 0; y < curve->tiles.y * TILE_H; ++y)
+        for (int x = 0; x < curve->tiles.x * TILE_W; ++x) {
+            int tile = used_tiles + FOREGROUND_TILES + y / TILE_H * curve->tiles.x + x / TILE_W;
+            painted[tile_pixel(tile, (point_t){x % TILE_W, y % TILE_H})] =
+                curve_pixel(curve, ribbon, (point_t){x, y});
+        }
+    for (int tile = used_tiles + foreground_tiles; tile < tile_count; ++tile)
         for (int y = 0; y < TILE_H; ++y)
             memset(painted + tile_pixel(tile, (point_t){0, y}), 0, TILE_W);
     header[10] = (uint8_t)bottom;
@@ -458,36 +558,43 @@ static SDL_Surface *load_art(const char *path, uint32_t format) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 7 || !strcmp(argv[1], argv[5]) || !strcmp(argv[2], argv[6])) {
-        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp OUTCROPS.bmp OUTPUT.pcx OUTPUT.txt\n");
+    if (argc != 9 || !strcmp(argv[1], argv[7]) || !strcmp(argv[2], argv[8])) {
+        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp OUTCROPS.bmp CURVE.txt RIBBON.bmp OUTPUT.pcx OUTPUT.txt\n");
         return EXIT_FAILURE;
     }
     uint8_t header[128], colors[769];
     FILE *atlas = fopen(argv[1], "rb"), *table = fopen(argv[2], "r");
     art = load_art(argv[3], SDL_PIXELFORMAT_RGB24);
     SDL_Surface *outcrop_art = load_art(argv[4], SDL_PIXELFORMAT_RGBA32);
+    FILE *path = fopen(argv[5], "r");
+    SDL_Surface *ribbon = load_art(argv[6], SDL_PIXELFORMAT_RGBA32);
+    curve_t curve = {0};
     bool ok = atlas && table && art && art->w >= 96 && art->h >= 64 &&
               art->w % 3 == 0 && art->h % 2 == 0 &&
-              outcrop_art &&
+              outcrop_art && ribbon && path && read_curve(path, &curve) &&
+              (!curve.stamp || (ribbon->w == curve.tiles.x * TILE_W && ribbon->h == curve.tiles.y * TILE_H)) &&
               read_atlas(atlas, header, colors) && read_table(table);
     if (atlas) fclose(atlas);
+    if (path) fclose(path);
+    int foreground_tiles = FOREGROUND_TILES + curve.tiles.x * curve.tiles.y;
     static const char *names[] = {"sand", "silt", "gravel", "grass", "stone", "water"};
     for (int i = 0; ok && i < 6; ++i) ok = paint_material(names[i], (point_t){i % 3, i / 3});
     if (ok) {
         paint_details();
-        ok = append_foreground(outcrop_art, header);
+        ok = append_foreground(outcrop_art, ribbon, &curve, foreground_tiles, header);
     }
     if (ok) {
-        FILE *out = fopen(argv[5], "wb"), *metadata = fopen(argv[6], "w");
-        ok = out && metadata && write_atlas(out, header, colors) && write_table(table, metadata);
+        FILE *out = fopen(argv[7], "wb"), *metadata = fopen(argv[8], "w");
+        ok = out && metadata && write_atlas(out, header, colors) && write_table(table, metadata, foreground_tiles);
         if (out && fclose(out)) ok = false;
         if (metadata && fclose(metadata)) ok = false;
     }
     if (table) fclose(table);
     SDL_FreeSurface(art);
     SDL_FreeSurface(outcrop_art);
+    SDL_FreeSurface(ribbon);
     free(original);
     free(painted);
-    if (!ok) fprintf(stderr, "rf_terrain: could not produce %s from %s\n", argv[5], argv[1]);
+    if (!ok) fprintf(stderr, "rf_terrain: could not produce %s from %s\n", argv[7], argv[1]);
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

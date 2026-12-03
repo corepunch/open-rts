@@ -1,0 +1,5 @@
+tiles 8 5
+radius 21
+start 27 34
+cubic 95 25 125 36 160 72
+cubic 201 114 267 128 352 115

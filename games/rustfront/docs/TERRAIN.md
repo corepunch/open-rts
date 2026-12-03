@@ -20,6 +20,8 @@ art/terrain.txt          the config: every terrain, its letter, layer, tiles and
 art/terrain.py           makes the tiles: texture recipes, Scener renders, transition masks
 art/terrain-materials.bmp original painted swatches (3 columns × 2 rows)
 art/rock-outcrops.bmp    eight original rock silhouettes with alpha
+art/ridge-curve.txt      a curved foreground stamp defined in canvas pixels
+art/ridge-ribbon.bmp     replaceable RGBA texture for the stamp
 tools/rf_terrain         packs the paintings into indexed background and foreground tiles
 art/prefabs/terrain/     the modelled tiles: rocks.blk, wreck.blk, concrete.blk
 sprites/terrain.png      the RGBA atlas terrain.py writes, with terrain.json
@@ -37,6 +39,7 @@ C repainter. To run just the repaint stage with a freshly packed base PCX:
 make build/rf_terrain
 build/rf_terrain /path/to/packed-base.pcx /path/to/packed-base.txt \
   games/rustfront/art/terrain-materials.bmp games/rustfront/art/rock-outcrops.bmp \
+  games/rustfront/art/ridge-curve.txt games/rustfront/art/ridge-ribbon.bmp \
   /tmp/painted-terrain.pcx /tmp/painted-terrain.txt
 ```
 
@@ -193,6 +196,30 @@ are two cells apart. The top-left map-local tile ID is
 IDs are the top right, bottom left and bottom right. Mark the cells under the
 body with `!`; the transparent margins and projecting debris can extend over
 walkable ground. Badlands has five separate runs with open ground between them.
+
+### Free curves
+
+The curve recipe starts with `tiles W H`, `radius P`, and `start X Y`.
+Each `cubic X1 Y1 X2 Y2 X3 Y3` adds two Bézier control points and an
+endpoint, in canvas pixels. The endpoint becomes the next span's start.
+The radius is the half-width of the ribbon. Keep the points at least
+that far inside the canvas.
+
+The packer maps `art/ridge-ribbon.bmp` along the complete curve before
+cutting the result into 48×32 tiles. Source columns repeat along arc length,
+and source rows go from one side of the curve to the other. Alpha below 128
+becomes transparent. Replace the ribbon and rebuild the atlas to try a new
+surface while retaining the path and the same tile IDs.
+
+For a complete painting, use `tiles W H stamp` as the entire recipe.
+Supply an RGBA BMP of exactly W×48 by H×32 pixels. The packer slices the
+painting directly into the same foreground slots. This permits a separate
+silhouette, facets, rubble and a painted contact shadow across several cells.
+
+The curved stamp starts at ID 221 in row-major order. Badlands places its
+8×5 example at cell (17,10) and marks its obstacle cells explicitly. The
+runtime sees ordinary foreground tile IDs and obstacle flags. The example
+uses the existing rock colors as the source for testing curve placement.
 
 An optional `foreground Y CELL...` row gives one entry per column at zero-based
 row Y. Use `0` for no art, a catalogue number for art, and a `!` prefix to mark

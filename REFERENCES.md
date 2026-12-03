@@ -2890,6 +2890,22 @@ assumptions, intentional differences and remaining gaps are preserved in
   force flag evidence, reproducible tests and remaining Allied Victory limit
   are in [StarCraft findings](docs/SC_EXE_FINDINGS.md#options-and-saved-game-dialogs-2026-11-12).
 
+### Command & Conquer terrain templates (2026-12-03)
+
+- EA's [Tiberian Dawn template placement](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/TIBERIANDAWN/TEMPLATE.CPP#L1430-L1516)
+  walks the width and height of an art template, skips absent icons and stores
+  the template and logical icon per cell. The
+  [Remastered editor's template tool](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/CnCTDRAMapEditor/Tools/TemplateTool.cs#L3110-L3176)
+  supports choosing one icon or stamping the full masked rectangle.
+- The [Tiberian Dawn template catalogue](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/CnCTDRAMapEditor/TiberianDawn/TemplateTypes.cs#L740-L812)
+  contains rock and shore sets of several sizes, including `s02` (2×3) and
+  Desert `sh22` (6×2). The
+  [cell attribute code](https://github.com/electronicarts/CnC_Tiberian_Dawn/blob/main/CELL.CPP#L2996-L3070)
+  resolves land type per icon via the template default and exceptions.
+  These sources establish the shipped template structure and editor workflow.
+  They leave the artist's original construction method and the silhouette of
+  any particular icon set to the art and other production records.
+
 ## Android build dependencies
 
 - [SDL 2.32.10](https://github.com/libsdl-org/SDL/tree/release-2.32.10),
