@@ -3,15 +3,15 @@
 # Tiles are indices into terrain.pcx, 48 x 32 each, 16 across. Edge tile edges+m-1 covers
 # the sides in m (N 1, E 2, S 4, W 8); corner tile corners+m-1 the corners in m
 # (NE 1, SE 2, SW 4, NW 8). See art/terrain.py.
-tiles 757
+tiles 721
 default sand
 terrain water ~ layer=0 base=0 variants=9 period=3 blocked
-terrain silt : layer=1 base=9 variants=9 period=3 edges=94 corners=109 tops=409
-terrain sand . layer=2 base=18 variants=16 period=4 edges=124 corners=139 tops=467
-terrain gravel # layer=3 base=34 variants=4 period=2 edges=154 corners=169 tops=525
-terrain grass , layer=4 base=38 variants=16 period=4 edges=184 corners=199 tops=583
-terrain stone ^ layer=5 base=54 variants=9 period=3 edges=214 corners=229 tops=641
-terrain ore * layer=6 base=63 variants=16 period=4 edges=244 corners=259 tops=699 ore
+terrain silt : layer=1 base=9 variants=9 period=3 edges=94 corners=109 tops=373
+terrain sand . layer=2 base=18 variants=16 period=4 edges=124 corners=139 tops=431
+terrain gravel # layer=3 base=34 variants=4 period=2 edges=154 corners=169 tops=489
+terrain grass , layer=4 base=38 variants=16 period=4 edges=184 corners=199 tops=547
+terrain stone ^ layer=5 base=54 variants=9 period=3 edges=214 corners=229 tops=605
+terrain ore * layer=6 base=63 variants=16 period=4 edges=244 corners=259 tops=663 ore
 terrain rocks R layer=5 base=79 variants=4 blend=stone blocked solid
 terrain wreck x layer=2 base=83 variants=3 blend=sand blocked solid
 terrain concrete = layer=7 base=86 variants=8 solid
@@ -19,62 +19,62 @@ terrain concrete = layer=7 base=86 variants=8 solid
 # SIDES (rock flanks), then its pieces for the cell and the two below it (-1: none).
 # A plateau terrain's tops= holds its ground through each shape's top mask: cliff
 # shape m variant v at tops+(m-1)*variants+v, ramp d sides s after the 14 cliffs.
-relief height=40 variants=3
+relief height=32 variants=3
 cliff 1 0 274 275 -1
 cliff 1 1 276 277 -1
 cliff 1 2 278 279 -1
-cliff 2 0 280 281 282
-cliff 2 1 283 284 285
-cliff 2 2 286 287 288
-cliff 3 0 289 290 291
-cliff 3 1 292 293 294
-cliff 3 2 295 296 297
-cliff 4 0 298 -1 299
-cliff 4 1 300 -1 301
-cliff 4 2 302 -1 303
-cliff 5 0 304 305 306
-cliff 5 1 307 308 309
-cliff 5 2 310 311 312
+cliff 2 0 280 281 -1
+cliff 2 1 282 283 -1
+cliff 2 2 284 285 -1
+cliff 3 0 286 287 -1
+cliff 3 1 288 289 -1
+cliff 3 2 290 291 -1
+cliff 4 0 292 293 -1
+cliff 4 1 294 295 -1
+cliff 4 2 296 297 -1
+cliff 5 0 298 299 -1
+cliff 5 1 300 301 -1
+cliff 5 2 302 303 -1
 cliff 6 0 -1 -1 -1
-cliff 6 1 313 -1 -1
-cliff 6 2 314 -1 -1
-cliff 7 0 315 -1 -1
-cliff 7 1 316 -1 -1
-cliff 7 2 317 -1 -1
-cliff 8 0 318 319 -1
-cliff 8 1 320 321 -1
-cliff 8 2 322 323 -1
-cliff 9 0 324 325 -1
-cliff 9 1 326 327 -1
-cliff 9 2 328 329 -1
-cliff 10 0 330 331 332
-cliff 10 1 333 334 335
-cliff 10 2 336 337 338
-cliff 11 0 339 340 341
-cliff 11 1 342 343 344
-cliff 11 2 345 346 347
-cliff 12 0 348 349 350
-cliff 12 1 351 352 353
-cliff 12 2 354 355 356
-cliff 13 0 357 358 359
-cliff 13 1 360 361 362
-cliff 13 2 363 364 365
-cliff 14 0 366 -1 -1
-cliff 14 1 367 -1 -1
-cliff 14 2 368 -1 -1
-ramp 0 0 369 370 371
-ramp 0 1 372 373 374
-ramp 0 2 375 376 377
-ramp 0 3 378 379 380
-ramp 1 0 381 382 383
-ramp 1 1 384 385 386
-ramp 1 2 387 388 389
-ramp 1 3 390 391 392
-ramp 2 0 393 -1 -1
-ramp 2 1 394 -1 -1
-ramp 2 2 395 -1 -1
-ramp 2 3 396 -1 -1
-ramp 3 0 397 398 399
-ramp 3 1 400 401 402
-ramp 3 2 403 404 405
-ramp 3 3 406 407 408
+cliff 6 1 -1 -1 -1
+cliff 6 2 -1 -1 -1
+cliff 7 0 304 -1 -1
+cliff 7 1 305 -1 -1
+cliff 7 2 306 -1 -1
+cliff 8 0 307 308 -1
+cliff 8 1 309 310 -1
+cliff 8 2 311 312 -1
+cliff 9 0 313 314 -1
+cliff 9 1 315 316 -1
+cliff 9 2 317 318 -1
+cliff 10 0 319 320 -1
+cliff 10 1 321 322 -1
+cliff 10 2 323 324 -1
+cliff 11 0 325 326 -1
+cliff 11 1 327 328 -1
+cliff 11 2 329 330 -1
+cliff 12 0 331 332 -1
+cliff 12 1 333 334 -1
+cliff 12 2 335 336 -1
+cliff 13 0 337 338 -1
+cliff 13 1 339 340 -1
+cliff 13 2 341 342 -1
+cliff 14 0 343 -1 -1
+cliff 14 1 344 -1 -1
+cliff 14 2 345 -1 -1
+ramp 0 0 346 347 -1
+ramp 0 1 348 349 -1
+ramp 0 2 350 351 -1
+ramp 0 3 352 353 -1
+ramp 1 0 354 355 -1
+ramp 1 1 356 357 -1
+ramp 1 2 358 359 -1
+ramp 1 3 360 361 -1
+ramp 2 0 -1 -1 -1
+ramp 2 1 362 -1 -1
+ramp 2 2 363 -1 -1
+ramp 2 3 364 -1 -1
+ramp 3 0 365 366 -1
+ramp 3 1 367 368 -1
+ramp 3 2 369 370 -1
+ramp 3 3 371 372 -1

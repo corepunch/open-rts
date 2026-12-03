@@ -8,18 +8,21 @@
 
 #include "sprites.inc"
 
-/* The sidebar, after C&C's: credits, a radar, and the selected producer's build list as
- * cameo rows (art/icons.py), laid out in 640 x 480 like every open-rts HUD. Clicking a row,
+/* The sidebar shows credits, power, radar and the selected producer's build list.
+ * The table uses the engine's 640 x 480 layout. Clicking a row,
  * queueing, placing a structure and paging use the engine's product pieces (hud/hu_bar.c);
  * this file draws the rows and the radar. */
 
-enum { SB_PANEL, SB_TOP, SB_RADAR_WELL, SB_CREDITS, SB_POWER, SB_RADAR, SB_PRODUCTS, SB_REPAIR, SB_SELL, SB_PAGE,
+enum { SB_PANEL, SB_TOP, SB_RADAR_WELL, SB_CREDITS, SB_POWER, SB_RADAR, SB_BUILD, SB_PRODUCTS, SB_REPAIR, SB_SELL, SB_PAGE,
        SB_CMD0, SB_CMD1, SB_CMD2, SB_COUNT };
-enum { ROW_H = 52, ROWS = 5, SIDEBAR_W = 640 - RF_SIDEBAR_X, PRODUCT_MAX = 64 };
-enum { BUTTONS_Y = 144 + ROWS * ROW_H + 4, COMMANDS_Y = BUTTONS_Y + 26, COMMAND_W = (SIDEBAR_W - 12) / 3 };
+enum { ROW_H = 47, ROWS = 5, SIDEBAR_W = 640 - RF_SIDEBAR_X, PRODUCT_MAX = 64 };
+enum { PRODUCTS_Y = 161, BUTTONS_Y = PRODUCTS_Y + ROWS * ROW_H + 5,
+       COMMANDS_Y = BUTTONS_Y + 29, COMMAND_W = (SIDEBAR_W - 12) / 3 };
 
 static spritesheet_t icons;
 static bool icons_loaded;
+static bitmapfont_t body, head;
+static const uint32_t INK = 0xffe6e9e4u, MUTED = 0xffaeb9bbu, AMBER = 0xffffc460u;
 
 /* ── build rows ────────────────────────────────────────────────────────── */
 
@@ -70,40 +73,62 @@ static const uint8_t *team_remap(int team) {
     return map;
 }
 
-static void text(irect_t box, const char *s, uint32_t argb) {
-    V_DrawSmallText(box, s, argb, V_DrawSize());
+static void text(irect_t box, const char *s, uint32_t argb, const bitmapfont_t *font, int align) {
+    if (!font->sprite.lumps) {
+        V_DrawSmallText(box, s, argb, V_DrawSize());
+        return;
+    }
+    uint8_t tint[256];
+    V_ModulateRemap(tint, font->sprite.source_palette, argb);
+    int width = V_TextWidth(font, s);
+    if (width > box.w && box.h >= 2 * font->line_h) {
+        V_DrawTextWrapped(box, font, s, tint, 0);
+        return;
+    }
+    int x = box.x;
+    if (align & MALIGN_HCENTER) x += (box.w - width) / 2;
+    if (align & MALIGN_RIGHT) x += box.w - width;
+    int y = box.y + (box.h - font->glyph_size.h) / 2;
+    irect_t clip = V_GetClip();
+    V_SetClip(box);
+    V_DrawText((ivec2_t){x, y}, font, s, tint);
+    V_SetClip(clip);
+}
+
+static void draw_build_heading(const menu_t *menu, const menuitem_t *item, irect_t rect) {
+    (void)menu; (void)item;
+    text(rect, "Production", INK, &body, MALIGN_LEFT);
+    V_FillRect((irect_t){rect.x, rect.y + rect.h, rect.w, 1}, V_NearestIndex(0xff4a5458u));
 }
 
 static void draw_products(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     StaticProductDefinition products[PRODUCT_MAX];
     mobj_t *producer = selected_producer();
     int count = products_of(producer, products);
-    int s = rect.w / SIDEBAR_W > 0 ? rect.w / SIDEBAR_W : 1; /* framebuffer pixels per layout pixel */
     if (!count) {
-        text((irect_t){rect.x + 6 * s, rect.y + 8 * s, rect.w - 12 * s, 7 * s},
-             producer ? "NOTHING TO BUILD HERE" : "SELECT A STRUCTURE", 0xffc8d2b4u);
+        text((irect_t){rect.x + 5, rect.y + 4, rect.w - 10, 36},
+             "Select a production building.", MUTED, &body, MALIGN_LEFT);
         return;
     }
     uint8_t border = V_NearestIndex(0xff3c4a50u);
     const uint8_t *remap = team_remap(consoleplayer < MAXPLAYERS ? consoleplayer : 0);
-    int rows = item->row_height > 0 ? rect.h / (item->row_height * s) : 1;
+    int rows = item->row_height > 0 ? rect.h / item->row_height : 1;
     for (int row = 0; row < rows; ++row) {
         int index = item->first_row + row;
         if (index >= count) break;
         const StaticProductDefinition *p = &products[index];
-        irect_t cell = {rect.x, rect.y + row * item->row_height * s, rect.w, (item->row_height - 2) * s};
-        irect_t icon = {cell.x + 3 * s, cell.y + 1 * s, RF_ICON_W * s, RF_ICON_H * s};
-        if (RF_HaveSkin()) icon.x += s, icon.h -= s; /* inside the bezel */
+        irect_t cell = {rect.x, rect.y + row * item->row_height, rect.w, item->row_height - 3};
+        irect_t icon = {cell.x + 4, cell.y + 4, 48, 36};
         bool enabled = product_enabled(producer, p);
         const production_t *queue = queue_for(producer, p);
         bool building = queue && queue->queue_count > 0 && queue->product_type == p->product_type &&
                         queue->product_class == p->product_class;
         if (RF_HaveSkin()) {
             /* the row is a button: lit under the pointer, pressed while it builds, dull when it cannot */
-            bool over = menu->cursor.x >= cell.x && menu->cursor.x < cell.x + cell.w &&
-                        menu->cursor.y >= cell.y && menu->cursor.y < cell.y + cell.h;
+            bool over = irect_contains(cell, (ivec2_t){menu->cursor.x / V_GetDrawScale(),
+                                                      menu->cursor.y / V_GetDrawScale()});
             RF_DrawSkin(building ? RF_SKIN_BUTTON_PRESSED : !enabled ? RF_SKIN_BUTTON_DISABLED :
-                        over ? RF_SKIN_BUTTON_FOCUS : RF_SKIN_BUTTON, cell, s);
+                        over ? RF_SKIN_BUTTON_FOCUS : RF_SKIN_BUTTON, cell, 1);
         } else {
             V_DrawRectOutline(cell, border);
         }
@@ -118,19 +143,22 @@ static void draw_products(const menu_t *menu, const menuitem_t *item, irect_t re
             int h = icon.h * left / queue->time_ms;
             V_FillRectTranslucent((irect_t){icon.x, icon.y, icon.w, h}, 0x90000000u);
         }
-        uint32_t ink = enabled || building ? 0xffdce6dcu : 0xff707070u;
-        int tx = icon.x + icon.w + 4 * s, tw = cell.x + cell.w - tx - 3 * s;
-        text((irect_t){tx, cell.y + 5 * s, tw, 7 * s}, p->label, ink);
+        uint32_t ink = enabled || building ? INK : MUTED;
+        int tx = icon.x + icon.w + 6, tw = cell.x + cell.w - tx - 4;
+        irect_t name = {tx, cell.y + 2, tw, 2 * body.line_h};
+        if (V_TextWidth(&body, p->label) <= tw || !body.sprite.lumps) name.h = 18;
+        text(name, p->label, ink, &body, MALIGN_LEFT);
         char line[32];
-        snprintf(line, sizeof(line), "%d", p->cost);
-        text((irect_t){tx, cell.y + 18 * s, tw, 7 * s}, line, 0xffe6d750u);
         if (building) {
             if (queue->queue_count > 1)
-                snprintf(line, sizeof(line), "BUILDING +%d", queue->queue_count - 1);
+                snprintf(line, sizeof(line), "Building +%d", queue->queue_count - 1);
             else
-                snprintf(line, sizeof(line), "BUILDING");
-            text((irect_t){tx, cell.y + 31 * s, tw, 7 * s}, line, 0xff8fd0ffu);
+                snprintf(line, sizeof(line), "Building");
+        } else {
+            snprintf(line, sizeof(line), "%d", p->cost);
         }
+        text((irect_t){tx, cell.y + cell.h - 16, tw, 15}, line, building ? 0xff8fd0ffu : AMBER,
+             &body, MALIGN_LEFT);
     }
 }
 
@@ -207,19 +235,28 @@ static void draw_power(const menu_t *menu, const menuitem_t *item, irect_t rect)
     (void)menu; (void)item;
     int made, used;
     RF_OwnerPower(consoleplayer, &made, &used);
-    int s = rect.w / 64 > 0 ? rect.w / 64 : 1;
     uint32_t ink = used > made ? 0xffe1322au : used * 10 > made * 8 ? 0xffebc328u : 0xff46c83cu;
     char line[24];
-    snprintf(line, sizeof(line), "%d/%d", used, made);
-    text((irect_t){rect.x, rect.y, rect.w, 7 * s}, line, ink);
-    irect_t bar = {rect.x, rect.y + 10 * s, rect.w, 4 * s};
-    V_FillRect(bar, V_NearestIndex(0xff0a0c0du));
+    snprintf(line, sizeof(line), "%d / %d", used, made);
+    text((irect_t){rect.x, rect.y, rect.w, 14}, "Power", MUTED, &body, MALIGN_LEFT);
+    text((irect_t){rect.x, rect.y + 13, rect.w, 14}, line, INK, &body, MALIGN_LEFT);
+    irect_t bar = {rect.x, rect.y + 29, rect.w, 3};
+    V_FillRect(bar, V_NearestIndex(0xff303c43u));
     int scale = made > used ? made : used;
     if (scale > 0) {
         V_FillRect((irect_t){bar.x, bar.y, (int)((int64_t)bar.w * used / scale), bar.h}, V_NearestIndex(ink));
         int mark = (int)((int64_t)bar.w * made / scale);
-        V_FillRect((irect_t){bar.x + mark - s, bar.y - s, s, bar.h + 2 * s}, V_NearestIndex(0xffdce6dcu));
+        if (mark > 0) V_FillRect((irect_t){bar.x + mark - 1, bar.y - 1, 1, bar.h + 2}, V_NearestIndex(INK));
     }
+}
+
+static void draw_credits(const menu_t *menu, const menuitem_t *item, irect_t rect) {
+    (void)menu; (void)item;
+    int amount = level.player_resources[consoleplayer][0];
+    char line[24];
+    snprintf(line, sizeof(line), "%d", amount < 0 ? 0 : amount);
+    text((irect_t){rect.x, rect.y, rect.w, 14}, "Credits", MUTED, &body, MALIGN_RIGHT);
+    text((irect_t){rect.x, rect.y + 13, rect.w, 22}, line, AMBER, &head, MALIGN_RIGHT);
 }
 
 static bool structure_selected(bool damaged) {
@@ -239,10 +276,8 @@ static void structure_button(menu_t *menu, menuitem_t *item, menuaction_t action
 
 static void draw_structure_button(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     (void)menu;
-    int s = rect.w / 50 > 0 ? rect.w / 50 : 1;
     bool on = structure_selected(item->value == RF_ORDER_REPAIR);
-    text((irect_t){rect.x + 4 * s, rect.y + (rect.h - 7 * s) / 2, rect.w - 8 * s, 7 * s},
-         item->value == RF_ORDER_SELL ? "SELL" : "REPAIR", on ? 0xffdce6dcu : 0xff5a6064u);
+    text(rect, item->value == RF_ORDER_SELL ? "Sell" : "Repair", on ? INK : MUTED, &body, MALIGN_CENTER);
 }
 
 /* The page button is narrow beside them: "PAGE 1/2". */
@@ -251,10 +286,9 @@ static void draw_page(const menu_t *menu, const menuitem_t *item, irect_t rect) 
     if (!list || list->row_height <= 0) return;
     int rows = list->rect.h / list->row_height;
     if (rows <= 0 || list->rows <= rows) return;
-    int s = rect.w / 50 > 0 ? rect.w / 50 : 1;
     char line[24];
-    snprintf(line, sizeof(line), "PG %d/%d", list->first_row / rows + 1, (list->rows + rows - 1) / rows);
-    text((irect_t){rect.x + 3 * s, rect.y + (rect.h - 7 * s) / 2, rect.w - 6 * s, 7 * s}, line, 0xffc8d2b4u);
+    snprintf(line, sizeof(line), "%d / %d", list->first_row / rows + 1, (list->rows + rows - 1) / rows);
+    text(rect, line, INK, &body, MALIGN_CENTER);
 }
 
 /* ── unit commands and the Rites ─────────────────────────────────────────────
@@ -371,22 +405,21 @@ static void draw_rite_target(const menu_t *menu, const menuitem_t *item, irect_t
 
 static void draw_command(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     (void)menu;
-    static const char *const LABEL[] = {"", "DEPLOY", "PACK UP", "LOAD", "UNLOAD", ""};
+    static const char *const LABEL[] = {"", "Deploy", "Pack up", "Load", "Unload", ""};
     static const char KEY[3] = {'Z', 'C', 'V'};
     command_t list[3];
     int n = commands(list);
-    int s = rect.w / COMMAND_W > 0 ? rect.w / COMMAND_W : 1;
     if (item->value >= n) return;
     command_t c = list[item->value];
     const char *label = LABEL[c.kind];
     char line[24];
-    uint32_t ink = 0xffdce6dcu;
+    uint32_t ink = INK;
     if (c.kind == CMD_RITE) {
         rf_rite_t rite = RF_HandCard(consoleplayer, c.slot);
         if (rite) {
             label = RF_RiteName(rite);
             ink = 0xff7ff0ffu;
-            V_FillRectTranslucent((irect_t){rect.x + s, rect.y + s, rect.w - 2 * s, rect.h - 2 * s}, 0x5030a0c0u);
+            V_FillRectTranslucent((irect_t){rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2}, 0x5030a0c0u);
         } else {
             /* the first empty slot counts down to the next card */
             bool first = true;
@@ -395,12 +428,12 @@ static void draw_command(const menu_t *menu, const menuitem_t *item, irect_t rec
             if (first && ms >= 0) snprintf(line, sizeof(line), "%ds", (ms + 999) / 1000);
             else line[0] = 0;
             label = line;
-            ink = 0xff5a6064u;
+            ink = MUTED;
         }
     }
     char key[2] = {KEY[item->value], 0};
-    text((irect_t){rect.x + 3 * s, rect.y + 4 * s, rect.w - 6 * s, 7 * s}, key, 0xff8a9496u);
-    text((irect_t){rect.x + 3 * s, rect.y + (rect.h - 7 * s) / 2 + 4 * s, rect.w - 6 * s, 7 * s}, label, ink);
+    text((irect_t){rect.x + 2, rect.y + 4, rect.w - 4, 15}, key, MUTED, &body, MALIGN_CENTER);
+    text((irect_t){rect.x + 2, rect.y + 20, rect.w - 4, 18}, label, ink, &body, MALIGN_CENTER);
 }
 
 /* ── the sidebar ───────────────────────────────────────────────────────── */
@@ -409,15 +442,16 @@ static menuitem_t items[SB_COUNT] = {
     [SB_PANEL] = {.visible = true, .rect = {RF_SIDEBAR_X, 0, SIDEBAR_W, 480},
                   .fill = 0xff161a1cu, .border = 0xff4a5458u},
     /* recessed screens behind the credits and power, and behind the radar */
-    [SB_TOP] = {.visible = true, .rect = {RF_SIDEBAR_X + 4, 3, SIDEBAR_W - 8, 28}, .passthrough = true},
-    [SB_RADAR_WELL] = {.visible = true, .rect = {RF_SIDEBAR_X + 3, 31, SIDEBAR_W - 6, 110}, .passthrough = true},
-    [SB_CREDITS] = {.visible = true, .rect = {RF_SIDEBAR_X + 8, 6, SIDEBAR_W - 16, 22}, .ink = 0xffe6d750u,
-                    .align = MALIGN_RIGHT, .ownerdraw = HU_DrawCounter},
-    [SB_POWER] = {.visible = true, .rect = {RF_SIDEBAR_X + 8, 8, 64, 18}, .ownerdraw = draw_power},
+    [SB_TOP] = {.visible = true, .rect = {RF_SIDEBAR_X + 4, 4, SIDEBAR_W - 8, 41}, .passthrough = true},
+    [SB_RADAR_WELL] = {.visible = true, .rect = {RF_SIDEBAR_X + 4, 49, SIDEBAR_W - 8, 88}, .passthrough = true},
+    [SB_CREDITS] = {.visible = true, .rect = {RF_SIDEBAR_X + 78, 8, SIDEBAR_W - 87, 35}, .ownerdraw = draw_credits},
+    [SB_POWER] = {.visible = true, .rect = {RF_SIDEBAR_X + 9, 8, 64, 35}, .ownerdraw = draw_power},
     [SB_RADAR] = {.kind = MI_MINIMAP, .visible = true, .enabled = true,
-                  .rect = {RF_SIDEBAR_X + 6, 34, SIDEBAR_W - 12, 104}, .ownerdraw = draw_radar},
+                  .rect = {RF_SIDEBAR_X + 7, 52, SIDEBAR_W - 14, 82}, .ownerdraw = draw_radar},
+    [SB_BUILD] = {.visible = true, .rect = {RF_SIDEBAR_X + 8, 141, SIDEBAR_W - 16, 15},
+                  .ownerdraw = draw_build_heading},
     [SB_PRODUCTS] = {.kind = MI_LIST, .visible = true, .enabled = true,
-                     .rect = {RF_SIDEBAR_X + 4, 144, SIDEBAR_W - 8, ROWS * ROW_H}, .row_height = ROW_H, .value = -1,
+                     .rect = {RF_SIDEBAR_X + 4, PRODUCTS_Y, SIDEBAR_W - 8, ROWS * ROW_H}, .row_height = ROW_H, .value = -1,
                      .routine = HU_ProductList, .ownerdraw = draw_products, .drawtarget = HU_DrawProductPlacement},
     /* R repairs the selected structures (again: stops), X sells them. */
     [SB_REPAIR] = {.kind = MI_BUTTON, .visible = true, .enabled = true, .hotkey = SDLK_r, .value = RF_ORDER_REPAIR,
@@ -441,18 +475,16 @@ static menuitem_t items[SB_COUNT] = {
 static void refresh(menu_t *menu);
 static menu_t sidebar = {.items = items, .numitems = SB_COUNT, .itemOn = -1, .refresh = refresh};
 
-/* With the skin, a button with nothing to do shows its disabled art. */
 static void refresh(menu_t *menu) {
     HU_RefreshProducts(menu);
-    if (!RF_HaveSkin()) return;
     command_t list[3];
     int n = commands(list);
     items[SB_REPAIR].enabled = structure_selected(true);
     items[SB_SELL].enabled = structure_selected(false);
     const menuitem_t *products = &items[SB_PRODUCTS];
     int rows = products->row_height > 0 ? products->rect.h / products->row_height : 1;
-    items[SB_PAGE].enabled = products->rows > rows;
-    for (int i = 0; i < 3; ++i) items[SB_CMD0 + i].enabled = i < n;
+    items[SB_PAGE].visible = items[SB_PAGE].enabled = products->rows > rows;
+    for (int i = 0; i < 3; ++i) items[SB_CMD0 + i].visible = items[SB_CMD0 + i].enabled = i < n;
 }
 
 menu_t *RF_InitHUD(app_t *app, const char *root) {
@@ -464,6 +496,8 @@ menu_t *RF_InitHUD(app_t *app, const char *root) {
     }
     HU_InitProducts(&sidebar, root);
     sidebar.app = app;
+    if (!body.sprite.lumps) HU_LoadFont(root, &body);
+    if (!head.sprite.lumps) RF_LoadHeadingFont(root, &head);
     if (RF_LoadSkin(root)) {
         RF_SkinItem(&items[SB_PANEL], RF_SKIN_PANEL);
         RF_SkinItem(&items[SB_TOP], RF_SKIN_WELL);
@@ -478,6 +512,8 @@ menu_t *RF_InitHUD(app_t *app, const char *root) {
 
 void RF_ShutdownHUD(void) {
     hudview = (hudview_t){0};
+    HU_FreeFont(&body);
+    HU_FreeFont(&head);
     if (icons_loaded) R_FreeSprite(&icons);
     icons_loaded = false;
 }

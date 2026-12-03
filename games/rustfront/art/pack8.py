@@ -16,7 +16,7 @@ Palette (every file carries it):
                  because the engine draws the shadow lump at the body's top-left
     2..7         fixed emitter colours, kept exact because median cut loses small lights:
                  warning red, glow cyan, lamp, flame, white, black
-    8..15        reserved (HUD), black for now
+    8..15        HUD slate and neutral gray
     16..79       four team ramps of 16 shades, dark to light: blue, red, green, yellow.
                  Art is drawn with the blue ramp; a team palette map moves 16..31 to its own
     80..255      176 colours: each ground type's own few, then a median cut over every sprite pixel
@@ -39,7 +39,8 @@ TEAM_BASE, TEAM_SHADES = 16, 16
 TEAMS = [("blue", (60, 120, 235)), ("red", (225, 50, 38)), ("green", (70, 175, 60)), ("yellow", (235, 195, 40))]
 FIXED = [(255, 46, 26), (115, 242, 255), (255, 230, 158), (255, 140, 38), (255, 255, 255), (8, 8, 8),
          # the sidebar's slate (hu_rustfront.c): panel, buttons, borders, the radar's ground
-         (22, 26, 28), (32, 40, 43), (74, 84, 88), (45, 52, 56), (10, 12, 13), (90, 96, 100)]
+         (22, 26, 28), (32, 40, 43), (74, 84, 88), (45, 52, 56), (10, 12, 13), (90, 96, 100),
+         (68, 68, 68), (78, 78, 78)]
 FIXED_BASE = 2
 FREE_BASE = TEAM_BASE + TEAM_SHADES * len(TEAMS)          # 80
 FREE_COUNT = 256 - FREE_BASE
@@ -302,8 +303,6 @@ def main():
           for f, a in zip(to_free(terrain.convert("RGB")), terrain.getchannel("A").getdata())],
          terrain.size, "terrain.pcx")
     write_terrain_table(terrain_meta)
-    save([f if a >= ALPHA_MIN else TRANSPARENT
-          for f, a in zip(to_free(ui.convert("RGB")), ui.getchannel("A").getdata())], ui.size, "ui.pcx")
 
     lines += ["/* The tables belong to the sprite loader; other files include this for the constants. */",
               "#ifdef RF_SPRITE_TABLES"]

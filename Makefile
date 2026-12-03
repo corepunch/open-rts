@@ -10,6 +10,15 @@ AR ?= ar
 PKG_CONFIG ?= pkg-config
 CMAKE ?= cmake
 
+RF_FONT_SOURCES := $(sort $(shell find tools/rf_font -name '*.c'))
+.PHONY: rustfront-fonts
+rustfront-fonts: build/rf_font
+	$<
+
+build/rf_font: $(RF_FONT_SOURCES)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $^ $$($(PKG_CONFIG) --cflags --libs freetype2) -o $@
+
 # Android uses the NDK and the same per-game source directories through CMake.
 # ANDROID_TASK can select one game, e.g. assembleDarkColonyDebug.
 ANDROID_TASK ?= assembleDebug

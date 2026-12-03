@@ -256,14 +256,15 @@ int  RF_TerritoryAt(ivec2_t page);                        /* -1 off the map */
 void RF_DrawWorldMap(irect_t view, irect_t screen, int faction, int selected_mission, const bitmapfont_t *font,
                      uint32_t ticks_ms);
 
-/* hu_skin.c: the interface's metal skins (art/ui.py): nine-slice panels, screens and buttons. */
+/* hu_skin.c: nine-slice panels, wells and buttons. */
 typedef enum { RF_SKIN_PANEL, RF_SKIN_WELL, RF_SKIN_BUTTON, RF_SKIN_BUTTON_FOCUS, RF_SKIN_BUTTON_PRESSED,
                RF_SKIN_BUTTON_DISABLED } rf_skinpart_t;
 bool RF_LoadSkin(const char *root);
 void RF_FreeSkin(void);
 bool RF_HaveSkin(void);
 void RF_SkinItem(menuitem_t *item, rf_skinpart_t part);   /* RF_SKIN_BUTTON: all four states */
-void RF_DrawSkin(rf_skinpart_t part, irect_t dst, int scale); /* scale: framebuffer px a layout px */
+void RF_DrawSkin(rf_skinpart_t part, irect_t dst, int scale);
+bool RF_LoadHeadingFont(const char *root, bitmapfont_t *font);
 
 /* hu_rustfront.c: the sidebar. */
 #define RF_SIDEBAR_X 480

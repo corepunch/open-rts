@@ -1,100 +1,117 @@
 #!/usr/bin/env python3
-"""Renders Rustfront's interface skins with Scener: games/rustfront/sprites/ui.png and ui.json.
+"""Paint Rustfront's gray console atlas directly with Pillow.
 
-    python3 games/rustfront/art/ui.py
-
-The interface is metal: a heavy panel plate behind the sidebar and the front end's pages,
-recessed screens behind the radar, the credits and the build list, and buttons in four states
-(normal, focus, pressed, disabled). Each is a prefab in prefabs/ui/ seen straight on, lit from
-the top left, at 1 cm a pixel, which is the interface's size in a window at twice its 640 x 480
-layout. The game draws them as nine-slices (hud/m_menu.c M_DrawNineSlice): the outer `slice`
-pixels keep their size and the middle stretches, so one picture fits any rectangle.
-art/pack8.py maps the sheet onto the game palette (assets/ui.pcx) and writes its table into
-sprites.inc (RF_UI_*).
+Run from any directory. The source rectangles and nine-slice borders match
+the layout in sprites.inc. pack8.py carries that layout into future builds.
 """
 import json
-import re
-import subprocess
-import sys
+import math
+import random
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
-ART = Path(__file__).resolve().parent
-sys.path.insert(0, str(ART))
-import sprites as S  # noqa: E402
-
-SUPERSAMPLE = 4
-# name, prefab, size (px = cm), slice (px), knobs
+GAME = Path(__file__).resolve().parents[1]
 PARTS = [
-    ("panel", "ui/panel", (160, 160), 14, {}),
-    ("well", "ui/well", (64, 64), 8, {}),
-    ("button", "ui/button", (96, 40), 9, {"state": 0}),
-    ("button_focus", "ui/button", (96, 40), 9, {"state": 1}),
-    ("button_pressed", "ui/button", (96, 40), 9, {"state": 2}),
-    ("button_disabled", "ui/button", (96, 40), 9, {"state": 3}),
+    ("panel", (160, 160), 14),
+    ("well", (64, 64), 8),
+    ("button", (96, 40), 9),
+    ("button_focus", (96, 40), 9),
+    ("button_pressed", (96, 40), 9),
+    ("button_disabled", (96, 40), 9),
 ]
-SPACING = 1000.0
-LIGHTS = """  <!-- an interface lit from the top left and in front, as bevels are drawn -->
-  <sun dir="0.55 -0.65 -1.0" color="1.0 0.96 0.90" intensity="1.15" castShadows="1"/>
-  <sun dir="-0.4 0.3 -1.0" color="0.75 0.85 1.0" intensity="0.18" castShadows="0"/>"""
 
 
-def materials():
-    text = (ART / "prefabs" / "ui" / "materials.xml").read_text()
-    return re.search(r"<library>(.*)</library>", text, re.S).group(1)
+def noise(size, rng):
+    """Two scales of smooth, isotropic value noise for matte metal."""
+    out = Image.new("L", size, 128)
+    for step, weight in ((20, 0.26), (6, 0.10)):
+        grid = Image.new("L", tuple(math.ceil(n / step) + 1 for n in size))
+        grid.putdata([rng.randrange(256) for _ in range(grid.width * grid.height)])
+        out = Image.blend(out, grid.resize(size, Image.Resampling.BICUBIC), weight)
+    return out.point(lambda v: 128 + (v - 128) // 5)
 
 
-def variant(prefab, name, knobs, size):
-    """A copy of the prefab with its size and knobs set, in the build folder."""
-    text = (ART / "prefabs" / (prefab + ".blk")).read_text()
-    values = dict(knobs, w=size[0], h=size[1])
-    for k, v in values.items():
-        text, hits = re.subn(r'(<let name="%s" value=")[^"]*(")' % k, r"\g<1>%s\g<2>" % v, text)
-        if hits != 1:
-            sys.exit("ui.py: %s.blk has no <let name=\"%s\"> knob" % (prefab, k))
-    out = S.WORK / "prefabs" / (prefab + "@" + name + ".blk")
-    out.write_text(text)
-    return prefab + "@" + name
+def rect(size, inset, shift=(0, 0)):
+    x, y = shift
+    return (inset + x, inset + y, size[0] - inset + x, size[1] - inset + y)
+
+
+def metal(canvas, grain, box, face, rim, radius=2, sunk=False):
+    """A bevel with overhead light. Sunk panels reverse the highlight."""
+    mask = Image.new("L", canvas.size)
+    ImageDraw.Draw(mask).rounded_rectangle(box, radius, fill=255)
+    gray = grain.point(lambda p: max(0, min(255, p + face - 128)))
+    surface = Image.merge("RGBA", (gray, gray, gray, mask))
+    canvas.alpha_composite(surface)
+    x0, y0, x1, y1 = box
+    light, dark = (rim[1], rim[0]) if sunk else rim
+    draw = ImageDraw.Draw(canvas)
+    draw.line([(x0, y1-2), (x0, y0+1), (x0+2, y0), (x1-2, y0)], fill=(light,)*3)
+    draw.line([(x0+2, y1), (x1-2, y1), (x1, y1-2), (x1, y0+2)], fill=(dark,)*3)
+
+
+def shadow(canvas, box, strength):
+    mask = Image.new("L", canvas.size)
+    x0, y0, x1, y1 = box
+    ImageDraw.Draw(mask).rounded_rectangle((x0+1, y0+2, x1+1, y1+2), 3, fill=strength)
+    ink = Image.new("RGBA", canvas.size, (3, 3, 3))
+    ink.putalpha(mask.filter(ImageFilter.GaussianBlur(1.0)))
+    canvas.alpha_composite(ink)
+
+
+def paint(name, size, seed):
+    tile = Image.new("RGBA", size)
+    grain = noise(size, random.Random(seed))
+    if name == "panel":
+        metal(tile, grain, rect(size, 1), 92, (143, 38), 3)
+        metal(tile, grain, rect(size, 4), 68, (111, 32), 2, sunk=True)
+        for x in (8, size[0]-9):
+            for y in (8, size[1]-9):
+                draw = ImageDraw.Draw(tile)
+                draw.ellipse((x-2, y-2, x+2, y+2), fill=(42,)*3)
+                draw.arc((x-2, y-2, x+2, y+2), 180, 300, fill=(116,)*3)
+        return tile
+    if name == "well":
+        metal(tile, grain, rect(size, 1), 79, (121, 34), 2)
+        metal(tile, grain, rect(size, 4), 16, (81, 8), 1, sunk=True)
+        return tile
+
+    metal(tile, grain, rect(size, 1), 44, (98, 30))
+    pushed = name == "button_pressed"
+    disabled = name == "button_disabled"
+    cap = rect(size, 4, (1, 1) if pushed else (0, 0))
+    if not pushed:
+        shadow(tile, cap, 190 if not disabled else 110)
+    faces = {"button": 78, "button_focus": 102, "button_pressed": 62, "button_disabled": 59}
+    metal(tile, grain, cap, faces[name], (122, 34) if not disabled else (80, 38), sunk=pushed)
+    if name in ("button_focus", "button_pressed"):
+        x = cap[0] + 2
+        ImageDraw.Draw(tile).line((x, cap[1]+3, x, cap[3]-3), fill=(240, 178, 80))
+    return tile
 
 
 def main():
-    S.prepare_work()
-    insts, cams = [], []
-    for i, (name, prefab, size, _, knobs) in enumerate(PARTS):
-        src = variant(prefab, name, knobs, size)
-        x = i * SPACING
-        insts.append('  <prefab source="%s" name="ui_%s" pos="%.1f 0 0"/>' % (src, name, x))
-        cams.append('  <camera name="%s" pos="%.1f 0 2000" look="%.1f 0 0" ortho="%d" size="%d %d"/>'
-                    % (name, x, x, size[1], size[0] * SUPERSAMPLE, size[1] * SUPERSAMPLE))
-    scene = S.WORK / "ui.blks"
-    scene.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<!-- GENERATED by ui.py -->\n'
-                     '<scene ambient="0.30 0.30 0.31" skyReflection="0.5" background="0 0 0">\n%s\n%s\n\n%s\n\n%s\n</scene>\n'
-                     % (materials(), LIGHTS, "\n".join(cams), "\n".join(insts)))
-    out = S.WORK / "ui"
-    if out.exists():
-        import shutil
-        shutil.rmtree(out)
-    r = subprocess.run([S.SCENER, "--render", str(scene), "--format", "png", "--output-dir", str(out),
-                        "--transparent"], capture_output=True, text=True)
-    if r.returncode:
-        sys.exit("scener failed on %s:\n%s" % (scene, r.stderr or r.stdout))
-    # one column, each part below the last
-    width = max(size[0] for _, _, size, _, _ in PARTS)
-    height = sum(size[1] for _, _, size, _, _ in PARTS)
-    sheet = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    width = max(size[0] for _, size, _ in PARTS)
+    height = sum(size[1] for _, size, _ in PARTS)
+    sheet = Image.new("RGBA", (width, height))
     meta, y = {"parts": {}}, 0
-    for name, _, size, slice_px, _ in PARTS:
-        img = Image.open(out / (name + ".png")).convert("RGBA").resize(size, Image.LANCZOS)
-        # hard alpha: the game has a colour key, not translucency
-        img.putalpha(img.getchannel("A").point(lambda a: 255 if a >= 128 else 0))
-        sheet.paste(img, (0, y))
-        meta["parts"][name] = [0, y, size[0], size[1], slice_px]
+    for i, (name, size, border) in enumerate(PARTS):
+        sheet.paste(paint(name, size, i), (0, y))
+        meta["parts"][name] = [0, y, *size, border]
         y += size[1]
-    S.OUT.mkdir(exist_ok=True)
-    sheet.save(S.OUT / "ui.png")
-    (S.OUT / "ui.json").write_text(json.dumps(meta, indent=1) + "\n")
-    print("wrote %d interface parts into %s" % (len(PARTS), S.OUT / "ui.png"))
+    sheet.save(GAME / "sprites" / "ui.png")
+    (GAME / "sprites" / "ui.json").write_text(json.dumps(meta, indent=1) + "\n")
+
+    # Narrow grayscale ramp with one amber key. Index zero is transparent.
+    grays = list(range(4, 161, 3))
+    palette = [(255, 0, 255), (240, 178, 80)] + [(v, v, v) for v in grays]
+    packed = Image.new("P", sheet.size)
+    packed.putpalette([c for rgb in palette for c in rgb] + [0] * (3*(256-len(palette))))
+    packed.putdata([0 if a < 128 else 1 if r != g else 2 + max(0, min(len(grays)-1, round((r-4)/3)))
+                    for r, g, b, a in sheet.getdata()])
+    packed.save(GAME / "assets" / "ui.pcx")
+    print("wrote Rustfront's six console skins")
 
 
 if __name__ == "__main__":

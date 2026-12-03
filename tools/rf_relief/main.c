@@ -16,6 +16,21 @@ static double smooth(double x) {
 
 static double mix(double a, double b, double t) { return a+(b-a)*t; }
 
+/* 48 pixels per ground cell at an elevation whose sine is 32/48. A rise
+ * of one cell therefore projects to 48*cos(elevation) pixels vertically. */
+static double projected_cell_rise(void) { return sqrt(48.*48 - 32.*32); }
+
+static double ramp_depth(double along) {
+    /* Ease into the two flats with a linear grade through the middle.
+     * The integral of that grade over one cell is (1 - ease) times its peak. */
+    double ease = fmin(.10, 1 - height / projected_cell_rise());
+    if (along <= 0 || along >= 1 || ease <= 0) return fmax(0, fmin(1, along));
+    double depth = along < ease ? along*along / (2*ease) :
+                   along > 1-ease ? 1-ease - (1-along)*(1-along) / (2*ease) :
+                   along - ease/2;
+    return depth / (1-ease);
+}
+
 static double hash(int x, int y, int n, int salt) {
     uint32_t h = ((x+n)%n)*73856093u ^ ((y+n)%n)*19349663u ^ (seed+salt)*83492791u;
     h = (h ^ (h>>16))*0x45d9f3bu;
@@ -44,7 +59,7 @@ static sample_t surface(int mask, int variant, int sides, double u, double v) {
     double d = smooth(t);
     /* Folded bedding planes interrupt the slope. Displacement goes to zero
      * at both ends so even a back-facing lip stays below the plateau. */
-    double band = d*3 + .65*block + .18*chip;
+    double band = d*2.35 + 1.2*block + .30*chip;
     double grain = noise(u+.18*d,v+.55*d,9,12);
     d += d*(1-d)*(.19*sin(6.283185*band)+.38*grain);
     double flank = 1;
@@ -52,7 +67,7 @@ static sample_t surface(int mask, int variant, int sides, double u, double v) {
         double across = mask==9 || mask==6 ? u : v;
         flank = fmax(sides&1 ? 1-smooth(across/.16) : 0,
                      sides&2 ? 1-smooth((1-across)/.16) : 0);
-        d = mix(smooth((.9-f)/.8),d,flank);
+        d = mix(ramp_depth(1-f),d,flank);
     }
     assert(d >= 0 && d <= 1);
     return (sample_t){height*d,flank,grain,band};
@@ -71,9 +86,9 @@ static void cast(int mask, int variant, int sides) {
             if (row>=end) continue;
             double a=(field[i+1][j].d-field[i-1][j].d)*24;
             double b=(field[i][j+1].d-s.d)*256;
-            double slope=hypot(a,b), vertical=48*sqrt(5.)/3;
+            double slope=hypot(a,b), vertical=projected_cell_rise();
             double light=fmax(0,(-.45*a+.72*vertical+.52*b)/hypot(vertical,slope));
-            int track=s.flank<.5 && slope<95;
+            int track=s.flank<.5 && slope<=vertical+1e-8;
             for (int y=row;y<end;y++) {
                 if (s.d<.6 && slope<25) {
                     if (y<32) top[y][x]=255;
@@ -81,8 +96,8 @@ static void cast(int mask, int variant, int sides) {
                 }
                 if (s.d>height-.6 && slope<25) continue;
                 double seam=1-smooth(fabs(s.band-round(s.band))/.13);
-                double k=track ? .80+.30*light+.12*s.grain :
-                    .60+.55*light+.32*s.grain-.16*seam
+                double k=track ? .80+.30*light+.26*s.grain :
+                    .60+.55*light+.38*s.grain-.08*seam
                     -.21*smooth((s.d/height-.78)/.22);
                 k += .10*hash(x,y,96,variant);
                 uint8_t *p=image[y][x];
@@ -105,7 +120,10 @@ int main(int argc, char **argv) {
     width=atof(argv[3]);
     jag=atof(argv[4]);
     seed=atoi(argv[5]);
-    if (height<1 || height>64 || variants<1 || width<=0) return 1;
+    if (height<1 || height>projected_cell_rise() || variants<1 || width<=0) {
+        fputs("rf_relief: one-cell ramps must fit within a 45-degree grade\n", stderr);
+        return 1;
+    }
     for (int m=1;m<15;m++)
         for (int v=0;v<variants;v++) cast(m,v,-1);
     int ramps[]={9,3,6,12};

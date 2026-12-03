@@ -38,7 +38,7 @@
 #     seed=N       the rock's noise
 
 default sand
-relief height=40 variants=3 wall=0.24 jag=0.30 seed=900
+relief height=32 variants=3 wall=0.24 jag=0.30 seed=900
 
 terrain water    ~  layer=0  texture=water    period=3  seed=10  blocked
 terrain silt     :  layer=1  texture=silt     period=3  seed=600 edge=0.34 jag=0.70 grain=7  rim=0.78

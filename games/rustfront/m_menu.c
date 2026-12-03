@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 /* Rustfront's front end: the title screen and its pages, drawn over assets/title.pcx (art/title.py)
- * in the game's own faces (assets/font_*.pcx, art/font.py).
+ * in the game's own faces (assets/font_*.pcx, tools/rf_font).
  *
  *   Main          Campaign, Skirmish, Multiplayer, Load Game, Options, Quit
  *   Campaign      a faction's five missions, the chosen one's briefing and objectives, Start
@@ -290,14 +290,14 @@ static void default_seats(void) {
 static void open_page(int next);
 
 static void build_main(void) {
-    int x = 220, y = 180, w = 200, h = 30, gap = 38;
+    int x = 228, y = 174, w = 184, h = 29, gap = 36;
+    panel((irect_t){x - 11, y - 11, w + 22, 5 * gap + h + 22});
     button(GO_CAMPAIGN, (irect_t){x, y, w, h}, "Campaign", SDLK_c);
     button(GO_SKIRMISH, (irect_t){x, y += gap, w, h}, "Skirmish", SDLK_s);
     button(GO_MULTI, (irect_t){x, y += gap, w, h}, "Multiplayer", SDLK_m);
     button(GO_LOAD, (irect_t){x, y += gap, w, h}, "Load Game", SDLK_l);
     button(GO_OPTIONS, (irect_t){x, y += gap, w, h}, "Options", SDLK_o);
     button(QUIT, (irect_t){x, y += gap, w, h}, "Quit", SDLK_q);
-    label(NOTE, (irect_t){0, 456, 632, 16}, "Rustfront - an open-rts game", MALIGN_RIGHT | MALIGN_VCENTER)->ink = INK_DIM;
 }
 
 /* ── the campaign's world map (m_worldmap.c) ────────────────────────────────
@@ -841,8 +841,11 @@ bool G_InitMenus(app_t *app, const char *root) {
         snprintf(path, sizeof(path), "%s/assets/title.pcx", root_dir);
         have_backdrop = W_LoadIndexedSheet(path, &backdrop);
         if (!have_backdrop) fprintf(stderr, "rustfront: cannot load %s; the menus have no backdrop\n", path);
-        have_fonts = load_face(root_dir, "body", &body) && load_face(root_dir, "head", &head);
-        if (!have_fonts) fprintf(stderr, "rustfront: cannot load the menu fonts in %s/assets\n", root_dir);
+        have_fonts = HU_LoadFont(root_dir, &body) && RF_LoadHeadingFont(root_dir, &head);
+        if (!have_fonts) {
+            R_FreeSprite(&body.sprite);
+            fprintf(stderr, "rustfront: cannot load the menu fonts in %s/assets\n", root_dir);
+        }
         RF_LoadSkin(root_dir);
         RF_LoadWorldMap(root_dir);
         default_seats();
@@ -873,6 +876,7 @@ menu_t *G_ControlPanel(app_t *app, bool in_level) {
 void G_ShutdownMenus(void) {
     if (have_backdrop) R_FreeSprite(&backdrop);
     if (have_fonts) R_FreeSprite(&body.sprite), R_FreeSprite(&head.sprite);
+    RF_FreeSkin();
     have_backdrop = have_fonts = initialized = false;
     memset(items, 0, sizeof(items));
     menu.numitems = 0;
@@ -881,4 +885,8 @@ void G_ShutdownMenus(void) {
 /* The face of the game's own text: HUD messages and mission messages. */
 bool HU_LoadFont(const char *root, bitmapfont_t *font) {
     return load_face(root && *root ? root : g_game_default_root, "body", font);
+}
+
+bool RF_LoadHeadingFont(const char *root, bitmapfont_t *font) {
+    return load_face(root && *root ? root : g_game_default_root, "head", font);
 }

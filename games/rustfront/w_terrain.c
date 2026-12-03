@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "sprites.inc"
+
 /* ── terrain ───────────────────────────────────────────────────────────────
  * assets/terrain.txt (written by art/pack8.py from art/terrain.txt) names every ground type:
  * its map letter, its layer, its tiles in assets/terrain.pcx, and whether it blocks, holds
@@ -21,7 +23,8 @@
  * the map marks one) whose shape is its high corners. Such a cell shows the low ground's tile,
  * its own terrain through the shape's top mask, and the rock: piece k of a cliff hangs over
  * the cell k rows south of it, drawn last so the nearer rock covers the farther. Spills only
- * pass between cells on one level. */
+ * pass between cells on one level. Ground paint is sampled in world pixels,
+ * across tile boundaries. The relief atlas supplies the finished rock and track. */
 
 #define RF_MAX_TERRAINS 32
 
@@ -380,9 +383,32 @@ static int top_terrain(int t) {
     return terrains[default_terrain].tops >= 0 ? default_terrain : -1;
 }
 
+enum { TILE_PIXELS = RF_TILE_W * RF_TILE_H, PAINT_STEP = 4, SHADE_RANGE = 12 };
+
+static const uint8_t *tile_pixels(const tileset_t *tileset, int tile) {
+    return tile >= 0 && tile < tileset->count ? tileset->indices + (size_t)tile * TILE_PIXELS : NULL;
+}
+
+static void paint_mask(uint8_t pixels[TILE_PIXELS], const uint8_t *mask, const uint8_t *texture) {
+    if (!mask) return;
+    for (int i = 0; i < TILE_PIXELS; ++i)
+        if (mask[i]) pixels[i] = texture ? texture[i] : mask[i];
+}
+
+/* Preserve the baked edge's shade where it differs from its original source. Sample the
+ * interior from the world-aligned sheet so neighbouring spills carry the same texture. */
+static void spill_mask(uint8_t pixels[TILE_PIXELS], const tileset_t *tileset, int tile, int terrain, int x, int y) {
+    const uint8_t *mask = tile_pixels(tileset, tile);
+    const uint8_t *old = tile_pixels(tileset, terrains[terrain].base);
+    const uint8_t *texture = tile_pixels(tileset, RF_TerrainTile(terrain, x, y));
+    if (!mask || !old || !texture) return;
+    for (int i = 0; i < TILE_PIXELS; ++i)
+        if (mask[i]) pixels[i] = mask[i] == old[i] ? texture[i] : mask[i];
+}
+
 /* Spills onto a cell showing terrain `own` on `level`. */
-static void draw_spills(app_t *app, const level_t *map, const tileset_t *tileset, int x, int y, int own, int level,
-                        irect_t dst) {
+static void paint_spills(uint8_t pixels[TILE_PIXELS], const level_t *map, const tileset_t *tileset,
+                         int x, int y, int own, int level) {
     if (own >= terrain_count || terrains[own].solid) return;
     int layer = terrains[terrains[own].blend].layer;
     static const int8_t ring[8][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}, {1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
@@ -393,7 +419,6 @@ static void draw_spills(app_t *app, const level_t *map, const tileset_t *tileset
         higher |= around[i] >= 0 && terrains[around[i]].layer > layer;
     }
     if (!higher) return;
-    irect_t whole = {0, 0, tileset->tile_w, tileset->tile_h};
     for (int s = 0; s < spill_count; ++s) {
         int t = by_layer[s];
         if (terrains[t].layer <= layer) continue;
@@ -403,8 +428,8 @@ static void draw_spills(app_t *app, const level_t *map, const tileset_t *tileset
          * edge already covers it. Corner c lies between sides c and c + 1. */
         for (int c = 0; c < 4; ++c)
             if (around[4 + c] == t && around[c] != t && around[(c + 1) & 3] != t) corners |= 1 << c;
-        if (edges) R_DrawTile(app, tileset, terrains[t].edges + edges - 1, whole, dst);
-        if (corners) R_DrawTile(app, tileset, terrains[t].corners + corners - 1, whole, dst);
+        if (edges) spill_mask(pixels, tileset, terrains[t].edges + edges - 1, t, x, y);
+        if (corners) spill_mask(pixels, tileset, terrains[t].corners + corners - 1, t, x, y);
     }
 }
 
@@ -414,26 +439,122 @@ static int relief_piece(const rfcell_t *r, int k) {
     return -1;
 }
 
+static int lerp(int a, int b, int t, int span) {
+    return (a * (span - t) + b * t) / span;
+}
+
+static int noise_sample(int x, int y, unsigned seed) {
+    uint32_t h = (uint32_t)x * 0x9e3779b9u ^ (uint32_t)y * 0x85ebca6bu ^ seed;
+    h = (h ^ (h >> 16)) * 0x7feb352du;
+    h = (h ^ (h >> 15)) * 0x846ca68bu;
+    return (int)((h ^ (h >> 16)) & 255) - 128;
+}
+
+static int value_noise(int x, int y, isize2_t span, unsigned seed) {
+    int u = x / span.w, v = y / span.h;
+    int fx = x % span.w, fy = y % span.h;
+    int a = lerp(noise_sample(u, v, seed), noise_sample(u + 1, v, seed), fx, span.w);
+    int b = lerp(noise_sample(u, v + 1, seed), noise_sample(u + 1, v + 1, seed), fx, span.w);
+    return lerp(a, b, fy, span.h);
+}
+
+static int channel(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+typedef struct { uint8_t second, weight; } paint_t;
+static paint_t shade[2 * SHADE_RANGE + 1][256];
+
+static void prepare_paint(const uint32_t palette[256]) {
+    static uint32_t source[256];
+    if (!memcmp(source, palette, sizeof(source))) return;
+    memcpy(source, palette, sizeof(source));
+    for (int step = -SHADE_RANGE; step <= SHADE_RANGE; ++step)
+        for (int i = 1; i < 256; ++i) {
+            uint32_t c = palette[i];
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            int dr = channel(r + step * 3) - r;
+            int dg = channel(g + step * 3) - g;
+            int db = channel(b + step * 2) - b;
+            int best = dr*dr + dg*dg + db*db;
+            paint_t paint = {(uint8_t)i, 0};
+            /* Keep the source as an anchor. Pick the palette color whose mix with that
+             * anchor gets closest to the desired shade, avoiding hard palette contours. */
+            for (int j = RF_TEAM_BASE + RF_TEAM_COUNT * RF_TEAM_SHADES; best && j < 256; ++j) {
+                uint32_t q = palette[j];
+                int qr = (int)((q >> 16) & 255) - r, qg = (int)((q >> 8) & 255) - g, qb = (int)(q & 255) - b;
+                int len = qr*qr + qg*qg + qb*qb, toward = dr*qr + dg*qg + db*qb;
+                /* Nearby shades keep the grain quiet even on small pale patches. */
+                if (!len || len > 30 * 30 || toward <= 0) continue;
+                int weight = toward < len ? toward * 255 / len : 255;
+                int er = dr - qr * weight / 255, eg = dg - qg * weight / 255, eb = db - qb * weight / 255;
+                int err = er*er + eg*eg + eb*eb;
+                if (err < best) {
+                    best = err;
+                    paint.second = (uint8_t)j;
+                    paint.weight = (uint8_t)weight;
+                }
+            }
+            shade[step + SHADE_RANGE][i] = paint;
+        }
+}
+
+static void overpaint(uint8_t pixels[TILE_PIXELS], const uint8_t relief_mask[TILE_PIXELS], ivec2_t origin) {
+    int field[RF_TILE_H / PAINT_STEP + 1][RF_TILE_W / PAINT_STEP + 1];
+    for (int v = 0; v <= RF_TILE_H / PAINT_STEP; ++v)
+        for (int u = 0; u <= RF_TILE_W / PAINT_STEP; ++u) {
+            int x = origin.x + u * PAINT_STEP, y = origin.y + v * PAINT_STEP;
+            field[v][u] = value_noise(x, y, (isize2_t){256, 176}, 315) / 21 +
+                          value_noise(x, y, (isize2_t){79, 45}, 237) / 32;
+        }
+    for (int y = 0; y < RF_TILE_H; ++y)
+        for (int x = 0; x < RF_TILE_W; ++x) {
+            int i = y * RF_TILE_W + x;
+            if (!pixels[i] || relief_mask[i]) continue;
+            int u = x / PAINT_STEP, v = y / PAINT_STEP;
+            int a = lerp(field[v][u], field[v][u + 1], x % PAINT_STEP, PAINT_STEP);
+            int b = lerp(field[v + 1][u], field[v + 1][u + 1], x % PAINT_STEP, PAINT_STEP);
+            int tone = lerp(a, b, y % PAINT_STEP, PAINT_STEP);
+            paint_t paint = shade[tone + SHADE_RANGE][pixels[i]];
+            if (paint.weight && noise_sample(origin.x + x, origin.y + y, 19) + 128 < paint.weight)
+                pixels[i] = paint.second;
+        }
+}
+
 void RF_DrawTransitions(app_t *app, const level_t *map, const tileset_t *tileset, int x, int y, int dx, int dy) {
-    if (!map->cell_terrain || !terrain_count) return;
-    irect_t whole = {0, 0, tileset->tile_w, tileset->tile_h};
-    irect_t dst = {dx, dy, tileset->tile_w, tileset->tile_h};
+    (void)app;
+    if (!map->cell_terrain || !terrain_count || !tileset->indices ||
+        tileset->tile_w != RF_TILE_W || tileset->tile_h != RF_TILE_H) return;
+    int index = L_Index(map, x, y), own = map->cell_terrain[index];
+    const uint8_t *base = tile_pixels(tileset, map->tile_ids[index]);
+    if (!base || own >= terrain_count) return;
+    uint8_t pixels[TILE_PIXELS], relief_mask[TILE_PIXELS] = {0};
+    memcpy(pixels, base, sizeof(pixels));
     const rfcell_t *self = relief_at(map, x, y);
+    bool solid = terrains[own].solid;
     if (self && self->kind != RF_FLAT) {
-        draw_spills(app, map, tileset, x, y, self->low, self->low_level, dst);
-        int own = map->cell_terrain[L_Index(map, x, y)];
-        int t = own < terrain_count ? top_terrain(own) : -1;
-        int V = relief_variants ? relief_variants : 1;
-        if (t >= 0)
-            R_DrawTile(app, tileset, terrains[t].tops + (self->kind == RF_CLIFF ?
-                (self->shape - 1) * V + self->variant : RF_CLIFF_SHAPES * V + self->dir * 4 + self->sides), whole, dst);
+        solid = false;
+        paint_spills(pixels, map, tileset, x, y, self->low, self->low_level);
+        int t = top_terrain(own);
+        int variants = relief_variants ? relief_variants : 1;
+        int mask = self->kind == RF_CLIFF ? (self->shape - 1) * variants + self->variant :
+                   RF_CLIFF_SHAPES * variants + self->dir * 4 + self->sides;
+        if (t >= 0) paint_mask(pixels, tile_pixels(tileset, terrains[t].tops + mask),
+                               tile_pixels(tileset, RF_TerrainTile(t, x, y)));
     } else {
-        draw_spills(app, map, tileset, x, y, map->cell_terrain[L_Index(map, x, y)], self ? self->level : 0, dst);
+        paint_spills(pixels, map, tileset, x, y, own, self ? self->level : 0);
     }
-    if (!relief_at(map, x, y)) return;
-    for (int k = 2; k >= 0; --k) { /* the rock of the cliffs north of here, farthest first */
+    for (int k = 2; self && k >= 0; --k) { /* the cliffs north of here, farthest first */
         const rfcell_t *r = relief_at(map, x, y - k);
-        int piece = r ? relief_piece(r, k) : -1;
-        if (piece >= 0) R_DrawTile(app, tileset, piece, whole, dst);
+        const uint8_t *piece = r ? tile_pixels(tileset, relief_piece(r, k)) : NULL;
+        if (!piece) continue;
+        for (int i = 0; i < TILE_PIXELS; ++i)
+            if (piece[i]) {
+                pixels[i] = piece[i];
+                relief_mask[i] = 1;
+            }
     }
+    if (!solid) {
+        prepare_paint(tileset->palette);
+        overpaint(pixels, relief_mask, (ivec2_t){x * RF_TILE_W, y * RF_TILE_H});
+    }
+    V_DrawBlock((ivec2_t){dx, dy}, pixels, (isize2_t){RF_TILE_W, RF_TILE_H}, RF_TILE_W, NULL, V_OPAQUE);
 }

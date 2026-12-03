@@ -6,14 +6,14 @@
 #   3. sprites.py              every unit's game sprites: facings, animation frames,
 #                              team masks, shadows, construction and damage (sprites/*.png, sprites.json)
 #   4. icons.py                the sidebar's build icons                (sprites/icons.png)
-#      ui.py                   the interface's metal: panels, screens, buttons in four states (sprites/ui.png)
+#      ui.py                   painted panels, wells and buttons (sprites/ui.png, assets/ui.pcx)
 #      worldmap.py             the campaign's world map and its territories (assets/worldmap*.pcx, worldmap.txt)
 #   5. terrain.py              ground tiles, model tiles, transitions, cliffs and ramps (tools/rf_relief)
 #                              (sprites/terrain.png, terrain.json)
 #   6. pack8.py                256-colour PCX sheets and the C tables   (assets/*.pcx, terrain.txt, sprites.inc)
 #   7. contact.py              the composited check sheet               (art/previews/sprites_contact.png)
 #   8. sfx.py                  every sound and music loop, synthesised  (assets/sfx/, assets/music/; docs/AUDIO.md)
-#   9. font.py, title.py       the menus' text faces and title backdrop (assets/font_*.pcx, font.txt, title.pcx)
+#   9. rustfront-fonts, title.py  text faces and title backdrop (assets/font_*.pcx, font.txt, title.pcx)
 #
 # Then `make build/bin/rustfront test-rustfront` relinks and tests the game. Needs scener on
 # PATH (or SCENER=...), python3 with Pillow, and xmllint; see docs/SCENER.md. About 11 minutes for the three factions.
@@ -34,5 +34,5 @@ step "terrain (terrain.py)";              python3 terrain.py
 step "8-bit sheets (pack8.py)";           python3 pack8.py
 step "contact sheet (contact.py)";        python3 contact.py
 step "sound and music (sfx.py)";         python3 sfx.py >/dev/null
-step "menu faces and backdrop (font.py, title.py)"; python3 font.py && python3 title.py
+step "menu faces and backdrop";           make -C ../../.. rustfront-fonts && python3 title.py
 printf '\nDone. Now: make build/bin/rustfront test-rustfront\n'

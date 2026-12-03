@@ -62,19 +62,25 @@ edges, and a cell shows its slice of it (x mod period, y mod period): a field sh
 patches, dunes and strata across several cells instead of one tile stamped over and over. A
 modelled terrain picks one of its `variants` by a hash of its position.
 
+Rustfront layers variation at two scales. The wrapping sheets carry fine material detail.
+A stable field sampled in world pixels paints broader patches and streaks across the sheets,
+so seeing the same sheet phase again does not repeat the same patch. Plateau masks and the
+interior of terrain spills use the same world-aligned texture phase. Palette dithering keeps
+these changes gradual within the indexed renderer.
+
 ## Textures
 
 `terrain.py` paints a texture sheet with a recipe (`RECIPES`): `silt`, `sand`, `gravel`,
 `grass`, `stone`, `water`, `ore`. Every recipe starts from value noise that wraps at the sheet's
-edge, so a field of one terrain has no seams, and adds its own detail: wind ripples whose crests
-catch the light, pebbles of several stones, sage and gold grass, strata, cracks and lichen,
+edge, so a field of one terrain has no seams, and adds its own detail: windblown patches,
+pebbles of several stones, sage and gold grass, strata, cracks and lichen,
 swells and glints on water, amber crystals. Colours come from ramps with hue shifts (`ramp`):
 shadows lean red or cool, lights warm, as a painter mixes them, so the ground stays rich in few
 colours.
 
 | Terrain | Look | Period |
 |---|---|---|
-| sand | warm desert sand, pale and dusky patches, wind ripples | 4 |
+| sand | warm desert sand, pale and dusky patches, fine grit | 4 |
 | ore | the sand's own sheet, stained rust round clusters of amber crystals (so a mined-out cell matches its neighbours) | 4, the default ground's |
 | silt | cooler, darker canyon floor with damp hollows | 3 |
 | gravel | grey-taupe grit and pebbles | 2 |
@@ -134,7 +140,7 @@ Spills pass only between cells on one level: the plain never spills into the can
 
 A map's `level ROW` lines give every cell a level, `0` to `9`, and `/` marks a ramp, which
 stands at the level of its highest plain neighbour. The `relief` line of the config sets the
-cliffs' look: `height` (how far a face hangs down the screen, 40 px, about 2 m), `variants`,
+cliffs' look: `height` (how far a face hangs down the screen, 32 px, about 1.8 m), `variants`,
 `wall` (the face's footprint), `jag` (how far its lip wanders) and `seed`.
 
 **Shapes.** A grid corner takes the lowest level of the four cells around it. A cell whose
@@ -153,7 +159,10 @@ a wall that faces south shows its whole face, one that faces east or west its fl
 faces north shows the plateau silhouette. The former raised rim reached 14 pixels above
 the plateau on shape 6, producing spikes. Depth now stays between zero and the level
 height. Planar facets, folded strata and a shaded foot break up the wall. A ramp is a
-slope of packed track, with a rock flank on each side where a cliff runs on beside it. Every
+slope of packed track, with a rock flank on each side where a cliff runs on beside it. The
+middle of a ramp has a constant grade and the two ends ease into the flats. In this projection
+one cell of vertical rise is `sqrt(48² − 32²)` pixels. With a 32-pixel drop and easing at
+each end, the steepest part of the track is about 44.8°. Every
 noise wraps with the cell, and a wall's profile along a cell side depends only on that side's
 corners, so walls join from cell to cell. Each shape makes:
 

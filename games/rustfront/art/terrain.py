@@ -191,22 +191,18 @@ ORE = [(70, 36, 18), (172, 104, 28), (238, 182, 58), (255, 246, 190)]   # edge, 
 
 
 def sand_sheet(seed, period):
-    """Warm desert sand: broad pale and dusky patches, wind ripples whose crests catch the
-    light and whose lee falls into shade, and a sprinkle of grains."""
+    """Warm desert sand with soft depositional patches and fine grit."""
     img, px, w, h = new_sheet(period)
     big = sheet_noise(period, seed, ((0.25, 1.0), (0.5, 0.8), (1, 0.5), (2, 0.3), (4, 0.15)))
-    warp = sheet_noise(period, seed + 3, ((0.75, 1.0), (1.5, 0.5)))
-    fine = sheet_noise(period, seed + 5, ((8, 1.0), (16, 0.5)))
+    patches = sheet_noise(period, seed + 3, ((4, 1.0), (7, 0.6), (12, 0.3)))
+    fine = sheet_noise(period, seed + 5, ((20, 1.0), (38, 0.5)))
     rnd = random.Random(seed)
-    kx, ky = 2 * period, 5 * period            # ripples: whole waves across the sheet, so it wraps
     for y in range(h):
         for x in range(w):
             v = stretch(big[y][x], 1.25)
-            r = math.sin(math.tau * (kx * x / w + ky * y / h) + 7 * warp[y][x])
-            ripple = 0.06 * smooth(0.55, 0.95, r) - 0.04 * smooth(0.2, -0.6, r)
-            t = 0.3 + 0.45 * v + ripple * (0.6 + 0.8 * v) + 0.08 * (fine[y][x] - 0.5)
-            if rnd.random() < 0.035:
-                t += rnd.choice((-0.16, 0.12))
+            t = 0.3 + 0.45 * v + 0.34 * (patches[y][x] - 0.5) + 0.15 * (fine[y][x] - 0.5)
+            if rnd.random() < 0.028:
+                t += rnd.choice((-0.12, 0.08))
             px[x, y] = ramp(SAND_RAMP, t)
     return img
 
