@@ -25,7 +25,9 @@ static int used_tiles;
 
 enum { OUTCROP_COLS = 4, OUTCROP_ROWS = 2, OUTCROPS = OUTCROP_COLS * OUTCROP_ROWS,
        OUTCROP_TILES = OUTCROPS + 4 * OUTCROPS, RESAMPLE_STEPS = 4,
-       RIDGE_VARIANTS = 3, FOREGROUND_TILES = OUTCROP_TILES + MASK_COUNT * RIDGE_VARIANTS };
+       RIDGE_VARIANTS = 3, RIDGE_SIZE = 2, RIDGE_PIECES = RIDGE_SIZE * RIDGE_SIZE,
+       RIDGE_W = TILE_W * RIDGE_SIZE, RIDGE_H = TILE_H * RIDGE_SIZE,
+       FOREGROUND_TILES = OUTCROP_TILES + MASK_COUNT * RIDGE_VARIANTS * RIDGE_PIECES };
 static int stride, columns, tile_count;
 
 static int word(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -333,69 +335,88 @@ static double rock_noise(double u, double v, int frequency, unsigned seed) {
 }
 
 static double ridge_height(int mask, int variant, double u, double v) {
-    double d = hypot(u, v);
-    if ((mask & 1) && v < 0) d = fmin(d, fabs(u));
-    if ((mask & 2) && u > 0) d = fmin(d, fabs(v));
-    if ((mask & 4) && v > 0) d = fmin(d, fabs(u));
-    if ((mask & 8) && u < 0) d = fmin(d, fabs(v));
+    double interior = fmax(0, .90 - fabs(u)) * fmax(0, .90 - fabs(v));
+    double drift = 1.16 * interior;
+    double px = u + drift * rock_noise(u, v, 3, 73 + variant);
+    double py = v + drift * rock_noise(u, v, 3, 109 + variant);
+    /* Broaden the footprint toward the visible apron, tapering into each join. */
+    py -= .38 * interior * fmax(0, v);
+    double d = hypot(px, py);
+    if ((mask & 1) && py < 0) d = fmin(d, fabs(px));
+    if ((mask & 2) && px > 0) d = fmin(d, fabs(py));
+    if ((mask & 4) && py > 0) d = fmin(d, fabs(px));
+    if ((mask & 8) && px < 0) d = fmin(d, fabs(py));
     /* A corner follows a quarter arc tangent to both adjoining straights. */
     if (mask == 3 || mask == 6 || mask == 9 || mask == 12) {
-        double x = mask & 2 ? u : -u;
-        double y = mask & 4 ? v : -v;
+        double x = mask & 2 ? px : -px;
+        double y = mask & 4 ? py : -py;
         d = fabs(hypot(1 - x, 1 - y) - 1);
     }
-    double interior = fmax(0, .90 - fabs(u)) * fmax(0, .90 - fabs(v));
-    double facet = rock_noise(u, v, 4, 17) + interior * rock_noise(u, v, 3, 91 + variant);
+    double facet = rock_noise(u, v, 4, 17) + .80 * interior * rock_noise(u, v, 3, 91 + variant);
     double chips = rock_noise(u, v, 11, 23);
-    double width = fmin(.90, .70 + .52 * facet + .23 * chips);
+    double width = fmin(.94, .72 + .62 * facet + .24 * chips + .18 * interior * (variant - 1));
     double cross = fmax(0, 1 - d / width);
     return pow(cross, .80) * (.77 + .71 * facet + .24 * chips);
 }
 
-static void paint_ridge(const SDL_Surface *image, SDL_Rect stone, SDL_Rect peak,
-                        int mask, int variant, int tile) {
-    const double du = 2.0 / (TILE_W - 1), dv = 2.0 / (TILE_H - 1);
+static void paint_ridge(const SDL_Surface *image, SDL_Rect stone, SDL_Rect peak, SDL_Rect scree,
+                        int mask, int variant, int first) {
+    const double du = 2.0 / (RIDGE_W - 1), dv = 2.0 / (RIDGE_H - 1);
     int sx = (mask & 2) != 0 ? 1 : -1;
     int sy = (mask & 4) != 0 ? 1 : -1;
     bool corner = mask == 3 || mask == 6 || mask == 9 || mask == 12;
-    int cx = TILE_W / 2 + (corner ? sx * 6 : 0);
-    int cy = TILE_H / 2 + (corner ? sy * 5 : 0);
-    double scale = fmin((37.0 - 4 * variant) / peak.w, (25.0 - 2 * variant) / peak.h);
+    int cx = RIDGE_W / 2 + (corner ? sx * 13 : 0) + (variant - 1) * 7;
+    int cy = RIDGE_H / 2 + (corner ? sy * 10 : 0) + (1 - variant) * 5;
+    double scale = fmin((75.0 - 7 * variant) / peak.w, (46.0 - 5 * variant) / peak.h);
     int w = (int)round(scale * peak.w), h = (int)round(scale * peak.h);
-    SDL_Rect boulders = {SDL_clamp(cx - w / 2, 2, TILE_W - w - 2),
-                         SDL_clamp(cy - h / 2 - 2, 2, TILE_H - h - 2), w, h};
-    for (int y = 0; y < TILE_H; ++y)
-        for (int x = 0; x < TILE_W; ++x) {
+    SDL_Rect boulders = {SDL_clamp(cx - w / 2, 3, RIDGE_W - w - 3),
+                         SDL_clamp(cy - h / 2 - 3, 3, RIDGE_H - h - 3), w, h};
+    int debris_w = 27 + 4 * variant;
+    int debris_h = (int)round((double)debris_w * scree.h / scree.w);
+    if (debris_h > RIDGE_H - 6) {
+        debris_h = RIDGE_H - 6;
+        debris_w = SDL_max(1, (int)round((double)debris_h * scree.w / scree.h));
+    }
+    SDL_Rect debris = {SDL_clamp(cx + (variant - 1) * 22 - debris_w / 2, 3, RIDGE_W - debris_w - 3),
+                       SDL_clamp(cy + (corner ? sy * 5 : 6), 3, RIDGE_H - debris_h - 3),
+                       debris_w, debris_h};
+    for (int y = 0; y < RIDGE_H; ++y)
+        for (int x = 0; x < RIDGE_W; ++x) {
             double u = x * du - 1, v = y * dv - 1;
             int profile = mask;
             /* A connected border uses its straight profile, including lighting. */
-            if ((x == 0 && (mask & 8)) || (x == TILE_W - 1 && (mask & 2))) profile = 10;
-            if ((y == 0 && (mask & 1)) || (y == TILE_H - 1 && (mask & 4))) profile = 5;
+            if ((x == 0 && (mask & 8)) || (x == RIDGE_W - 1 && (mask & 2))) profile = 10;
+            if ((y == 0 && (mask & 1)) || (y == RIDGE_H - 1 && (mask & 4))) profile = 5;
             double height = ridge_height(profile, variant, u, v);
             uint8_t index = 0;
             if (height > .025) {
                 double dx = ridge_height(profile, variant, u + du, v) - ridge_height(profile, variant, u - du, v);
                 double dy = ridge_height(profile, variant, u, v + dv) - ridge_height(profile, variant, u, v - dv);
-                double light = (.34 * dx + .92 * dy + .028) / sqrt(dx * dx + dy * dy + .004);
+                double light = (.34 * dx + .92 * dy + .014) / sqrt(dx * dx + dy * dy + .001);
                 double cleft = rock_noise(u, v, 7, 37);
                 double tone = fmax(0, fmin(1, .32 + .44 * light + .42 * cleft + .22 * height));
                 double tex_x = .5 + .32 * rock_noise(u, v, 5, 51);
                 double tex_y = .65 + .39 * rock_noise(u, v, 4, 83);
                 const uint8_t *tex = rgba_at(image, stone.x + (int)(tex_x * stone.w),
                                                     stone.y + (int)(tex_y * stone.h));
-                rgb_t color = mix((rgb_t){31, 16, 12}, (rgb_t){158, 85, 43}, tone);
+                rgb_t color = mix((rgb_t){31, 15, 14}, (rgb_t){184, 96, 53}, tone);
+                if (light > .59 && height > .44)
+                    color = mix(color, (rgb_t){205, 155, 91}, .38);
                 if (tex[3] >= 128)
                     color = mix(color, (rgb_t){tex[0], tex[1], tex[2]}, .16);
-                index = index_color(color, (point_t){x % (TILE_W - 1), y % (TILE_H - 1)});
+                index = index_color(color, (point_t){x % (RIDGE_W - 1), y % (RIDGE_H - 1)});
             }
             uint8_t rock = outcrop_pixel(image, peak, boulders, (point_t){x, y});
             if (rock) index = rock;
-            painted[tile_pixel(tile, (point_t){x, y})] = index;
+            uint8_t loose = outcrop_pixel(image, scree, debris, (point_t){x, y});
+            if (loose) index = loose;
+            int tile = first + y / TILE_H * RIDGE_SIZE + x / TILE_W;
+            painted[tile_pixel(tile, (point_t){x % TILE_W, y % TILE_H})] = index;
         }
 }
 
-/* The old outcrop IDs stay stable. Ridge IDs start at 41, with three
- * variants per N/E/S/W connection mask in ascending order. */
+/* Outcrop IDs stay stable. From 41, each N/E/S/W mask has three
+ * variants in ascending order, with four row-major tiles per variant. */
 static bool append_foreground(const SDL_Surface *image, uint8_t header[128]) {
     if (image->w < OUTCROP_COLS || image->h < OUTCROP_ROWS || used_tiles > UINT16_MAX - FOREGROUND_TILES + 1)
         return false;
@@ -415,9 +436,10 @@ static bool append_foreground(const SDL_Surface *image, uint8_t header[128]) {
     static const int horizontal[] = {0, 7, 3}, vertical[] = {2, 6, 5};
     for (int mask = 1; mask <= MASK_COUNT; ++mask)
         for (int variant = 0; variant < RIDGE_VARIANTS; ++variant) {
-            int tile = used_tiles + OUTCROP_TILES + (mask - 1) * RIDGE_VARIANTS + variant;
+            int tile = used_tiles + OUTCROP_TILES + ((mask - 1) * RIDGE_VARIANTS + variant) * RIDGE_PIECES;
             int shape = mask & 5 ? vertical[variant] : horizontal[variant];
-            paint_ridge(image, sources[OUTCROP_COLS], sources[shape], mask, variant, tile);
+            paint_ridge(image, sources[OUTCROP_COLS], sources[shape], sources[OUTCROPS - 1 - variant],
+                        mask, variant, tile);
         }
     for (int tile = used_tiles + FOREGROUND_TILES; tile < tile_count; ++tile)
         for (int y = 0; y < TILE_H; ++y)

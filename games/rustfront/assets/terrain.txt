@@ -3,7 +3,7 @@
 # Tiles are indices into terrain.pcx, 48 x 32 each, 16 across. Edge tile edges+m-1 covers
 # the sides in m (N 1, E 2, S 4, W 8); corner tile corners+m-1 the corners in m
 # (NE 1, SE 2, SW 4, NW 8). See art/terrain.py.
-tiles 359
+tiles 494
 default sand
 terrain water ~ layer=0 base=0 variants=9 period=3 blocked
 terrain silt : layer=1 base=9 variants=9 period=3 edges=94 corners=109
@@ -15,4 +15,4 @@ terrain ore * layer=6 base=63 variants=16 period=4 edges=244 corners=259 ore
 terrain rocks R layer=5 base=79 variants=4 blend=stone blocked solid
 terrain wreck x layer=2 base=83 variants=3 blend=sand blocked solid
 terrain concrete = layer=7 base=86 variants=8 solid
-foreground 274 85
+foreground 274 220

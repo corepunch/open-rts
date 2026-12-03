@@ -3951,6 +3951,20 @@ od -An -v -tu2 -j $((8+(34*96+38)*4)) -N 24 data/DCOLONY/SCENARIO/HUMAN/HUMAN01.
 
 Human01 MAP SHA-256 `09d712271c8deca56521a82988e75e44caa6c04dcff83e7e581bae61511f09f9`.
 
+The foreground flank at map columns 42–43 spans top-down rows 34–37.
+Its visible tile pairs are `353/354`, `363/364`, `373/374`, and `383/384`
+from crest to foot. In the native composite the shoulder bends over several
+32×32 cells and the toe projects into the surrounding substrate. This is
+pixel coverage across tile cells. The movement obstacle is stored separately
+in MAP flag bit 9 (see the map storage section below). Rustfront uses original
+2×2 painted ridge sections to give its own shapes room for a broad face and apron.
+
+```sh
+for row in 34 35 36 37; do
+  od -An -v -tu2 -j $((8+(row*96+42)*4)) -N 8 data/DCOLONY/SCENARIO/HUMAN/HUMAN01.MAP
+done
+```
+
 ```sh
 env SDL_VIDEODRIVER=dummy build/bin/dark-colony \
   --map SCENARIO/HUMAN/HUMAN01.MAP --screenshot /private/tmp/dc-terrain-reference.bmp

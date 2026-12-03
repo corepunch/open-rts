@@ -11,12 +11,15 @@
 static const char *const BADLANDS = "games/rustfront/maps/badlands.txt";
 static tileset_t tiles;
 static uint32_t pixels[640 * 480];
-enum { RIDGE_FIRST = 41, RIDGE_LAST = 85, RIDGE_VARIANTS = 3 };
+enum { RIDGE_FIRST = 41, RIDGE_LAST = 220, RIDGE_VARIANTS = 3, RIDGE_PIECES = 4,
+       TILE_W = 48, TILE_H = 32, RIDGE_W = 2 * TILE_W, RIDGE_H = 2 * TILE_H };
 static const ivec2_t sides[] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
 
 static int ridge_mask(int tile) {
     int first = RF_ForegroundTile(RIDGE_FIRST), last = RF_ForegroundTile(RIDGE_LAST);
-    return tile >= first && tile <= last ? 1 + (tile - first) / RIDGE_VARIANTS : 0;
+    int i = tile - first;
+    return tile >= first && tile <= last && i % RIDGE_PIECES == 0 ?
+           1 + i / (RIDGE_VARIANTS * RIDGE_PIECES) : 0;
 }
 
 /* Every letter of the badlands map is a terrain: water, rocks and wrecks block, and keep
@@ -58,14 +61,21 @@ static int test_map(void) {
             int i = L_Index(&level, x, y);
             int mask = ridge_mask(level.tile_overlays[0][i]);
             if (!mask) continue;
-            int neighbours = 0;
+            int neighbours = 0, rock = 0;
+            CHECK(L_Contains(&level, x + 1, y + 1));
+            for (int dy = 0; dy < 2; ++dy)
+                for (int dx = 0; dx < 2; ++dx) {
+                    int piece = L_Index(&level, x + dx, y + dy);
+                    CHECK(level.tile_overlays[0][piece] == level.tile_overlays[0][i] + 2 * dy + dx);
+                    rock += !!level.cell_solid[piece];
+                }
             for (int side = 0; side < 4; ++side) {
-                int nx = x + sides[side].x, ny = y + sides[side].y;
+                int nx = x + 2 * sides[side].x, ny = y + 2 * sides[side].y;
                 if (L_Contains(&level, nx, ny) &&
                     ridge_mask(level.tile_overlays[0][L_Index(&level, nx, ny)]))
                     neighbours |= 1 << side;
             }
-            CHECK(mask == neighbours && level.blocked[i]);
+            CHECK(mask == neighbours && rock >= 2);
             ++ridge_count;
         }
     CHECK(ridge_count > 20);
@@ -88,7 +98,7 @@ static int test_map(void) {
             queue[tail++] = n;
         }
     }
-    CHECK(seen_cell[L_Index(&level, 55, 40)] && seen_cell[L_Index(&level, 20, 10)]);
+    CHECK(seen_cell[L_Index(&level, 55, 40)] && seen_cell[L_Index(&level, 20, 15)]);
     CHECK(P_LoadThings(BADLANDS) > 0);
     RF_SyncBlocking(&level);
     for (int i = 0; i < level.width * level.height; ++i)
@@ -98,25 +108,31 @@ static int test_map(void) {
     return 0;
 }
 
+static uint8_t ridge_pixel(int first, int x, int y) {
+    int tile = first + 2 * (y / TILE_H) + x / TILE_W;
+    return tiles.indices[((size_t)tile * TILE_H + y % TILE_H) * TILE_W + x % TILE_W];
+}
+
 static int test_ridge_joins(void) {
-    int ew = RF_ForegroundTile(RIDGE_FIRST + (10 - 1) * RIDGE_VARIANTS);
-    int ns = RF_ForegroundTile(RIDGE_FIRST + (5 - 1) * RIDGE_VARIANTS);
-    CHECK(ew > 0 && ew < tiles.count && ns > 0 && ns < tiles.count);
-    const uint8_t *horizontal = tiles.indices + (size_t)ew * 48 * 32;
-    const uint8_t *vertical = tiles.indices + (size_t)ns * 48 * 32;
-    CHECK(horizontal[16 * 48] && vertical[24]);
-    for (int id = RIDGE_FIRST; id <= RIDGE_LAST; ++id) {
+    int ew = RF_ForegroundTile(RIDGE_FIRST + (10 - 1) * RIDGE_VARIANTS * RIDGE_PIECES);
+    int ns = RF_ForegroundTile(RIDGE_FIRST + (5 - 1) * RIDGE_VARIANTS * RIDGE_PIECES);
+    CHECK(ew > 0 && ns > 0 && ew + RIDGE_PIECES <= tiles.count && ns + RIDGE_PIECES <= tiles.count);
+    int width = 0;
+    for (int y = 0; y < RIDGE_H; ++y) width += ridge_pixel(ew, 0, y) != 0;
+    CHECK(width > TILE_H && ridge_pixel(ns, RIDGE_W / 2, 0));
+    for (int id = RIDGE_FIRST; id <= RIDGE_LAST; id += RIDGE_PIECES) {
         int tile = RF_ForegroundTile(id);
-        CHECK(tile > 0 && tile < tiles.count);
+        CHECK(tile > 0 && tile + RIDGE_PIECES <= tiles.count);
         int mask = ridge_mask(tile);
-        const uint8_t *pixel = tiles.indices + (size_t)tile * 48 * 32;
-        for (int x = 0; x < 48; ++x) {
-            CHECK(pixel[x] == ((mask & 1) ? vertical[x] : 0));
-            CHECK(pixel[31 * 48 + x] == ((mask & 4) ? vertical[x] : 0));
+        for (int x = 0; x < RIDGE_W; ++x) {
+            uint8_t edge = ridge_pixel(ns, x, 0);
+            CHECK(ridge_pixel(tile, x, 0) == ((mask & 1) ? edge : 0));
+            CHECK(ridge_pixel(tile, x, RIDGE_H - 1) == ((mask & 4) ? edge : 0));
         }
-        for (int y = 0; y < 32; ++y) {
-            CHECK(pixel[y * 48] == ((mask & 8) ? horizontal[y * 48] : 0));
-            CHECK(pixel[y * 48 + 47] == ((mask & 2) ? horizontal[y * 48] : 0));
+        for (int y = 0; y < RIDGE_H; ++y) {
+            uint8_t edge = ridge_pixel(ew, 0, y);
+            CHECK(ridge_pixel(tile, 0, y) == ((mask & 8) ? edge : 0));
+            CHECK(ridge_pixel(tile, RIDGE_W - 1, y) == ((mask & 2) ? edge : 0));
         }
     }
     puts("PASS: all ridge straights, corners and ends share exact indexed joins");

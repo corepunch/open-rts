@@ -173,11 +173,12 @@ clusters so units can drive around either side.
 
 `make build/rf_terrain` builds the C generator. In addition to the outcrops, its
 normal atlas command generates three variants of every nonempty north/east/
-south/west connection mask (45 tiles). The centerline runs along the enabled
-directions, with a rounded tip for an end and a tangent arc for a corner.
-Faceted shading and small fragments of the existing outcrop sheet give each
-variant a different rocky silhouette. At a shared edge every variant has the
-same indexed pixels. Disconnected edges are transparent.
+south/west connection mask (45 sections). Each section is painted as a whole
+96×64 image and cut into four 48×32 tiles. The centerline curves inside the
+section and joins a standard straight at the connected edges. Displaced
+facets, protruding rocks and a wider apron vary the crest and toe. Every
+variant shares the same pixels at a connected edge. Disconnected edges are
+transparent.
 
 | Section | Mask |
 |---|---|
@@ -186,10 +187,12 @@ same indexed pixels. Disconnected edges are transparent.
 | Corners NE, SE, SW, NW | 3, 6, 12, 9 |
 | Branches and a crossing | 7, 11, 13, 14, 15 |
 
-Add the bits N=1, E=2, S=4, W=8 for the neighboring sections. The map-local
-tile ID is `41 + 3 × (mask − 1) + variant` with variant 0–2. Mark each ridge
-cell with `!`. Badlands has five separate runs, with open ground between and
-around them.
+Add the bits N=1, E=2, S=4, W=8 for the neighboring sections. Their anchors
+are two cells apart. The top-left map-local tile ID is
+`41 + 4 × (3 × (mask − 1) + variant)` with variant 0–2. The following three
+IDs are the top right, bottom left and bottom right. Mark the cells under the
+body with `!`; the transparent margins and projecting debris can extend over
+walkable ground. Badlands has five separate runs with open ground between them.
 
 An optional `foreground Y CELL...` row gives one entry per column at zero-based
 row Y. Use `0` for no art, a catalogue number for art, and a `!` prefix to mark
