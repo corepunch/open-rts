@@ -256,6 +256,20 @@ void R_DrawLevel(app_t *app, const level_t *map, const tileset_t *tileset) {
         }
     }
 
+    /* A game's ground transitions are part of the background. Draw them
+       before keyed foreground tiles, which may extend across those cells. */
+    if ((map->render_capabilities & MAP_RENDER_CAP_TERRAIN_TRANSITIONS) &&
+        !(map->render_capabilities & MAP_RENDER_CAP_CELL_COLORS) && map->render_transitions) {
+        for (int y = 0; y < map->height; ++y)
+            for (int x = 0; x < map->width; ++x) {
+                float sx, sy;
+                R_GridToScreen(app, (float)x, L_CellScreenYF(map, y), &sx, &sy);
+                if (sx < -tile_w || sy < -tile_h ||
+                    sx > app->win.w + tile_w || sy > app->win.h + tile_h) continue;
+                map->render_transitions(app, map, tileset, x, y, (int)sx, (int)(sy + draw_y_offset));
+            }
+    }
+
     for (int layer = 0;
          !(map->render_capabilities & MAP_RENDER_CAP_DEPTH_SORTED_TILE_LAYERS) &&
          layer < map->tile_overlay_count && layer < MAX_TILE_OVERLAYS;
@@ -284,24 +298,6 @@ void R_DrawLevel(app_t *app, const level_t *map, const tileset_t *tileset) {
                     map->tile_transforms[layer + 1] ?
                     map->tile_transforms[layer + 1][idx] : 0;
                 render_tile_at_flipped(app, tileset, overlay, src, dst, overlay_flip, 0, light);
-            }
-        }
-    }
-
-    if ((map->render_capabilities & MAP_RENDER_CAP_TERRAIN_TRANSITIONS) &&
-        !(map->render_capabilities & MAP_RENDER_CAP_CELL_COLORS) &&
-        map->render_transitions) {
-        for (int y = 0; y < map->height; ++y) {
-            for (int x = 0; x < map->width; ++x) {
-                float sx, sy;
-                R_GridToScreen(app, (float)x, L_CellScreenYF(map, y), &sx, &sy);
-                if (sx < -tile_w || sy < -tile_h ||
-                    sx > app->win.w + tile_w || sy > app->win.h + tile_h) {
-                    continue;
-                }
-                int dx = (int)sx;
-                int dy = (int)(sy + draw_y_offset);
-                map->render_transitions(app, map, tileset, x, y, dx, dy);
             }
         }
     }

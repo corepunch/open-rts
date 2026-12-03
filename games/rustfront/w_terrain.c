@@ -242,12 +242,24 @@ void RF_SetCellTerrain(level_t *map, int x, int y, int terrain) {
 
 /* ── relief ─────────────────────────────────────────────────────────────── */
 
-bool RF_BeginRelief(const level_t *map) {
+bool RF_BeginRelief(level_t *map) {
+    size_t cells = (size_t)map->width * map->height;
     free(relief);
-    relief = calloc((size_t)map->width * map->height, sizeof(*relief));
+    relief = calloc(cells, sizeof(*relief));
     relief_w = relief ? map->width : 0;
     relief_h = relief ? map->height : 0;
-    return relief != NULL;
+    if (!relief) return false;
+    uint16_t *foreground = calloc(cells, sizeof(*foreground));
+    if (!foreground) {
+        free(relief);
+        relief = NULL;
+        relief_w = relief_h = 0;
+        return false;
+    }
+    free(map->tile_overlays[0]);
+    map->tile_overlays[0] = foreground;
+    map->tile_overlay_count = 1;
+    return true;
 }
 
 void RF_SetCellLevel(const level_t *map, int x, int y, int level, bool ramp) {
@@ -439,6 +451,41 @@ static int relief_piece(const rfcell_t *r, int k) {
     return -1;
 }
 
+/* Collapse overlapping stamp pieces once at load time. The renderer sees one
+ * indexed foreground tile per cell, just as it does for Dark Colony's MAP. */
+bool RF_BakeRelief(const level_t *map, tileset_t *tileset) {
+    if (!map || !map->tile_overlays[0]) return true;
+    uint16_t *foreground = map->tile_overlays[0];
+    const int atlas_count = tileset->count;
+    if (atlas_count > UINT16_MAX + 1) return false;
+    int capacity = atlas_count;
+    for (int y = 0; y < map->height; ++y)
+        for (int x = 0; x < map->width; ++x) {
+            int pieces[3], count = 0;
+            for (int k = 2; k >= 0; --k) {
+                const rfcell_t *r = relief_at(map, x, y - k);
+                int tile = r ? relief_piece(r, k) : -1;
+                if (tile > 0 && tile < atlas_count) pieces[count++] = tile;
+            }
+            int i = L_Index(map, x, y);
+            foreground[i] = count ? (uint16_t)pieces[0] : 0;
+            if (count < 2) continue;
+            if (tileset->count > UINT16_MAX) return false;
+            if (tileset->count == capacity) {
+                capacity = SDL_min(capacity + 32, UINT16_MAX + 1);
+                uint8_t *indices = realloc(tileset->indices, (size_t)capacity * TILE_PIXELS);
+                if (!indices) return false;
+                tileset->indices = indices;
+            }
+            int tile = tileset->count++;
+            uint8_t *dst = tileset->indices + (size_t)tile * TILE_PIXELS;
+            memcpy(dst, tile_pixels(tileset, pieces[0]), TILE_PIXELS);
+            for (int p = 1; p < count; ++p) paint_mask(dst, tile_pixels(tileset, pieces[p]), NULL);
+            foreground[i] = (uint16_t)tile;
+        }
+    return true;
+}
+
 static int lerp(int a, int b, int t, int span) {
     return (a * (span - t) + b * t) / span;
 }
@@ -497,7 +544,7 @@ static void prepare_paint(const uint32_t palette[256]) {
         }
 }
 
-static void overpaint(uint8_t pixels[TILE_PIXELS], const uint8_t relief_mask[TILE_PIXELS], ivec2_t origin) {
+static void overpaint(uint8_t pixels[TILE_PIXELS], ivec2_t origin) {
     int field[RF_TILE_H / PAINT_STEP + 1][RF_TILE_W / PAINT_STEP + 1];
     for (int v = 0; v <= RF_TILE_H / PAINT_STEP; ++v)
         for (int u = 0; u <= RF_TILE_W / PAINT_STEP; ++u) {
@@ -508,7 +555,7 @@ static void overpaint(uint8_t pixels[TILE_PIXELS], const uint8_t relief_mask[TIL
     for (int y = 0; y < RF_TILE_H; ++y)
         for (int x = 0; x < RF_TILE_W; ++x) {
             int i = y * RF_TILE_W + x;
-            if (!pixels[i] || relief_mask[i]) continue;
+            if (!pixels[i]) continue;
             int u = x / PAINT_STEP, v = y / PAINT_STEP;
             int a = lerp(field[v][u], field[v][u + 1], x % PAINT_STEP, PAINT_STEP);
             int b = lerp(field[v + 1][u], field[v + 1][u + 1], x % PAINT_STEP, PAINT_STEP);
@@ -526,7 +573,7 @@ void RF_DrawTransitions(app_t *app, const level_t *map, const tileset_t *tileset
     int index = L_Index(map, x, y), own = map->cell_terrain[index];
     const uint8_t *base = tile_pixels(tileset, map->tile_ids[index]);
     if (!base || own >= terrain_count) return;
-    uint8_t pixels[TILE_PIXELS], relief_mask[TILE_PIXELS] = {0};
+    uint8_t pixels[TILE_PIXELS];
     memcpy(pixels, base, sizeof(pixels));
     const rfcell_t *self = relief_at(map, x, y);
     bool solid = terrains[own].solid;
@@ -542,19 +589,9 @@ void RF_DrawTransitions(app_t *app, const level_t *map, const tileset_t *tileset
     } else {
         paint_spills(pixels, map, tileset, x, y, own, self ? self->level : 0);
     }
-    for (int k = 2; self && k >= 0; --k) { /* the cliffs north of here, farthest first */
-        const rfcell_t *r = relief_at(map, x, y - k);
-        const uint8_t *piece = r ? tile_pixels(tileset, relief_piece(r, k)) : NULL;
-        if (!piece) continue;
-        for (int i = 0; i < TILE_PIXELS; ++i)
-            if (piece[i]) {
-                pixels[i] = piece[i];
-                relief_mask[i] = 1;
-            }
-    }
     if (!solid) {
         prepare_paint(tileset->palette);
-        overpaint(pixels, relief_mask, (ivec2_t){x * RF_TILE_W, y * RF_TILE_H});
+        overpaint(pixels, (ivec2_t){x * RF_TILE_W, y * RF_TILE_H});
     }
     V_DrawBlock((ivec2_t){dx, dy}, pixels, (isize2_t){RF_TILE_W, RF_TILE_H}, RF_TILE_W, NULL, V_OPAQUE);
 }

@@ -262,7 +262,7 @@ int RF_LoadThings(const char *path) {
  * Index 0 is the sprites' transparent key: ground tiles never use it, and transition tiles
  * leave the ground showing through it. */
 
-bool RF_LoadAssets(const char *root, tileset_t *tileset) {
+bool RF_LoadAssets(const char *root, const level_t *map, tileset_t *tileset) {
     char path[1024];
     snprintf(path, sizeof(path), "%s/assets/terrain.pcx", root);
     spritesheet_t atlas;
@@ -287,6 +287,10 @@ bool RF_LoadAssets(const char *root, tileset_t *tileset) {
     tileset->tile_w = RF_TILE_W;
     tileset->tile_h = RF_TILE_H;
     R_FreeSprite(&atlas);
+    if (!RF_BakeRelief(map, tileset)) {
+        R_FreeTileset(tileset);
+        return false;
+    }
     return true;
 }
 

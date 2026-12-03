@@ -3934,6 +3934,23 @@ This is a visual observation of the engine rendering the native assets.
 Rustfront borrows the contrast hierarchy and indexed tile technique for its
 original terrain art. Its PCX keeps the Rustfront grid dimensions and palette.
 
+**Confirmed from Human01 tile data:** in the 96×84 MAP's top-down row 34,
+columns 38–41 reference `DESERT.BTS` background keys 771–774 with foreground
+word 0. Adjacent columns 42–43 have background 2460 and foreground keys
+353–354. The corresponding pieces are part of the same visible cliff run.
+This confirms the run uses multi-cell prepainted pieces in the native tile
+planes. In the composite, front-facing walls show a slim ochre crest, broad
+red facets with deep cracks, and broken stone at the base. Back-facing
+edges show mainly the crest. The art tools used to produce the original
+tiles remain unknown. Rustfront's new source illustration is original and
+its indexed pieces use the engine's ground and keyed foreground passes.
+
+```sh
+od -An -v -tu2 -j $((8+(34*96+38)*4)) -N 24 data/DCOLONY/SCENARIO/HUMAN/HUMAN01.MAP
+```
+
+Human01 MAP SHA-256 `09d712271c8deca56521a82988e75e44caa6c04dcff83e7e581bae61511f09f9`.
+
 ```sh
 env SDL_VIDEODRIVER=dummy build/bin/dark-colony \
   --map SCENARIO/HUMAN/HUMAN01.MAP --screenshot /private/tmp/dc-terrain-reference.bmp

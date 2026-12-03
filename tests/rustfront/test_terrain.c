@@ -21,15 +21,20 @@ static int test_map(void) {
     spritesheet_t fallback = {0};
     CHECK(W_LoadAssets(g_game_default_root, &level, NULL, &tiles, &fallback));
     CHECK(level.cell_terrain && level.render_transitions == RF_DrawTransitions);
+    CHECK(level.tile_overlay_count == 1 && level.tile_overlays[0]);
     int seen[256] = {0}, water = RF_TerrainOfLetter('~'), rocks = RF_TerrainOfLetter('R');
     CHECK(water >= 0 && rocks >= 0 && RF_TerrainBlocks(water) && RF_TerrainBlocks(rocks));
     CHECK(!RF_TerrainBlocks(RF_TerrainOfLetter(',')) && RF_TerrainHoldsOre(RF_TerrainOfLetter('*')));
     CHECK(RF_TerrainOfLetter('?') < 0);
+    int foreground = 0;
     for (int i = 0; i < level.width * level.height; ++i) {
         seen[level.cell_terrain[i]]++;
         CHECK(level.tile_ids[i] < tiles.count);
+        CHECK(level.tile_overlays[0][i] < tiles.count);
+        if (level.tile_overlays[0][i]) ++foreground;
         CHECK(level.blocked[i] == RF_CellBlocks(&level, i));
     }
+    CHECK(foreground > 100);
     for (const char *l = "~:.#,^*Rx="; *l; ++l) CHECK(seen[RF_TerrainOfLetter(*l)] > 0);
     /* Levels: the river runs in the canyon (0), the mesa stands at 2, and every cell where
      * the level changes is a cliff, which blocks, or one of the map's ramps, which does not. */
@@ -81,7 +86,7 @@ static int test_map(void) {
 
 /* A 3 x 4 field of sand, its top row a level up when `cliff` is set: the top row's cells are
  * then cliffs, and their rock hangs over the row in front of them. */
-static void draw_plateau(bool cliff) {
+static int draw_plateau(bool cliff) {
     P_FreeLevel(&level);
     level.width = 3;
     level.height = 4;
@@ -90,17 +95,19 @@ static void draw_plateau(bool cliff) {
     level.cell_terrain = calloc(12, 1);
     level.render_capabilities = MAP_RENDER_CAP_TERRAIN_TRANSITIONS;
     level.render_transitions = RF_DrawTransitions;
-    RF_BeginRelief(&level);
+    CHECK(RF_BeginRelief(&level));
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 3; ++x) {
             RF_SetCellLevel(&level, x, y, cliff && y == 0, false);
             RF_SetCellTerrain(&level, x, y, RF_TerrainOfLetter('.'));
         }
     RF_BuildRelief(&level);
+    CHECK(RF_BakeRelief(&level, &tiles));
     app_t app = {.win = {640, 480}, .cell = {48, 32}, .running = true};
     V_BeginFrame(0xff000000u);
     R_DrawLevel(&app, &level, &tiles);
     V_ReadPixels(pixels, 640 * 4);
+    return 0;
 }
 
 /* How many pixels of cell (cx, cy) differ from `before`. */
@@ -117,12 +124,13 @@ static int cell_changed(const uint32_t *before, int cx, int cy) {
 /* A plateau's edge is a blocking cliff whose face hangs down over the cell south of it. */
 static int test_cliff(void) {
     static uint32_t flat[640 * 480];
-    draw_plateau(false);
+    CHECK(draw_plateau(false) == 0);
     memcpy(flat, pixels, sizeof(flat));
     CHECK(RF_CellRelief(&level, 1, 0) == RF_RELIEF_FLAT && !RF_CellBlocks(&level, 1));
-    draw_plateau(true);
+    CHECK(draw_plateau(true) == 0);
     CHECK(RF_CellRelief(&level, 1, 0) == RF_RELIEF_CLIFF && RF_CellBlocks(&level, 1));
     CHECK(RF_CellRelief(&level, 1, 1) == RF_RELIEF_FLAT && RF_CellLevel(&level, 1, 1) == 0);
+    CHECK(level.tile_overlay_count == 1 && level.tile_overlays[0][L_Index(&level, 1, 1)] > 0);
     CHECK(cell_changed(flat, 1, 0) > 200);    /* the lip and the top of the face */
     CHECK(cell_changed(flat, 1, 1) > 200);    /* the face, hanging over the cell below */
     CHECK(cell_changed(flat, 1, 3) == 0);

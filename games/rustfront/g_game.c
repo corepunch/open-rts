@@ -212,8 +212,8 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
 
 bool W_LoadAssets(const char *root, const level_t *map, const char *sprite,
                   tileset_t *tileset, spritesheet_t *unit_sprite) {
-    (void)map; (void)sprite; (void)unit_sprite;
-    return RF_LoadAssets(root, tileset);
+    (void)sprite; (void)unit_sprite;
+    return RF_LoadAssets(root, map, tileset);
 }
 
 int P_LoadThings(const char *path) {

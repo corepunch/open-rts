@@ -20,7 +20,7 @@ typedef struct {
 } rf_animdef_t;
 
 bool RF_LoadLevel(const char *path, level_t *out);
-bool RF_LoadAssets(const char *root, tileset_t *tileset);
+bool RF_LoadAssets(const char *root, const level_t *map, tileset_t *tileset);
 int  RF_LoadThings(const char *path);
 bool RF_LoadSprites(const char *root, spritecache_t *cache);
 
@@ -36,9 +36,10 @@ uint16_t RF_TerrainTile(int terrain, int x, int y);
 void RF_SetCellTerrain(level_t *map, int x, int y, int terrain);
 /* Relief: height levels, cliffs and ramps (w_terrain.c, tools/rf_relief). */
 enum { RF_RELIEF_FLAT, RF_RELIEF_CLIFF, RF_RELIEF_RAMP };
-bool RF_BeginRelief(const level_t *map);           /* every cell flat at level 0 */
+bool RF_BeginRelief(level_t *map);                 /* every cell flat at level 0 */
 void RF_SetCellLevel(const level_t *map, int x, int y, int level, bool ramp);
 void RF_BuildRelief(level_t *map);                 /* after the cells' terrain is set */
+bool RF_BakeRelief(const level_t *map, tileset_t *tileset);
 int  RF_CellLevel(const level_t *map, int x, int y);
 int  RF_CellRelief(const level_t *map, int x, int y);
 bool RF_CellBlocks(const level_t *map, int cell);  /* blocking terrain, or a cliff */

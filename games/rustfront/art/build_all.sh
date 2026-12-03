@@ -37,8 +37,11 @@ step "painted terrain (rf_terrain)"
 make -C ../../.. build/rf_terrain
 terrain_output=$(mktemp ../assets/terrain.pcx.XXXXXX)
 trap 'rm -f "$terrain_output"' EXIT
-../../../build/rf_terrain ../assets/terrain.pcx ../assets/terrain.txt terrain-materials.bmp "$terrain_output"
+terrain_table=$(mktemp ../assets/terrain.txt.XXXXXX)
+trap 'rm -f "$terrain_output" "$terrain_table"' EXIT
+../../../build/rf_terrain ../assets/terrain.pcx ../assets/terrain.txt terrain-materials.bmp cliff-face.bmp "$terrain_output" "$terrain_table"
 mv "$terrain_output" ../assets/terrain.pcx
+mv "$terrain_table" ../assets/terrain.txt
 step "contact sheet (contact.py)";        python3 contact.py
 step "sound and music (sfx.py)";         python3 sfx.py >/dev/null
 step "menu faces and backdrop";           make -C ../../.. rustfront-fonts && python3 title.py
