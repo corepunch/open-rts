@@ -21,6 +21,7 @@ art/terrain.py           makes the tiles: texture recipes, Scener renders, trans
 art/terrain-materials.bmp original painted swatches (3 columns × 2 rows)
 art/rock-outcrops.bmp    eight original rock silhouettes with alpha
 art/ridge-curve.txt      a curved foreground stamp defined in canvas pixels
+art/rock-templates.txt  named rock formations, bounds and curves
 art/ridge-ribbon.bmp     replaceable RGBA texture for the stamp
 tools/rf_terrain         packs the paintings into indexed background and foreground tiles
 art/prefabs/terrain/     the modelled tiles: rocks.blk, wreck.blk, concrete.blk
@@ -40,6 +41,7 @@ make build/rf_terrain
 build/rf_terrain /path/to/packed-base.pcx /path/to/packed-base.txt \
   games/rustfront/art/terrain-materials.bmp games/rustfront/art/rock-outcrops.bmp \
   games/rustfront/art/ridge-curve.txt games/rustfront/art/ridge-ribbon.bmp \
+  games/rustfront/art/rock-templates.txt \
   /tmp/painted-terrain.pcx /tmp/painted-terrain.txt
 ```
 
@@ -216,10 +218,9 @@ Supply an RGBA BMP of exactly W×48 by H×32 pixels. The packer slices the
 painting directly into the same foreground slots. This permits a separate
 silhouette, facets, rubble and a painted contact shadow across several cells.
 
-The curved stamp starts at ID 221 in row-major order. Badlands places its
-8×5 example at cell (17,10) and marks its obstacle cells explicitly. The
-runtime sees ordinary foreground tile IDs and obstacle flags. The example
-uses the existing rock colors as the source for testing curve placement.
+The 8×5 curved stamp starts at ID 221 in row-major order. Its original
+Badlands placement used explicit obstacle flags at (17,10). Badlands now uses
+the named templates below to place the new formations.
 
 An optional `foreground Y CELL...` row gives one entry per column at zero-based
 row Y. Use `0` for no art, a catalogue number for art, and a `!` prefix to mark
@@ -233,6 +234,68 @@ Tile 12 blocks at column 1. Tile 13 draws at column 2 and its ground determines
 whether units can pass. The color key lets the ground show through the cliff art.
 The map stores the foreground and collision choices directly. The shared terrain
 renderer draws the ground and then the keyed foreground, as it does for Dark Colony.
+
+### Named rock templates
+
+The Tiberian Dawn editor lists 44 freestanding rock templates. Here are all
+the bounds in map cells. Shore tiles have their own catalogue.
+
+| Bounds | Template IDs |
+|---|---|
+| 1×1 | B1, B4–B6 |
+| 1×2 | S21 |
+| 2×1 | S22, B2 |
+| 2×2 | S01, S03–S05, S07–S08, S10–S12, S14–S15, S17–S19, S24–S26, S28–S38 |
+| 2×3 | S02, S06, S16, S20 |
+| 3×1 | B3 |
+| 3×2 | S09, S13, S23, S27 |
+
+EA lists every S template and B1–B2 for Desert, Temperate and Winter. It lists
+B3 for Temperate and Winter and B4–B6 for Temperate. Its editor derives
+which cells exist at runtime, by loading the icons for the selected theater.
+The original default land class is rock, with clear overrides at zero-based
+slots S01: 2, S02: 1, S06: 0, S08: 1, S09: 3, S13: 5, S14: 1–3,
+S15: 1, S20: 5, S23: 5, and S27: 2–3. See the [editor catalogue and original
+source](../../../REFERENCES.md#command--conquer-terrain-templates-2026-12-03).
+
+OpenRA's Desert catalogue records the following exceptions to a fully
+populated rock rectangle. Here `#` means rock, `+` clear and `.` an omitted
+icon. Symbols run left to right, then top to bottom.
+
+| IDs | Desert masks |
+|---|---|
+| S01, S02, S06, S08 | `##+#`, `#+####`, `+####.`, `#+##` |
+| S09, S13, S14, S16 | `###+##`, `+#+##+`, `#++.`, `#.##.#` |
+| S20, S23, S27, S28, S30, S32 | `.+###+`, `+####+`, `##++##`, `##.#`, `#+##`, `###.` |
+
+OpenRA's Temperate S entries match its Desert entries with three changes:
+S15 is `#+##`, S16 is `+.##.#`, and S31 is `++##`. B1 and B2 are full
+rock in both OpenRA catalogues. OpenRA lists B3 as `##+` in Temperate
+and B4–B6 as single rock cells in Desert. EA's theater list above takes
+precedence for retail availability. The OpenRA icon lists describe that
+implementation, including where its terrain labels differ from EA's
+original land-class table.
+
+Rustfront's [recipe catalogue](../art/rock-templates.txt) has one original
+formation for each size entry, in S01–S38 and then B1–B6 order, followed
+by four 4×4 bends. Each line contains a name, width and height in cells,
+a radius in cell units, a seed, and four pairs of normalized coordinates
+for one cubic Bézier. The C packer shades the complete fractured rock mass
+and its contact shadow on one canvas, then cuts it into 48×32 indexed
+tiles. The generated `template NAME FIRST W H MASK` records in
+`assets/terrain.txt` carry the Rustfront footprint. The generator marks a
+cell solid when the dense rock core covers at least one eighth of it.
+
+Place a whole formation by its top-left cell, using zero-based coordinates:
+
+```text
+stamp arc-east 17 10
+```
+
+In the generated mask, `#` draws a tile and adds an obstacle, `+` draws
+while leaving the ground to decide passability, and `.` leaves the cell
+untouched. Commands apply in file order. The whole template must fit inside
+the map.
 
 <details>
 <summary>ImageGen outcrop source prompt</summary>

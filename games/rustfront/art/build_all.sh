@@ -40,7 +40,7 @@ trap 'rm -f "$terrain_output"' EXIT
 terrain_table=$(mktemp ../assets/terrain.txt.XXXXXX)
 trap 'rm -f "$terrain_output" "$terrain_table"' EXIT
 ../../../build/rf_terrain ../assets/terrain.pcx ../assets/terrain.txt terrain-materials.bmp \
-    rock-outcrops.bmp ridge-curve.txt ridge-ribbon.bmp "$terrain_output" "$terrain_table"
+    rock-outcrops.bmp ridge-curve.txt ridge-ribbon.bmp rock-templates.txt "$terrain_output" "$terrain_table"
 mv "$terrain_output" ../assets/terrain.pcx
 mv "$terrain_table" ../assets/terrain.txt
 step "contact sheet (contact.py)";        python3 contact.py

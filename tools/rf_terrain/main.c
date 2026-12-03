@@ -507,6 +507,113 @@ static uint8_t curve_pixel(const curve_t *curve, const SDL_Surface *ribbon, poin
     return pixel[3] < 128 ? 0 : index_color((rgb_t){pixel[0], pixel[1], pixel[2]}, p);
 }
 
+enum { ROCK_STAMPS = 64, ROCK_SIDE = 4, ROCK_STEPS = 24 };
+typedef struct {
+    char name[24], mask[ROCK_SIDE * ROCK_SIDE + 1];
+    point_t size;
+    double width;
+    unsigned seed;
+    curve_point_t path[ROCK_STEPS + 1];
+} rock_stamp_t;
+
+static rock_stamp_t stamps[ROCK_STAMPS];
+static int stamp_count;
+
+static bool read_stamps(FILE *file, int *tiles) {
+    char line[256];
+    while (fgets(line, sizeof(line), file)) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        if (stamp_count == ROCK_STAMPS) return false;
+        rock_stamp_t *s = &stamps[stamp_count];
+        curve_point_t p[4];
+        char extra;
+        if (sscanf(line, "%23s %d %d %lf %u %lf %lf %lf %lf %lf %lf %lf %lf %c",
+                   s->name, &s->size.x, &s->size.y, &s->width, &s->seed,
+                   &p[0].x, &p[0].y, &p[1].x, &p[1].y, &p[2].x, &p[2].y,
+                   &p[3].x, &p[3].y, &extra) != 13 ||
+            s->size.x < 1 || s->size.x > ROCK_SIDE || s->size.y < 1 || s->size.y > ROCK_SIDE ||
+            !(s->width > 0 && s->width <= 1)) return false;
+        for (int i = 0; i < stamp_count; ++i)
+            if (!strcmp(s->name, stamps[i].name)) return false;
+        for (int i = 0; i < 4; ++i) {
+            if (!(p[i].x >= 0 && p[i].x <= 1 && p[i].y >= 0 && p[i].y <= 1)) return false;
+            p[i].x *= s->size.x;
+            p[i].y *= s->size.y;
+        }
+        for (int i = 0; i <= ROCK_STEPS; ++i) {
+            double t = (double)i / ROCK_STEPS, u = 1 - t;
+            s->path[i] = (curve_point_t){
+                u*u*u*p[0].x + 3*u*u*t*p[1].x + 3*u*t*t*p[2].x + t*t*t*p[3].x,
+                u*u*u*p[0].y + 3*u*u*t*p[1].y + 3*u*t*t*p[2].y + t*t*t*p[3].y
+            };
+        }
+        *tiles += s->size.x * s->size.y;
+        ++stamp_count;
+    }
+    return stamp_count > 0 && !ferror(file);
+}
+
+static double rock_profile(const rock_stamp_t *s, double x, double y) {
+    double u = 2 * x / s->size.x - 1, v = 2 * y / s->size.y - 1;
+    double coarse = rock_noise(u, v, 5, s->seed);
+    double fine = rock_noise(u, v, 13, s->seed + 25);
+    double best = -2;
+    for (int i = 0; i <= ROCK_STEPS; ++i) {
+        double t = (double)i / ROCK_STEPS;
+        double width = s->width * (.79 + .38 * sin(t * 3.14159265) +
+                                  .15 * sin(15 * t + s->seed) + .57 * coarse + .13 * fine);
+        double dx = (x - s->path[i].x), dy = (y - s->path[i].y) * .92;
+        best = fmax(best, 1 - (dx * dx + dy * dy) / (width * width));
+    }
+    /* Break the rounded mass into slanted slabs before lighting it. */
+    return best + fmin(.8, fmax(0, best)) * (.90 * coarse + .45 * fine);
+}
+
+static bool paint_stamp(rock_stamp_t *s, const SDL_Surface *image, SDL_Rect crop, int first) {
+    int w = s->size.x * TILE_W, h = s->size.y * TILE_H;
+    double height[ROCK_SIDE * TILE_H + 2][ROCK_SIDE * TILE_W + 2];
+    int core[ROCK_SIDE * ROCK_SIDE] = {0};
+    memset(s->mask, '.', (size_t)s->size.x * s->size.y);
+    for (int y = -1; y <= h; ++y)
+        for (int x = -1; x <= w; ++x)
+            height[y + 1][x + 1] = rock_profile(s, (x + .5) / TILE_W, (y + .5) / TILE_H);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            int slot = y / TILE_H * s->size.x + x / TILE_W;
+            double z = height[y + 1][x + 1];
+            uint8_t index = 0;
+            if (z > .02) {
+                double dx = sqrt(fmax(0, height[y + 1][x + 2])) - sqrt(fmax(0, height[y + 1][x]));
+                double dy = sqrt(fmax(0, height[y + 2][x + 1])) - sqrt(fmax(0, height[y][x + 1]));
+                double u = 2.0 * x / w - 1, v = 2.0 * y / h - 1;
+                double cleft = rock_noise(u + .31 * v, v, 17, s->seed + 91);
+                double face = rock_noise(u + .22 * v, v, 7, s->seed + 34);
+                double light = (.42 * dx + .88 * dy + .014) / sqrt(dx * dx + dy * dy + .0013);
+                double tone = fmax(0, fmin(1, .40 + .43 * light + .35 * face + .22 * cleft + .12 * z));
+                rgb_t color = mix((rgb_t){42, 23, 19}, (rgb_t){214, 141, 87}, tone);
+                if (cleft < -.24) color = mix(color, (rgb_t){57, 29, 22}, .35);
+                const uint8_t *tex = rgba_at(image, crop.x + x % crop.w, crop.y + y % crop.h);
+                if (tex[3] >= 128)
+                    color = mix(color, (rgb_t){tex[0], tex[1], tex[2]}, .22);
+                index = index_color(color, (point_t){x, y});
+                if (z > .39) ++core[slot];
+            } else if (z > -.45 && y > 3 && x > 2 && height[y - 3][x - 2] > .02) {
+                /* Indexed stipple lets the map's own ground show through the apron. */
+                if (((x + 2 * y) & 3) < 2)
+                    index = index_color((rgb_t){64, 37, 26}, (point_t){x, y});
+            }
+            if (index) s->mask[slot] = '+';
+            painted[tile_pixel(first + slot, (point_t){x % TILE_W, y % TILE_H})] = index;
+        }
+    bool blocks = false;
+    for (int i = 0; i < s->size.x * s->size.y; ++i)
+        if (core[i] >= TILE_W * TILE_H / 8) {
+            s->mask[i] = '#';
+            blocks = true;
+        }
+    return blocks;
+}
+
 /* Existing foreground IDs remain stable. Curved art follows them in row-major
  * order and uses the same keyed terrain pass as every other foreground tile. */
 static bool append_foreground(const SDL_Surface *image, const SDL_Surface *ribbon,
@@ -541,7 +648,16 @@ static bool append_foreground(const SDL_Surface *image, const SDL_Surface *ribbo
             painted[tile_pixel(tile, (point_t){x % TILE_W, y % TILE_H})] =
                 curve_pixel(curve, ribbon, (point_t){x, y});
         }
-    for (int tile = used_tiles + foreground_tiles; tile < tile_count; ++tile)
+    int tile = used_tiles + FOREGROUND_TILES + curve->tiles.x * curve->tiles.y;
+    for (int i = 0; i < stamp_count; ++i) {
+        rock_stamp_t *stamp = &stamps[i];
+        if (!paint_stamp(stamp, image, sources[stamp->seed % OUTCROPS], tile)) {
+            fprintf(stderr, "rf_terrain: rock %s has no blocking cell\n", stamp->name);
+            return false;
+        }
+        tile += stamp->size.x * stamp->size.y;
+    }
+    for (; tile < tile_count; ++tile)
         for (int y = 0; y < TILE_H; ++y)
             memset(painted + tile_pixel(tile, (point_t){0, y}), 0, TILE_W);
     header[10] = (uint8_t)bottom;
@@ -558,8 +674,8 @@ static SDL_Surface *load_art(const char *path, uint32_t format) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 9 || !strcmp(argv[1], argv[7]) || !strcmp(argv[2], argv[8])) {
-        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp OUTCROPS.bmp CURVE.txt RIBBON.bmp OUTPUT.pcx OUTPUT.txt\n");
+    if (argc != 10 || !strcmp(argv[1], argv[8]) || !strcmp(argv[2], argv[9])) {
+        fprintf(stderr, "usage: rf_terrain BASE.pcx BASE.txt MATERIALS.bmp OUTCROPS.bmp CURVE.txt RIBBON.bmp ROCKS.txt OUTPUT.pcx OUTPUT.txt\n");
         return EXIT_FAILURE;
     }
     uint8_t header[128], colors[769];
@@ -568,15 +684,20 @@ int main(int argc, char **argv) {
     SDL_Surface *outcrop_art = load_art(argv[4], SDL_PIXELFORMAT_RGBA32);
     FILE *path = fopen(argv[5], "r");
     SDL_Surface *ribbon = load_art(argv[6], SDL_PIXELFORMAT_RGBA32);
+    FILE *recipes = fopen(argv[7], "r");
     curve_t curve = {0};
+    int rock_tiles = 0;
     bool ok = atlas && table && art && art->w >= 96 && art->h >= 64 &&
               art->w % 3 == 0 && art->h % 2 == 0 &&
               outcrop_art && ribbon && path && read_curve(path, &curve) &&
               (!curve.stamp || (ribbon->w == curve.tiles.x * TILE_W && ribbon->h == curve.tiles.y * TILE_H)) &&
+              recipes && read_stamps(recipes, &rock_tiles) &&
               read_atlas(atlas, header, colors) && read_table(table);
     if (atlas) fclose(atlas);
     if (path) fclose(path);
-    int foreground_tiles = FOREGROUND_TILES + curve.tiles.x * curve.tiles.y;
+    if (recipes) fclose(recipes);
+    int first_stamp = FOREGROUND_TILES + curve.tiles.x * curve.tiles.y + 1;
+    int foreground_tiles = first_stamp - 1 + rock_tiles;
     static const char *names[] = {"sand", "silt", "gravel", "grass", "stone", "water"};
     for (int i = 0; ok && i < 6; ++i) ok = paint_material(names[i], (point_t){i % 3, i / 3});
     if (ok) {
@@ -584,8 +705,13 @@ int main(int argc, char **argv) {
         ok = append_foreground(outcrop_art, ribbon, &curve, foreground_tiles, header);
     }
     if (ok) {
-        FILE *out = fopen(argv[7], "wb"), *metadata = fopen(argv[8], "w");
+        FILE *out = fopen(argv[8], "wb"), *metadata = fopen(argv[9], "w");
         ok = out && metadata && write_atlas(out, header, colors) && write_table(table, metadata, foreground_tiles);
+        for (int i = 0, id = first_stamp; ok && i < stamp_count; ++i) {
+            const rock_stamp_t *s = &stamps[i];
+            ok = fprintf(metadata, "template %s %d %d %d %s\n", s->name, id, s->size.x, s->size.y, s->mask) > 0;
+            id += s->size.x * s->size.y;
+        }
         if (out && fclose(out)) ok = false;
         if (metadata && fclose(metadata)) ok = false;
     }
@@ -595,6 +721,6 @@ int main(int argc, char **argv) {
     SDL_FreeSurface(ribbon);
     free(original);
     free(painted);
-    if (!ok) fprintf(stderr, "rf_terrain: could not produce %s from %s\n", argv[7], argv[1]);
+    if (!ok) fprintf(stderr, "rf_terrain: could not produce %s from %s\n", argv[8], argv[1]);
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

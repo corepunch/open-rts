@@ -35,6 +35,36 @@ static int by_layer[RF_MAX_TERRAINS]; /* terrains that spill, lowest layer first
 static int spill_count;
 
 static int foreground_first, foreground_count;
+enum { RF_ROCK_LIMIT = 64, RF_ROCK_SIDE = 4 };
+typedef struct {
+    char name[24], mask[RF_ROCK_SIDE * RF_ROCK_SIDE + 1];
+    int first;
+    isize2_t size;
+} rf_rock_t;
+static rf_rock_t rocks[RF_ROCK_LIMIT];
+static int rock_count;
+
+static const rf_rock_t *find_rock(const char *name) {
+    for (int i = 0; i < rock_count; ++i)
+        if (!strcmp(rocks[i].name, name)) return &rocks[i];
+    return NULL;
+}
+
+static bool parse_rock(const char *line) {
+    if (rock_count == RF_ROCK_LIMIT) return false;
+    rf_rock_t rock;
+    char extra;
+    if (sscanf(line, "template %23s %d %d %d %16s %c", rock.name, &rock.first,
+               &rock.size.w, &rock.size.h, rock.mask, &extra) != 5 ||
+        rock.size.w < 1 || rock.size.w > RF_ROCK_SIDE ||
+        rock.size.h < 1 || rock.size.h > RF_ROCK_SIDE) return false;
+    int cells = rock.size.w * rock.size.h;
+    if (rock.first < 1 || rock.first > foreground_count - cells + 1 ||
+        strlen(rock.mask) != (size_t)cells || strspn(rock.mask, ".+#") != (size_t)cells ||
+        !strchr(rock.mask, '#') || find_rock(rock.name)) return false;
+    rocks[rock_count++] = rock;
+    return true;
+}
 
 static int find_name(const char *name) {
     for (int i = 0; i < terrain_count; ++i)
@@ -45,7 +75,7 @@ static int find_name(const char *name) {
 static bool parse(char *text, const char *path) {
     char blends[RF_MAX_TERRAINS][16] = {{0}};
     char fallback[16] = "";
-    terrain_count = spill_count = 0;
+    terrain_count = spill_count = rock_count = 0;
     default_terrain = -1;
     foreground_first = foreground_count = 0;
     int n = 0;
@@ -58,6 +88,13 @@ static bool parse(char *text, const char *path) {
         if (sscanf(line, "foreground %d %d", &foreground_first, &foreground_count) == 2) {
             if (foreground_first < 1 || foreground_count < 1 ||
                 foreground_first > UINT16_MAX - foreground_count + 1) return false;
+            continue;
+        }
+        if (!strncmp(line, "template ", 9)) {
+            if (!parse_rock(line)) {
+                fprintf(stderr, "rustfront: %s:%d: invalid rock template\n", path, n);
+                return false;
+            }
             continue;
         }
         if (strncmp(line, "terrain ", 8)) continue; /* "tiles N" and anything newer */
@@ -195,6 +232,42 @@ void RF_SetCellTerrain(level_t *map, int x, int y, int terrain) {
 
 int RF_ForegroundTile(int id) {
     return id == 0 ? 0 : id > 0 && id <= foreground_count ? foreground_first + id - 1 : -1;
+}
+
+bool RF_SetForeground(level_t *map, ivec2_t cell, int tile, bool blocked) {
+    if (!map->tile_overlays[0]) {
+        size_t cells = (size_t)map->width * map->height;
+        map->tile_overlays[0] = calloc(cells, sizeof(*map->tile_overlays[0]));
+        map->cell_solid = calloc(cells, 1);
+        if (!map->tile_overlays[0] || !map->cell_solid) {
+            free(map->tile_overlays[0]);
+            free(map->cell_solid);
+            map->tile_overlays[0] = NULL;
+            map->cell_solid = NULL;
+            return false;
+        }
+        map->tile_overlay_count = 1;
+    }
+    int i = L_Index(map, cell.x, cell.y);
+    map->tile_overlays[0][i] = (uint16_t)tile;
+    map->cell_solid[i] = blocked;
+    return true;
+}
+
+bool RF_PlaceRock(level_t *map, const char *name, ivec2_t origin) {
+    const rf_rock_t *rock = find_rock(name);
+    if (!rock || !L_Contains(map, origin.x, origin.y) ||
+        rock->size.w > map->width - origin.x || rock->size.h > map->height - origin.y)
+        return false;
+    for (int y = 0; y < rock->size.h; ++y)
+        for (int x = 0; x < rock->size.w; ++x) {
+            int i = y * rock->size.w + x;
+            if (rock->mask[i] != '.' &&
+                !RF_SetForeground(map, (ivec2_t){origin.x + x, origin.y + y},
+                                  RF_ForegroundTile(rock->first + i), rock->mask[i] == '#'))
+                return false;
+        }
+    return true;
 }
 
 bool RF_CellBlocks(const level_t *map, int i) {

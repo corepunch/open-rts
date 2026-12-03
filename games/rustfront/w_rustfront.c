@@ -93,13 +93,6 @@ static bool load_foreground(level_t *map, const char *row) {
     long y = strtol(row, &end, 10);
     if (end == row || !isspace((unsigned char)*end) || y < 0 || y >= map->height) return false;
     const char *p = end;
-    if (!map->tile_overlays[0]) {
-        size_t cells = (size_t)map->width * map->height;
-        map->tile_overlays[0] = calloc(cells, sizeof(*map->tile_overlays[0]));
-        map->cell_solid = calloc(cells, 1);
-        if (!map->tile_overlays[0] || !map->cell_solid) return false;
-        map->tile_overlay_count = 1;
-    }
     for (int x = 0; x < map->width; ++x) {
         while (isspace((unsigned char)*p)) ++p;
         bool blocked = *p == '!';
@@ -108,10 +101,7 @@ static bool load_foreground(level_t *map, const char *row) {
         long id = strtol(p, &end, 10);
         if (id > UINT16_MAX || (*end && !isspace((unsigned char)*end))) return false;
         int tile = RF_ForegroundTile((int)id);
-        if (tile < 0) return false;
-        int i = L_Index(map, x, (int)y);
-        map->tile_overlays[0][i] = (uint16_t)tile;
-        map->cell_solid[i] = blocked;
+        if (tile < 0 || !RF_SetForeground(map, (ivec2_t){x, (int)y}, tile, blocked)) return false;
         p = end;
     }
     while (isspace((unsigned char)*p)) ++p;
@@ -192,10 +182,15 @@ bool RF_LoadLevel(const char *path, level_t *out) {
                 }
             }
             y++;
-        } else if (!strncmp(line, "foreground ", 11)) {
+        } else if (!strncmp(line, "foreground ", 11) || !strncmp(line, "stamp ", 6)) {
             line[len] = '\0';
-            if (!load_foreground(out, line + 11)) {
-                fprintf(stderr, "rustfront: %s: invalid foreground row\n", path);
+            char name[24], extra;
+            ivec2_t origin;
+            bool ok = line[0] == 'f' ? load_foreground(out, line + 11) :
+                sscanf(line, "stamp %23s %d %d %c", name, &origin.x, &origin.y, &extra) == 3 &&
+                RF_PlaceRock(out, name, origin);
+            if (!ok) {
+                fprintf(stderr, "rustfront: %s: invalid foreground command: %s\n", path, line);
                 free(text);
                 P_FreeLevel(out);
                 return false;

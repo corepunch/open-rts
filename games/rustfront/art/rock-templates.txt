@@ -1,0 +1,53 @@
+# name                      W H width seed   start   control  control  end
+# Dimensions in cells, radius in cell units, Bézier coordinates in canvas fractions.
+ridge-crosswise              2 2 .39 101     .22 .48 .41 .44  .62 .48  .78 .47
+ridge-north-bend             2 3 .41 102     .40 .17 .75 .35  .57 .55  .43 .82
+ridge-east-ledge             2 2 .43 103     .28 .59 .47 .78  .56 .36  .74 .33
+ridge-west-ledge             2 2 .43 104     .24 .66 .42 .32  .56 .30  .76 .51
+ridge-low-step               2 2 .35 105     .20 .46 .45 .23  .50 .70  .78 .65
+ridge-south-bend             2 3 .46 106     .61 .18 .27 .43  .36 .67  .68 .79
+ridge-skew                   2 2 .37 107     .27 .25 .38 .41  .49 .66  .72 .72
+ridge-tilted                 2 2 .34 108     .26 .72 .36 .58  .61 .47  .74 .26
+ridge-long-east              3 2 .44 109     .15 .55 .45 .29  .65 .49  .84 .44
+ridge-high-crook             2 2 .34 110     .30 .73 .65 .82  .80 .48  .60 .23
+ridge-low-crook              2 2 .38 111     .25 .39 .44 .81  .65 .80  .76 .46
+ridge-high-spur              2 2 .37 112     .24 .74 .74 .73  .39 .52  .53 .24
+ridge-long-west              3 2 .45 113     .16 .40 .35 .59  .71 .70  .82 .41
+ridge-east-elbow             2 2 .34 114     .27 .28 .27 .76  .45 .75  .77 .68
+ridge-west-elbow             2 2 .34 115     .22 .68 .55 .82  .75 .69  .72 .23
+ridge-tall-east              2 3 .42 116     .61 .16 .68 .40  .34 .60  .47 .83
+ridge-east-cap               2 2 .47 117     .28 .46 .60 .35  .70 .42  .70 .63
+ridge-west-cap               2 2 .43 118     .32 .62 .21 .32  .48 .36  .74 .54
+ridge-low-shelf              2 2 .42 119     .25 .68 .39 .61  .62 .62  .74 .55
+ridge-tall-west              2 3 .38 120     .30 .19 .42 .52  .86 .53  .69 .83
+ridge-short-upright          1 2 .37 121     .50 .19 .41 .36  .49 .65  .61 .80
+ridge-short-crosswise        2 1 .31 122     .19 .47 .42 .51  .66 .36  .81 .55
+ridge-long-chevron           3 2 .37 123     .16 .72 .39 .16  .54 .18  .84 .65
+ridge-tight-north            2 2 .30 124     .22 .66 .36 .19  .62 .20  .77 .49
+ridge-tight-south            2 2 .32 125     .24 .34 .41 .84  .66 .85  .78 .52
+ridge-fat-diagonal           2 2 .51 126     .31 .64 .44 .60  .52 .44  .67 .31
+ridge-long-sweep             3 2 .39 127     .14 .27 .37 .63  .60 .87  .85 .53
+ridge-fat-neck               2 2 .47 128     .36 .33 .38 .47  .60 .60  .67 .68
+ridge-north-knob             2 2 .46 129     .36 .73 .62 .60  .73 .49  .64 .29
+ridge-south-knob             2 2 .41 130     .36 .26 .57 .27  .61 .68  .67 .73
+ridge-crescent-east          2 2 .35 131     .31 .23 .71 .28  .83 .49  .41 .77
+ridge-crescent-west          2 2 .36 132     .71 .24 .25 .29  .19 .60  .63 .77
+ridge-flat-crest             2 2 .45 133     .26 .38 .48 .40  .65 .35  .73 .42
+ridge-pinched                2 2 .36 134     .24 .58 .45 .86  .56 .18  .77 .42
+ridge-split-tip              2 2 .35 135     .23 .37 .55 .29  .86 .48  .63 .75
+ridge-saddle                 2 2 .40 136     .28 .58 .44 .37  .56 .76  .73 .42
+ridge-compact-east           2 2 .47 137     .43 .34 .62 .28  .60 .62  .51 .67
+ridge-compact-west           2 2 .48 138     .33 .58 .42 .49  .46 .37  .64 .35
+
+boulder-copper               1 1 .30 181     .38 .51 .49 .42  .52 .48  .64 .48
+boulder-slabs                2 1 .29 182     .24 .48 .42 .32  .58 .52  .76 .56
+boulder-field                3 1 .29 183     .16 .55 .39 .28  .57 .71  .85 .42
+boulder-hook                 1 1 .27 184     .44 .26 .64 .42  .53 .54  .32 .62
+boulder-broad                1 1 .36 185     .40 .48 .51 .49  .58 .51  .60 .53
+boulder-splinter             1 1 .27 186     .35 .60 .43 .59  .58 .45  .62 .31
+
+# Rustfront's larger standalone bends.
+arc-north                    4 4 .56 201     .17 .71 .18 .09  .78 .13  .83 .72
+arc-east                     4 4 .57 202     .29 .17 .89 .25  .83 .70  .30 .83
+arc-south                    4 4 .54 203     .16 .26 .27 .93  .79 .83  .85 .31
+arc-west                     4 4 .59 204     .73 .17 .11 .22  .19 .76  .73 .84

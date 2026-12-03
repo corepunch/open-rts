@@ -47,7 +47,7 @@ static int test_map(void) {
     }
     CHECK(foreground > 60);
     for (const char *l = "~:.#,^*Rx="; *l; ++l) CHECK(seen[RF_TerrainOfLetter(*l)] > 0);
-    int blockers = 0, passable_art = 0, ridge_count = 0, curve_count = 0;
+    int blockers = 0, passable_art = 0, ridge_count = 0;
     for (int i = 0; i < level.width * level.height; ++i) {
         if (level.cell_solid[i]) {
             CHECK(level.blocked[i] && level.tile_overlays[0][i]);
@@ -61,12 +61,6 @@ static int test_map(void) {
         for (int x = 0; x < level.width; ++x) {
             int i = L_Index(&level, x, y);
             int tile = level.tile_overlays[0][i];
-            int start = RF_ForegroundTile(CURVE_FIRST);
-            if (start > 0 && tile >= start && tile < start + CURVE_COLS * CURVE_ROWS) {
-                CHECK(x == 17 + (tile - start) % CURVE_COLS);
-                CHECK(y == 10 + (tile - start) / CURVE_COLS);
-                ++curve_count;
-            }
             int mask = ridge_mask(tile);
             if (!mask) continue;
             int neighbours = 0, rock = 0;
@@ -86,7 +80,10 @@ static int test_map(void) {
             CHECK(mask == neighbours && rock >= 2);
             ++ridge_count;
         }
-    CHECK(ridge_count > 15 && curve_count > 12);
+    CHECK(ridge_count > 15);
+    CHECK(level.tile_overlays[0][L_Index(&level, 17, 10)] == RF_ForegroundTile(450));
+    CHECK(level.cell_solid[L_Index(&level, 17, 10)]);
+    CHECK(!level.cell_solid[L_Index(&level, 20, 10)]);
     /* The open ground between the rock clusters connects both sides. */
     static int queue[64 * 64];
     static bool seen_cell[64 * 64];
@@ -141,6 +138,27 @@ static int test_curve(void) {
     }
     CHECK(last_y - first_y > 2 * TILE_H);
     puts("PASS: curved ribbon crosses seven tile joins and bends over two rows");
+    return 0;
+}
+
+static int test_rock_stamp(void) {
+    uint16_t overlay[16] = {0};
+    uint8_t solid[16] = {0};
+    level_t map = {.width = 4, .height = 4, .tile_overlays = {overlay}, .cell_solid = solid};
+    CHECK(!RF_PlaceRock(&map, "arc-south", (ivec2_t){1, 0}));
+    CHECK(!RF_PlaceRock(&map, "arc-east", (ivec2_t){-1, 0}));
+    CHECK(!RF_PlaceRock(&map, "unknown-rock", (ivec2_t){0, 0}));
+    for (int i = 0; i < 16; ++i) CHECK(!overlay[i] && !solid[i]);
+    overlay[2] = RF_ForegroundTile(1);
+    solid[2] = 1;
+    CHECK(RF_PlaceRock(&map, "arc-south", (ivec2_t){0, 0}));
+    CHECK(overlay[0] == RF_ForegroundTile(466) && solid[0]);
+    CHECK(overlay[1] == RF_ForegroundTile(467) && !solid[1]);
+    CHECK(overlay[2] == RF_ForegroundTile(1) && solid[2]);
+    CHECK(overlay[3] == RF_ForegroundTile(469) && !solid[3]);
+    const uint8_t *empty = tiles.indices + (size_t)RF_ForegroundTile(468) * TILE_W * TILE_H;
+    for (int i = 0; i < TILE_W * TILE_H; ++i) CHECK(!empty[i]);
+    puts("PASS: named rock stamp stamps the footprint and leaves empty slots untouched");
     return 0;
 }
 
@@ -286,6 +304,7 @@ int main(void) {
     RTS_RUN(test_map());
     RTS_RUN(test_ridge_joins());
     RTS_RUN(test_curve());
+    RTS_RUN(test_rock_stamp());
     RTS_RUN(test_transitions());
     RTS_RUN(test_cliff());
     return 0;

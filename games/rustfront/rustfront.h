@@ -35,6 +35,8 @@ bool RF_TerrainHoldsOre(int terrain);
 uint16_t RF_TerrainTile(int terrain, int x, int y);
 void RF_SetCellTerrain(level_t *map, int x, int y, int terrain);
 int RF_ForegroundTile(int id);
+bool RF_SetForeground(level_t *map, ivec2_t cell, int tile, bool blocked);
+bool RF_PlaceRock(level_t *map, const char *name, ivec2_t origin);
 bool RF_CellBlocks(const level_t *map, int cell);
 void RF_DrawTransitions(app_t *app, const level_t *map, const tileset_t *tileset, int x, int y, int dx, int dy);
 

@@ -2892,19 +2892,26 @@ assumptions, intentional differences and remaining gaps are preserved in
 
 ### Command & Conquer terrain templates (2026-12-03)
 
-- EA's [Tiberian Dawn template placement](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/TIBERIANDAWN/TEMPLATE.CPP#L1430-L1516)
+- EA's [Tiberian Dawn template placement](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/TIBERIANDAWN/TEMPLATE.CPP)
   walks the width and height of an art template, skips absent icons and stores
   the template and logical icon per cell. The
-  [Remastered editor's template tool](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/CnCTDRAMapEditor/Tools/TemplateTool.cs#L3110-L3176)
+  [Remastered editor's template tool](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/CnCTDRAMapEditor/Tools/TemplateTool.cs#L502-L544)
   supports choosing one icon or stamping the full masked rectangle.
-- The [Tiberian Dawn template catalogue](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/CnCTDRAMapEditor/TiberianDawn/TemplateTypes.cs#L740-L812)
-  contains rock and shore sets of several sizes, including `s02` (2×3) and
-  Desert `sh22` (6×2). The
-  [cell attribute code](https://github.com/electronicarts/CnC_Tiberian_Dawn/blob/main/CELL.CPP#L2996-L3070)
-  resolves land type per icon via the template default and exceptions.
-  These sources establish the shipped template structure and editor workflow.
-  They leave the artist's original construction method and the silhouette of
-  any particular icon set to the art and other production records.
+- The [Tiberian Dawn template catalogue](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/CnCTDRAMapEditor/TiberianDawn/TemplateTypes.cs)
+  lists all 38 slope and six boulder templates, their bounds and theater
+  availability. The shoreline is a separate family, including Desert `sh22`
+  (6×2). The editor builds the icon mask by looking up art for each slot.
+  The original engine resolves each cell's land type from the template
+  default and its per-icon exceptions. [Editor mask initialization](https://github.com/electronicarts/CnC_Remastered_Collection/blob/master/CnCTDRAMapEditor/Model/TemplateType.cs#L94-L119),
+  [land-type rules](https://github.com/electronicarts/CnC_Tiberian_Dawn/blob/main/CDATA.CPP),
+  [cell attribute lookup](https://github.com/electronicarts/CnC_Tiberian_Dawn/blob/main/CELL.CPP#L455-L500).
+- OpenRA's own Desert and Temperate tilesets give explicit logical icon lists.
+  They corroborate the distinction between an absent icon and an icon with
+  passable ground. The complete size inventory and the observed layout
+  differences are recorded in the Rustfront terrain documentation.
+  [OpenRA Desert](https://github.com/OpenRA/OpenRA/blob/bleed/mods/cnc/tilesets/desert.yaml),
+  [OpenRA Temperate](https://github.com/OpenRA/OpenRA/blob/bleed/mods/cnc/tilesets/temperat.yaml),
+  [Rustfront terrain](games/rustfront/docs/TERRAIN.md#named-rock-templates).
 
 ## Android build dependencies
 
