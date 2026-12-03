@@ -16,7 +16,7 @@ ground breaks in a rock cliff, or slopes down a ramp, drawn the way KKnD draws i
 ```
 art/terrain.txt          the config: every terrain, its letter, layer, tiles and blend (hand-written)
 art/terrain.py           makes the tiles: texture recipes, Scener renders, transition masks
-art/relief.py            makes the cliff and ramp tiles: heightfields cast into the game view
+tools/rf_relief            makes the cliff and ramp tiles: heightfields cast into the game view
 art/prefabs/terrain/     the modelled tiles: rocks.blk, wreck.blk, concrete.blk
 sprites/terrain.png      the RGBA atlas terrain.py writes, with terrain.json
 assets/terrain.pcx       the atlas in the game palette (pack8.py)
@@ -145,13 +145,14 @@ W 12); a marked cell of any other shape is a cliff. So a plateau's edge cells ar
 and a raised spur one cell wide has no corner up and sinks to the level below
 (`maps/badlands.py` settles such spurs before writing the map).
 
-**Tiles.** `relief.py` builds a heightfield for every shape and casts it into the game view
+**Tiles.** `tools/rf_relief` builds a heightfield for every shape and casts it into the game view
 column by column, nearest ground first, like a voxel landscape. The plateau is drawn where a
 flat cell of it would be and the low ground where its flat cells are, and the wall between
 them hangs `height` pixels down the screen from the plateau's lip, over the ground in front:
 a wall that faces south shows its whole face, one that faces east or west its flank, one that
-faces north only the crumbling rim along its lip. Rock is lit from the west and above, with
-streaks, strata, crevices, a sunlit lip, a dark foot and fallen boulders. A ramp's field is a
+faces north shows the plateau silhouette. The former raised rim reached 14 pixels above
+the plateau on shape 6, producing spikes. Depth now stays between zero and the level
+height. Planar facets, folded strata and a shaded foot break up the wall. A ramp is a
 slope of packed track, with a rock flank on each side where a cliff runs on beside it. Every
 noise wraps with the cell, and a wall's profile along a cell side depends only on that side's
 corners, so walls join from cell to cell. Each shape makes:

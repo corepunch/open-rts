@@ -31,7 +31,7 @@
 #
 #   default NAME   the ground that mined-out ore becomes.
 #
-#   relief key=value...   the cliffs and ramps between height levels (art/relief.py):
+#   relief key=value...   the cliffs and ramps between height levels (tools/rf_relief):
 #     height=PX    how far a cliff's face hangs down the screen (40 px: about 2 m)
 #     variants=N   cliff tiles per shape; a cell picks one by a hash of its position
 #     wall=CELLS   the face's footprint on the ground; jag=F how far its lip wanders

@@ -34,7 +34,7 @@ bool RF_TerrainBlocks(int terrain);
 bool RF_TerrainHoldsOre(int terrain);
 uint16_t RF_TerrainTile(int terrain, int x, int y);
 void RF_SetCellTerrain(level_t *map, int x, int y, int terrain);
-/* Relief: height levels, cliffs and ramps (w_terrain.c, art/relief.py). */
+/* Relief: height levels, cliffs and ramps (w_terrain.c, tools/rf_relief). */
 enum { RF_RELIEF_FLAT, RF_RELIEF_CLIFF, RF_RELIEF_RAMP };
 bool RF_BeginRelief(const level_t *map);           /* every cell flat at level 0 */
 void RF_SetCellLevel(const level_t *map, int x, int y, int level, bool ramp);

@@ -3,15 +3,15 @@
 # Tiles are indices into terrain.pcx, 48 x 32 each, 16 across. Edge tile edges+m-1 covers
 # the sides in m (N 1, E 2, S 4, W 8); corner tile corners+m-1 the corners in m
 # (NE 1, SE 2, SW 4, NW 8). See art/terrain.py.
-tiles 763
+tiles 757
 default sand
 terrain water ~ layer=0 base=0 variants=9 period=3 blocked
-terrain silt : layer=1 base=9 variants=9 period=3 edges=94 corners=109 tops=415
-terrain sand . layer=2 base=18 variants=16 period=4 edges=124 corners=139 tops=473
-terrain gravel # layer=3 base=34 variants=4 period=2 edges=154 corners=169 tops=531
-terrain grass , layer=4 base=38 variants=16 period=4 edges=184 corners=199 tops=589
-terrain stone ^ layer=5 base=54 variants=9 period=3 edges=214 corners=229 tops=647
-terrain ore * layer=6 base=63 variants=16 period=4 edges=244 corners=259 tops=705 ore
+terrain silt : layer=1 base=9 variants=9 period=3 edges=94 corners=109 tops=409
+terrain sand . layer=2 base=18 variants=16 period=4 edges=124 corners=139 tops=467
+terrain gravel # layer=3 base=34 variants=4 period=2 edges=154 corners=169 tops=525
+terrain grass , layer=4 base=38 variants=16 period=4 edges=184 corners=199 tops=583
+terrain stone ^ layer=5 base=54 variants=9 period=3 edges=214 corners=229 tops=641
+terrain ore * layer=6 base=63 variants=16 period=4 edges=244 corners=259 tops=699 ore
 terrain rocks R layer=5 base=79 variants=4 blend=stone blocked solid
 terrain wreck x layer=2 base=83 variants=3 blend=sand blocked solid
 terrain concrete = layer=7 base=86 variants=8 solid
@@ -29,52 +29,52 @@ cliff 2 2 286 287 288
 cliff 3 0 289 290 291
 cliff 3 1 292 293 294
 cliff 3 2 295 296 297
-cliff 4 0 298 299 300
-cliff 4 1 301 302 303
-cliff 4 2 304 305 306
-cliff 5 0 307 308 309
-cliff 5 1 310 311 312
-cliff 5 2 313 314 315
-cliff 6 0 316 -1 -1
-cliff 6 1 317 -1 -1
-cliff 6 2 318 -1 -1
-cliff 7 0 319 -1 -1
-cliff 7 1 320 -1 -1
-cliff 7 2 321 -1 -1
-cliff 8 0 322 323 -1
-cliff 8 1 324 325 -1
-cliff 8 2 326 327 -1
-cliff 9 0 328 329 330
-cliff 9 1 331 332 333
-cliff 9 2 334 335 336
-cliff 10 0 337 338 339
-cliff 10 1 340 341 342
-cliff 10 2 343 344 345
-cliff 11 0 346 347 348
-cliff 11 1 349 350 351
-cliff 11 2 352 353 354
-cliff 12 0 355 356 357
-cliff 12 1 358 359 360
-cliff 12 2 361 362 363
-cliff 13 0 364 365 366
-cliff 13 1 367 368 369
-cliff 13 2 370 371 372
-cliff 14 0 373 -1 -1
-cliff 14 1 374 -1 -1
-cliff 14 2 375 -1 -1
-ramp 0 0 376 377 378
-ramp 0 1 379 380 381
-ramp 0 2 382 383 384
-ramp 0 3 385 386 387
-ramp 1 0 388 389 390
-ramp 1 1 391 392 393
-ramp 1 2 394 395 396
-ramp 1 3 397 398 399
-ramp 2 0 -1 -1 -1
-ramp 2 1 400 -1 -1
-ramp 2 2 401 -1 -1
-ramp 2 3 402 -1 -1
-ramp 3 0 403 404 405
-ramp 3 1 406 407 408
-ramp 3 2 409 410 411
-ramp 3 3 412 413 414
+cliff 4 0 298 -1 299
+cliff 4 1 300 -1 301
+cliff 4 2 302 -1 303
+cliff 5 0 304 305 306
+cliff 5 1 307 308 309
+cliff 5 2 310 311 312
+cliff 6 0 -1 -1 -1
+cliff 6 1 313 -1 -1
+cliff 6 2 314 -1 -1
+cliff 7 0 315 -1 -1
+cliff 7 1 316 -1 -1
+cliff 7 2 317 -1 -1
+cliff 8 0 318 319 -1
+cliff 8 1 320 321 -1
+cliff 8 2 322 323 -1
+cliff 9 0 324 325 -1
+cliff 9 1 326 327 -1
+cliff 9 2 328 329 -1
+cliff 10 0 330 331 332
+cliff 10 1 333 334 335
+cliff 10 2 336 337 338
+cliff 11 0 339 340 341
+cliff 11 1 342 343 344
+cliff 11 2 345 346 347
+cliff 12 0 348 349 350
+cliff 12 1 351 352 353
+cliff 12 2 354 355 356
+cliff 13 0 357 358 359
+cliff 13 1 360 361 362
+cliff 13 2 363 364 365
+cliff 14 0 366 -1 -1
+cliff 14 1 367 -1 -1
+cliff 14 2 368 -1 -1
+ramp 0 0 369 370 371
+ramp 0 1 372 373 374
+ramp 0 2 375 376 377
+ramp 0 3 378 379 380
+ramp 1 0 381 382 383
+ramp 1 1 384 385 386
+ramp 1 2 387 388 389
+ramp 1 3 390 391 392
+ramp 2 0 393 -1 -1
+ramp 2 1 394 -1 -1
+ramp 2 2 395 -1 -1
+ramp 2 3 396 -1 -1
+ramp 3 0 397 398 399
+ramp 3 1 400 401 402
+ramp 3 2 403 404 405
+ramp 3 3 406 407 408

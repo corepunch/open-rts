@@ -16,7 +16,7 @@
  * terrain touches: N 1, E 2, S 4, W 8) and a corner tile (the diagonals it touches alone:
  * NE 1, SE 2, SW 4, NW 8). A model terrain with a blend= ground spills as that ground.
  *
- * Relief (art/relief.py). The map gives each cell a level; a grid corner takes the lowest
+ * Relief (tools/rf_relief). The map gives each cell a level; a grid corner takes the lowest
  * level of the cells around it, and a cell whose corners differ is a cliff (or a ramp where
  * the map marks one) whose shape is its high corners. Such a cell shows the low ground's tile,
  * its own terrain through the shape's top mask, and the rock: piece k of a cliff hangs over

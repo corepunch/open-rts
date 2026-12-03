@@ -38,7 +38,8 @@ from PIL import Image, ImageChops
 ART = Path(__file__).resolve().parent
 sys.path.insert(0, str(ART))
 import layout as L  # noqa: E402
-import relief as RL  # noqa: E402
+import tempfile
+import io
 import sprites as S  # noqa: E402
 
 CONFIG = ART / "terrain.txt"
@@ -49,7 +50,7 @@ ATLAS_COLS = 16
 EDGE_BITS = {"n": 1, "e": 2, "s": 4, "w": 8}
 CORNER_BITS = {"ne": 1, "se": 2, "sw": 4, "nw": 8}
 RIM_WIDTH = 0.05          # cells: how deep the rim shading reaches into a spill
-RELIEF = None             # the config's relief line: cliffs and ramps (relief.py)
+RELIEF = None             # the config's relief line: cliffs and ramps (tools/rf_relief)
 
 
 # ── config ─────────────────────────────────────────────────────────────────
@@ -501,17 +502,27 @@ def spill_field(t):
 # ── relief ─────────────────────────────────────────────────────────────────
 
 def add_relief(terrains, textures, tiles, meta, by_name):
-    """Cliff and ramp pieces (relief.py) and, for every ground a plateau can be made of, its
+    """Cliff and ramp pieces (tools/rf_relief) and, for every ground a plateau can be made of, its
     texture through each shape's top mask. Empty pieces are -1."""
-    made = RL.make(RELIEF)
-    V = made["variants"]
-    rel = {"height": made["height"], "variants": V, "cliffs": [], "ramps": []}
+    V = RELIEF["variants"]
+    rel = {"height": RELIEF["height"], "variants": V, "cliffs": [], "ramps": []}
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / "relief"
+        subprocess.run(["cc", "-O2", ART.parents[2] / "tools/rf_relief/main.c",
+                        "-lm", "-o", exe], check=True)
+        args = [str(RELIEF[k]) for k in ("height", "variants", "wall", "jag", "seed")]
+        data = io.BytesIO(subprocess.check_output([exe] + args))
+
+    def read_shape():
+        pieces = [Image.frombytes("RGBA", (48, 32), data.read(48*32*4)) for _ in range(3)]
+        return pieces, Image.frombytes("L", (48, 32), data.read(48*32))
+
     faces = []
 
     def place(pieces):
         out = []
         for p in pieces:
-            if p is None:
+            if not p.getbbox():
                 out.append(-1)
             else:
                 out.append(len(tiles))
@@ -520,21 +531,24 @@ def add_relief(terrains, textures, tiles, meta, by_name):
         return out
 
     shapes = []
-    for m in RL.CLIFF_SHAPES:
+    for m in range(1, 15):
         for v in range(V):
-            pieces, top = made["cliffs"][(m, v)]
+            pieces, top = read_shape()
             rel["cliffs"].append([m, v] + place(pieces))
             shapes.append(top)
     for d in range(4):
         for sides in range(4):
-            pieces, top = made["ramps"][(d, sides)]
+            pieces, top = read_shape()
             rel["ramps"].append([d, sides] + place(pieces))
             shapes.append(top)
     for t in terrains:
         if "texture" not in t or "blocked" in t["flags"]:
             continue
         by_name[t["name"]]["tops"] = len(tiles)
-        tiles += [RL.top_tile(textures[t["name"]][0], mask) for mask in shapes]
+        for mask in shapes:
+            tile = Image.new("RGBA", mask.size)
+            tile.paste(textures[t["name"]][0], mask=mask)
+            tiles.append(tile)
     rel["faces"] = faces
     meta["relief"] = rel
 
