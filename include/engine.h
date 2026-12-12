@@ -5,6 +5,10 @@
 #define RTS_MOVIES
 #endif
 
+#if defined(RTS_MOVIES) || defined(RTS_SMACKER) || defined(RTS_VBC) || defined(RTS_VQA)
+#define RTS_MOVIE_OUTPUT
+#endif
+
 #include <SDL.h>
 #include "fixed.h"
 #include <limits.h>
@@ -1927,6 +1931,7 @@ sfxinfo_t *S_Sfx(int id);
 /* Loads an uncached sample from native WAV bytes. The engine owns the decoded
  * sample; callers retain the input. Groups and already loaded ids are rejected. */
 bool S_LoadSound(int id, const void *bytes, size_t size);
+bool S_LoadPCM(int id, const void *bytes, size_t size, int rate, int channels, int bits);
 /* Stops channels using this sample and releases it, retaining its sfx id. */
 void S_UnloadSound(int id);
 /* Stops world sounds and loads the level's own sound data. */
@@ -1957,6 +1962,9 @@ void S_Bark(mobj_t *const *units, int count, soundevent_t event, bool selected_o
 /* Moves the listener to the world view's centre, repositions sounds that
  * follow objects and runs the game's ambience. Call once per frame. */
 void S_UpdateSounds(const app_t *app, const level_t *map);
+/* Optional streaming music. Called on the game thread, never the device callback. */
+void G_UpdateMusic(const level_t *map);
+void G_StopMusic(void);
 /* Presentation-only random numbers (Doom's M_Random), not the gameplay RNG. */
 int S_Random(void);
 /* Whether the local player currently sees the cell at position. */
@@ -1965,17 +1973,24 @@ bool S_PositionVisible(const level_t *map, fixed2_t position);
 /* i_sound.c: platform mixer. Volumes are 0..256 per side. */
 typedef struct sfxsample_s sfxsample_t;
 bool I_InitSound(void);
-#if defined(RTS_MOVIES) && !defined(RTS_EMBEDDED)
+#if defined(RTS_MOVIE_OUTPUT) && !defined(RTS_EMBEDDED)
 void I_MovieSound(const int16_t *stereo, int frames);
 void I_EndMovieSound(void);
 #endif
 bool I_InitSoundCapture(void);
 int I_SoundSampleRate(void);
 bool I_CaptureSound(int16_t *stereo, int frames);
+/* Interleaved S16 stereo at I_SoundSampleRate() (22050 Hz). Counts are frames.
+ * Queue returns the number accepted without dropping earlier samples. */
+int I_MusicSpace(void);
+bool I_MusicPending(void);
+int I_QueueMusic(const int16_t *stereo, int frames);
+void I_ClearMusic(void);
 void I_ShutdownSound(void);
 sfxsample_t *I_LoadSample(const char *path);
 /* Decodes an in-memory WAV; the input remains owned by the caller. */
 sfxsample_t *I_LoadSampleMemory(const void *bytes, size_t size);
+sfxsample_t *I_LoadPCM(const void *bytes, size_t size, int rate, int channels, int bits);
 void I_FreeSample(sfxsample_t *sample);
 int I_StartSound(const sfxsample_t *sample, int left, int right, bool loop);
 void I_UpdateSoundParams(int handle, int left, int right);
@@ -3493,8 +3508,20 @@ bool I_InitGraphics(app_t *app, int window_w, int window_h, bool hidden, bool so
 void I_ShutdownGraphics(void);
 void I_GraphicsEvent(const SDL_Event *event);
 void I_FinishUpdate(void);
-#ifdef RTS_MOVIES
+#ifdef RTS_MOVIE_OUTPUT
 bool I_CanPlayMovie(const app_t *app);
+#endif
+#ifdef RTS_SMACKER
+int I_PlaySmacker(app_t *app, const char *path, unsigned volume);
+int I_PlaySmackerAt(app_t *app, const char *path, long offset, unsigned volume);
+#endif
+#ifdef RTS_VQA
+int I_PlayVqa(app_t *app, const char *path, unsigned volume);
+#endif
+#ifdef RTS_VBC
+int I_PlayVbc(app_t *app, const char *path, unsigned volume);
+#endif
+#ifdef RTS_MOVIES
 int I_PlayMovie(app_t *app, const char *path, unsigned volume);
 #endif
 bool I_SaveScreenshot(const char *path);

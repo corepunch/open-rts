@@ -9,7 +9,8 @@
 extern "C" {
 #endif
 
-/* Both Dark Colony editions use 320x180 at 15 Hz with unsigned mono PCM. */
+/* AVI profile of the supported Dark Colony editions. Other formats
+ * supply their own geometry and time base in Movie_Open. */
 enum {
     MOVIE_WIDTH = 320,
     MOVIE_HEIGHT = 180,

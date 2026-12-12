@@ -1,8 +1,8 @@
 #include "engine.h"
 
-#ifdef RTS_MOVIES
+#ifdef RTS_MOVIE_OUTPUT
 #include "i_platform.h"
-#include "movie/player.h"
+#include "movie/stream.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -12,15 +12,19 @@ struct movie_s {
     SDL_Renderer *renderer;
     SDL_Texture *texture;
 #endif
-    uint8_t pixels[MOVIE_WIDTH * MOVIE_HEIGHT * 4];
+    unsigned width, height;
+    double frame_us;
+    SDL_AudioStream *stream;
     // HVAD6 has 29 repeated frames after its first picture, in addition to the AVI audio lead.
     uint8_t pcm[MOVIE_RATE * 4];
     size_t queued;
     unsigned volume;
     uint64_t start;
     unsigned tick;
+    uint8_t pixels[];
 };
 
+#ifdef RTS_MOVIES
 static inline uint8_t clamp_byte(int value) {
     return value < 0 ? 0 : value > 255 ? 255 : (uint8_t)value;
 }
@@ -55,19 +59,38 @@ bool Movie_QueuePCM(movie_t *movie, const uint8_t *data, size_t size) {
     movie->queued += size;
     return true;
 }
+#endif
+
+uint8_t *Movie_Pixels(movie_t *movie) {
+    return movie->pixels;
+}
+
+bool Movie_QueueAudio(movie_t *movie, const void *data, size_t size, int rate, int channels, int bits) {
+    if (!movie->volume || !size) return true;
+    if (!data || size > INT_MAX || (channels != 1 && channels != 2) ||
+        (bits != 8 && bits != 16) || rate < 4000 || rate > 96000 || size % (channels * bits / 8))
+        return false;
+    if (!movie->stream) {
+        movie->stream = SDL_NewAudioStream(bits == 8 ? AUDIO_U8 : AUDIO_S16LSB, channels, rate,
+                                          AUDIO_S16SYS, 2, MOVIE_RATE * 2);
+        if (!movie->stream) return false;
+    }
+    return SDL_AudioStreamAvailable(movie->stream) <= 4 * 4 * MOVIE_RATE * 2 &&
+           SDL_AudioStreamPut(movie->stream, data, (int)size) == 0;
+}
 
 static bool present(movie_t *movie) {
 #ifdef RTS_EMBEDDED
-    rts_host->video_rgba(rts_host->userdata, movie->pixels, MOVIE_WIDTH, MOVIE_HEIGHT, MOVIE_WIDTH * 4);
+    rts_host->video_rgba(rts_host->userdata, movie->pixels, movie->width, movie->height, movie->width * 4);
 #else
     SDL_Renderer *renderer = movie->renderer;
     int w, h;
     if (SDL_GetRendererOutputSize(renderer, &w, &h) < 0 ||
-        SDL_UpdateTexture(movie->texture, NULL, movie->pixels, MOVIE_WIDTH * 4) < 0)
+        SDL_UpdateTexture(movie->texture, NULL, movie->pixels, movie->width * 4) < 0)
         return false;
-    int width = w, height = w * MOVIE_HEIGHT / MOVIE_WIDTH;
+    int width = w, height = w * movie->height / movie->width;
     if (height > h) {
-        width = h * MOVIE_WIDTH / MOVIE_HEIGHT;
+        width = h * movie->width / movie->height;
         height = h;
     }
     SDL_Rect rect = {(w - width) / 2, (h - height) / 2, width, height};
@@ -80,32 +103,41 @@ static bool present(movie_t *movie) {
 }
 
 static void movie_audio(movie_t *movie) {
-    const size_t count = movie->queued < MOVIE_SAMPLES ? movie->queued : MOVIE_SAMPLES;
-    if (!count) {
-        return;
-    }
-    // Keep the 22050 Hz game mixer rate across movie transitions.
-    int16_t stereo[MOVIE_SAMPLES * 4];
-    for (size_t i = 0; i < count; ++i) {
-        const int16_t sample = (int16_t)(((int)movie->pcm[i] - 128) * 256 * (int)movie->volume / 100);
-        for (int j = 0; j < 4; ++j) {
-            stereo[4 * i + j] = sample;
+    int16_t stereo[(MOVIE_RATE * 2 / 4) * 2];
+    unsigned frames;
+    if (movie->stream) {
+        /* Accumulate at the source time base so fractional samples do not drift. */
+        double step = movie->frame_us * (MOVIE_RATE * 2) / 1000000.0;
+        frames = (uint64_t)((movie->tick + 1) * step) - (uint64_t)(movie->tick * step);
+        if (frames > sizeof(stereo) / 4) return;
+        int bytes = SDL_AudioStreamGet(movie->stream, stereo, (int)frames * 4);
+        if (bytes <= 0) return;
+        frames = (unsigned)bytes / 4;
+        for (unsigned i = 0; i < frames * 2; ++i)
+            stereo[i] = (int16_t)((int)stereo[i] * (int)movie->volume / 100);
+    } else {
+        size_t count = movie->queued < MOVIE_SAMPLES ? movie->queued : MOVIE_SAMPLES;
+        if (!count) return;
+        for (size_t i = 0; i < count; ++i) {
+            int16_t sample = (int16_t)(((int)movie->pcm[i] - 128) * 256 * (int)movie->volume / 100);
+            for (int j = 0; j < 4; ++j) stereo[4 * i + j] = sample;
         }
+        movie->queued -= count;
+        memmove(movie->pcm, movie->pcm + count, movie->queued);
+        frames = (unsigned)count * 2;
     }
 #ifdef RTS_EMBEDDED
     if (rts_host->audio) {
-        RtsAudio audio = {stereo, count * 2, MOVIE_RATE * 2};
+        RtsAudio audio = {stereo, frames, MOVIE_RATE * 2};
         rts_host->audio(rts_host->userdata, &audio);
     }
 #else
-    I_MovieSound(stereo, (int)count * 2);
+    I_MovieSound(stereo, (int)frames);
 #endif
-    movie->queued -= count;
-    memmove(movie->pcm, movie->pcm + count, movie->queued);
 }
 
 static int wait_for_tick(movie_t *movie) {
-    const uint64_t offset = (uint64_t)movie->tick * 1000000 / MOVIE_FPS;
+    const uint64_t offset = (uint64_t)(movie->tick * movie->frame_us);
     for (;;) {
         SDL_Event event;
         while (I_PollEvent(&event)) {
@@ -163,28 +195,47 @@ bool I_CanPlayMovie(const app_t *app) {
 #endif
 }
 
-/* Return 1 on completion or skip, 0 for missing or incompatible data, and
- * -1 for a quit event consumed while the normal event loop is suspended. */
-int I_PlayMovie(app_t *app, const char *path, unsigned volume) {
-    if (!I_CanPlayMovie(app) || !path || !path[0]) return 0;
-    movie_t *movie = calloc(1, sizeof(*movie));
-    if (!movie) return MOVIE_ERROR;
+movie_t *Movie_Open(app_t *app, unsigned width, unsigned height, double frame_us, unsigned volume) {
+    if (!I_CanPlayMovie(app) || !width || !height || width > 2048 || height > 2048 ||
+        !(frame_us >= 1000 && frame_us <= 250000)) return NULL;
+    movie_t *movie = calloc(1, sizeof(*movie) + (size_t)width * height * 4);
+    if (!movie) return NULL;
+    movie->width = width;
+    movie->height = height;
+    movie->frame_us = frame_us;
     movie->volume = volume > 100 ? 100 : volume;
 #ifndef RTS_EMBEDDED
     movie->renderer = app->renderer;
     movie->texture = SDL_CreateTexture(app->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
-                                       MOVIE_WIDTH, MOVIE_HEIGHT);
+                                       width, height);
     if (!movie->texture) {
         free(movie);
-        return MOVIE_ERROR;
+        return NULL;
     }
 #endif
-    int result = Movie_Decode(movie, path, movie->pixels);
+    return movie;
+}
+
+void Movie_Close(movie_t *movie) {
+    if (!movie) return;
+    if (movie->stream) SDL_FreeAudioStream(movie->stream);
 #ifndef RTS_EMBEDDED
     I_EndMovieSound();
     SDL_DestroyTexture(movie->texture);
 #endif
     free(movie);
+}
+
+#ifdef RTS_MOVIES
+/* Return 1 on completion or skip, 0 for missing or incompatible data, and
+ * -1 for a quit event consumed while the normal event loop is suspended. */
+int I_PlayMovie(app_t *app, const char *path, unsigned volume) {
+    if (!path || !path[0]) return MOVIE_ERROR;
+    movie_t *movie = Movie_Open(app, MOVIE_WIDTH, MOVIE_HEIGHT, 1000000.0 / MOVIE_FPS, volume);
+    if (!movie) return MOVIE_ERROR;
+    int result = Movie_Decode(movie, path, movie->pixels);
+    Movie_Close(movie);
     return result;
 }
+#endif
 #endif

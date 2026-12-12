@@ -348,6 +348,11 @@ make dark-reign
 build/bin/dark-reign data/REIGN/dark scenario/FIXED/M01F/M01F.SCN ucfcnst0.spr
 ```
 
+### Optional game media
+
+See [movie and audio support](docs/MEDIA.md) for per-game formats, menu
+controls, configuration, library notices and tested disc layouts.
+
 ### Dark Colony
 
 An optional [combined installation with The Council Wars](docs/DC_COUNCIL_WARS.md)
