@@ -423,13 +423,15 @@ static bool append_dark_colony_resource_vent(level_t *map, int x, int y, int rat
                                      (size_t)(map->resource_vent_count + 1) * sizeof(resourcevent_t));
     if (!vents) return false;
     map->resource_vents = vents;
-    resourcevent_t *vent = &map->resource_vents[map->resource_vent_count++];
-    vent->cell = (ivec2_t){ x, y };
-    vent->attachment = fixed2_cell_center(vent->cell);
-    vent->amount = amount;
-    vent->rate = rate;
-    vent->active = rate > 0 && amount > 0;
-    vent->resource_type = 0;
+    /* A terrain vent has no owning structure or occupant. realloc leaves
+     * those fields unspecified for each new slot. */
+    map->resource_vents[map->resource_vent_count++] = (resourcevent_t){
+        .cell = { x, y },
+        .attachment = fixed2_cell_center((ivec2_t){ x, y }),
+        .amount = amount,
+        .rate = rate,
+        .active = rate > 0 && amount > 0,
+    };
     return true;
 }
 
