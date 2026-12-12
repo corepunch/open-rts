@@ -453,6 +453,12 @@ const int num_actor_types =
 /* ── G_* / R_* interface ────────────────────────────────────────────────── */
 
 void G_InitGame(void) {
+    /* info.c is generated. Keep platform sound hooks outside the generator. */
+    extern const soundinfo_t kk_soundinfo;
+    static gameinfo_t runtime;
+    runtime = game_info;
+    runtime.sound = &kk_soundinfo;
+    gameinfo = &runtime;
 }
 
 bool G_DoLoadLevel(const char *path, level_t *out) {
@@ -475,6 +481,54 @@ static uint16_t kknd_player_native_team(const char *path) {
     const char *name = strrchr(path, '/');
     name = name ? name + 1 : path;
     return strncasecmp(name, "MUTE_", 5) == 0 ? 2 : 1;
+}
+
+/* Open-rts two-player rule for the CD's MLTI layouts (no authored armies).
+ * The dummy positions are map data. The farthest pair and the escort are
+ * our deterministic lobby setup. See docs/KKND_CD.md. */
+static int lan_forces(const char *path, const KkndMapUnit *objects, int count) {
+    const char *name = M_FileName(path);
+    if (!netgame || !doomcom || doomcom->numplayers != 2 || strlen(name) != 11 ||
+        strncmp(name, "MLTI_", 5) || strcmp(name + 7, ".LVL") ||
+        !((name[5] == '0' && name[6] >= '1' && name[6] <= '9') || (name[5] == '1' && name[6] == '0'))) return 0;
+    int first = 0;
+    while (first < count && strcmp(objects[first].name, "UNIT_DUMMY")) ++first;
+    const KkndMapUnit *candidates = objects + first;
+    int starts = count - first;
+    for (int i = 0; i < starts; ++i) {
+        ivec2_t cell = fixed2_cell(candidates[i].position);
+        if (!L_Contains(&level, cell.x, cell.y)) return 0;
+    }
+    int picked[2] = {0, 0};
+    int64_t distance = 0;
+    for (int i = 0; i < starts; ++i) for (int j = i + 1; j < starts; ++j) {
+        int64_t d = fixed2_distance_squared64(candidates[i].position, candidates[j].position);
+        if (d > distance) { distance = d; picked[0] = i; picked[1] = j; }
+    }
+    if (!distance) return 0;
+    int spawned = 0;
+    for (int player = 0; player < 2; ++player) {
+        int faction = M_NetPlayerRace(player);
+        if (faction < 0) faction = player;
+        int base = faction ? MT_MUTE_CLANHALL_WAGON : MT_SURV_MOBILE_OUTPOST;
+        int troop = faction ? MT_MUTE_BERSERKER : MT_SURV_RIFLEMAN;
+        ivec2_t at = fixed2_cell(candidates[picked[player]].position);
+        /* One five-person squad, like the infantry groups in SURV_01. */
+        for (int i = 0; i <= 5; ++i) {
+            ivec2_t cell = at;
+            if (i) {
+                cell.x += i - 3;
+                cell.y += at.y < level.height / 2 ? 1 : -1;
+            }
+            if (!L_Contains(&level, cell.x, cell.y)) continue;
+            mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center(cell), 0), i ? troop : base);
+            if (!unit) continue;
+            unit->owner = unit->team = player;
+            unit->allegiance = player ? ALLEGIANCE_ENEMY : ALLEGIANCE_PLAYER;
+            ++spawned;
+        }
+    }
+    return spawned;
 }
 
 int P_LoadThings(const char *path) {
@@ -505,6 +559,7 @@ int P_LoadThings(const char *path) {
         count++;
     }
 
+    if (!count) count = lan_forces(path, native, native_count);
     if (player_count > 0) {
         level.has_camera = true;
         level.camera = fvec2_from_fixed2((fixed2_t){ (fixed_t)(player_sum_x / player_count),
