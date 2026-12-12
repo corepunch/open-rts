@@ -10,7 +10,7 @@
 
 /* LEVELS.DAT: 240-byte entries; ZED.EXE copies these names at 0x4f740. */
 enum {
-    LV_SIZE = 240, LV_MAP = 0x14, LV_ROBOTS = 0x21, LV_CPUPLR = 0x2e, LV_GROUPS = 0x55,
+    LV_SIZE = Z_LEVEL_BYTES, LV_MAP = 0x14, LV_ROBOTS = 0x21, LV_CPUPLR = 0x2e, LV_GROUPS = 0x55,
     LV_OBJECTS = 0x61, LV_WORLD = 0x6e, LV_BUILDINGS = 0x84, LV_BRIDGES = 0x91, LV_NAME = 13,
 };
 
@@ -60,6 +60,7 @@ enum {
     MAP_VERSION = 0xf7, MAP_CLIFFS = 1 + 0x1a00, MAP_HEADER = MAP_CLIFFS + 0xac8 + 0x2a8,
     MAP_TILES = MAP_HEADER + 0x20, MAP_TERRAIN = MAP_TILES + 0x4000,
     MAP_SIZE = MAP_TERRAIN + 0x4000 + 0x1e0 + 0x3300,
+    MAP_EXP_SIZE = 98202, /* Same cliff, terrain and tile planes. */
 };
 
 /* Robots' terrain table (image 0x116c00, the neutral row of 0x148f00):
@@ -243,11 +244,35 @@ static bool load_cpuplr(zmap_t *map, const char *name) {
 /* ZED.EXE 0x4ec1c: the first marker found holds the gated fort; the search
  * for the second resumes 13 rows on. */
 static void find_forts(zmap_t *map, const uint8_t *tiles) {
-    for (int i = 0; i < Z_MAP_STRIDE * Z_MAP_STRIDE && map->fort_count < Z_MAX_FORTS; ++i) {
+    /* WinZ multiplayer markers can share a row, and team zero may be
+     * fourth in scan order. Each active team's territory owns one fort. */
+    if (map->expansion && netgame) {
+        bool seen[Z_MAX_FORTS] = {false};
+        for (int i = 0; i < Z_MAP_STRIDE * Z_MAP_STRIDE && map->fort_count < map->flag_players; ++i) {
+            if (tiles[i] != FORT_TILE || !(map->terrain[i] & 0x80)) continue;
+            ivec2_t at = {(i % Z_MAP_STRIDE) * Z_TILE, (i / Z_MAP_STRIDE) * Z_TILE};
+            int owner = Z_TeamAt(map, at);
+            if (owner >= map->flag_players || seen[owner]) continue;
+            seen[owner] = true;
+            map->forts[map->fort_count++] = at;
+        }
+        return;
+    }
+    for (int i = 0; i < Z_MAP_STRIDE * Z_MAP_STRIDE && map->fort_count < 2; ++i) {
         if (tiles[i] != FORT_TILE || !(map->terrain[i] & 0x80)) continue;
         map->forts[map->fort_count++] = (ivec2_t){(i % Z_MAP_STRIDE) * Z_TILE, (i / Z_MAP_STRIDE) * Z_TILE};
         i += FORT_SKIP;
     }
+}
+
+/* Only use the WinZ tables with the matching LEVELS.EXP. Name and size
+ * alone cannot distinguish the CD from edited scenario catalogs. */
+bool Z_IsExpansionCatalog(const blob_t *levels) {
+    if (levels->size != Z_EXP_SLOTS * LV_SIZE) return false;
+    uint32_t hash = UINT32_C(2166136261);
+    for (size_t i = 0; i < levels->size; ++i)
+        hash = (hash ^ levels->bytes[i]) * UINT32_C(16777619);
+    return hash == UINT32_C(0xc41d9f41);
 }
 
 bool Z_LoadLevel(const char *map_path, level_t *out) {
@@ -271,12 +296,18 @@ bool Z_LoadLevel(const char *map_path, level_t *out) {
 
     M_PathJoin(path, sizeof(path), map->root, "LEVELS.DAT");
     if (!W_ReadFile(path, &levels)) goto fail;
+    map->expansion = Z_IsExpansionCatalog(&levels);
     const uint8_t *entry = NULL;
-    for (size_t at = 0; at + LV_SIZE <= levels.size; at += LV_SIZE)
-        if (!strncasecmp((const char *)levels.bytes + at + LV_MAP, name, LV_NAME)) {
+    for (size_t at = 0; at + LV_SIZE <= levels.size; at += LV_SIZE) {
+        const char *member = (const char *)levels.bytes + at + LV_MAP;
+        /* Five WinZ levels ship both LEVELnn and EXPMAPnn under one entry. */
+        if (!strncasecmp(member, name, LV_NAME) ||
+            (map->expansion && !strncasecmp(member, "EXPMAP", 6) &&
+             !strncasecmp(name, "LEVEL", 5) && !strncasecmp(member + 6, name + 5, LV_NAME - 6))) {
             entry = levels.bytes + at;
             break;
         }
+    }
     if (!entry) {
         fprintf(stderr, "z: %s is not in %s\n", name, path);
         goto fail;
@@ -305,11 +336,12 @@ bool Z_LoadLevel(const char *map_path, level_t *out) {
     map->combat_seed = 0x3039;
     char cpuplr[LV_NAME + 1];
     snprintf(cpuplr, sizeof(cpuplr), "%.*s", LV_NAME, (const char *)entry + LV_CPUPLR);
-    if (map->world >= Z_WORLDS || map->number >= Z_LEVELS || !load_cpuplr(map, cpuplr)) goto fail;
+    if (map->world >= Z_WORLDS || map->number >= (map->expansion ? Z_EXP_LEVELS : Z_LEVELS) ||
+        !load_cpuplr(map, cpuplr)) goto fail;
 
     if (!W_ReadFile(map_path, &file)) goto fail;
-    if (file.size != MAP_SIZE || file.bytes[0] != MAP_VERSION) {
-        fprintf(stderr, "z: %s: expected a %d-byte version 0x%02x map\n", map_path, MAP_SIZE, MAP_VERSION);
+    if ((file.size != MAP_SIZE && !(map->expansion && file.size == MAP_EXP_SIZE)) || file.bytes[0] != MAP_VERSION) {
+        fprintf(stderr, "z: %s: unsupported version or length (%zu bytes)\n", map_path, file.size);
         goto fail;
     }
     uint8_t *tiles = file.bytes + MAP_TILES;
@@ -333,7 +365,14 @@ bool Z_LoadLevel(const char *map_path, level_t *out) {
     level_path(path, sizeof(path), map->dir, bridges);
     W_FreeFile(&file);
     enum { BRIDGE_RECORD = 26 };
-    if (!W_ReadFile(path, &file) || file.size != Z_BRIDGES * BRIDGE_RECORD) goto fail;
+    if (!W_ReadFile(path, &file)) goto fail;
+    if (file.size != Z_BRIDGES * BRIDGE_RECORD) {
+        /* WinZ reserves 20 slots. The eight extra slots are unused in all
+         * supplied missions. Reject maps that need more bridge state. */
+        if (!map->expansion || file.size != 20 * BRIDGE_RECORD) goto fail;
+        for (size_t off = Z_BRIDGES * BRIDGE_RECORD; off < file.size; off += BRIDGE_RECORD)
+            if (read_u16_le(file.bytes + off) != 0xffff) goto fail;
+    }
     for (int i = 0; i < Z_BRIDGES; ++i) {
         const uint8_t *r = file.bytes + i * BRIDGE_RECORD;
         int x = read_u16_le(r);
@@ -550,16 +589,21 @@ static int spawn_group(const zmap_t *map, int group, ivec2_t at, int team, int h
  * the other fort. */
 static int spawn_armies(const zmap_t *map, ivec2_t fort, int cpu_team) {
     int count = 0, start = 0, gun = 0;
+    int placement = (map->expansion ? expansion_starts : start_table)[map->number];
+    /* WinZ file offset 0x169eb2: six emplacement letters per level. */
+    const char *order = map->expansion ?
+        (map->number <= 1 || (map->number >= 41 && map->number <= 50) || map->number == 64 || map->number == 66
+         ? "ABCDEF" : "ABEFCD") : gun_order + map->number * 6;
     for (int g = 0; fort.x >= 0 && g < Z_MAX_GROUPS && map->groups[g] != 0xff; ++g) {
         int t = Z_GroupType(map, map->groups[g], 0);
         if (t < 0 || t >= Z_UNIT_TYPES) continue;
         if (unit_kinds[t].mobile) {
-            const int16_t *at = start_offsets[start_table[map->number]][start++];
+            const int16_t *at = start_offsets[placement][start++];
             count += spawn_group(map, map->groups[g], ivec2_add(fort, (ivec2_t){at[0], at[1]}), 0, 0);
             continue;
         }
         if (gun >= 6) continue;
-        const int16_t *slot = gun_slots[gun_remap[gun_order[map->number * 6 + gun++] - 'A'] - 'A'];
+        const int16_t *slot = gun_slots[gun_remap[order[gun++] - 'A'] - 'A'];
         ivec2_t at = {slot[0], slot[1]};
         if (unit_kinds[t].turns) at = ivec2_add(at, (ivec2_t){-2, -8});
         mobj_t *mo = spawn_unit(map, t, ivec2_add(fort, at), 0);
@@ -681,7 +725,8 @@ int Z_LoadThings(void) {
         int team = Z_TeamAt(map, map->forts[i]);
         mobj_t *fort = spawn(MT_FORT, i ? S_FORT_CPU : S_FORT, map->forts[i], (isize2_t){160, 176}, team);
         if (fort) {
-            fort->z.rating = fort_rating[map->number] * 1000u;
+            /* WinZ 0x19ae1d: entries 41..96 are all level five. */
+            fort->z.rating = (map->expansion && map->number >= 41 ? 5 : fort_rating[map->number]) * 1000u;
             count++;
         }
         if (team == 0) {
