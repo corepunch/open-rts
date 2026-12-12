@@ -8026,3 +8026,31 @@ Eli before the evacuation.
 Run `OPEN_RTS_DEBUG_EFFECTS=1 cinematics/eli-ward/render.sh combat-preview
 'build/videos/Two Seats combat proof.mp4'` to reproduce native firing and
 projectile-launch traces in the proof's runtime log.
+
+## Localized campaign fonts and mission loading (2026-12-12)
+
+These observations come from installed resources and host I/O traces. They do
+not depend on an executable revision. The Russian INTRFACE/MFONTO5.SPR has
+SHA-256 a568d198e131d155a60d340069226b6166ecd7fc4f933c4a2e9e47c1a9b799e1.
+The English comparison sheet from the Council Wars disc has SHA-256
+31e63484d33f47babe7b3c2c167f1290418b435f4686a0f99210ed808fc78ba6.
+
+STORYE and SHUMANE specify an offset of 31. The Russian sheet contains 123
+cells, including valid byte indices 0x80 through 0x99. The former ASCII
+limit replaced 462 letters in HSTORY.TXT and 354 in HUMAN01.TXT with question
+marks. The two stories and 30 campaign texts end in whitespace and 0xff
+markers. Ignore those markers only in the trailing whitespace run. Select
+New Campaign, Human, enter COMMANDER, Start Campaign, then Next to compare
+the story and briefing. The first four English screens, including the
+English briefing, were byte-identical before and after mapping all present
+glyphs at 640x480. The six checked font sheets retained their glyph sizes.
+
+With WASI preview 1, use a read-only preopen for /data with path_open and
+path_filestat_get but without path_readlink. Run --check against the first
+human map. The trace showed successful MAP, PTH and SCN reads followed by
+path_readlink(3, ".") returning ENOTCAPABLE during realpath. Granting just
+path_readlink made the same image load. With the original permissions, the
+driver can keep the already loaded absolute guest name for later saves,
+provided it has no dot or empty components. Native canonicalization and other
+failure modes are unchanged. HUMAN01 loaded 34 units and 1382 terrain tiles
+under both sets of permissions.
