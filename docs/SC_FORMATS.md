@@ -789,8 +789,7 @@ For a column of width W beginning at B, entry i is at `B + W*i`.
 ### units.dat
 
 The importer accepts classic 19,192-byte and expanded 19,876-byte layouts.
-The classic file was verified locally. The expanded layout is described by
-Stargus and supported by the importer, but no Brood War asset set was tested.
+Both sizes were verified on the [combined discs](SC_COMBINED_DATA.md).
 Both have 228 slots. Width-zero columns below are absent from classic data
 and have width one in the expanded layout. Their classic offsets mark the
 insertion boundary, not a readable field. Short columns have their own index
