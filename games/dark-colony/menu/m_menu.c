@@ -18,7 +18,7 @@ static int bright_pushed, bright_highlight;
 /* The native screen object has 300 controls (0x34 bytes each at +0x88); an
  * item's index is its native control ID. Prose, globe and campaign selector are extra
  * items outside the native screen controls. */
-enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, NUMITEMS };
+enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, INTRO_BUTTON, NUMITEMS };
 static menuitem_t items[NUMITEMS];
 typedef enum { ORIGINAL, TRAINING, COUNCIL_WARS } campaign_t;
 static campaign_t campaign;
@@ -34,6 +34,7 @@ static menu_t menu = {.items = items, .numitems = NUMITEMS, .modal = true, .esca
 static uint64_t menutime, globetime;
 static const char *notice;
 static char mission_title[128], mission_region[128];
+static char ending[2][64];
 static char *prose;
 static enum { MAIN, SETUP, STORY, BRIEFING, SKIRMISH, QUIT, NETWORK, BROWSE, CONNECT,
               OPTIONS, OBJECTIVES, SAVE, LOAD, DEBRIEF, RESULT } page;
@@ -625,6 +626,33 @@ static void option_values(void) {
     strcpy(items[48].text, messages[10 + editing.detail]);
 }
 
+static bool movie_player(void) {
+#ifdef RTS_MOVIES
+    return I_CanPlayMovie(menu.app);
+#else
+    return false;
+#endif
+}
+
+static void play_movie(bool expansion, const char *name) {
+#ifdef RTS_MOVIES
+    if (!movie_player() || !menu.app || netgame || !name[0]) return;
+    /* Only take a single AVI basename from the installed scene tables. */
+    if (strncasecmp(name, "AVI/", 4) && strncasecmp(name, "AVI\\", 4)) return;
+    name += 4;
+    size_t n = strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
+    if (!n || strcasecmp(name + n, ".avi")) return;
+    char path[1200];
+    M_PathJoin(path, sizeof(path), root, M_Upper(M_va("%sAVI/%s", expansion ? "EXP/" : "", name)));
+    int status = I_PlayMovie(menu.app, path, nosound ? 0 : gamesettings.sound * 10);
+    if (status < 0) menu.app->running = false;
+    else if (!status && page == MAIN) notice = "Movie unavailable";
+#else
+    (void)expansion;
+    (void)name;
+#endif
+}
+
 static void council_choice(void) {
     menuitem_t *choice = &items[COUNCIL_BUTTON];
     *choice = items[3];
@@ -851,6 +879,15 @@ static bool load_screen(int next) {
         if (campaign == COUNCIL_WARS) {
             strcpy(items[3].text, "START COUNCIL WARS");
             council_choice();
+            if (movie_player()) {
+                /* The left portrait covers part of the Start row. Use the
+                 * unobstructed space beside Back and its shorter button. */
+                menuitem_t *intro = &items[INTRO_BUTTON];
+                *intro = items[4];
+                intro->visible = intro->enabled = true;
+                intro->rect.x -= intro->rect.w + 1;
+                strcpy(intro->text, "INTRO");
+            }
         }
         items[19].visible = items[20].visible = false;
         for (int i = 21; i <= 26; ++i) items[i].visible = false;
@@ -1097,6 +1134,18 @@ static int read_scene(int side, campaign_t mode, int index, const char *map,
                 (m == p + 4 || map[m - p - 5] == '/')) found = entry;
         } else if (entry == index) found = entry;
     }
+    if (found >= 0 && map && !factions) {
+        /* Each entry ends its path group with victory and defeat movies. */
+        for (int i = 0; i < 2; ++i) {
+            ending[i][0] = 0;
+            if (!fgets(line, sizeof(line), file)) continue;
+            size_t len = strcspn(line, "\r\n");
+            if (len < sizeof(ending[i])) {
+                memcpy(ending[i], line, len);
+                ending[i][len] = 0;
+            }
+        }
+    }
     fclose(file);
     if (found < 0 || map) return found;
     title[strcspn(title, "\r\n")] = '\0';
@@ -1183,6 +1232,7 @@ void DC_ShowResult(outcome_t result) {
                     race = side;
                     campaign = (campaign_t)mode;
                 }
+    if (scene >= 0) play_movie(campaign == COUNCIL_WARS, ending[result != OUTCOME_VICTORY]);
     if (menuactive) M_ClearMenus();
     if (!load_screen(scene >= 0 ? DEBRIEF : RESULT)) {
         fprintf(stderr, "Could not load Dark Colony result screen\n");
@@ -1276,6 +1326,7 @@ static void activate(app_t *app, int id) {
         }
     } else if (page == MAIN) {
         if (id == 12) app->running = false;
+        else if (id == 16 && !netgame && movie_player()) play_movie(false, "AVI/INTRO.AVI");
         else if (id == 2 && !netgame) ok = load_screen(LOAD);
         else if ((id == 0 || id == 1 || (id == COUNCIL_BUTTON && have_council)) && !netgame) {
             campaign = id == COUNCIL_BUTTON ? COUNCIL_WARS : id == 1 ? TRAINING : ORIGINAL;
@@ -1310,6 +1361,8 @@ static void activate(app_t *app, int id) {
         } else if (id == COUNCIL_BUTTON && campaign == COUNCIL_WARS) {
             first_scene = (first_scene + 1) % council_count[race];
             council_choice();
+        } else if (id == INTRO_BUTTON && campaign == COUNCIL_WARS && movie_player()) {
+            play_movie(true, "AVI/INTRO.AVI");
         } else if (id == 4) ok = load_screen(MAIN);
         else if (id == 2 || id == 3) {
             if (!leader[0]) { menu.itemOn = 5; notice = "Type a name for your leader"; }

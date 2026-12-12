@@ -51,6 +51,15 @@ build/rf_terrain: $(RF_TERRAIN_SOURCES)
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) $^ $(SDL_LIBS) -lm -o $@
 
 BUILD_DIR := build
+# A separate output tree prevents switching MOVIES from reusing objects
+# compiled without the optional decoder (or vice versa).
+ifeq ($(MOVIES),1)
+BUILD_DIR := build/movies
+MOVIE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libavformat libavcodec libavutil)
+MOVIE_LIBS ?= $(shell $(PKG_CONFIG) --libs libavformat libavcodec libavutil)
+DC_MOVIE_FLAGS := -DRTS_MOVIES $(MOVIE_CFLAGS)
+SDL_LIBS += $(MOVIE_LIBS)
+endif
 BIN_DIR   := $(BUILD_DIR)/bin
 
 ANIM_EXTRACT_TARGET    := $(BUILD_DIR)/anim_extract
@@ -171,7 +180,7 @@ else
 $(error PLATFORM must be sdl or embedded)
 endif
 
-$(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY))
+$(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS)))
 $(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN))
 $(eval $(call GAME_TARGET,7legion,$(SL_GAME_SOURCES),7legion,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_7LEGION))
 $(eval $(call GAME_TARGET,kknd,$(KKND_GAME_SOURCES),kknd,-DRTS_WORLD_Y_UP=0))

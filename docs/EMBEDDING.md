@@ -5,6 +5,29 @@ It supplies a surface, an event queue and a clock through the C interface in
 [`rts_embed.h`](../include/rts_embed.h). For simulation without menus or pixels,
 use the existing `RtsGameModel` interface.
 
+## Optional full-color cutscenes
+
+The [Dark Colony movie player](DC_COUNCIL_WARS.md#movies) runs inside
+the game. Build it with `make PLATFORM=embedded MOVIES=1 dark-colony`
+and link `build/movies/lib/libopen-rts-dark-colony.a` with SDL2 and the
+libraries reported by `pkg-config --libs libavformat libavcodec libavutil`.
+External builds can define `RTS_MOVIES` and include `interface/i_movie.c`
+along with the other interface sources. A minimal FFmpeg build needs the
+file protocol, AVI demuxer and Cinepak and MPEG-4 Part 2 decoders.
+
+Set `RtsHost.video_rgba` for direct color. Its buffer contains rows of
+red, green, blue and alpha bytes with a byte stride. Consume the frame
+before returning, just like indexed video. Fit the image into the display
+while preserving the aspect ratio. The host can receive 320×180 RGBA
+frames between two indexed game frames. The existing audio callback
+receives stereo samples. Playback uses the normal host time, sleep and
+input callbacks. No window, audio device or separate thread is opened by
+the embedded player.
+
+The field follows the original v1 structure. Set `size` to the size of the
+structure used by the application and zero-initialize optional fields.
+An earlier v1 host or a host with a null RGBA callback skips the movies.
+
 ## Build and link
 
 Run `make PLATFORM=embedded rustfront` in the repository root. Omit the

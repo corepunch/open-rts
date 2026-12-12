@@ -1961,6 +1961,10 @@ bool S_PositionVisible(const level_t *map, fixed2_t position);
 /* i_sound.c: platform mixer. Volumes are 0..256 per side. */
 typedef struct sfxsample_s sfxsample_t;
 bool I_InitSound(void);
+#if defined(RTS_MOVIES) && !defined(RTS_EMBEDDED)
+void I_MovieSound(const int16_t *stereo, int frames);
+void I_EndMovieSound(void);
+#endif
 bool I_InitSoundCapture(void);
 int I_SoundSampleRate(void);
 bool I_CaptureSound(int16_t *stereo, int frames);
@@ -3485,6 +3489,10 @@ bool I_InitGraphics(app_t *app, int window_w, int window_h, bool hidden, bool so
 void I_ShutdownGraphics(void);
 void I_GraphicsEvent(const SDL_Event *event);
 void I_FinishUpdate(void);
+#ifdef RTS_MOVIES
+bool I_CanPlayMovie(const app_t *app);
+int I_PlayMovie(app_t *app, const char *path, unsigned volume);
+#endif
 bool I_SaveScreenshot(const char *path);
 void I_SetScaleMode(bool linear);
 

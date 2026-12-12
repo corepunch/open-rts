@@ -35,8 +35,67 @@ static void lock_device(void) { if (device) SDL_LockAudioDevice(device); }
 static void unlock_device(void) { if (device) SDL_UnlockAudioDevice(device); }
 #endif
 
+#if defined(RTS_MOVIES) && !defined(RTS_EMBEDDED)
+/* The movie supplies one stereo block per 15 Hz picture. Keep room for
+ * the previous block's tail when the next picture beats the SDL callback. */
+enum { MOVIE_BLOCK = MIXRATE / 15, MOVIE_CAPACITY = 2 * MOVIE_BLOCK };
+static struct {
+    int16_t pcm[MOVIE_CAPACITY][2];
+    int first, count;
+    bool active;
+} movie;
+
+void I_MovieSound(const int16_t *stereo, int frames) {
+    if (!device || !stereo || frames <= 0 || frames > MOVIE_BLOCK) return;
+    lock_device();
+    movie.active = true;
+    /* A late decoder can deliver several pictures at once. Drop stale PCM
+     * to keep audio latency bounded. */
+    int tail = (movie.first + movie.count) % MOVIE_CAPACITY;
+    int span = MOVIE_CAPACITY - tail;
+    if (span > frames) span = frames;
+    memcpy(movie.pcm + tail, stereo, (size_t)span * sizeof(movie.pcm[0]));
+    if (span < frames)
+        memcpy(movie.pcm, stereo + span * 2, (size_t)(frames - span) * sizeof(movie.pcm[0]));
+    movie.count += frames;
+    if (movie.count > MOVIE_CAPACITY) {
+        movie.first = (tail + frames) % MOVIE_CAPACITY;
+        movie.count = MOVIE_CAPACITY;
+    }
+    unlock_device();
+}
+
+void I_EndMovieSound(void) {
+    lock_device();
+    movie.active = false;
+    movie.first = movie.count = 0;
+    unlock_device();
+}
+
+static void mix_movie(Uint8 *stream, int bytes) {
+    const int stride = sizeof(movie.pcm[0]);
+    while (movie.count && bytes >= stride) {
+        int span = MOVIE_CAPACITY - movie.first;
+        if (span > movie.count) span = movie.count;
+        if (span > bytes / stride) span = bytes / stride;
+        memcpy(stream, movie.pcm + movie.first, (size_t)span * stride);
+        movie.first = (movie.first + span) % MOVIE_CAPACITY;
+        movie.count -= span;
+        stream += span * stride;
+        bytes -= span * stride;
+    }
+    if (bytes > 0) memset(stream, 0, (size_t)bytes);
+}
+#endif
+
 static void mix(void *userdata, Uint8 *stream, int bytes) {
     (void)userdata;
+#if defined(RTS_MOVIES) && !defined(RTS_EMBEDDED)
+    if (movie.active) {
+        mix_movie(stream, bytes);
+        return;
+    }
+#endif
     int frames = bytes / (int)(sizeof(int16_t) * 2);
     if (frames > mixframes) frames = mixframes;
     memset(mixbuffer, 0, (size_t)frames * 2 * sizeof(*mixbuffer));
@@ -116,6 +175,9 @@ bool I_CaptureSound(int16_t *stereo, int frames) {
 }
 
 void I_ShutdownSound(void) {
+#if defined(RTS_MOVIES) && !defined(RTS_EMBEDDED)
+    I_EndMovieSound();
+#endif
 #ifndef RTS_EMBEDDED
     if (device) {
         SDL_CloseAudioDevice(device);
