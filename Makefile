@@ -9,6 +9,7 @@ CC ?= cc
 AR ?= ar
 PKG_CONFIG ?= pkg-config
 CMAKE ?= cmake
+PLATFORM ?= sdl
 
 RF_FONT_SOURCES := $(sort $(shell find tools/rf_font -name '*.c'))
 RF_TERRAIN_SOURCES := $(sort $(shell find tools/rf_terrain -name '*.c'))
@@ -38,7 +39,9 @@ ifeq ($(NATIVE_WORLD),1)
 CPPFLAGS += -DRTS_NATIVE_WORLD
 endif
 DEPFLAGS = -MMD -MP
-ifneq ($(filter-out android opend2k-build opend2k opend2k-check,$(or $(MAKECMDGOALS),all)),)
+ifeq ($(PLATFORM),embedded)
+SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2 2>/dev/null || echo -Ithird_party/SDL/include)
+else ifneq ($(filter-out android opend2k-build opend2k opend2k-check,$(or $(MAKECMDGOALS),all)),)
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2)
 SDL_LIBS := $(shell $(PKG_CONFIG) --libs sdl2)
 endif
@@ -122,6 +125,27 @@ $(TEST_RUNNER): $(TEST_RUNNER_SOURCES)
 # $(3) = game directory name (e.g. DarkColony)
 # $(4) = game-specific preprocessor flags
 
+ifeq ($(PLATFORM),embedded)
+EMBED_SOURCES := $(sort $(shell find platform/embedded -name '*.c'))
+define GAME_TARGET
+EMBED_GAMES += $(1)
+EMBED_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/embedded/$(1)/%.o,$$(ENGINE_SOURCES) $$(EMBED_SOURCES) $(2))
+.PHONY: $(1)
+$(1): $(BUILD_DIR)/lib/libopen-rts-$(1).a
+
+# Resolve each game's strong overrides of weak engine hooks before archiving.
+$(BUILD_DIR)/lib/libopen-rts-$(1).a: $$(EMBED_OBJS_$(1))
+	@mkdir -p $$(dir $$@)
+	$(CC) $(CFLAGS) -r -nostdlib $$^ -o $(BUILD_DIR)/embedded/$(1).o
+	$(AR) rcs $$@ $(BUILD_DIR)/embedded/$(1).o
+
+$(BUILD_DIR)/embedded/$(1)/%.o: %.c Makefile
+	@mkdir -p $$(dir $$@)
+	$(CC) $(CPPFLAGS) -DRTS_EMBEDDED $(4) -I./games/$(3) $(CFLAGS) -fPIC $(DEPFLAGS) $(SDL_CFLAGS) -c $$< -o $$@
+
+-include $$(EMBED_OBJS_$(1):.o=.d)
+endef
+else ifeq ($(PLATFORM),sdl)
 define GAME_TARGET
 
 ALL_SRCS_$(1) := $$(ENGINE_SOURCES) $(2)
@@ -143,6 +167,9 @@ $(BUILD_DIR)/$(1)/%.o: %.c Makefile
 endef
 
 CINEMATIC_SOURCES := $(sort $(shell find tools/cinematic -name '*.c'))
+else
+$(error PLATFORM must be sdl or embedded)
+endif
 
 $(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY))
 $(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN))
@@ -152,6 +179,15 @@ $(eval $(call GAME_TARGET,warcraft-2,$(W2_GAME_SOURCES),warcraft-2,-DRTS_WORLD_Y
 $(eval $(call GAME_TARGET,z,$(Z_GAME_SOURCES),z,-DRTS_WORLD_Y_UP=0))
 $(eval $(call GAME_TARGET,rustfront,$(RF_GAME_SOURCES),rustfront,-DRTS_WORLD_Y_UP=0))
 $(eval $(call GAME_TARGET,dune2000,$(D2K_GAME_SOURCES),dune2000,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DUNE2000))
+$(eval $(call GAME_TARGET,starcraft,$(SC_GAME_SOURCES),starcraft,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT))
+
+ifeq ($(PLATFORM),embedded)
+all: $(EMBED_GAMES)
+help:
+	@echo "make PLATFORM=embedded [$(EMBED_GAMES)]"
+clean:
+	rm -rf $(BUILD_DIR)/embedded $(addprefix $(BUILD_DIR)/lib/libopen-rts-,$(addsuffix .a,$(EMBED_GAMES)))
+else
 
 # Rustfront's art is generated, not retail data: this rebuilds every sprite, icon, effect and
 # 8-bit sheet from the Scener prefabs (needs scener, python3 with Pillow and xmllint; see
@@ -170,8 +206,6 @@ rustfront-art:
 rustfront-audio:
 	python3 games/rustfront/art/sfx.py
 	$(MAKE) $(BIN_DIR)/rustfront
-
-$(eval $(call GAME_TARGET,starcraft,$(SC_GAME_SOURCES),starcraft,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT))
 
 all: $(BIN_DIR)/starcraft $(BIN_DIR)/dark-colony $(BIN_DIR)/dark-reign $(BIN_DIR)/7legion $(BIN_DIR)/kknd $(BIN_DIR)/warcraft-2 $(BIN_DIR)/z $(BIN_DIR)/rustfront $(BIN_DIR)/dune2000
 
@@ -492,6 +526,7 @@ help:
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Build:"
+	@echo "  make PLATFORM=embedded [game]  - static libraries for embedded hosts"
 	@echo "  all                  Build all seven game binaries (default)"
 	@echo "  android              Build Android debug APKs (requires SDK and JDK)"
 	@echo "  clean                Remove build directory"
@@ -652,3 +687,4 @@ test: check-ifdefs test-info-gen test-loaders $(TEST_RUNNER) $(QUICK_TEST_BINS) 
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(QUICK_TEST_CASES)
 test-soak: $(TEST_RUNNER) $(SOAK_TEST_BINS) starcraft-maps
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(SOAK_TEST_CASES)
+endif

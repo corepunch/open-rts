@@ -3,6 +3,7 @@
 #include "warcraft-2.h"
 #include "w2_local.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>

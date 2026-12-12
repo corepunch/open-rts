@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -350,7 +351,7 @@ void M_NetStop(void) {
     if (waiting || hosting || browsing || I_NetMenuSession()) I_CancelNetGame();
     waiting = hosting = browsing = in_lobby = false;
     picked = choice_dirty = false;
-    SDL_StopTextInput();
+    I_StopTextInput();
 }
 
 static void finish_launch(void) {
@@ -360,7 +361,7 @@ static void finish_launch(void) {
         launch_race[i] = launch_races && i < doomcom->numplayers ? seat[i].race : -1;
     if (play.commit) play.commit();
     menumap = launch_map;
-    SDL_StopTextInput();
+    I_StopTextInput();
     waiting = hosting = in_lobby = false;
 }
 

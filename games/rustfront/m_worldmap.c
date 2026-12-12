@@ -86,11 +86,16 @@ bool RF_LoadWorldMap(const char *root) {
 }
 
 void RF_FreeWorldMap(void) {
-    if (!loaded) return;
+    /* A partial load may still own the sheet or one of the surfaces. */
     R_FreeSprite(&sheet);
     SDL_FreeSurface(base);
     SDL_FreeSurface(mask);
     free(layer);
+    layer_palette = NULL;
+    territory_count = 0;
+    memset(territories, 0, sizeof(territories));
+    memset(tint_rgb, 0, sizeof(tint_rgb));
+    memset(tint_amount, 0, sizeof(tint_amount));
     layer = NULL, base = mask = NULL, layer_key = -1, loaded = false;
 }
 

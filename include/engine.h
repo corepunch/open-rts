@@ -3510,7 +3510,12 @@ struct renderer_s {
     int height;
 };
 
+#ifdef RTS_EMBEDDED
+const rendererbackend_t *embedded_renderer_backend(void);
+#else
 const rendererbackend_t *sdl_renderer_backend(void);
+#endif
+const rendererbackend_t *renderer_default_backend(void);
 const rendererbackend_t *renderer_backend_by_id(const char *id);
 
 bool renderer_create(renderer_t *renderer, const rendererbackend_t *backend,

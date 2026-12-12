@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
+#include "i_platform.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -97,6 +98,9 @@ static bool focus_camera_on_map_start(app_t *app, const level_t *map) {
 
 /* Packaged builds keep the default data tree beside the executable. */
 static const char *default_data_root(void) {
+#ifdef RTS_EMBEDDED
+    return rts_config->data_directory;
+#else
     static char beside_executable[1024];
     if (access(g_game_default_root, F_OK) == 0) return g_game_default_root;
     char *base = SDL_GetBasePath();
@@ -108,6 +112,7 @@ static const char *default_data_root(void) {
         return g_game_default_root;
     if (access(beside_executable, F_OK) == 0) return beside_executable;
     return g_game_default_root;
+#endif
 }
 
 /* What a network resync needs to replace the running game under main()'s
@@ -148,25 +153,27 @@ static bool demo_camera(const char *text, int tic, void *context) {
     return true;
 }
 
+#ifdef RTS_EMBEDDED
+int D_RunGame(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
-#ifdef __ANDROID__
+#endif
+#if defined(__ANDROID__) && !defined(RTS_EMBEDDED)
     /* Retail paths are relative to data/, including paths in mission scripts. */
     const char *directory = SDL_AndroidGetInternalStoragePath();
     if (!directory || chdir(directory) != 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot enter app data directory");
         return 1;
     }
-#endif
-#ifdef __ANDROID__
     if (argc == 2 && !strcmp(argv[1], "--android-smoke")) {
         renderer_t probe;
         if (!renderer_create(&probe, sdl_renderer_backend(), "SDL probe", 640, 480, false, false))
             return 1;
         SDL_Log("OPEN_RTS_SMOKE_READY");
-        uint64_t until = SDL_GetTicks64() + 15000;
-        while (SDL_GetTicks64() < until) {
+        uint64_t until = I_GetTicks64() + 15000;
+        while (I_GetTicks64() < until) {
             SDL_Event event;
-            while (SDL_PollEvent(&event)) {
+            while (I_PollEvent(&event)) {
                 I_GraphicsEvent(&event);
                 if (event.type == SDL_QUIT) until = 0;
                 if (event.type == SDL_MOUSEBUTTONDOWN && event.button.which == SDL_TOUCH_MOUSEID)
@@ -176,7 +183,7 @@ int main(int argc, char **argv) {
             }
             renderer_begin_frame(&probe, (SDL_Color){11, 14, 16, 255});
             renderer_end_frame(&probe);
-            SDL_Delay(16);
+            I_Delay(16);
         }
         renderer_destroy(&probe);
         SDL_Log("OPEN_RTS_SMOKE_OK");
@@ -190,10 +197,12 @@ int main(int argc, char **argv) {
     if (gameinfo->game_speed) D_SetGameSpeed(gameinfo->game_speed);
     D_LoadSettings();
     if (!I_InitNetwork(&argc, argv)) {
-        fprintf(stderr, "%s\n", neterror);
+        I_DriverLog("%s\n", neterror);
         return 1;
     }
+#ifndef RTS_EMBEDDED
     atexit(D_QuitNetGame);
+#endif
     consoleplayer = doomcom->consoleplayer;
     bool check_only = false, screenshot_only = false;
     const char *screenshot_path = NULL;
@@ -203,6 +212,9 @@ int main(int argc, char **argv) {
     bool software_renderer = false;
     int check_tics = 0, positional = 0;
     isize2_t window = {0, 0};
+#ifdef RTS_EMBEDDED
+    window = (isize2_t){ (int)rts_config->width, (int)rts_config->height };
+#endif
     const char *paths[3] = {NULL, NULL, NULL};
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
@@ -267,7 +279,7 @@ int main(int argc, char **argv) {
     const char *data_root = paths[0] ? paths[0] : default_data_root();
     const char *sprite_name = paths[2] ? paths[2] : g_game_default_sprite;
     if (play_demo && !G_OpenDemo(&playback, play_demo)) {
-        fprintf(stderr, "Could not open demo %s\n", play_demo);
+        I_DriverLog("Could not open demo %s\n", play_demo);
         return 1;
     }
     char default_demo[1024];
@@ -287,21 +299,28 @@ int main(int argc, char **argv) {
     isize2_t window_size = window.w > 0 ? window : app.win;
     app.show_grid = false;
     app.running = true;
-    if (!renderer_create(&renderer, sdl_renderer_backend(), "open-rts - paletted RTS base",
+    if (!renderer_create(&renderer, renderer_default_backend(), "open-rts - paletted RTS base",
                              window_size.w, window_size.h,
                              check_only || screenshot_only || check_tics || demo_check,
                              check_only || screenshot_only || check_tics || demo_check || software_renderer)) {
         G_CloseDemo(&playback);
         return 1;
     }
+    app.win = (isize2_t){renderer.width, renderer.height};
     app.window = renderer.window;
     app.renderer = renderer.sdl;
     R_RefreshViewport(&app);
 
-    if (!check_only && !screenshot_only && !check_tics && !demo_check) S_Init(data_root);
+    if (!check_only && !screenshot_only && !check_tics && !demo_check) {
+#ifdef RTS_EMBEDDED
+        if (rts_host->audio) S_InitCapture(data_root);
+#else
+        S_Init(data_root);
+#endif
+    }
     if (!check_only && !check_tics && !demo_check) {
         if (!M_Init(&app, data_root)) {
-            fprintf(stderr, "Could not initialize %s menu\n", g_game_name);
+            I_DriverLog("Could not initialize %s menu\n", g_game_name);
             M_Shutdown();
             S_Shutdown();
             renderer_destroy(&renderer);
@@ -313,14 +332,14 @@ int main(int argc, char **argv) {
     /* No level, thinkers, mission or sidebar exists while choosing New Game. */
 main_menu:
     ;
-    uint64_t attract_at = SDL_GetTicks64() + 10000;
+    uint64_t attract_at = I_GetTicks64() + 10000;
     menu_t *attract_menu = currentmenu, *last_menu = currentmenu;
     while (app.running && menuactive) {
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        while (I_PollEvent(&event)) {
             if (event.type == SDL_KEYDOWN || event.type == SDL_MOUSEBUTTONDOWN ||
                 event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEWHEEL)
-                attract_at = SDL_GetTicks64() + 10000;
+                attract_at = I_GetTicks64() + 10000;
             I_GraphicsEvent(&event);
             M_Responder(&app, &event, false);
             if (event.type == SDL_WINDOWEVENT) R_RefreshViewport(&app);
@@ -329,10 +348,10 @@ main_menu:
         if (!menuactive || !app.running) break;
         if (currentmenu != last_menu) {
             last_menu = currentmenu;
-            attract_at = SDL_GetTicks64() + 10000;
+            attract_at = I_GetTicks64() + 10000;
         }
         if (attract_demo && currentmenu && (currentmenu->attract || currentmenu == attract_menu) && !menumap &&
-            !I_NetMenuSession() && SDL_GetTicks64() >= attract_at) {
+            !I_NetMenuSession() && I_GetTicks64() >= attract_at) {
             if (G_OpenDemo(&playback, attract_demo)) {
                 int size = playback.map[0] == '/' ?
                     snprintf(map_path, sizeof(map_path), "%s", playback.map) :
@@ -346,7 +365,7 @@ main_menu:
                 }
                 G_CloseDemo(&playback);
             }
-            fprintf(stderr, "Could not open attract demo %s\n", attract_demo);
+            I_DriverLog("Could not open attract demo %s\n", attract_demo);
             attract_demo = NULL;
         }
         M_Ticker();
@@ -361,7 +380,7 @@ main_menu:
             return saved ? 0 : 1;
         }
         renderer_end_frame(&renderer);
-        SDL_Delay(1);
+        I_Delay(1);
     }
     if (!app.running) {
         M_Shutdown();
@@ -386,7 +405,7 @@ load_level:
         snprintf(map_path, sizeof(map_path), "%s", map_name) :
         snprintf(map_path, sizeof(map_path), "%s/%s", data_root, map_name);
     if (path_length < 0 || (size_t)path_length >= sizeof(map_path)) {
-        fprintf(stderr, "Map path is too long\n");
+        I_DriverLog("Map path is too long\n");
         M_Shutdown();
         S_Shutdown();
         renderer_destroy(&renderer);
@@ -431,7 +450,7 @@ load_level:
     memset(&decoration_sprites, 0, sizeof(decoration_sprites));
     if (!R_InitSprites(data_root, &level, units, unit_count,
                               &decoration_sprites)) {
-        fprintf(stderr, "warning: some %s runtime sprites were not loaded\n", g_game_name);
+        I_DriverLog("warning: some %s runtime sprites were not loaded\n", g_game_name);
     }
 
     if (!(netgame && focus_camera_on_first_player_unit(&app, &level, units, unit_count)) &&
@@ -477,7 +496,7 @@ load_level:
     D_SetNetResync(&resync_handlers);
     if (check_only || screenshot_only) {
         if (screenshot_only) {
-            app.ticks_ms = SDL_GetTicks();
+            app.ticks_ms = I_GetTicks();
             if (level.mission) {
                 int before_count = unit_count;
                 G_MissionTicker(&level, units, &unit_count,
@@ -513,7 +532,7 @@ load_level:
             R_DrawLevel(&app, &level, &tileset);
             R_RenderPlayerView(&app, &level, &tileset, units,
                                  unit_count, &unit_sprite,
-                                 &decoration_sprites, gameinfo, SDL_GetTicks());
+                                 &decoration_sprites, gameinfo, I_GetTicks());
 
             R_DrawGridOverlay(&app, &level);
             if (gameinfo->draw_fog)
@@ -540,17 +559,17 @@ load_level:
         return 0;
     }
 
-    uint64_t prev = SDL_GetPerformanceCounter();
-    double freq = (double)SDL_GetPerformanceFrequency();
+    uint64_t prev = I_GetPerformanceCounter();
+    double freq = (double)I_GetPerformanceFrequency();
     int title_resources = -1;
     uint32_t signature;
     if (!G_NetSignature(map_path, &signature)) {
-        fprintf(stderr, "Could not fingerprint map %s\n", map_path);
+        I_DriverLog("Could not fingerprint map %s\n", map_path);
         snprintf(neterror, sizeof(neterror), "Map fingerprint failed");
     } else if (playback.file && signature != playback.signature) {
         snprintf(neterror, sizeof(neterror), "Demo map or initial state differs (%08x versus %08x)",
                  signature, playback.signature);
-        fprintf(stderr, "%s\n", neterror);
+        I_DriverLog("%s\n", neterror);
     } else {
         D_CheckNetGame(signature);
         if (netgame) {
@@ -566,9 +585,9 @@ load_level:
             }
         }
     }
-    uint64_t check_started = SDL_GetTicks64();
+    uint64_t check_started = I_GetTicks64();
     if (record_demo && !neterror[0] && !G_BeginRecording(&recording, record_demo, map_name, false, 0, signature)) {
-        fprintf(stderr, "Could not record demo %s\n", record_demo);
+        I_DriverLog("Could not record demo %s\n", record_demo);
         snprintf(neterror, sizeof(neterror), "Demo recording failed");
     }
     demorecording = recording.file ? &recording : NULL;
@@ -577,13 +596,13 @@ load_level:
     ivec2_t demo_view = {-1, -1};
 
     while (app.running && !neterror[0] && !demo_done) {
-        uint64_t now = SDL_GetPerformanceCounter();
+        uint64_t now = I_GetPerformanceCounter();
         float frame_dt = (float)((double)(now - prev) / freq);
         if (frame_dt > 0.25f) frame_dt = 0.25f;
         prev = now;
 
         SDL_Event e;
-        while (SDL_PollEvent(&e)) {
+        while (I_PollEvent(&e)) {
             I_GraphicsEvent(&e);
             if (playback.file) {
                 if (e.type == SDL_QUIT) app.running = false;
@@ -610,7 +629,7 @@ load_level:
             }
 #ifndef RTS_ORDER_MODIFIERS
             if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
-                (SDL_GetModState() & KMOD_ALT) != 0) {
+                (I_GetModState() & KMOD_ALT) != 0) {
                 if (netgame || recording.file) continue;
                 if (spawn_debug_enemy_unit(&level, &app, e.button.x, e.button.y)) {
                     P_FreeMobjList(&objects);
@@ -620,7 +639,7 @@ load_level:
                     if (!R_InitSprites(data_root, &level,
                                              units, unit_count,
                                              &decoration_sprites)) {
-                        fprintf(stderr, "warning: failed to load debug enemy sprite\n");
+                        I_DriverLog("warning: failed to load debug enemy sprite\n");
                     }
                 }
                 continue;
@@ -718,7 +737,7 @@ load_level:
                     if (!R_InitSprites(data_root, &level,
                                              units, unit_count,
                                              &decoration_sprites)) {
-                        fprintf(stderr, "warning: failed to load scripted runtime sprites\n");
+                        I_DriverLog("warning: failed to load scripted runtime sprites\n");
                     }
                 }
             }
@@ -737,7 +756,7 @@ load_level:
                 if (!R_InitSprites(data_root, &level,
                                          units, unit_count,
                                          &decoration_sprites)) {
-                    fprintf(stderr, "warning: failed to load produced unit sprite\n");
+                    I_DriverLog("warning: failed to load produced unit sprite\n");
                 }
             }
             HU_Ticker(&hud_text, RTS_TICK_MS);
@@ -756,25 +775,25 @@ load_level:
                    consoleplayer + 1, gametic, G_Consistency());
             app.running = false;
         }
-        if (check_tics && SDL_GetTicks64() - check_started > (uint64_t)check_tics * 1000 / RTS_TICRATE + 30000) {
+        if (check_tics && I_GetTicks64() - check_started > (uint64_t)check_tics * 1000 / RTS_TICRATE + 30000) {
             snprintf(neterror, sizeof(neterror), "Network check timed out at tic %d", gametic);
-            fprintf(stderr, "%s\n", neterror);
+            I_DriverLog("%s\n", neterror);
             app.running = false;
         }
-        if (check_tics || demo_check || demo_done) { if (check_tics) SDL_Delay(1); continue; }
+        if (check_tics || demo_check || demo_done) { if (check_tics) I_Delay(1); continue; }
         if (level.player_resources[consoleplayer][0] != title_resources) {
             char title[128];
             title_resources = level.player_resources[consoleplayer][0];
             snprintf(title, sizeof(title), "open-rts - %s - Resources %d", g_game_name, title_resources);
-            SDL_SetWindowTitle(app.window, title);
+            I_SetWindowTitle(app.window, title);
         }
 
-        app.ticks_ms = SDL_GetTicks();
+        app.ticks_ms = I_GetTicks();
         S_UpdateSounds(&app, &level);
         renderer_begin_frame(&renderer, (SDL_Color){ 11, 14, 16, 255 });
         R_DrawLevel(&app, &level, &tileset);
         R_RenderPlayerView(&app, &level, &tileset, units, unit_count, &unit_sprite,
-                             &decoration_sprites, gameinfo, SDL_GetTicks());
+                             &decoration_sprites, gameinfo, I_GetTicks());
 
         R_DrawGridOverlay(&app, &level);
         if (gameinfo->draw_fog)
@@ -787,26 +806,26 @@ load_level:
         if (hud) M_MenuDrawer(hud);
         M_Drawer(&app);
         renderer_end_frame(&renderer);
-        if (playback.file) SDL_Delay(1);
+        if (playback.file) I_Delay(1);
     }
 
     /* Let bounded-check clients consume the final commands and quit before
      * shutting down their relay. No further simulation tics run here. */
     if (check_tics && gametic == check_tics && netgame && !consoleplayer && !I_NetJoining()) {
-        uint64_t until = SDL_GetTicks64() + 2000;
+        uint64_t until = I_GetTicks64() + 2000;
         bool waiting = true;
-        while (waiting && !neterror[0] && SDL_GetTicks64() < until) {
+        while (waiting && !neterror[0] && I_GetTicks64() < until) {
             NetUpdate();
             waiting = false;
             for (int p = 1; p < doomcom->numplayers; ++p) waiting |= playeringame[p];
-            SDL_Delay(1);
+            I_Delay(1);
         }
     }
     int exit_code = neterror[0] || menuerror || playback.failed ? 1 : 0;
     if (demo_check && playback.finished)
         printf("Demo check: gametic=%d consistency=%08x\n", gametic, G_Consistency());
     if (recording.file && !G_EndRecording(&recording, gametic)) {
-        fprintf(stderr, "Demo recording failed: %s\n", record_demo);
+        I_DriverLog("Demo recording failed: %s\n", record_demo);
         exit_code = 1;
     }
     demorecording = NULL;
@@ -842,7 +861,7 @@ load_level:
     renderer_destroy(&renderer);
     return exit_code;
 network_failure:
-    fprintf(stderr, "%s\n", neterror);
+    I_DriverLog("%s\n", neterror);
     if (check_tics || !app.running || menuerror) {
         D_QuitNetGame();
         M_Shutdown();
@@ -853,7 +872,7 @@ network_failure:
     D_NetGameError(&app);
     goto main_menu;
 usage:
-    fprintf(stderr, "Invalid arguments. Use --help for command-line options.\n");
+    I_DriverLog("Invalid arguments. Use --help for command-line options.\n");
     return 1;
 help:
     printf("Usage: %s [options] [data-root [map [sprite]]]\n"

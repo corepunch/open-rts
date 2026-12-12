@@ -1,8 +1,13 @@
 #include "engine.h"
+#include "i_platform.h"
 
-gamesettings_t gamesettings = {10, 10, 2};
+#define DEFAULT_SETTINGS {10, 10, 2}
+gamesettings_t gamesettings = DEFAULT_SETTINGS;
 
 const char *D_UserDirectory(void) {
+#ifdef RTS_EMBEDDED
+    return rts_config->user_directory;
+#else
     const char *override = getenv("OPEN_RTS_USER_DIR");
     if (override && *override) return override;
     static char path[1024];
@@ -14,9 +19,16 @@ const char *D_UserDirectory(void) {
         }
     }
     return path;
+#endif
 }
 
 void D_LoadSettings(void) {
+#ifdef RTS_EMBEDDED
+    /* A new profile may not have a settings file yet. */
+    gamesettings = (gamesettings_t)DEFAULT_SETTINGS;
+    S_SetVolume(gamesettings.sound * 10);
+    S_SetMusicVolume(gamesettings.music * 10);
+#endif
     char path[1200];
     M_PathJoin(path, sizeof(path), D_UserDirectory(), "settings.cfg");
     FILE *file = fopen(path, "r");
