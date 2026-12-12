@@ -240,6 +240,10 @@ static bool read_text(const char *name) {
         if (file.bytes[i] == '~' && i + 1 < file.size && isdigit(file.bytes[i + 1])) { ++i; continue; }
         if (file.bytes[i] != '\r') prose[n++] = (char)file.bytes[i];
     }
+    /* Some releases end a briefing with FF or FF CR LF FF. Only strip
+     * markers in the final whitespace run, never bytes inside the text. */
+    for (size_t i = n; i && (isspace((unsigned char)prose[i - 1]) || (uint8_t)prose[i - 1] == 0xff); --i)
+        if ((uint8_t)prose[i - 1] == 0xff) n = i - 1;
     prose[n] = '\0';
     W_FreeFile(&file);
     return true;

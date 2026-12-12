@@ -577,13 +577,15 @@ bool DC_LoadFont(const char *data_root, const char *name,
                  bitmapfont_t *font) {
     if (!data_root || !font) return false;
     memset(font, 0, sizeof(*font));
-    for (int i = 0; i < 128; ++i) font->glyph_index[i] = -1;
     char path[1024];
     M_PathJoin(path, sizeof(path), data_root, name);
     if (!DC_LoadSpriteImage(path, &font->sprite)) return false;
+    /* Localized SPRs continue past ASCII, with the same font_offset as STORYE and SHUMANE. */
     const int font_offset = 31;
+    font->glyph_limit = sizeof(font->glyph_index) / sizeof(font->glyph_index[0]);
+    for (int i = 0; i < font->glyph_limit; ++i) font->glyph_index[i] = -1;
     int max_w = 0, max_h = 0;
-    for (int ch = font_offset; ch < 128; ++ch) {
+    for (int ch = font_offset; ch < font->glyph_limit; ++ch) {
         int frame = ch - font_offset;
         if (frame >= font->sprite.numlumps) break;
         font->glyph_index[ch] = frame;
@@ -595,10 +597,8 @@ bool DC_LoadFont(const char *data_root, const char *name,
     font->native_origin = true;
     font->glyph_size = (isize2_t){max_w, max_h};
     font->line_h = font->glyph_size.h + 1;
-    for (int ch = 0; ch < 128; ++ch) {
-        /* 0x424446: every glyph, including space, advances max width + 1. */
-        font->glyph_width[ch] = (uint8_t)(font->glyph_size.w + 1);
-    }
+    /* 0x424446: every glyph, including space, advances max width + 1. */
+    memset(font->glyph_width, font->glyph_size.w + 1, sizeof(font->glyph_width));
     return true;
 }
 
@@ -659,12 +659,21 @@ void G_InitGame(void) {
 bool G_DoLoadLevel(const char *path, level_t *out) {
     if (!load_dark_colony_map(path, out)) return false;
     char *canonical = realpath(path, NULL);
-    if (!canonical || strlen(canonical) >= sizeof(out->map_path)) {
+    const char *map_path = canonical;
+#if defined(__wasi__) && defined(ENOTCAPABLE)
+    /* A read-only preopen can allow loading a map but deny the readlink
+     * probes inside realpath. The save records an absolute guest filename,
+     * never a host path. Reject relative and unnormalized names as before. */
+    if (!canonical && errno == ENOTCAPABLE && path[0] == '/' &&
+        !strstr(path, "//") && !strstr(path, "/./") && !strstr(path, "/../"))
+        map_path = path;
+#endif
+    if (!map_path || strlen(map_path) >= sizeof(out->map_path)) {
         free(canonical);
         P_FreeLevel(out);
         return false;
     }
-    strcpy(out->map_path, canonical);
+    strcpy(out->map_path, map_path);
     free(canonical);
     DC_InitAlliances(out);
     char root[1024];
