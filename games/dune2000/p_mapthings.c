@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "d2k_local.h"
 
+#include <math.h>
 #include <stdlib.h>
 
 /* Original Templates.bin reserves 60 unit and 100 building records. */
@@ -19,6 +20,8 @@ typedef struct {
 
 typedef struct {
     size_t count;
+    size_t original_count;
+    bool skirmish;
     d2k_placement_t things[];
 } d2k_placements_t;
 
@@ -71,6 +74,109 @@ static d2k_placement_t decode_placement(unsigned special, const level_t *map,
     return placement;
 }
 
+/* Eight multiplayer flags in the MAP, and ten signed five-byte placements
+ * per technology level in TECHPOS.BIN. The network profile uses OpenD2K's
+ * defaults. A map that already supplies its armies bypasses this pass. */
+enum { STARTS = 8, TECH = 7, ESCORT = 10, GROUP_BYTES = 5, BEHAVIOR = 45 };
+
+static int next_start(const ivec2_t *starts, unsigned used) {
+    if (!used) return 0; /* The host takes the first fixed lobby start. */
+    int best = -1, distance = -1;
+    for (int i = 0; i < STARTS; ++i) {
+        if (used & (1u << i)) continue;
+        int nearest = INT_MAX;
+        for (int j = 0; j < STARTS; ++j) {
+            if (!(used & (1u << j))) continue;
+            int dx = starts[i].x - starts[j].x, dy = starts[i].y - starts[j].y;
+            int cells = (int)sqrt((double)dx * dx + (double)dy * dy);
+            if (cells < nearest) nearest = cells;
+        }
+        if (nearest > distance) { best = i; distance = nearest; }
+    }
+    return best;
+}
+
+static bool free_start(const level_t *map, const d2k_placements_t *placements, ivec2_t *cell, int movement) {
+    for (int r = 0; r <= 6; ++r) {
+        for (int y = cell->y - r; y <= cell->y + r; ++y) {
+            for (int x = cell->x - r; x <= cell->x + r; ++x) {
+                if (L_MoveSpeed(map, movement, x, y) <= 0) continue;
+                bool free = true;
+                for (size_t i = 0; i < placements->count; ++i) {
+                    ivec2_t at = placements->things[i].cell;
+                    if (at.x == x && at.y == y) { free = false; break; }
+                }
+                if (free) { *cell = (ivec2_t){x, y}; return true; }
+            }
+        }
+    }
+    return false;
+}
+
+static void net_starts(const char *root, level_t *map, const uint8_t *cells, const uint8_t *templates,
+                       d2k_placements_t *placements) {
+    if (!netgame || !doomcom || doomcom->numplayers < 2 || doomcom->numplayers > STARTS ||
+        D2K_CampaignSide(map->map_path) >= 0) return;
+    for (size_t i = 0; i < placements->count; ++i) {
+        int id = placements->things[i].type - 1;
+        if ((unsigned)id >= D2K_UNIT_TYPES || templates[id * D2K_UNIT_RECORD_BYTES + BEHAVIOR] != 5) return;
+    }
+    ivec2_t starts[STARTS];
+    int found = 0, mcv = -1;
+    for (int i = 0; i < map->width * map->height; ++i) {
+        if (read_u16_le(cells + i * D2K_MAP_CELL_BYTES + 2) != D2K_SPECIAL_START) continue;
+        if (found == STARTS) return;
+        starts[found++] = L_Cell(map, i);
+    }
+    if (found != STARTS) return;
+    for (int i = 0; i < D2K_UNIT_TYPES; ++i)
+        if (templates[i * D2K_UNIT_RECORD_BYTES + BEHAVIOR] == 6) mcv = i;
+    if (mcv < 0) return;
+    blob_t tech = {0};
+    bool have_tech = D2K_ReadAsset(root, "Data/Bin/TECHPOS.BIN", &tech) &&
+                     tech.size == 10 * ESCORT * GROUP_BYTES;
+    unsigned used = 0;
+    unsigned houses[STARTS];
+    ivec2_t cameras[STARTS];
+    for (int side = 0; side < doomcom->numplayers; ++side) {
+        int choice = M_NetPlayerRace(side);
+        unsigned house = (unsigned)choice < 3 ? choice : side % 3;
+        houses[side] = house;
+        int index = next_start(starts, used);
+        if (index < 0) goto invalid;
+        used |= 1u << index;
+        for (int k = -1; k < (have_tech ? ESCORT : 0); ++k) {
+            ivec2_t at = starts[index];
+            unsigned group = templates[mcv * D2K_UNIT_RECORD_BYTES + 1];
+            if (k >= 0) {
+                const uint8_t *row = tech.bytes + (TECH * ESCORT + k) * GROUP_BYTES;
+                if (row[0] == 255 || row[house] == 255) continue;
+                group = row[house];
+                at.x += (int8_t)row[3];
+                at.y += (int8_t)row[4];
+            }
+            int id = house_version(templates, false, group, house);
+            if (id < 0 || !free_start(map, placements, &at, actor_types[id].move_class)) goto invalid;
+            if (k < 0) cameras[side] = at;
+            placements->things[placements->count++] = (d2k_placement_t){.cell = at, .side = side, .type = id + 1};
+        }
+    }
+    for (int side = 0; side < doomcom->numplayers; ++side) {
+        map->player_colors[side] = houses[side];
+        map->player_resources[side][0] = 5000;
+        if (side == consoleplayer) {
+            map->camera = (fvec2_t){cameras[side].x + 0.5f, cameras[side].y + 0.5f};
+            map->has_camera = true;
+        }
+    }
+    placements->skirmish = true;
+    W_FreeFile(&tech);
+    return;
+invalid:
+    placements->count = placements->original_count;
+    W_FreeFile(&tech);
+}
+
 bool D2K_LoadThings(const char *root, level_t *map, const uint8_t *cells) {
     blob_t tiledata, templates;
     if (!D2K_ReadAsset(root, "Data/Bin/TILEDATA.BIN", &tiledata)) return false;
@@ -85,13 +191,15 @@ bool D2K_LoadThings(const char *root, level_t *map, const uint8_t *cells) {
         return false;
     }
     size_t count = (size_t)map->width * map->height;
-    d2k_placements_t *placements = malloc(sizeof(*placements) + count * sizeof(placements->things[0]));
+    size_t capacity = count + (netgame ? STARTS * (1 + ESCORT) : 0);
+    d2k_placements_t *placements = malloc(sizeof(*placements) + capacity * sizeof(placements->things[0]));
     if (!placements) {
         W_FreeFile(&tiledata);
         W_FreeFile(&templates);
         return false;
     }
     placements->count = 0;
+    placements->skirmish = false;
     /* OpenD2K's extended-map pass applies explicit placements before the original queue. */
     for (int extended = 1; extended >= 0; --extended) {
         for (size_t i = 0; i < count; ++i) {
@@ -103,6 +211,8 @@ bool D2K_LoadThings(const char *root, level_t *map, const uint8_t *cells) {
             placements->things[placements->count++] = p;
         }
     }
+    placements->original_count = placements->count;
+    if (netgame) net_starts(root, map, cells, templates.bytes, placements);
     W_FreeFile(&tiledata);
     W_FreeFile(&templates);
     map->mission = placements;
@@ -126,6 +236,7 @@ int P_LoadThings(const char *path) {
         unit->owner = p->side;
         unit->team = p->side;
         unit->allegiance = p->side == consoleplayer ? ALLEGIANCE_PLAYER : ALLEGIANCE_ENEMY;
+        if (placements->skirmish && i < placements->original_count) unit->allegiance = ALLEGIANCE_NEUTRAL;
         unit->core.angle = ANG90 - (angle_t)p->facing * ANG45;
         if (!level.has_camera && p->side == consoleplayer && (unit->traits & MF_SELECTABLE)) {
             level.camera = fixed3_xy_to_fvec2(unit->core.position);

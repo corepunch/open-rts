@@ -162,4 +162,5 @@ const gameinfo_t game_info = {
     .state_coord_mode = RTS_STATE_COORDS_GROUND_OFFSET,
     .selection_marker = {.style = SELECTION_STYLE_DEFAULT},
     .mobj_palette = house_palette,
+    .sound = &d2k_soundinfo,
 };
