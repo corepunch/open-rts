@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "dark-reign.h"
 #include "dr_menu.h"
+#include "../dr_assets.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -24,10 +25,29 @@ static int numpictures;
 
 /* Shell states of 0x579de0 that this port draws. */
 typedef enum { MAIN = 3, SINGLE = 0xa, CREDITS = 0xe, LOAD = 0xf, CUSTOM = 0x10,
-               MISSIONS = 0x13, OPTIONS = 0x14, BRIEFING = 0x1a } shellpage_t;
+               MISSIONS = 0x13, OPTIONS = 0x14, BRIEFING = 0x1a, EXPANSION = 0x100, GALLERY } shellpage_t;
 static shellpage_t page, previous;
 static int side; /* 0xda Freedom Guard or 0xdb Imperium, as the logo ids */
-static bool training;
+static bool training, expansion;
+static char selected_mission[16];
+
+static bool installed(const char *name) {
+    char path[1024];
+    M_PathJoin(path, sizeof(path), root, name);
+    return DR_FileAvailable(path);
+}
+
+#ifdef RTS_SMACKER
+/* Use the installed SMK names. Endings and transitions are also available
+ * for replay without imposing a campaign order on other releases. */
+static const char *const movies[] = {
+    "HELLO.SMK", "INTRO.SMK", "OUTRO.SMK", "SEGUE.SMK",
+    "RSHELLO.SMK", "RSINTRO.SMK", "RSOUTROS.SMK", "RSOUTROX.SMK"
+};
+enum { MOVIE_COUNT = sizeof(movies) / sizeof(*movies), MOVIE_FIRST = 200 };
+static bool has_movie[MOVIE_COUNT];
+static bool have_movies;
+#endif
 
 /* #define NAME value lines of SHELLCFG.H and MLSTRING.CFG. */
 typedef struct { char name[48], value[208]; } define_t;
@@ -174,11 +194,11 @@ static int compare_files(const void *a, const void *b) {
     return strcasecmp(((const fileentry_t *)a)->name, ((const fileentry_t *)b)->name);
 }
 
-/* Custom missions are the scenario directories under scenario/SINGLE other
- * than the editor's DEFAULT template. */
-static bool scan_custom(void) {
+/* The expansion disc also has a Mission folder and adds two sets of
+ * campaign maps. Keep the editor's DEFAULT templates out of the list. */
+static bool scan_folder(const char *folder) {
     char directory[1024];
-    M_PathJoin(directory, sizeof(directory), root, "scenario/SINGLE");
+    M_PathJoin(directory, sizeof(directory), root, folder);
     DIR *dir = opendir(directory);
     if (!dir) return true;
     struct dirent *entry;
@@ -187,9 +207,12 @@ static bool scan_custom(void) {
         if (entry->d_name[0] == '.' || !strcasecmp(entry->d_name, "DEFAULT")) continue;
         fileentry_t file = {0};
         char path[1024];
-        snprintf(file.name, sizeof(file.name), "%s", entry->d_name);
-        snprintf(file.path, sizeof(file.path), "scenario/SINGLE/%s/%s.SCN", entry->d_name, entry->d_name);
+        if (strlen(entry->d_name) >= sizeof(file.name)) continue;
+        strcpy(file.name, entry->d_name);
+        int n = snprintf(file.path, sizeof(file.path), "%s/%s/%s.SCN", folder, entry->d_name, entry->d_name);
+        if (n < 0 || (size_t)n >= sizeof(file.path)) continue;
         M_PathJoin(path, sizeof(path), root, file.path);
+        if (expansion && DR_ExpansionMission(path)) continue;
         FILE *scn = fopen(path, "r");
         if (!scn) continue;
         fclose(scn);
@@ -199,8 +222,14 @@ static bool scan_custom(void) {
         files[numfiles++] = file;
     }
     closedir(dir);
-    if (numfiles) qsort(files, numfiles, sizeof(*files), compare_files);
     return ok;
+}
+
+static bool scan_custom(void) {
+    if (!scan_folder("scenario/SINGLE")) return false;
+    if (expansion && (!scan_folder("scenario/MISSION") || !scan_folder("scenario/FIXED"))) return false;
+    if (numfiles) qsort(files, numfiles, sizeof(*files), compare_files);
+    return true;
 }
 
 static menuitem_t *list(irect_t rect, const char *empty) {
@@ -309,12 +338,16 @@ static void free_screen(void) {
     DR_ScreenClear();
 }
 
-static const char *const mission_names[] = {"M01F", "M01I"};
+static const char *mission_name(void) {
+    if (selected_mission[0]) return selected_mission;
+    if (training) return side == 0x17 ? "T1" : "T2";
+    return side == 0xdb ? "M01I" : "M01F";
+}
 
 static bool load_screen(shellpage_t next) {
     static const struct { shellpage_t page; const char *background; } backgrounds[] = {
-        {MAIN, "main"}, {SINGLE, "single"}, {CREDITS, "credits"}, {LOAD, "loadgame"},
-        {CUSTOM, "custom"}, {MISSIONS, "missions"}, {OPTIONS, "options"},
+        {MAIN, "main"}, {SINGLE, "single"}, {EXPANSION, "single"}, {CREDITS, "credits"}, {LOAD, "loadgame"},
+        {CUSTOM, "custom"}, {MISSIONS, "missions"}, {OPTIONS, "options"}, {GALLERY, "main"},
     };
     free_screen();
     previous = page;
@@ -332,22 +365,58 @@ static bool load_screen(shellpage_t next) {
         outer_button(cfg("BTN_MAIN_SINGLE_X"), cfg("BTN_MAIN_SINGLE_Y"), 160, SINGLE, "SS_SINGLE_PLAYER");
         outer_button(cfg("BTN_MAIN_MULTI_X"), cfg("BTN_MAIN_MULTI_Y"), 160, 0xb, "SS_MULTI_PLAYER");
         outer_button(cfg("BTN_MAIN_INSTANT_X"), cfg("BTN_MAIN_INSTANT_Y"), 160, 0xc, "SS_INSTANT_ACTION");
-        /* The construction kit and the intro movie are outside this port. */
+        /* The construction kit is outside this port. */
         outer_button(cfg("BTN_MAIN_CONSTRUCTION_X"), cfg("BTN_MAIN_CONSTRUCTION_Y"), 160, 6,
                      "SS_CONSTRUCTION_KIT")->enabled = false;
+        bool intro = false;
+#ifdef RTS_SMACKER
+        intro = installed("movies/INTRO.SMK");
+#endif
         outer_button(cfg("BTN_MAIN_REPLAY_X"), cfg("BTN_MAIN_REPLAY_Y"), 160, 2,
-                     "SS_REPLAY_INTRO")->enabled = false;
+                     "SS_REPLAY_INTRO")->enabled = intro;
         outer_button(cfg("BTN_MAIN_CREDITS_X"), cfg("BTN_MAIN_CREDITS_Y"), 160, CREDITS, "SS_CREDITS");
         outer_button(cfg("BTN_MAIN_QUIT_X"), cfg("BTN_MAIN_QUIT_Y"), 160, 4, "SS_QUIT");
+#ifdef RTS_SMACKER
+        if (have_movies) outer_button(424, cfg("BTN_MAIN_REPLAY_Y"), 150, GALLERY, "MOVIES");
+#endif
+        break;
+    case GALLERY:
+#ifdef RTS_SMACKER
+        title("MOVIES", 13);
+        for (int i = 0, row = 0; i < MOVIE_COUNT; ++i)
+            if (has_movie[i]) outer_button(210, 85 + 37 * row++, 220, MOVIE_FIRST + i, movies[i]);
+        outer_button(240, 412, 160, MAIN, "SS_PREVIOUS_MENU");
+#endif
         break;
     case SINGLE:
         title("SS_SINGLE_PLAYER_OPTIONS", 13);
+        if (expansion)
+            outer_button(cfg("BTN_SINGLE_EXPANSION_X"), cfg("BTN_SINGLE_EXPANSION_Y"), 160, EXPANSION, "SS_EXPANSION_PACK");
         outer_button(cfg("BTN_SINGLE_START_X"), cfg("BTN_SINGLE_START_Y"), 160, 0x12, "SS_START_NEW_GAME");
         outer_button(cfg("BTN_SINGLE_LOAD_X"), cfg("BTN_SINGLE_LOAD_Y"), 160, LOAD, "SS_LOAD_SAVED_GAME");
         outer_button(cfg("BTN_SINGLE_CUSTOM_X"), cfg("BTN_SINGLE_CUSTOM_Y"), 160, CUSTOM,
                      "SS_PLAY_CUSTOM_MISSION");
         outer_button(cfg("BTN_SINGLE_PREVIOUS_X"), cfg("BTN_SINGLE_PREVIOUS_Y"), 160, MAIN, "SS_PREVIOUS_MENU");
         break;
+    case EXPANSION: {
+        title("SS_EXPANSION_PACK", 13);
+        for (int faction = 0; faction < 2; ++faction) {
+            int x = 25 + faction * 300;
+            DR_Text((irect_t){x, 84, 290, 24}, MALIGN_CENTER, ss(faction ? "SS_EXP_SHADOWHAND" : "SS_EXP_XENITE"), &fonts[13], NULL, NULL);
+            for (int i = 0; i < 7; ++i) {
+                const char *key = M_va("SS_MISSION_%s_%02d", faction ? "SHADOWHAND" : "XENITE", i);
+                const char *name = M_va("%s%d", faction ? "SH" : "FGX", i + 1);
+                if (installed(M_va("scenario/FIXED/%s/%s.SCN", name, name)) &&
+                    installed(M_va("scenario/FIXED/%s/%s.BRF", name, name)))
+                    outer_button(x, 115 + i * 33, 290, 100 + faction * 7 + i, key);
+            }
+        }
+#ifdef RTS_SMACKER
+        if (installed("movies/RSINTRO.SMK")) outer_button(240, 358, 160, 2, "SS_REPLAY_INTRO");
+#endif
+        outer_button(240, 412, 160, SINGLE, "SS_PREVIOUS_MENU");
+        break;
+    }
     case CUSTOM: {
         int w = cfg("BTN_DEFAULT_WIDTH");
         title("SS_CUSTOM_MISSION_SELECTION", 13);
@@ -420,7 +489,7 @@ static bool load_screen(shellpage_t next) {
     }
     case BRIEFING: {
         bool imperium = side == 0xdb;
-        if (!read_briefing(training ? (side == 0x17 ? "T1" : "T2") : mission_names[imperium])) ok = false;
+        if (!read_briefing(mission_name())) ok = false;
         irect_t text = imperium ? (irect_t){350, 150, 255, 295} : (irect_t){25, 20, 275, 340};
         menuitem_t *box = DR_Text(text, 0, "", &fonts[8], NULL, NULL);
         if (box) { box->text[0] = ' '; box->prose = prose; }
@@ -481,16 +550,42 @@ void DR_ShellReturn(app_t *app) {
 }
 
 static void activate(app_t *app, int id) {
+#ifdef RTS_SMACKER
+    const char *movie = NULL;
+    if ((page == MAIN || page == EXPANSION) && id == 2)
+        movie = page == MAIN ? "INTRO.SMK" : "RSINTRO.SMK";
+    if (page == GALLERY && id >= MOVIE_FIRST && id < MOVIE_FIRST + MOVIE_COUNT)
+        movie = movies[id - MOVIE_FIRST];
+    if (movie) {
+        char path[1024];
+        M_PathJoin(path, sizeof(path), root, M_va("movies/%s", movie));
+        if (I_PlaySmacker(app, path, snd_volume) < 0) app->running = false;
+        return;
+    }
+#endif
     switch (page) {
     case MAIN:
         if (id == 4) app->running = false;
         else if (id == 0xb || id == 0xc) {
             if (!DR_MultiOpen(app, root, id == 0xc)) fail(app);
-        } else if (id == SINGLE || id == CREDITS) go(app, id);
+        } else if (id == SINGLE || id == CREDITS || id == GALLERY) go(app, id);
+        break;
+    case GALLERY:
+        if (id == MAIN) go(app, MAIN);
         break;
     case SINGLE:
-        if (id == 0x12) { training = false; go(app, MISSIONS); }
-        else if (id == LOAD || id == CUSTOM || id == MAIN) go(app, id);
+        if (id == 0x12) { selected_mission[0] = 0; training = false; go(app, MISSIONS); }
+        else if (id == LOAD || id == CUSTOM || id == MAIN || id == EXPANSION) go(app, id);
+        break;
+    case EXPANSION:
+        if (id == SINGLE) go(app, SINGLE);
+        else if (id >= 100 && id < 114) {
+            bool shadow = id >= 107;
+            side = shadow ? 0xdb : 0xda;
+            training = false;
+            snprintf(selected_mission, sizeof(selected_mission), "%s%d", shadow ? "SH" : "FGX", (id - 100) % 7 + 1);
+            go(app, BRIEFING);
+        }
         break;
     case CUSTOM: {
         const menuitem_t *missions = &drscreen.items[3];
@@ -513,9 +608,9 @@ static void activate(app_t *app, int id) {
         else if (id == 0x66) go(app, OPTIONS);
         break;
     case BRIEFING:
-        if (id == 9) go(app, MISSIONS);
+        if (id == 9) go(app, selected_mission[0] ? EXPANSION : MISSIONS);
         else if (id == 5) {
-            const char *mission = training ? (side == 0x17 ? "T1" : "T2") : mission_names[side == 0xdb];
+            const char *mission = mission_name();
             start_level(M_va("scenario/FIXED/%s/%s.SCN", mission, mission));
         }
         break;
@@ -578,8 +673,20 @@ bool G_InitMenus(app_t *app, const char *data_root) {
     drscreen.menu.app = app;
     if (strlen(data_root) >= sizeof(root)) return false;
     strcpy(root, data_root);
+#ifdef RTS_SMACKER
+    have_movies = false;
+    for (int i = 0; i < MOVIE_COUNT; ++i) {
+        has_movie[i] = installed(M_va("movies/%s", movies[i]));
+        if (has_movie[i]) have_movies = true;
+    }
+#endif
     bool ok = read_defines("shell/SHELLCFG.H", &config, &numconfig) &&
               read_defines("local/MLSTRING.CFG", &strings, &numstrings) && DR_ShellOpen(root);
+    selected_mission[0] = 0;
+    expansion = ok && cfg("BTN_SINGLE_EXPANSION_Y") > 0 &&
+                installed("scenario/FIXED/SH1/SH1.SCN") && installed("scenario/FIXED/FGX1/FGX1.SCN") &&
+                read_defines("local/MlstrnEx.cfg", &strings, &numstrings) &&
+                lookup(strings, numstrings, "SS_EXPANSION_PACK");
     /* 0x579685: font slots come from FONT_n_NAME. */
     for (int i = 0; ok && i < DR_NUMFONTS; ++i) {
         const char *name = lookup(config, numconfig, M_va("FONT_%d_NAME", i));
