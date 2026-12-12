@@ -57,6 +57,27 @@ The following are static file offsets, inspected without executing it.
   AOPTIONS.MID in menus and world-specific MIDI in levels are presentation
   choices. There are no film assets in this CD image.
 
+## WinZ menu sprites
+
+The WinZ menu mapping requires both the level catalog above and an
+independent match for the sprite directory. Its two-byte count (7,302)
+and 7,302 little-endian offsets occupy 29,210 bytes with FNV-1a
+`58b2ed7f`. An unrecognized directory keeps the DOS menu IDs.
+
+The two 84-character strips start at 831 and 915. In this directory
+sprite 830 is a 32 × 16 panel. The ID offsets below apply only to the
+menu images used by this port.
+
+| DOS menu IDs | WinZ offset | Example |
+|---|---:|---|
+| 1118–1136 | +9 | 1138 matches MANE.LBM at (16, 24) |
+| 2869–3768 | +11 | 3602 matches MULTI.LBM at (24, 24) |
+| 6640–6913 | +91 | 7003 and 7004 form the Start button panel |
+
+The active 640 × 400 pixels matched between native SDL and WAMR on
+the main menu, both replay lists, two- and three-player setup, and the
+waiting lobby.
+
 ## Verification and limits
 
 All 97 shipped MAP files (92 indexed maps and five alternate files)

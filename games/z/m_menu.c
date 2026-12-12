@@ -401,6 +401,27 @@ static void map_entry(mapentry_t *out, const blob_t *levels, int number, int pla
     out->players = players;
 }
 
+/* A WinZ level catalog can be installed alongside DOS art. Match the
+ * sprite count and offset table from SPRITES.EXP independently. */
+static bool winz_menu_sprites(const char *root) {
+    char path[1200];
+    M_PathJoin(path, sizeof(path), root, "SPRITES.RSC");
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    uint32_t hash = UINT32_C(2166136261);
+    uint8_t block[1024];
+    size_t left = 2 + 7302 * 4;
+    while (left) {
+        size_t bytes = left < sizeof(block) ? left : sizeof(block);
+        if (fread(block, 1, bytes, file) != bytes) break;
+        for (size_t i = 0; i < bytes; ++i)
+            hash = (hash ^ block[i]) * UINT32_C(16777619);
+        left -= bytes;
+    }
+    fclose(file);
+    return !left && hash == UINT32_C(0x58b2ed7f);
+}
+
 bool G_InitMenus(app_t *app, const char *data_root) {
     G_ShutdownMenus();
     const char *root = data_root && *data_root ? data_root : g_game_default_root;
@@ -413,26 +434,6 @@ bool G_InitMenus(app_t *app, const char *data_root) {
         bool ok = W_DecodeLBM(&blob, &backgrounds[i]);
         W_FreeFile(&blob);
         if (!ok || backgrounds[i].frame_size.w != 320 || backgrounds[i].frame_size.h != 200) goto fail;
-    }
-    if (!Z_LoadUISprites(root, images, sizeof(images) / sizeof(*images), &pictures)) goto fail;
-    /* 0x57002: bright 830..913, dim +84; widths from 0x11cc84. */
-    static const uint8_t widths[] = {
-        4,3,4,6,4,6,6,3,3,3,7,6,3,5,4,6,4,4,4,4,5,4,4,4,4,4,3,4,4,4,4,6,
-        5,5,6,5,6,5,5,5,5,4,6,5,5,6,5,5,5,6,5,5,4,5,5,6,5,6,5,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,2,4,5,4,6,4,4,4,5,4,4,4,4,4,6,4,4,5};
-    for (int f = 0; f < 2; ++f) {
-        bitmapfont_t *font = &fonts[f];
-        int indices[85]; for (int i = 0; i < 84; ++i) indices[i] = 830 + f * 84 + i;
-        indices[84] = -1; /* 0x57098 advances spaces without drawing a sprite. */
-        if (!Z_LoadUISprites(root, indices, 85, &font->sprite)) goto fail;
-        for (int ch = 0; ch < 256; ++ch) font->glyph_index[ch] = -1;
-        for (int ch = 32; ch <= 122; ++ch) {
-            font->glyph_width[ch] = widths[ch - 32];
-            if (ch >= 33 && ch <= 90) font->glyph_index[ch] = ch - 33;
-            if (ch >= 97) font->glyph_index[ch] = 58 + ch - 97;
-        }
-        font->glyph_index[' '] = 84; font->glyph_width[' '] = 8;
-        font->glyph_size = (isize2_t){8,8}; font->line_h = 10;
     }
     M_PathJoin(path, sizeof(path), root, "LEVELS.DAT");
     blob_t levels;
@@ -451,6 +452,37 @@ bool G_InitMenus(app_t *app, const char *data_root) {
     }
     W_FreeFile(&levels);
     if (!ok) goto fail;
+
+    /* Keep DOS IDs in the menu definitions. WinZ inserted images between
+     * those groups, including a single image before the two font strips. */
+    bool winz = expansion && winz_menu_sprites(root);
+    enum { NUM_IMAGES = sizeof(images) / sizeof(*images) };
+    int overlay[NUM_IMAGES];
+    for (int i = 0; i < NUM_IMAGES; ++i) {
+        int id = images[i];
+        if (winz) id += id >= 6640 ? 91 : id >= 2869 ? 11 : 9;
+        overlay[i] = id;
+    }
+    if (!Z_LoadUISprites(root, overlay, NUM_IMAGES, &pictures)) goto fail;
+    /* 0x57002: bright 830..913, dim +84; widths from 0x11cc84. */
+    static const uint8_t widths[] = {
+        4,3,4,6,4,6,6,3,3,3,7,6,3,5,4,6,4,4,4,4,5,4,4,4,4,4,3,4,4,4,4,6,
+        5,5,6,5,6,5,5,5,5,4,6,5,5,6,5,5,5,6,5,5,4,5,5,6,5,6,5,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,2,4,5,4,6,4,4,4,5,4,4,4,4,4,6,4,4,5};
+    for (int f = 0; f < 2; ++f) {
+        bitmapfont_t *font = &fonts[f];
+        int indices[85]; for (int i = 0; i < 84; ++i) indices[i] = (winz ? 831 : 830) + f * 84 + i;
+        indices[84] = -1; /* 0x57098 advances spaces without drawing a sprite. */
+        if (!Z_LoadUISprites(root, indices, 85, &font->sprite)) goto fail;
+        for (int ch = 0; ch < 256; ++ch) font->glyph_index[ch] = -1;
+        for (int ch = 32; ch <= 122; ++ch) {
+            font->glyph_width[ch] = widths[ch - 32];
+            if (ch >= 33 && ch <= 90) font->glyph_index[ch] = ch - 33;
+            if (ch >= 97) font->glyph_index[ch] = 58 + ch - 97;
+        }
+        font->glyph_index[' '] = 84; font->glyph_width[' '] = 8;
+        font->glyph_size = (isize2_t){8,8}; font->line_h = 10;
+    }
     players = 2; selectedmap = 0;
     initialized = true;
     return true;
