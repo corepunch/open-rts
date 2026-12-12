@@ -713,6 +713,9 @@ const netgame_t *I_NetGames(int *count) {
         if (now >= discovery_retry) I_QueryNetGames(NULL);
         doomcom->command = CMD_GET;
         I_NetCmd();
+        /* An OFFER received above may have a later timestamp than the
+         * start of this poll. Use the same clock after recording offers. */
+        now = I_GetTicks64();
         for (int i = 0; i < numgames; ) {
             if (now - games[i].seen > 3000) {
                 memmove(&games[i], &games[i + 1], (size_t)(--numgames - i) * sizeof(*games));

@@ -705,9 +705,32 @@ static ivec2_t text_origin(const menuitem_t *item, irect_t rect, isize2_t text) 
     return at;
 }
 
+static void draw_small_prose(irect_t box, const char *text, uint32_t ink) {
+    int columns = box.w / 6;
+    for (int y = box.y; *text && columns > 0 && y + 7 <= box.y + box.h; y += 12) {
+        char line[256];
+        size_t count = strcspn(text, "\n");
+        if (count > (size_t)columns) {
+            count = (size_t)columns;
+            while (count && text[count] != ' ') --count;
+            if (!count) count = (size_t)columns;
+        }
+        if (count >= sizeof(line)) count = sizeof(line) - 1;
+        memcpy(line, text, count);
+        line[count] = '\0';
+        V_DrawSmallText((irect_t){box.x, y, box.w, 7}, line, ink, V_DrawSize());
+        text += count;
+        while (*text == ' ' || *text == '\n') ++text;
+    }
+}
+
 static void draw_text(const menuitem_t *item, menustate_t state, irect_t rect, bool caret) {
     const bitmapfont_t *font = state_font(item, state);
     if (!font) {
+        if (item->prose) {
+            draw_small_prose(rect, item->prose, item->ink ? item->ink : 0xffdce6dcu);
+            return;
+        }
         if (!item->text[0]) return;
         ivec2_t at = text_origin(item, rect, (isize2_t){(int)strlen(item->text) * 6, 7});
         V_DrawSmallText((irect_t){at.x, at.y, rect.w - item->inset.x, 7}, item->text,
@@ -774,10 +797,14 @@ static void draw_list(const menu_t *menu, const menuitem_t *item, irect_t rect) 
             irect_t line = {rect.x, rect.y + i * item->row_height, rect.w, item->row_height};
             M_MenuDrawPicture(item, state, line);
             if (selected && item->color) V_FillRect(line, V_NearestIndex(item->color));
-            if (font && item->row)
-                V_DrawText(ivec2_add((ivec2_t){line.x, line.y}, item->inset), font,
-                           item->row(item, row), text_remap(item, font, state,
-                           item->look[state].ink ? item->look[state].ink : item->ink, tint));
+            if (!item->row) continue;
+            uint32_t ink = item->look[state].ink ? item->look[state].ink : item->ink;
+            ivec2_t at = ivec2_add((ivec2_t){line.x, line.y}, item->inset);
+            if (font)
+                V_DrawText(at, font, item->row(item, row), text_remap(item, font, state, ink, tint));
+            else if (!item->ownerdraw)
+                V_DrawSmallText((irect_t){at.x, at.y, line.w - item->inset.x, 7},
+                                item->row(item, row), ink ? ink : 0xffdce6dcu, V_DrawSize());
         }
     }
     if (item->ownerdraw) item->ownerdraw(menu, item, rect);
@@ -888,23 +915,7 @@ static void draw_message(void) {
     V_DrawRectOutline(box, V_NearestIndex(0xffdce6dcu));
     V_DrawSmallText((irect_t){box.x + 12, box.y + 12, box.w - 24, 7},
                     "NETWORK GAME ENDED", 0xffdce6dcu, space);
-    int columns = (box.w - 24) / 6;
-    const char *text = message;
-    for (int y = box.y + 36; *text && columns > 0 && y < box.y + box.h - 28; y += 12) {
-        char line[256];
-        size_t count = strcspn(text, "\n");
-        if (count > (size_t)columns) {
-            count = (size_t)columns;
-            while (count && text[count] != ' ') --count;
-            if (!count) count = (size_t)columns;
-        }
-        if (count >= sizeof(line)) count = sizeof(line) - 1;
-        memcpy(line, text, count);
-        line[count] = '\0';
-        V_DrawSmallText((irect_t){box.x + 12, y, box.w - 24, 7}, line, 0xffdce6dcu, space);
-        text += count;
-        while (*text == ' ' || *text == '\n') ++text;
-    }
+    draw_small_prose((irect_t){box.x + 12, box.y + 36, box.w - 24, box.h - 58}, message, 0xffdce6dcu);
     V_DrawSmallText((irect_t){box.x + 12, box.y + box.h - 19, box.w - 24, 7},
                     "ENTER / ESC / CLICK TO CONTINUE", 0xffdce6dcu, space);
 }
