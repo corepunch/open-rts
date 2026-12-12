@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "engine.h"
 #include "dark-reign.h"
+#include "dr_assets.h"
 #include "info.h"
 
 #include <ctype.h>
@@ -116,15 +117,62 @@ static void root_from_map(const char *map_path, char *root, size_t root_size) {
     memcpy(root, map_path, len); root[len] = '\0';
 }
 
-static void load_definitions(const char *map_path, Definitions *defs) {
+/* Shadowhand supplies separate tables. Do not apply their adjustments to
+ * the base campaign or custom maps sharing the same installation. */
+bool DR_ExpansionMission(const char *path) {
+    const char *name = path ? strcasestr(path, "/scenario/FIXED/") : NULL;
+    if (!name) return false;
+    name += strlen("/scenario/FIXED/");
+    if (!strncasecmp(name, "FGX", 3)) name += 3;
+    else if (!strncasecmp(name, "SH", 2)) name += 2;
+    else return false;
+    return name[0] >= '1' && name[0] <= '7' && name[1] == '/';
+}
+
+/* SetSide(4) and SetSide(5) are the Xenite and Shadowhand definitions.
+ * Some bonus and multiplayer scenarios use these teams outside FIXED. */
+static bool expansion_scenario(const char *path, const char *text) {
+    if (DR_ExpansionMission(path)) return true;
+    for (const char *p = text; p && (p = strstr(p, "SetTeamSide(")); ++p) {
+        const char *side = p + strlen("SetTeamSide(");
+        if ((side[0] == '4' || side[0] == '5') && side[1] == ')' && !is_commented_call(text, p)) return true;
+    }
+    return false;
+}
+
+static char *definition_file(const char *root, const char *name, bool expansion) {
+    char path[1024];
+    if (expansion) {
+        M_PathJoin(path, sizeof(path), root, M_va("deftxtex/%s", name));
+        char *data = DR_FileAvailable(path) ? load_text_file(path) : NULL;
+        if (data) return data;
+    }
+    M_PathJoin(path, sizeof(path), root, M_va("deftxt/%s", name));
+    return load_text_file(path);
+}
+
+/* FGX3 and Tribewar define FGXGrendelRider2 and GrayGrendel only in
+ * their own complete Units.txt. Leave the base missions' tables alone. */
+static char *unit_definitions(const char *root, const char *map_path, bool expansion) {
+    if (expansion && (DR_ExpansionMission(map_path) || strcasestr(map_path, "/scenario/MISSION/"))) {
+        const char *slash = strrchr(map_path, '/');
+        const char *path = M_va("%.*s/Units.txt", (int)(slash - map_path), map_path);
+        char *data = path && DR_FileAvailable(path) ? load_text_file(path) : NULL;
+        if (data) return data;
+    }
+    return definition_file(root, "UNITS.TXT", expansion);
+}
+
+static void load_definitions(const char *map_path, const char *text, Definitions *defs) {
     memset(defs, 0, sizeof(*defs));
-    char root[1024], path[1024];
+    char root[1024];
     root_from_map(map_path, root, sizeof(root));
-    M_PathJoin(path, sizeof(path), root, "deftxt/UNITS.TXT");   defs->units     = load_text_file(path);
-    M_PathJoin(path, sizeof(path), root, "deftxt/BUILD.TXT");   defs->buildings = load_text_file(path);
-    M_PathJoin(path, sizeof(path), root, "deftxt/OVERLAY.TXT"); defs->overlay   = load_text_file(path);
-    M_PathJoin(path, sizeof(path), root, "deftxt/ANIMATE.TXT"); defs->animate   = load_text_file(path);
-    M_PathJoin(path, sizeof(path), root, "deftxt/OVLEFF.TXT"); defs->effects   = load_text_file(path);
+    bool expansion = expansion_scenario(map_path, text);
+    defs->units = unit_definitions(root, map_path, expansion);
+    defs->buildings = definition_file(root, "BUILD.TXT", expansion);
+    defs->overlay = definition_file(root, "OVERLAY.TXT", expansion);
+    defs->animate = definition_file(root, "ANIMATE.TXT", expansion);
+    defs->effects = definition_file(root, "OVLEFF.TXT", expansion);
 }
 
 static void free_definitions(Definitions *defs) {
@@ -208,6 +256,41 @@ static int find_call_args(const char *body, size_t body_len, const char *call,
     return count;
 }
 
+/* The retail definitions and info.c share the SetType / doomednum key.
+ * Retain the actual filenames and order from each game's definition file. */
+bool DR_ReadVoices(const char *root, const char *map_path, dr_voice_t *voices) {
+    char scn_path[1024];
+    scn_path_from_map(map_path, scn_path, sizeof(scn_path));
+    char *scene = DR_FileAvailable(scn_path) ? load_text_file(scn_path) : NULL;
+    bool expansion = expansion_scenario(map_path, scene);
+    free(scene);
+    for (int building = 0; building < 2; ++building) {
+        const char *tag = building ? "DefineBuildingType" : "DefineUnitType";
+        char *text = building ? definition_file(root, "BUILD.TXT", expansion) : unit_definitions(root, map_path, expansion);
+        if (!text) continue;
+        for (const char *p = text; (p = strcasestr(p, tag)); ) {
+            char name[96], type[32];
+            const char *body;
+            size_t size;
+            p += strlen(tag);
+            if (is_commented_call(text, p) || sscanf(p, "(%95[^)]", name) != 1 ||
+                !find_definition_block(text, tag, name, &body, &size) ||
+                !find_call_arg(body, size, "SetType", type, sizeof(type))) continue;
+            int id = atoi(type);
+            if (id <= 0) continue;
+            for (int i = 1; i < NUMMOBJTYPES; ++i) {
+                if (mobjinfo[i].doomednum != id) continue;
+                dr_voice_t *voice = &voices[i];
+                find_call_args(body, size, "SetSelectSounds", voice->select, 4);
+                find_call_args(body, size, "SetResponseSounds", voice->reply, 4);
+                find_call_arg(body, size, "SetDeathSfx", voice->death, sizeof(voice->death));
+            }
+        }
+        free(text);
+    }
+    return expansion;
+}
+
 static bool resolve_animation_sprite(const Definitions *defs,
                                                 const char *animation_name,
                                                 char *sprite_name, size_t sprite_name_size) {
@@ -226,7 +309,7 @@ static bool load_mission(const char *path, const char *text, level_t *map) {
     const char *tech = strstr(text, "SetTechLevel(");
     if (tech) sscanf(tech, "SetTechLevel(%d", &mission->tech_level);
     Definitions defs;
-    load_definitions(path, &defs);
+    load_definitions(path, text, &defs);
     const char *sources[] = {defs.units, defs.buildings};
     for (int source = 0; source < 2; ++source) {
         const char *tag = source ? "DefineBuildingType" : "DefineUnitType";
@@ -505,7 +588,7 @@ static void add_dark_reign_decoration(level_t *map, const VisualSpec *spec,
 
 static void load_dark_reign_decorations(const char *map_path, char *text, level_t *map) {
     Definitions defs;
-    load_definitions(map_path, &defs);
+    load_definitions(map_path, text, &defs);
     char *cursor = text;
     while (map->decoration_count < MAX_DECORATIONS) {
         char *thing_hit    = strstr(cursor, "AddThingAt(");
@@ -624,7 +707,7 @@ static void detect_tileset_from_mm(const char *map_path, char *tileset, size_t t
     char mm_path[1024];
     mm_path_from_map(map_path, mm_path, sizeof(mm_path));
     blob_t blob;
-    if (!W_ReadFile(mm_path, &blob)) return;
+    if (!DR_FileAvailable(mm_path) || !W_ReadFile(mm_path, &blob)) return;
     if (blob.size >= 28) {
         char raw[17]; memcpy(raw, blob.bytes + 12, 16); raw[16] = '\0';
         size_t n = strnlen(raw, sizeof(raw));
@@ -888,6 +971,7 @@ bool load_dark_map(const char *map_path, level_t *out) {
         }
     }
 
+    snprintf(out->map_path, sizeof(out->map_path), "%s", map_path);
     size_t map_len = strlen(map_path);
     if (map_len >= 4 && strcasecmp(map_path + map_len - 4, ".SCN") == 0) {
         char terrain_path[1024];
@@ -1048,12 +1132,12 @@ static bool team_plays(int team) {
 
 int load_dark_reign_initial_units(const char *map_path) {
     Definitions defs;
-    load_definitions(map_path, &defs);
     char scn_path[1024];
     scn_path_from_map(map_path, scn_path, sizeof(scn_path));
     blob_t blob;
-    if (!W_ReadFile(scn_path, &blob)) { free_definitions(&defs); return 0; }
+    if (!W_ReadFile(scn_path, &blob)) return 0;
     char *text = (char *)blob.bytes;
+    load_definitions(map_path, text, &defs);
 
     int count = 0;
     bool has_player_unit = false;
@@ -1087,7 +1171,7 @@ int load_dark_reign_initial_units(const char *map_path) {
             }
             uint16_t type = building ? building_actor(&defs, unit_type) : 0;
             if (building && !type) { cursor = hit + strlen("AddBuildingAt("); continue; }
-            if (!building) snprintf(unit_type, sizeof(unit_type), "%s", side_unit(unit_type, current_team));
+
             if (gx >= 0 && gy >= 0 && team_plays(current_team)) {
                 mobj_t *unit = P_SpawnMobj(fixed3_zero(), type);
                 if (!unit) break;
@@ -1101,13 +1185,16 @@ int load_dark_reign_initial_units(const char *map_path) {
                 P_MobjSetSelected(unit, unit->owner == 0 && count == 0);
                 if (!building) {
                     VisualSpec visual;
-                    if (resolve_unit_visual(&defs, unit_type, &visual)) {
+                    /* side_unit can return its input. Never pass the same
+                     * buffer as source and destination of snprintf. */
+                    const char *chosen = side_unit(unit_type, current_team);
+                    if (resolve_unit_visual(&defs, chosen, &visual)) {
                         snprintf(unit->core.sprite_name,
                                  sizeof(unit->core.sprite_name), "%s", visual.sprite_name);
                     } else {
                         snprintf(unit->core.sprite_name,
                                  sizeof(unit->core.sprite_name), "%s", DEFAULT_UNIT_SPR);
-                        fprintf(stderr, "warning: unresolved Dark Reign unit type %s\n", unit_type);
+                        fprintf(stderr, "warning: unresolved Dark Reign unit type %s\n", chosen);
                     }
                 }
                 count++;
