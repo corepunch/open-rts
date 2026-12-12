@@ -180,4 +180,5 @@ const gameinfo_t game_info = {
     .range_bonus = Z_AttackRangeBonus,
     .can_target = Z_CanTarget,
     .hit_damage = Z_HitDamage,
+    .sound = &z_soundinfo,
 };

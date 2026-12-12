@@ -11,7 +11,7 @@
 enum { MAIN, REPLAY, LOAD, SCORES, MULTI, BROWSE, LOBBY };
 enum { NEW = 1, RESTORE, REPLAY_LEVEL, MULTIPLAYER, HIGH_SCORE, QUIT,
        LIST, FILENAME, ACCEPT, CANCEL, LINK, MAP, PLAYERS, NAME, CONFIGURE,
-       CONNECT, DISCONNECT, STATUS, SESSIONS };
+       CONNECT, DISCONNECT, STATUS, SESSIONS, CAMPAIGN };
 static int page, players = 2, selectedmap;
 static bool initialized, waiting;
 static char launch[1024], playername[17] = "Player";
@@ -30,13 +30,16 @@ static const int images[] = {
     3595,3596,3597,3608,3760,3761,3768,3762,3763,3764,3765,3766,3767,
     6647,6648,6653,3598,3603,3604,3606,3607,6640,6641,6642,6643,6912,6913
 };
-/* 0x11cd35 points to three eight-byte lists, terminated with 0xff. */
-static const uint8_t multiplayer_maps[3][6] = {
-    {26,27,28,29,31,32}, {40,38,22,37,39,0xff}, {33,35,24,23,21,0xff}
+/* DOS 0x11cd35 and WinZ 0x169a29, 0x169a98 and 0x169afb. The three
+ * WinZ lists start with their DOS entries and append the expansion maps. */
+static const uint8_t multiplayer_maps[3][28] = {
+    {26,27,28,29,31,32,71,72,73,74,75,76,51,52,92,53,54,93,55,56,94,57,58,95,59,60,96},
+    {40,38,22,37,39,77,78,79,80,81,61,62,63,64,65},
+    {33,35,24,23,21,82,83,84,85,86,66,67,68,69,70}
 };
 typedef struct { char title[21], path[40]; int players; } mapentry_t;
-static mapentry_t campaign[20], maps[16];
-static int nummaps;
+static mapentry_t campaign[35], maps[57];
+static int numcampaign, campaign_start, nummaps;
 typedef struct { char path[1200]; saveinfo_t info; } saveentry_t;
 static saveentry_t *saves;
 static int numsaves;
@@ -114,7 +117,7 @@ static menuitem_t *text(int id, irect_t rect, const char *value) {
 static const char *row(const menuitem_t *item, int index) {
     (void)item;
     if (page == LOAD) return index >= 0 && index < numsaves ? saves[index].info.name : "";
-    return index >= 0 && index < 20 ? campaign[index].title : "";
+    return index >= 0 && index < item->rows ? campaign[campaign_start + index].title : "";
 }
 
 static const char *session_row(const menuitem_t *item, int index) {
@@ -172,6 +175,7 @@ static void open_page(int next) {
         if (page == LOAD || page == REPLAY) {
             if (page == LOAD) read_saves();
             menuitem_t *list = add(MI_LIST, LIST, (irect_t){187,90,93,50});
+            campaign_start = 0;
             list->rows = page == LOAD ? numsaves : 20;
             list->value = list->rows ? 0 : -1;
             list->row = row; list->row_height = 10;
@@ -181,6 +185,13 @@ static void open_page(int next) {
             text(FILENAME, (irect_t){236,68,58,10}, "");
             button(CANCEL, (irect_t){190,151,41,15}, -1, (ivec2_t){0}, SDLK_ESCAPE);
             button(ACCEPT, (irect_t){245,151,40,15}, -1, (ivec2_t){0}, SDLK_RETURN);
+            if (page == REPLAY && numcampaign > 20) {
+                menuitem_t *toggle = add(MI_BUTTON, CAMPAIGN, (irect_t){187,171,108,14});
+                toggle->fill = 0xff191422u;
+                toggle->align = MALIGN_CENTER;
+                toggle->hotkey = SDLK_e;
+                strcpy(toggle->text, "EXPANSION");
+            }
             menu.itemOn = (int)(list - items);
         }
     } else {
@@ -317,6 +328,15 @@ static void routine(menu_t *screen, menuitem_t *item, menuaction_t action) {
     case HIGH_SCORE: open_page(SCORES); break;
     case QUIT: M_MenuQuitGame(screen, item, action); break;
     case CANCEL: escape(screen); break;
+    case CAMPAIGN: {
+        menuitem_t *list = M_MenuFind(screen, LIST);
+        campaign_start = campaign_start ? 0 : 20;
+        M_MenuSetRows(list, campaign_start ? numcampaign - 20 : 20);
+        list->first_row = list->value = 0;
+        strcpy(item->text, campaign_start ? "ORIGINAL" : "EXPANSION");
+        menu.itemOn = (int)(list - items);
+        break;
+    }
     case LIST: if (page != LOAD && page != REPLAY) break; /* Enter on a list loads. */
         /* fall through */
     case ACCEPT: {
@@ -333,7 +353,7 @@ static void routine(menu_t *screen, menuitem_t *item, menuaction_t action) {
             snprintf(g_loadfile, sizeof(g_loadfile), "%s", save->path);
             snprintf(launch, sizeof(launch), "%s", absolute);
             free(absolute);
-        } else snprintf(launch, sizeof(launch), "%s", campaign[list->value].path);
+        } else snprintf(launch, sizeof(launch), "%s", campaign[campaign_start + list->value].path);
         menumap = launch; M_ClearMenus(); break;
     }
     case MAP:
@@ -374,6 +394,13 @@ static void routine(menu_t *screen, menuitem_t *item, menuaction_t action) {
     }
 }
 
+static void map_entry(mapentry_t *out, const blob_t *levels, int number, int players) {
+    const char *record = (const char *)levels->bytes + number * Z_LEVEL_BYTES;
+    snprintf(out->title, sizeof(out->title), "%.20s", record);
+    snprintf(out->path, sizeof(out->path), "LEVEL%02d/LEVEL%02d.MAP", number, number);
+    out->players = players;
+}
+
 bool G_InitMenus(app_t *app, const char *data_root) {
     G_ShutdownMenus();
     const char *root = data_root && *data_root ? data_root : g_game_default_root;
@@ -410,18 +437,17 @@ bool G_InitMenus(app_t *app, const char *data_root) {
     M_PathJoin(path, sizeof(path), root, "LEVELS.DAT");
     blob_t levels;
     if (!W_ReadFile(path, &levels)) goto fail;
-    bool ok = levels.size >= 51 * 240;
-    for (int i = 0; ok && i < 20; ++i) {
-        snprintf(campaign[i].title, sizeof(campaign[i].title), "%.20s", (char *)levels.bytes + (i + 1) * 240);
-        snprintf(campaign[i].path, sizeof(campaign[i].path), "LEVEL%02d/LEVEL%02d.MAP", i + 1, i + 1);
+    bool ok = levels.size >= Z_LEVELS * Z_LEVEL_BYTES;
+    bool expansion = Z_IsExpansionCatalog(&levels);
+    numcampaign = nummaps = 0;
+    for (int i = 1; ok && i <= 20; ++i) map_entry(&campaign[numcampaign++], &levels, i, 1);
+    if (expansion) {
+        for (int i = 41; i <= 50; ++i) map_entry(&campaign[numcampaign++], &levels, i, 1);
+        for (int i = 87; i <= 91; ++i) map_entry(&campaign[numcampaign++], &levels, i, 1);
     }
-    nummaps = 0;
-    for (int p = 0; ok && p < 3; ++p) for (int m = 0; m < 6 && multiplayer_maps[p][m] != 0xff; ++m) {
-        int levelnum = multiplayer_maps[p][m];
-        mapentry_t *entry = &maps[nummaps++];
-        entry->players = p + 2;
-        snprintf(entry->title, sizeof(entry->title), "%.20s", (char *)levels.bytes + levelnum * 240);
-        snprintf(entry->path, sizeof(entry->path), "LEVEL%02d/LEVEL%02d.MAP", levelnum, levelnum);
+    for (int p = 0; ok && p < 3; ++p) for (int m = 0; multiplayer_maps[p][m]; ++m) {
+        int number = multiplayer_maps[p][m];
+        if (number < Z_LEVELS || expansion) map_entry(&maps[nummaps++], &levels, number, p + 2);
     }
     W_FreeFile(&levels);
     if (!ok) goto fail;
