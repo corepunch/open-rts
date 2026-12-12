@@ -2,22 +2,12 @@
 
 #ifdef RTS_MOVIES
 #include "i_platform.h"
-#include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
+#include "movie/player.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-// Both Dark Colony editions use 320x180 at 15 fps with unsigned mono PCM.
-enum {
-    MOVIE_WIDTH = 320,
-    MOVIE_HEIGHT = 180,
-    MOVIE_FPS = 15,
-    MOVIE_RATE = 11025,
-    MOVIE_SAMPLES = MOVIE_RATE / MOVIE_FPS,
-};
-
-typedef struct {
+struct movie_s {
 #ifndef RTS_EMBEDDED
     SDL_Renderer *renderer;
     SDL_Texture *texture;
@@ -29,45 +19,40 @@ typedef struct {
     unsigned volume;
     uint64_t start;
     unsigned tick;
-} movie_t;
+};
 
 static inline uint8_t clamp_byte(int value) {
     return value < 0 ? 0 : value > 255 ? 255 : (uint8_t)value;
 }
 
-static bool convert(movie_t *movie, const AVFrame *frame) {
-    if (frame->width != MOVIE_WIDTH || frame->height != MOVIE_HEIGHT ||
-        (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_RGB24)) {
-        return false;
-    }
+void Movie_Convert420(uint8_t *rgba, const uint8_t *y_plane, int pitch, const uint8_t *u_plane, int u_pitch,
+                      const uint8_t *v_plane, int v_pitch) {
     for (int y = 0; y < MOVIE_HEIGHT; ++y) {
-        const uint8_t *src = frame->data[0] + y * frame->linesize[0];
-        uint8_t *dst = movie->pixels + y * MOVIE_WIDTH * 4;
-        if (frame->format == AV_PIX_FMT_RGB24) {
-            for (int x = 0; x < MOVIE_WIDTH; ++x, src += 3) {
-                *dst++ = src[0];
-                *dst++ = src[1];
-                *dst++ = src[2];
-                *dst++ = 255;
-            }
-        } else {
-            // MPEG-4 Part 2 uses limited-range BT.601 for these clips.
-            const uint8_t *cb = frame->data[1] + y / 2 * frame->linesize[1];
-            const uint8_t *cr = frame->data[2] + y / 2 * frame->linesize[2];
-            for (int x = 0; x < MOVIE_WIDTH; ++x) {
-                const int luma = (src[x] - 16) * 298 + 128;
-                const int u = cb[x / 2] - 128;
-                const int v = cr[x / 2] - 128;
-                const int r = (luma + 409 * v) >> 8;
-                const int g = (luma - 100 * u - 208 * v) >> 8;
-                const int b = (luma + 516 * u) >> 8;
-                *dst++ = clamp_byte(r);
-                *dst++ = clamp_byte(g);
-                *dst++ = clamp_byte(b);
-                *dst++ = 255;
-            }
+        const uint8_t *src = y_plane + y * pitch;
+        uint8_t *dst = rgba + y * MOVIE_WIDTH * 4;
+        // MPEG-4 Part 2 uses limited-range BT.601 for these clips.
+        const uint8_t *cb = u_plane + y / 2 * u_pitch;
+        const uint8_t *cr = v_plane + y / 2 * v_pitch;
+        for (int x = 0; x < MOVIE_WIDTH; ++x) {
+            const int luma = (src[x] - 16) * 298 + 128;
+            const int u = cb[x / 2] - 128;
+            const int v = cr[x / 2] - 128;
+            const int r = (luma + 409 * v) >> 8;
+            const int g = (luma - 100 * u - 208 * v) >> 8;
+            const int b = (luma + 516 * u) >> 8;
+            *dst++ = clamp_byte(r);
+            *dst++ = clamp_byte(g);
+            *dst++ = clamp_byte(b);
+            *dst++ = 255;
         }
     }
+}
+
+bool Movie_QueuePCM(movie_t *movie, const uint8_t *data, size_t size) {
+    if (!movie->volume || !size) return true;
+    if (!data || size > sizeof(movie->pcm) - movie->queued) return false;
+    memcpy(movie->pcm + movie->queued, data, size);
+    movie->queued += size;
     return true;
 }
 
@@ -147,74 +132,27 @@ static int wait_for_tick(movie_t *movie) {
     }
 }
 
-static int decode(movie_t *movie, AVFormatContext *input, AVCodecContext *decoder, AVPacket *packet,
-                  AVFrame *frame, int video, int sound) {
-    const AVRational timebase = input->streams[video]->time_base;
-    bool shown = false;
-    for (;;) {
-        const int result = av_read_frame(input, packet);
-        if (result < 0 && result != AVERROR_EOF) {
-            return 0;
-        }
-        const bool end = result == AVERROR_EOF;
-        if (!end && packet->stream_index == sound && movie->volume) {
-            // The Cinepak files start with roughly 0.7 seconds of audio.
-            if ((size_t)packet->size > sizeof(movie->pcm) - movie->queued) {
-                return 0;
-            }
-            memcpy(movie->pcm + movie->queued, packet->data, packet->size);
-            movie->queued += packet->size;
-        }
-        if (end || packet->stream_index == video) {
-            if (avcodec_send_packet(decoder, end ? NULL : packet) < 0) {
-                return 0;
-            }
-            int status;
-            while ((status = avcodec_receive_frame(decoder, frame)) == 0) {
-                // Empty AVI frames repeat the previous image. Keep the audio clock running.
-                const int64_t pts = frame->best_effort_timestamp;
-                const int64_t due = pts == AV_NOPTS_VALUE
-                                        ? movie->tick
-                                        : av_rescale_q(pts, timebase, (AVRational){1, MOVIE_FPS});
-                if (due > movie->tick + 10 * MOVIE_FPS || !convert(movie, frame)) {
-                    return 0;
-                }
-                av_frame_unref(frame);
-                for (;;) {
-                    const int stop = wait_for_tick(movie);
-                    if (stop) {
-                        return stop;
-                    }
-                    movie_audio(movie);
-                    if (movie->tick++ >= due) {
-                        break;
-                    }
-                }
-                if (!present(movie)) return 0;
-                shown = true;
-            }
-            if (status != AVERROR(EAGAIN) && status != AVERROR_EOF) {
-                return 0;
-            }
-        }
-        av_packet_unref(packet);
-        if (end) {
-            if (!shown) {
-                return 0;
-            }
-            const int64_t duration =
-                av_rescale_q(input->streams[video]->duration, timebase, (AVRational){1, MOVIE_FPS});
-            while (duration > movie->tick && duration <= movie->tick + 10 * MOVIE_FPS) {
-                const int stop = wait_for_tick(movie);
-                if (stop) {
-                    return stop;
-                }
-                movie_audio(movie);
-                ++movie->tick;
-            }
-            return wait_for_tick(movie) < 0 ? -1 : 1;
-        }
+/* Gaps in the AVI timeline hold the previous picture while PCM advances.
+ * A negative timestamp means the next frame in file order. */
+int Movie_Frame(movie_t *movie, int64_t due) {
+    if (due > movie->tick + 10 * MOVIE_FPS) return MOVIE_ERROR;
+    do {
+        int stop = wait_for_tick(movie);
+        if (stop) return stop;
+        movie_audio(movie);
+    } while (movie->tick++ < due);
+    return present(movie) ? MOVIE_NEXT : MOVIE_ERROR;
+}
+
+int Movie_Finish(movie_t *movie, int64_t duration) {
+    if (!movie->tick) return MOVIE_ERROR;
+    while (duration > movie->tick && duration <= movie->tick + 10 * MOVIE_FPS) {
+        int stop = wait_for_tick(movie);
+        if (stop) return stop;
+        movie_audio(movie);
+        ++movie->tick;
     }
+    return wait_for_tick(movie) < 0 ? MOVIE_QUIT : MOVIE_DONE;
 }
 
 bool I_CanPlayMovie(const app_t *app) {
@@ -229,67 +167,24 @@ bool I_CanPlayMovie(const app_t *app) {
  * -1 for a quit event consumed while the normal event loop is suspended. */
 int I_PlayMovie(app_t *app, const char *path, unsigned volume) {
     if (!I_CanPlayMovie(app) || !path || !path[0]) return 0;
-    AVFormatContext *input = NULL;
-    AVCodecContext *decoder = NULL;
-    AVFrame *frame = NULL;
-    AVPacket *packet = NULL;
-    movie_t *movie = NULL;
-    int result = 0;
-    if (avformat_open_input(&input, path, av_find_input_format("avi"), NULL) < 0) {
-        return 0;
-    }
-    const int video = av_find_best_stream(input, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-    const int sound = av_find_best_stream(input, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
-    if (video < 0) {
-        goto done;
-    }
-    const AVCodecParameters *track = input->streams[video]->codecpar;
-    const AVCodec *codec = avcodec_find_decoder(track->codec_id);
-    if (!codec || track->width != MOVIE_WIDTH || track->height != MOVIE_HEIGHT ||
-        (track->codec_id != AV_CODEC_ID_CINEPAK && track->codec_id != AV_CODEC_ID_MPEG4)) {
-        goto done;
-    }
-    decoder = avcodec_alloc_context3(codec);
-    if (!decoder || avcodec_parameters_to_context(decoder, track) < 0) {
-        goto done;
-    }
-    decoder->thread_count = 1;
-    // Include the decoder's motion compensation borders (384x280 for XviD).
-    decoder->max_pixels = 384 * 280;
-    if (avcodec_open2(decoder, codec, NULL) < 0) {
-        goto done;
-    }
-    frame = av_frame_alloc();
-    packet = av_packet_alloc();
-    movie = calloc(1, sizeof(*movie));
-    if (!frame || !packet || !movie) {
-        goto done;
-    }
-    if (sound >= 0) {
-        const AVCodecParameters *pcm = input->streams[sound]->codecpar;
-        if (pcm->codec_id == AV_CODEC_ID_PCM_U8 && pcm->sample_rate == MOVIE_RATE &&
-            pcm->ch_layout.nb_channels == 1) {
-            movie->volume = volume > 100 ? 100 : volume;
-        }
-    }
+    movie_t *movie = calloc(1, sizeof(*movie));
+    if (!movie) return MOVIE_ERROR;
+    movie->volume = volume > 100 ? 100 : volume;
 #ifndef RTS_EMBEDDED
     movie->renderer = app->renderer;
     movie->texture = SDL_CreateTexture(app->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
                                        MOVIE_WIDTH, MOVIE_HEIGHT);
-    if (!movie->texture) goto done;
+    if (!movie->texture) {
+        free(movie);
+        return MOVIE_ERROR;
+    }
 #endif
-    result = decode(movie, input, decoder, packet, frame, video, sound);
+    int result = Movie_Decode(movie, path, movie->pixels);
 #ifndef RTS_EMBEDDED
     I_EndMovieSound();
     SDL_DestroyTexture(movie->texture);
 #endif
-done:
     free(movie);
-    av_packet_free(&packet);
-    av_frame_free(&frame);
-    avcodec_free_context(&decoder);
-    avformat_close_input(&input);
     return result;
 }
-
 #endif

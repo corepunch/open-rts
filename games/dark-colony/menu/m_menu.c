@@ -634,6 +634,16 @@ static bool movie_player(void) {
 #endif
 }
 
+static bool have_intro(bool expansion) {
+    if (!movie_player()) return false;
+    char path[1200];
+    M_PathJoin(path, sizeof(path), root, expansion ? "EXP/AVI/INTRO.AVI" : "AVI/INTRO.AVI");
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    fclose(file);
+    return true;
+}
+
 static void play_movie(bool expansion, const char *name) {
 #ifdef RTS_MOVIES
     if (!movie_player() || !menu.app || netgame || !name[0]) return;
@@ -863,6 +873,7 @@ static bool load_screen(int next) {
     }
     menu.background = &background;
     menu.palette = background.source_palette;
+    if (page == MAIN && !have_intro(false)) items[16].visible = false;
     if (page == MAIN && have_council && items[0].visible && items[0].kind == MI_BUTTON) {
         /* Use the installed campaign button's own face and row spacing.
          * The expansion's INTROE replaces the whole menu, losing LAN and training. */
@@ -879,7 +890,7 @@ static bool load_screen(int next) {
         if (campaign == COUNCIL_WARS) {
             strcpy(items[3].text, "START COUNCIL WARS");
             council_choice();
-            if (movie_player()) {
+            if (have_intro(true)) {
                 /* The left portrait covers part of the Start row. Use the
                  * unobstructed space beside Back and its shorter button. */
                 menuitem_t *intro = &items[INTRO_BUTTON];

@@ -1,6 +1,10 @@
 #ifndef __ENGINE__
 #define __ENGINE__
 
+#if defined(RTS_MOVIES_FFMPEG) && !defined(RTS_MOVIES)
+#define RTS_MOVIES
+#endif
+
 #include <SDL.h>
 #include "fixed.h"
 #include <limits.h>

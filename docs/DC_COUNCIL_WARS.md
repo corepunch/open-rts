@@ -48,23 +48,31 @@ Full campaign playthroughs remain unverified.
 
 ## Movies
 
-Install the SDL2 and FFmpeg development packages with pkg-config metadata.
-For an SDL build with movies, run the following from the repository root.
+The standard build skips cutscenes. For an SDL2 build with the bundled CPU
+decoders, install the SDL2 development package and a C++17 compiler and run
+the following from the repository root.
 
 ```sh
 make MOVIES=1 build/movies/bin/dark-colony
 build/movies/bin/dark-colony data/DCOLONY
 ```
 
-For static or cross builds, `MOVIE_CFLAGS` and `MOVIE_LIBS` can supply
-the include and link options. The normal build remains independent of
-FFmpeg. See [embedding](EMBEDDING.md#optional-full-color-cutscenes) for
-the host interface.
+`RTS_MOVIES=1` is equivalent to `MOVIES=1`. The engine reads RIFF/AVI,
+decodes Cinepak directly and uses the bundled [PacketVideo decoder](../third_party/pvdec/NOTICE)
+for MPEG-4 Part 2. SDL2 presents the frames and plays stereo PCM. This
+mode requires no FFmpeg headers, libraries or external players.
+
+To select libavformat, libavcodec and libavutil, install their development
+packages and use `make RTS_MOVIES_FFMPEG=1 build/movies-ffmpeg/bin/dark-colony`.
+This mode implies movie support. `MOVIES_FFMPEG=1` is an alias.
+`MOVIE_CFLAGS` and `MOVIE_LIBS` override pkg-config for cross builds.
+See [embedding](EMBEDDING.md#optional-full-color-cutscenes) for the host interface.
 
 Use the main menu's introduction button (INTROE control 16) to play
 `AVI/INTRO.AVI`. On the Council Wars setup page, **Intro** plays
 `EXP/AVI/INTRO.AVI`. Escape, Space, Enter or a mouse click skips a movie.
-The player returns to the game if a file is missing or unsupported.
+The menu omits an introduction button when its file is absent. A missing
+or unsupported result movie leaves the normal debrief flow intact.
 Single-player campaign results select the corresponding clip before the
 debrief. Playback is disabled during network games.
 
@@ -86,6 +94,15 @@ supported profile. The expansion copy of INTRO has 1114 frame intervals,
 the base copy 2210. They are separate clips even where the filenames match.
 The gap from timestamp 0 to 30 in the expansion HVAD6 stream requires
 holding one picture while playing audio for the intervening intervals.
+
+The tested XviD files use a flat `movi` list, a 56-byte stream header and
+an in-band VOL in the first video packet. The Cinepak files use `rec `
+sublists and a 64-byte stream header. The Cinepak pictures have two
+full-width strips of 92 and 88 rows, with color V1/V4 codebooks. Keeping
+separate codebooks across pictures and retaining skipped blocks matched
+all 6,877 nonempty expansion pictures against a reference RGBA decode.
+The 58 empty packets carry a full frame interval each. All 16,317 XviD
+packets and 6,935 Cinepak intervals were presented in the bundled build.
 
 ```sh
 ffprobe -v error -show_streams data/DCOLONY/AVI/INTRO.AVI
