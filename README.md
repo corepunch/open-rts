@@ -499,6 +499,14 @@ make starcraft
 
 `make run` and `make mission-1` / `make mission-2` start Dark Reign.
 
+### Embedding in another application
+
+`make PLATFORM=embedded rustfront` produces `build/lib/libopen-rts-rustfront.a`.
+Omit the game ID to build one library per title. The host supplies input,
+timing, indexed video output and optional stereo audio and UDP callbacks.
+See the [C interface](include/rts_embed.h) and [host example](docs/EMBEDDING.md).
+The default desktop and Android builds still use SDL.
+
 ### Android
 
 Android 6.0 or newer is supported on ARM64 devices and x86-64 emulators.

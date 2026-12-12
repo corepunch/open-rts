@@ -1,4 +1,5 @@
 #include "sc_local.h"
+#include "i_platform.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -121,7 +122,7 @@ static void restart_script(void) {
     sc_stop_brief_voice();
     for(int i=0;i<4;i++)hide_slot(i);
     script_at=0;script_clock=script_due=0;text_from=text_for=0;
-    script_tick=SDL_GetTicks();
+    script_tick=I_GetTicks();
     if(script_text)briefing_text[0]=0;
 }
 static void run_script(unsigned ms) {
@@ -162,7 +163,7 @@ static void draw_slot(const menu_t *menu,const menuitem_t *item,irect_t rect) {
     bool talking=false;sc_briefing_slot(slot,&talking);
     const movie_t *movie=talking?&slots[slot].talk:&slots[slot].idle;
     if(!movie->sheet.numlumps||!movie->ms)return;
-    unsigned frame=SDL_GetTicks()/movie->ms%movie->sheet.numlumps;
+    unsigned frame=I_GetTicks()/movie->ms%movie->sheet.numlumps;
     isize2_t size=movie->sheet.frame_size;
     int scale=item->rect.w>0?rect.w/item->rect.w:1;if(scale<1)scale=1;
     irect_t dst={0,0,size.w*2*scale,size.h*2*scale};
@@ -198,7 +199,7 @@ static bool open_briefing(const char *rel) {
  * after holding its first lines for a quarter of the time. */
 static void briefing_tick(menu_t *menu) {
     M_MenuTicker(menu);
-    unsigned now=SDL_GetTicks();
+    unsigned now=I_GetTicks();
     run_script(now-script_tick);
     script_tick=now;
     menuitem_t *text=M_MenuFind(menu,65526);
@@ -365,7 +366,7 @@ static bool draw_front(const menu_t *menu,const menuitem_t *item,menustate_t sta
         const sc_movie_ref_t *ref=&c->movies[j];
         if(((ref->flags&8)!=0)!=hover || (hover && state!=MS_FOCUS && state!=MS_PUSHED))continue;
         const movie_t *movie=&a->movies[j];
-        unsigned frame=SDL_GetTicks()/movie->ms;
+        unsigned frame=I_GetTicks()/movie->ms;
         if(ref->flags&4) frame%=movie->sheet.numlumps;
         else if(frame>=(unsigned)movie->sheet.numlumps)frame=movie->sheet.numlumps-1;
         irect_t dst={rect.x+ref->offset.x*rect.w/c->rect.w,rect.y+ref->offset.y*rect.h/c->rect.h,
@@ -380,7 +381,7 @@ static bool grp(const char *root,const char *name,const uint32_t *palette,sprite
 }
 static void draw_portrait(const menu_t *menu,const menuitem_t *item,irect_t rect) {
     (void)menu;(void)item;if(!portrait.sheet.numlumps)return;
-    unsigned frame=SDL_GetTicks()/portrait.ms % portrait.sheet.numlumps;
+    unsigned frame=I_GetTicks()/portrait.ms % portrait.sheet.numlumps;
     R_DrawIndexed(portrait.sheet.lumps[frame].indices,portrait.sheet.frame_size,portrait.palettes+frame*256,NULL,NULL,&rect,V_OPAQUE);
 }
 static theme_t *load_theme(const char *root,const char *palette) {
@@ -1982,7 +1983,7 @@ static void title_action(menu_t *menu,menuitem_t *item,menuaction_t action) {
 static void title_escape(menu_t *menu) { (void)menu; leave_title(); }
 static void title_tick(menu_t *menu) {
     M_MenuTicker(menu);
-    if(SDL_GetTicks()-title_started>3000)leave_title();
+    if(I_GetTicks()-title_started>3000)leave_title();
 }
 static bool load_title(app_t *app) {
     char path[2048];
@@ -2061,7 +2062,7 @@ bool G_InitMenus(app_t *app,const char *root) {
 menu_t *G_ControlPanel(app_t *app,bool inlevel) {
     menu_t *menu=inlevel?&ingame_screens[IG_GAME].menu:&front;
     /* The title shows once, before the first main menu. */
-    if(!inlevel&&!title_done&&title.menu.numitems){title_started=SDL_GetTicks();menu=&title.menu;}
+    if(!inlevel&&!title_done&&title.menu.numitems){title_started=I_GetTicks();menu=&title.menu;}
     if(inlevel&&!menu->numitems)menu=&front;
     menu->app=app;
     if(inlevel)ingame_screens[IG_GAME].menu.itemOn=-1;

@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 
 #include <ctype.h>
 #include <string.h>
@@ -7,7 +8,7 @@ static char message[256];
 
 void M_StartMessage(const char *text) {
     snprintf(message, sizeof(message), "%s", text);
-    SDL_StopTextInput();
+    I_StopTextInput();
 }
 
 void M_StopMessage(void) {
@@ -128,10 +129,10 @@ void M_MenuEdit(menu_t *menu, menuitem_t *item) {
     if (item) {
         menu->editing = item;
         menu->itemOn = (int)(item - menu->items);
-        SDL_StartTextInput();
+        I_StartTextInput();
     } else if (menu->editing) {
         menu->editing = NULL;
-        SDL_StopTextInput();
+        I_StopTextInput();
     }
 }
 
@@ -574,9 +575,9 @@ bool M_MenuResponder(menu_t *menu, app_t *app, const SDL_Event *event) {
     /* The keyboard types into the focused field and nowhere else. */
     const menuitem_t *focus = focused(menu);
     bool typing = item_live(focus) && focus->kind == MI_TEXTFIELD;
-    if (typing != (SDL_IsTextInputActive() == SDL_TRUE)) {
-        if (typing) SDL_StartTextInput();
-        else SDL_StopTextInput();
+    if (typing != (I_IsTextInputActive() == SDL_TRUE)) {
+        if (typing) I_StartTextInput();
+        else I_StopTextInput();
     }
     return true;
 }

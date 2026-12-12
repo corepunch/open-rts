@@ -26,8 +26,14 @@ static channel_t channels[NUMCHANNELS];
 static int32_t *mixbuffer;
 static int mixframes;
 
+#ifdef RTS_EMBEDDED
+/* The host pulls samples on the same thread that owns the mixer. */
+static void lock_device(void) {}
+static void unlock_device(void) {}
+#else
 static void lock_device(void) { if (device) SDL_LockAudioDevice(device); }
 static void unlock_device(void) { if (device) SDL_UnlockAudioDevice(device); }
+#endif
 
 static void mix(void *userdata, Uint8 *stream, int bytes) {
     (void)userdata;
@@ -60,6 +66,9 @@ static void mix(void *userdata, Uint8 *stream, int bytes) {
 }
 
 bool I_InitSound(void) {
+#ifdef RTS_EMBEDDED
+    return I_InitSoundCapture();
+#else
     if (device) return true;
     if (mixbuffer) return false; /* Capture owns the mixer until shutdown. */
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
@@ -86,6 +95,7 @@ bool I_InitSound(void) {
     }
     SDL_PauseAudioDevice(device, 0);
     return true;
+#endif
 }
 
 bool I_InitSoundCapture(void) {
@@ -106,11 +116,13 @@ bool I_CaptureSound(int16_t *stereo, int frames) {
 }
 
 void I_ShutdownSound(void) {
+#ifndef RTS_EMBEDDED
     if (device) {
         SDL_CloseAudioDevice(device);
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         device = 0;
     }
+#endif
     memset(channels, 0, sizeof(channels));
     free(mixbuffer);
     mixbuffer = NULL;

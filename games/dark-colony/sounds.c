@@ -13,6 +13,7 @@
  * (0x42e6ac). Every 5 s and every 7 s (0x42ee98) the most common visible
  * block type in the view (0x441c04) plays its next ambience. */
 #include "engine.h"
+#include "i_platform.h"
 #include "info.h"
 #include "dark-colony.h"
 #include "gamestat.h"
@@ -240,7 +241,7 @@ static int dc_actor_sound(const mobj_t *actor, soundevent_t event) {
     case SE_ATTACKED: {
         /* 0x4361ff/0x436262: the base and unit warnings repeat after 30 s. */
         bool base = actor->info && !(actor->info->traits & (MF_MOBILE | MF_ATTACK));
-        uint32_t now = SDL_GetTicks(), *last = base ? &alert_base : &alert_unit;
+        uint32_t now = I_GetTicks(), *last = base ? &alert_base : &alert_unit;
         if (*last && now - *last < DC_ALERT_MS) return 0;
         *last = now ? now : 1;
         return DC_SFX(base ? SND_BASE : SND_UNIT);

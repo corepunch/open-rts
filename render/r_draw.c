@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 #define _DEFAULT_SOURCE
 #include "info.h"
 
@@ -16,10 +17,12 @@ static int app_cell_h(const app_t *app) {
 static void window_pixels(const app_t *app, int *w, int *h) {
     *w = app && app->win.w > 0 ? app->win.w : SCREENWIDTH;
     *h = app && app->win.h > 0 ? app->win.h : SCREENHEIGHT;
+#ifndef RTS_EMBEDDED
     if (!app || !app->window) return;
     int ww = 0, wh = 0;
     SDL_GetWindowSize(app->window, &ww, &wh);
     if (ww > 0 && wh > 0) { *w = ww; *h = wh; }
+#endif
 }
 
 static int app_tile_w(const app_t *app, const tileset_t *tileset) {
@@ -109,7 +112,7 @@ static void screen_to_map_grid_point(const app_t *app, const level_t *map, int s
 }
 
 void R_RefreshViewport(app_t *app) {
-#ifdef RTS_NATIVE_WORLD
+#if defined(RTS_NATIVE_WORLD) && !defined(RTS_EMBEDDED)
     if (!app || !app->window) return;
     isize2_t size;
     SDL_GetWindowSize(app->window, &size.w, &size.h);
@@ -1599,7 +1602,7 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                 R_WindowToRenderPt(app, e->button.x, e->button.y, &bx, &by);
                 irect_t rect = irect_from_points(app->mouse_down, (ivec2_t){ bx, by });
                 bool box = rect.w >= 10 && rect.h >= 10;
-                bool additive = (SDL_GetModState() & KMOD_SHIFT) != 0;
+                bool additive = (I_GetModState() & KMOD_SHIFT) != 0;
                 app->dragging_select = false;
                 app->selection_rect = (irect_t){0};
                 int picked = box ? -1 : R_PickUnit(app, map, units, unit_count,
@@ -1668,7 +1671,7 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
 }
 
 void G_CameraMove(app_t *app, float dt) {
-    const Uint8 *keys = SDL_GetKeyboardState(NULL);
+    const Uint8 *keys = I_GetKeyboardState(NULL);
     float speed = 600.0f * dt;
     if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) app->cam.x += speed;
     if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) app->cam.x -= speed;

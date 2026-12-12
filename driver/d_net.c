@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@ int game_speed = 100; /* Percent, as DC.EXE's Options dialog: 10..200. */
 static struct { uint64_t time, scaled; } speedclock;
 
 static uint64_t scaled_time(void) {
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     if (now >= speedclock.time)
         speedclock.scaled += (now - speedclock.time) * (uint64_t)game_speed;
     speedclock.time = now;
@@ -151,7 +152,7 @@ static void reset_to_tic(int base, uint32_t epoch) {
     memset(remoteresend, 0, sizeof(remoteresend));
     memset(frameskip, 0, sizeof(frameskip));
     skiptics = frameon = oldnettics = 0;
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     for (int n = 0; n < MAXNETNODES; ++n) {
         nettics[n] = resendto[n] = base;
         lastreceived[n] = now;
@@ -197,7 +198,7 @@ static bool begin_resync(void) {
     if (!rs.handlers || netresyncs >= RS_MAX) return false;
     rs.state = RS_WAIT;
     rs.want_snapshot = authority_player() == consoleplayer;
-    rs.started = SDL_GetTicks64();
+    rs.started = I_GetTicks64();
     rs.last_request = 0;
     printf("Player %d: game state diverged, resynchronizing from player %d's save.\n",
            consoleplayer + 1, authority_player() + 1);
@@ -218,7 +219,7 @@ static void take_snapshot(void) {
     rs.cursor = 0;
     memset(rs.acked, 0, sizeof(rs.acked));
     rs.state = RS_SEND;
-    rs.started = SDL_GetTicks64();
+    rs.started = I_GetTicks64();
 }
 
 static void finish_send(void) {
@@ -293,7 +294,7 @@ static void resync_packet(int node, int player) {
 /* Called from NetUpdate: returns true while the game must stay frozen. */
 static bool resync_update(void) {
     if (rs.state == RS_IDLE) return false;
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     if (now - rs.started > RS_TIMEOUT_MS) {
         snapshot_failed("timed out");
         return true;
@@ -323,7 +324,7 @@ static void GetPackets(void) {
             snprintf(neterror, sizeof(neterror), "Network player numbers or peer order disagree (node %d, player %d)", node, player + 1);
             return;
         }
-        lastreceived[node] = SDL_GetTicks64();
+        lastreceived[node] = I_GetTicks64();
         if (netbuffer->checksum & NCMD_KILL) {
             snprintf(neterror, sizeof(neterror), "Network game killed by player %d", player + 1);
             return;
@@ -431,7 +432,7 @@ void D_CheckNetGame(uint32_t signature) {
         }
     }
     gametime = oldentertics = I_GetTime();
-    for (int n = 0; n < doomcom->numnodes; ++n) lastreceived[n] = SDL_GetTicks64();
+    for (int n = 0; n < doomcom->numnodes; ++n) lastreceived[n] = I_GetTicks64();
     if (netgame) printf("Synchronizing player %d of %d...\n", consoleplayer + 1, doomcom->numplayers);
 }
 
@@ -440,7 +441,7 @@ void NetUpdate(void) {
     GetPackets();
     if (netgame) {
         for (int node = 1; node < doomcom->numnodes; ++node) {
-            if (nodeingame[node] && SDL_GetTicks64() - lastreceived[node] >= 30000) {
+            if (nodeingame[node] && I_GetTicks64() - lastreceived[node] >= 30000) {
                 snprintf(neterror, sizeof(neterror), "Network timed out waiting for player %d", playerfornode[node] + 1);
                 return;
             }
@@ -583,7 +584,7 @@ void D_QuitNetGame(void) {
             *netbuffer = (doomdata_t){ .player = (uint8_t)consoleplayer };
             for (int node = 1; node < doomcom->numnodes; ++node)
                 if (nodeingame[node]) HSendPacket(node, neterror[0] ? NCMD_KILL : NCMD_EXIT);
-            SDL_Delay(1);
+            I_Delay(1);
         }
     }
     resync_free();

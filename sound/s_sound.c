@@ -3,6 +3,7 @@
  * attenuates and pans each sound against a listener at the centre of the
  * world view. The game supplies the sfx table and the event mapping. */
 #include "engine.h"
+#include "i_platform.h"
 #include <math.h>
 
 #define MAXSFX 2048 /* StarCraft: 967 sfxdata rows and their groups. */
@@ -83,7 +84,7 @@ static bool init_sound(const char *data_root, bool capture) {
     }
     if (capture) randseed = 0x2545f491u;
     else {
-        srand((unsigned)SDL_GetTicks());
+        srand((unsigned)I_GetTicks());
         randseed ^= (uint32_t)rand() | 1u;
     }
     initialized = true;

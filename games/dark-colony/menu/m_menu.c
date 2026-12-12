@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
+#include "i_platform.h"
 #include "dark-colony.h"
 
 #include <ctype.h>
@@ -477,12 +478,12 @@ static void activate_skirmish(int id) {
     } else if (id == 130 && skirmish.rank > 0) --skirmish.rank;
     else if (id == 131 && skirmish.rank < 3) ++skirmish.rank;
     else if ((id == 133 || id == 16) && selectedmap >= 0) {
-        skirmish.seed = (uint8_t)SDL_GetTicks();
+        skirmish.seed = (uint8_t)I_GetTicks();
         snprintf(mapname, sizeof(mapname), "%s", maps[selectedmap].path);
         DC_RequestSkirmish(mapname, &skirmish);
         menumap = mapname;
         M_ClearMenus();
-        SDL_StopTextInput();
+        I_StopTextInput();
     }
     refresh_skirmish();
 }
@@ -496,7 +497,7 @@ static void start_page_animations(void) {
         /* NETOPTE constructor 0x405809..0x405828: loop gadgets 14..18. */
         for (int i = 14; i <= 18; ++i) animate(i, MANIM_LOOP);
         items[GLOBE].visible = true;
-        globetime = SDL_GetTicks64();
+        globetime = I_GetTicks64();
     }
     if (page == SETUP) {
         animate(race ? 26 : 23, MANIM_LOOP);
@@ -909,7 +910,7 @@ static bool load_screen(int next) {
     if (page == DEBRIEF || page == RESULT) result_values();
     entrance = 0;
     if (!numentrances) start_page_animations();
-    menutime = SDL_GetTicks64();
+    menutime = I_GetTicks64();
     /* Screen constructors play the open sound before the entrances, and
      * 0x425214 plays sound 186 as each entrance gadget starts. */
     S_StartUISound(UI_SOUND_SCREEN);
@@ -1276,7 +1277,7 @@ static void activate(app_t *app, int id) {
                        (id >= 105 && id <= 131)) {
                 activate_skirmish(id);
             } else if (id == 133 && selectedmap >= 0) {
-                skirmish.seed = (uint8_t)SDL_GetTicks();
+                skirmish.seed = (uint8_t)I_GetTicks();
                 memset(lobby_ready, 0, sizeof(lobby_ready));
                 push_lobby();
                 if (M_NetHost(maps[selectedmap].title, maps[selectedmap].path, active_players())) waiting = true;
@@ -1464,7 +1465,7 @@ static void step_entrances(void) {
 static void menu_ticker(menu_t *screen) {
     S_StartUISound(UI_SOUND_SCREEN);
     if (screen->app && screen->app->window)
-        SDL_SetWindowTitle(screen->app->window, notice ? notice : "Dark Colony");
+        I_SetWindowTitle(screen->app->window, notice ? notice : "Dark Colony");
     if (waiting) {
         int status = M_NetPoll();
         if (status < 0) {
@@ -1544,7 +1545,7 @@ static void menu_ticker(menu_t *screen) {
         if (!found) selected_server[0] = '\0';
         if (neterror[0]) network_failure();
     }
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     if (page == NETWORK && items[GLOBE].visible && now - globetime > 50) {
         /* PIC mode 1, 0x426497..0x426608: skip elapsed 50 ms frames,
          * wrap to cell 1 at the SPR count; cell 0 is not in this loop. */

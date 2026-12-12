@@ -252,6 +252,15 @@ frame and action. Short-lived effects end through their state chains. Each
 object has a stable address until deferred thinker removal reclaims it. Use
 object IDs in commands and snapshots.
 
+### Embedded hosts
+
+The [embedded platform](docs/EMBEDDING.md) calls the same menu, network and
+level loops as the desktop driver. An application links one game and supplies
+callbacks through `RtsHost`. Route input and timing through `i_platform.h`
+and socket I/O through `i_udp.h`. The SDL platform maps the input and clock
+functions directly to SDL2. Both platforms share the command codec, lobby,
+simulation and mixer. Use the model API below for simulation-only consumers.
+
 ### `RtsGameModel`, commands, events, and snapshots
 
 `RtsGameModel` is opaque on purpose. `rts_game_model_*` exposes the simulation
