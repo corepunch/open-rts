@@ -65,6 +65,13 @@ bool S_LoadSound(int id, const void *bytes, size_t size) {
     return sfx->data != NULL;
 }
 
+bool S_LoadPCM(int id, const void *bytes, size_t size, int rate, int channels, int bits) {
+    sfxinfo_t *sfx = S_Sfx(id);
+    if (!sfx || sfx->numlinks || sfx->data) return false;
+    sfx->data = I_LoadPCM(bytes, size, rate, channels, bits);
+    return sfx->data != NULL;
+}
+
 static bool init_sound(const char *data_root, bool capture) {
     if (initialized) return true;
     game = gameinfo ? gameinfo->sound : NULL;
@@ -97,6 +104,7 @@ bool S_InitCapture(const char *data_root) { return init_sound(data_root, true); 
 void S_Shutdown(void) {
     if (!initialized) return;
     S_StopAllSounds();
+    G_StopMusic();
     free_sfx();
     I_ShutdownSound();
     listener = NULL;
@@ -391,4 +399,5 @@ void S_UpdateSounds(const app_t *app, const level_t *map) {
         I_UpdateSoundParams(channel->handle, left, right);
     }
     if (game->ticker) game->ticker(app, map);
+    G_UpdateMusic(map);
 }

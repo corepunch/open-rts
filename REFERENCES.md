@@ -2931,3 +2931,34 @@ assumptions, intentional differences and remaining gaps are preserved in
   Gradle 8.11.1, JDK 17, SDK/build tools 35. The Android build pins NDK
   28.0.13004108 and CMake 3.22.1. NDK r28 produces 16 KB aligned native
   libraries by default; see [Android page-size guidance](https://developer.android.com/guide/practices/page-sizes).
+
+## Game audio and video
+
+These small libraries are included unchanged. The adjacent LICENSE files
+collect the notices embedded in the source files.
+
+- [dr_mp3](https://github.com/mackron/dr_libs/blob/dfbebc36e7a17a0f9511798c1bd77d96f0e74413/dr_mp3.h)
+  decodes the MP3 tracks in Warcraft II and KKnD. [License](third_party/dr_libs/LICENSE).
+- [stb_vorbis](https://github.com/nothings/stb/blob/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_vorbis.c)
+  decodes Dark Reign music. [License](third_party/stb/LICENSE).
+- [TinyMidiLoader](https://github.com/schellingb/TinySoundFont/blob/a3621a19c6504885cd9583e6e26c35bc954fc8ec/tml.h)
+  reads Z's MIDI events. [License](third_party/tml/LICENSE).
+- [opl.h](https://github.com/mattiasgustavsson/libs/blob/bd058c1f228c2ccf9eb015f2bbf796e5c124a581/opl.h)
+  synthesizes those events. Includes ymfm and DOSMid components.
+  [Licenses](third_party/opl/LICENSE).
+
+The [VQA overview](https://multimedia.cx/vqa_overview.htm) and
+[SIFF format notes](https://wiki.multimedia.cx/index.php/SIFF) provided
+chunk names and format context. Movie data and PCM captures were checked
+against the installed FFmpeg executable. The [streaming notes](docs/MEDIA.md)
+describe the Smacker cases in the tested files. No FFmpeg dependency is
+required for these formats.
+
+The [OpenD2K reference](https://github.com/OpenD2K/opend2k/tree/3442f92642d1c95e8de5d60d63c8e602cb837edb)
+informed the interpretation of multiplayer markers and TECHPOS.BIN.
+The [KKnD manual](https://www.bestoldgames.net/download/games/kknd/kknd-dos-manual.pdf#page=35)
+describes the mobile base. [KKnD setup](docs/KKND_CD.md) distinguishes
+the starting rules used here from evidence in the level files.
+[Wargus](https://github.com/Wargus/wargus/tree/cde1a0718a0058cc651ecd56ff8149fc39f624e9)
+provided an independent check of the Warcraft II campaign resource slots
+and the Dragon sprite shared by Deathwing.

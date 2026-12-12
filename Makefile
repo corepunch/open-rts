@@ -74,6 +74,15 @@ $(BUILD_DIR)/codec/%.o: %.cpp Makefile
 	    -DRTS_MOVIES -Iinterface/movie/compat -I$(PVDEC)/include -I$(PVDEC)/src -c $< -o $@
 -include $(DC_MOVIE_OBJS:.o=.d)
 endif
+ifneq ($(filter 1,$(RTS_MOVIES) $(RTS_MOVIES_FFMPEG)),)
+SMK_FLAGS := -DRTS_SMACKER
+VBC_FLAGS := -DRTS_VBC
+VQA_FLAGS := -DRTS_VQA
+else
+# StarCraft also uses Smacker for menu sprites. The movie reader includes
+# the decoder directly when cutscenes are enabled.
+SC_GLUE_SOURCES := $(sort $(shell find third_party/libsmacker -name '*.c'))
+endif
 BIN_DIR   := $(BUILD_DIR)/bin
 
 ANIM_EXTRACT_TARGET    := $(BUILD_DIR)/anim_extract
@@ -107,7 +116,7 @@ DR_GAME_SOURCES   := $(sort $(shell find games/dark-reign  -name '*.c'))
 DC_GAME_SOURCES   := $(sort $(shell find games/dark-colony -name '*.c'))
 SL_GAME_SOURCES   := $(sort $(shell find games/7legion     -name '*.c'))
 KKND_GAME_SOURCES := $(sort $(shell find games/kknd        -name '*.c'))
-SC_GAME_SOURCES   := $(sort $(shell find games/starcraft third_party/libsmacker -name '*.c'))
+SC_GAME_SOURCES   := $(sort $(shell find games/starcraft -name '*.c')) $(SC_GLUE_SOURCES)
 W2_GAME_SOURCES   := $(sort $(shell find games/warcraft-2   -name '*.c'))
 Z_GAME_SOURCES    := $(sort $(shell find games/z            -name '*.c'))
 RF_GAME_SOURCES   := $(sort $(shell find games/rustfront    -name '*.c'))
@@ -197,14 +206,14 @@ $(error PLATFORM must be sdl or embedded)
 endif
 
 $(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS),$(DC_MOVIE_OBJS),$(DC_MOVIE_LIBS)))
-$(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN))
+$(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN $(SMK_FLAGS)))
 $(eval $(call GAME_TARGET,7legion,$(SL_GAME_SOURCES),7legion,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_7LEGION))
-$(eval $(call GAME_TARGET,kknd,$(KKND_GAME_SOURCES),kknd,-DRTS_WORLD_Y_UP=0))
-$(eval $(call GAME_TARGET,warcraft-2,$(W2_GAME_SOURCES),warcraft-2,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_WARCRAFT_2))
+$(eval $(call GAME_TARGET,kknd,$(KKND_GAME_SOURCES),kknd,-DRTS_WORLD_Y_UP=0 $(VBC_FLAGS)))
+$(eval $(call GAME_TARGET,warcraft-2,$(W2_GAME_SOURCES),warcraft-2,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_WARCRAFT_2 $(SMK_FLAGS)))
 $(eval $(call GAME_TARGET,z,$(Z_GAME_SOURCES),z,-DRTS_WORLD_Y_UP=0))
 $(eval $(call GAME_TARGET,rustfront,$(RF_GAME_SOURCES),rustfront,-DRTS_WORLD_Y_UP=0))
-$(eval $(call GAME_TARGET,dune2000,$(D2K_GAME_SOURCES),dune2000,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DUNE2000))
-$(eval $(call GAME_TARGET,starcraft,$(SC_GAME_SOURCES),starcraft,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT))
+$(eval $(call GAME_TARGET,dune2000,$(D2K_GAME_SOURCES),dune2000,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DUNE2000 $(VQA_FLAGS)))
+$(eval $(call GAME_TARGET,starcraft,$(SC_GAME_SOURCES),starcraft,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT $(SMK_FLAGS)))
 
 ifeq ($(PLATFORM),embedded)
 all: $(EMBED_GAMES)
