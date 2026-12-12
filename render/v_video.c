@@ -768,10 +768,13 @@ void V_DrawSmallText(irect_t box, const char *text, uint32_t argb, isize2_t spac
                     ch >= 'A' && ch <= 'Z' ? ch - 'A' + 10 : -1;
         static const unsigned char punctuation[][5] = {
             {0,0x36,0x36,0,0}, {8,8,8,8,8}, {0x63,0x13,8,0x64,0x63}, {0x40,0x20,0x10,8,4},
+            {0,0x60,0x60,0,0}, {0x40,0x40,0x40,0x40,0x40}, {0,0x1c,0x22,0x41,0}, {0,0x41,0x22,0x1c,0},
         };
         const unsigned char *bits = glyph >= 0 ? glyphs[glyph] :
             ch == ':' ? punctuation[0] : ch == '-' ? punctuation[1] :
-            ch == '%' ? punctuation[2] : ch == '/' ? punctuation[3] : NULL;
+            ch == '%' ? punctuation[2] : ch == '/' ? punctuation[3] :
+            ch == '.' ? punctuation[4] : ch == '_' ? punctuation[5] :
+            ch == '(' ? punctuation[6] : ch == ')' ? punctuation[7] : NULL;
         if (!bits) continue;
         for (int x = 0; x < 5; ++x)
             for (int y = 0; y < 7; ++y)
