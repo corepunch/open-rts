@@ -584,6 +584,14 @@ plugin-specific behavior.
 
 ## Dark Colony
 
+- [PacketVideo MPEG-4 decoder from the Android Open Source Project](https://android.googlesource.com/platform/frameworks/av/+/e2f098935447ca4945946de5cb69db843fe3f003/media/module/codecs/m4v_h263/dec/)
+  supplies the MPEG-4 Part 2 decoder under Apache-2.0. The `include`, `src`,
+  `MODULE_LICENSE_APACHE2` and `NOTICE` entries at that revision are in
+  `third_party/pvdec`. The standalone build uses a separate compatibility
+  header in `interface/movie/compat` for Android logging. Its C++ wrapper
+  feeds one AVI packet per VOP and checks the output geometry.
+  See [the verified AVI profiles](docs/DC_COUNCIL_WARS.md#movies).
+
 - Retail fog and environment clock: local `data/DCOLONY/DC.EXE`, SHA-256
   `008052f5bc7fadfbf3809187256b000dd0115aaef1ab4fd0a9c26dfe93661f5a`.
   Fresh radare2 disassembly of `0x44e720` (map planes), `0x446158` and

@@ -355,8 +355,8 @@ adds the Human and Gray expansion campaigns. The additional mission scripts
 and unit behavior are partially implemented.
 
 Build with `make MOVIES=1 build/movies/bin/dark-colony` to play supported
-[AVI cutscenes](docs/DC_COUNCIL_WARS.md#movies) using FFmpeg. The default
-build only needs the original dependencies.
+[AVI cutscenes](docs/DC_COUNCIL_WARS.md#movies) using the bundled CPU
+decoders. FFmpeg is an optional alternative. The default build omits movies.
 
 Dark Colony is very close to completion. We've played several sessions with
 friends over LAN and had a great time.

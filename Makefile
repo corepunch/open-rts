@@ -53,12 +53,26 @@ build/rf_terrain: $(RF_TERRAIN_SOURCES)
 BUILD_DIR := build
 # A separate output tree prevents switching MOVIES from reusing objects
 # compiled without the optional decoder (or vice versa).
-ifeq ($(MOVIES),1)
-BUILD_DIR := build/movies
+RTS_MOVIES ?= $(MOVIES)
+RTS_MOVIES_FFMPEG ?= $(MOVIES_FFMPEG)
+ifeq ($(RTS_MOVIES_FFMPEG),1)
+BUILD_DIR := build/movies-ffmpeg
 MOVIE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libavformat libavcodec libavutil)
 MOVIE_LIBS ?= $(shell $(PKG_CONFIG) --libs libavformat libavcodec libavutil)
-DC_MOVIE_FLAGS := -DRTS_MOVIES $(MOVIE_CFLAGS)
-SDL_LIBS += $(MOVIE_LIBS)
+DC_MOVIE_FLAGS := -DRTS_MOVIES -DRTS_MOVIES_FFMPEG $(MOVIE_CFLAGS)
+DC_MOVIE_LIBS := $(MOVIE_LIBS)
+else ifeq ($(RTS_MOVIES),1)
+BUILD_DIR := build/movies
+DC_MOVIE_FLAGS := -DRTS_MOVIES
+PVDEC := third_party/pvdec
+MOVIE_CPP := interface/movie/builtin.cpp $(sort $(wildcard $(PVDEC)/src/*.cpp))
+DC_MOVIE_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/codec/%.o,$(MOVIE_CPP))
+
+$(BUILD_DIR)/codec/%.o: %.cpp Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter-out -std=%,$(CFLAGS)) -std=c++17 -fno-exceptions -fno-rtti -fPIC $(DEPFLAGS) \
+	    -DRTS_MOVIES -Iinterface/movie/compat -I$(PVDEC)/include -I$(PVDEC)/src -c $< -o $@
+-include $(DC_MOVIE_OBJS:.o=.d)
 endif
 BIN_DIR   := $(BUILD_DIR)/bin
 
@@ -133,12 +147,14 @@ $(TEST_RUNNER): $(TEST_RUNNER_SOURCES)
 # $(2) = game-specific source list
 # $(3) = game directory name (e.g. DarkColony)
 # $(4) = game-specific preprocessor flags
+# $(5) = optional decoder objects
+# $(6) = optional decoder libraries for SDL executables
 
 ifeq ($(PLATFORM),embedded)
 EMBED_SOURCES := $(sort $(shell find platform/embedded -name '*.c'))
 define GAME_TARGET
 EMBED_GAMES += $(1)
-EMBED_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/embedded/$(1)/%.o,$$(ENGINE_SOURCES) $$(EMBED_SOURCES) $(2))
+EMBED_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/embedded/$(1)/%.o,$$(ENGINE_SOURCES) $$(EMBED_SOURCES) $(2)) $(5)
 .PHONY: $(1)
 $(1): $(BUILD_DIR)/lib/libopen-rts-$(1).a
 
@@ -158,15 +174,15 @@ else ifeq ($(PLATFORM),sdl)
 define GAME_TARGET
 
 ALL_SRCS_$(1) := $$(ENGINE_SOURCES) $(2)
-ALL_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/$(1)/%.o,$$(ALL_SRCS_$(1)))
+ALL_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/$(1)/%.o,$$(ALL_SRCS_$(1))) $(5)
 ALL_DEPS_$(1) := $$(ALL_OBJS_$(1):.o=.d)
 
 $(BIN_DIR)/$(1): $$(ALL_OBJS_$(1)) | $(BIN_DIR)
-	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
+	$(CC) $$^ -o $$@ $(SDL_LIBS) $(6) -lm
 
 $(BIN_DIR)/cinematic-$(1): $$(CINEMATIC_SOURCES) $$(filter-out $(BUILD_DIR)/$(1)/driver/d_main.o,$$(ALL_OBJS_$(1)))
 	@mkdir -p $$(dir $$@)
-	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(SDL_CFLAGS) $$$$($(PKG_CONFIG) --cflags freetype2) $$^ -o $$@ $(SDL_LIBS) $$$$($(PKG_CONFIG) --libs freetype2) -lm
+	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(SDL_CFLAGS) $$$$($(PKG_CONFIG) --cflags freetype2) $$^ -o $$@ $(SDL_LIBS) $(6) $$$$($(PKG_CONFIG) --libs freetype2) -lm
 
 $(BUILD_DIR)/$(1)/%.o: %.c Makefile
 	@mkdir -p $$(dir $$@)
@@ -180,7 +196,7 @@ else
 $(error PLATFORM must be sdl or embedded)
 endif
 
-$(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS)))
+$(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS),$(DC_MOVIE_OBJS),$(DC_MOVIE_LIBS)))
 $(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN))
 $(eval $(call GAME_TARGET,7legion,$(SL_GAME_SOURCES),7legion,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_7LEGION))
 $(eval $(call GAME_TARGET,kknd,$(KKND_GAME_SOURCES),kknd,-DRTS_WORLD_Y_UP=0))

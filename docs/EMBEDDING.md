@@ -9,11 +9,19 @@ use the existing `RtsGameModel` interface.
 
 The [Dark Colony movie player](DC_COUNCIL_WARS.md#movies) runs inside
 the game. Build it with `make PLATFORM=embedded MOVIES=1 dark-colony`
-and link `build/movies/lib/libopen-rts-dark-colony.a` with SDL2 and the
-libraries reported by `pkg-config --libs libavformat libavcodec libavutil`.
-External builds can define `RTS_MOVIES` and include `interface/i_movie.c`
-along with the other interface sources. A minimal FFmpeg build needs the
-file protocol, AVI demuxer and Cinepak and MPEG-4 Part 2 decoders.
+and link `build/movies/lib/libopen-rts-dark-colony.a` with SDL2 and libm.
+For external builds, define `RTS_MOVIES` and compile the interface C
+sources recursively. Also compile `interface/movie/builtin.cpp` and
+`third_party/pvdec/src/*.cpp` as C++17 with exceptions and RTTI disabled.
+Add `interface/movie/compat`, `third_party/pvdec/include` and
+`third_party/pvdec/src` to their include paths. The host API remains C.
+
+Alternatively use `make PLATFORM=embedded RTS_MOVIES_FFMPEG=1 dark-colony`
+and link `build/movies-ffmpeg/lib/libopen-rts-dark-colony.a` with SDL2,
+libm and the libraries reported by `pkg-config --libs libavformat libavcodec libavutil`.
+In this mode define both macros and omit the C++ decoder sources in an
+external build. A minimal FFmpeg build needs the file protocol, AVI demuxer
+and Cinepak and MPEG-4 Part 2 decoders.
 
 Set `RtsHost.video_rgba` for direct color. Its buffer contains rows of
 red, green, blue and alpha bytes with a byte stride. Consume the frame
