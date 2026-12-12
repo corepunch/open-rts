@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #define SC_SELECTION_SLOTS 12
 
@@ -36,6 +37,9 @@ typedef struct {
     theme_t *theme;
 } screen_t;
 static screen_t main_screen, registry, new_id, campaign, conn, join, create, chat;
+static screen_t game_mode, expansion, history;
+static screen_t *episode = &campaign;
+static bool choosing_intro;
 static screen_t briefings[3], load_game, custom, notice, confirm;
 static screen_t *briefing=&briefings[0];
 static char player_name[32]="Player", campaign_map[256], custom_map[512];
@@ -73,14 +77,53 @@ static menuitem_t control(const sc_control_t *c,bitmapfont_t *f) {
     item.look[MS_FOCUS].palette=2; item.look[MS_PUSHED].palette=2; item.look[MS_DISABLED].palette=3;
     return item;
 }
-static void begin(menu_t *m,menuitem_t *i,menuaction_t a) {
-    (void)m;(void)i;if(a==MA_ACTIVATE)M_SetupNextMenu(&registry.menu);
-}
 static const char *registry_row(const menuitem_t *item,int row) { (void)item;(void)row;return player_name; }
 static void show_notice(const char *text);
 static void show_score(void);
 static void show_load(void);
 static void show_custom(void);
+static bool show_history(const char *race);
+
+#ifdef RTS_SMACKER
+static void play_movie(app_t *app, const char *name) {
+    char path[2048];
+    native_path(path, sizeof(path), asset_root, name);
+    int status = I_PlaySmacker(app, path, (unsigned)snd_music_volume);
+    if (status < 0) app->running = false;
+    else if (!status) show_notice("Could not play the cinematic.");
+}
+#endif
+
+static void mode_escape(menu_t *menu) { (void)menu; M_SetupNextMenu(&front); }
+
+static void mode_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    if (action != MA_ACTIVATE) return;
+    if (item->id == 3) { mode_escape(menu); return; }
+    if (item->id != 6 && item->id != 7) return;
+#ifdef RTS_SMACKER
+    if (choosing_intro) {
+        M_SetupNextMenu(&front);
+        play_movie(front.app, item->id == 7 ? "smk/starxintr.smk" : "smk/starintr.smk");
+        return;
+    }
+#endif
+    episode = item->id == 7 ? &expansion : &campaign;
+    M_SetupNextMenu(&registry.menu);
+}
+
+static void begin(menu_t *m,menuitem_t *i,menuaction_t a) {
+    if (a != MA_ACTIVATE) return;
+    choosing_intro = i->id == 8;
+    if (game_mode.menu.numitems) {
+        game_mode.menu.app = m->app;
+        M_SetupNextMenu(&game_mode.menu);
+        return;
+    }
+#ifdef RTS_SMACKER
+    if (choosing_intro) { play_movie(m->app, "smk/starintr.smk"); return; }
+#endif
+    M_SetupNextMenu(&registry.menu);
+}
 static bool is_briefing(const menu_t *m) {
     for(int r=0;r<3;r++)if(m==&briefings[r].menu)return true;
     return false;
@@ -178,7 +221,9 @@ static int briefing_lines(const menuitem_t *text) {
 static bool open_briefing(const char *rel) {
     char map[sizeof(campaign_map)],path[2048];
     snprintf(map,sizeof(map),"%s",rel);
-    screen_t *screen=&briefings[strstr(map,"/zerg/")?1:strstr(map,"/protoss/")?2:0];
+    bool zerg=strstr(map,"/zerg/")||strstr(map,"/expzerg/");
+    bool protoss=strstr(map,"/protoss/")||strstr(map,"/expprotoss/");
+    screen_t *screen=&briefings[zerg?1:protoss?2:0];
     if(!screen->menu.numitems)return false;
     snprintf(path,sizeof(path),"%s/%s",asset_root[0]?asset_root:g_game_default_root,map);
     if(!sc_briefing(path,briefing_text,sizeof(briefing_text),objectives,sizeof(objectives)))return false;
@@ -211,7 +256,7 @@ static void briefing_tick(menu_t *menu) {
 static void frontend(menu_t *m,menuitem_t *i,menuaction_t a) {
     if(a!=MA_ACTIVATE)return;
     if(m==&registry.menu) {
-        if(i->id==4)M_SetupNextMenu(&campaign.menu);
+        if(i->id==4)M_SetupNextMenu(&episode->menu);
         else if(i->id==5)M_SetupNextMenu(&front);
         else if(i->id==6)M_SetupNextMenu(&new_id.menu);
     } else if(m==&new_id.menu) {
@@ -221,18 +266,19 @@ static void frontend(menu_t *m,menuitem_t *i,menuaction_t a) {
             snprintf(player_name,sizeof(player_name),"%.31s",field->text);
         }
         M_SetupNextMenu(&registry.menu);
-    } else if(m==&campaign.menu) {
+    } else if(m==&episode->menu) {
         if(i->id==9){M_SetupNextMenu(&registry.menu);return;}
         if(i->id==5){show_load();return;}
         if(i->id==10){show_custom();return;}
         const char *race=i->id==7?"terran":i->id==8?"zerg":i->id==6?"protoss":NULL;
         if(!race)return;
+        if(history.menu.numitems && show_history(race))return;
         char map[sizeof(campaign_map)];
-        snprintf(map,sizeof(map),"install/campaign/%s/%s01/staredit/scenario.chk",race,race);
+        snprintf(map,sizeof(map),"install/campaign/%s%s/%s01/staredit/scenario.chk",episode==&expansion?"exp":"",race,race);
         if(!open_briefing(map))show_notice("Could not read this campaign briefing.");
     } else if(is_briefing(m)) {
         if(i->id==13){sc_stop_brief_voice();sc_set_map_mode(SC_MAP_CAMPAIGN);sc_set_net_races(NULL);sc_set_custom_slots(NULL,NULL);menumap=campaign_map;M_ClearMenus();}
-        else if(i->id==14){sc_stop_brief_voice();M_SetupNextMenu(&campaign.menu);}
+        else if(i->id==14){sc_stop_brief_voice();M_SetupNextMenu(&episode->menu);}
         else if(i->id==20){restart_script();run_script(0);}
     }
 }
@@ -240,8 +286,8 @@ static void frontend(menu_t *m,menuitem_t *i,menuaction_t a) {
 static void single_escape(menu_t *m) {
     if(is_briefing(m))sc_stop_brief_voice();
     if(m==&registry.menu)M_SetupNextMenu(&front);
-    else if(m==&new_id.menu||m==&campaign.menu)M_SetupNextMenu(&registry.menu);
-    else M_SetupNextMenu(&campaign.menu);
+    else if(m==&new_id.menu||m==&episode->menu)M_SetupNextMenu(&registry.menu);
+    else M_SetupNextMenu(&episode->menu);
 }
 static void unavailable(menu_t *m,menuitem_t *i,menuaction_t a) {
     (void)m;(void)i;if(a==MA_ACTIVATE)show_notice("This menu action is not available yet.");
@@ -325,6 +371,8 @@ static bool draw_front(const menu_t *menu,const menuitem_t *item,menustate_t sta
     /* A popup's own root draws the screen it covers first. */
     if(item->id==-4&&beneath&&beneath!=menu&&(menu==&notice.menu||menu==&confirm.menu))
         M_MenuDrawer(beneath);
+    if(item->id==-4&&menu==&game_mode.menu)M_MenuDrawer(&front);
+    if(item->id==-4&&menu==&history.menu)M_MenuDrawer(&episode->menu);
     const spritesheet_t *sheet=&theme->widgets;
     if(item->kind==MI_SCROLLBAR && item->sheet==sheet)
         draw_glue_strip(menu,sheet,item->rect,29,true);
@@ -469,7 +517,8 @@ static bool build_screen(screen_t *screen,app_t *app,const char *root,const char
         screen->items[0]=(menuitem_t){.kind=MI_STATIC,.id=-4,.visible=true,.rect=a->native.rect,.userdata=a};
         screen->menu.numitems++;
         if(picture) {
-            snprintf(path,sizeof(path),"%s/%s",screen->theme->path,picture);
+            if (!strncmp(picture, "glue/", 5)) snprintf(path, sizeof(path), "%s", picture);
+            else snprintf(path,sizeof(path),"%s/%s",screen->theme->path,picture);
             char full[2048];native_path(full,sizeof(full),root,path);
             if(!W_LoadIndexedSheet(full,&a->image))return false;
             screen->items[0].sheet=&a->image;
@@ -511,7 +560,8 @@ static bool build_screen(screen_t *screen,app_t *app,const char *root,const char
 /* Extracted CHK files under the data root. Campaign folders are single
  * player. scenario.chk takes the map folder's name (the folder above
  * staredit/); any other .chk uses its own name. */
-enum { SC_NET_MAPS = 64, SC_LISTED_GAMES = 32 };
+/* The combined discs contain 206 distinct maps. */
+enum { SC_NET_MAPS = 256, SC_LISTED_GAMES = 32 };
 typedef struct {
     char path[512], filename[128], title[128], description[512];
     int players, width, height, tileset;
@@ -684,7 +734,10 @@ static int compare_net_maps(const void *a, const void *b) {
 
 static void scan_net_maps(const char *root) {
     net_map_count = 0;
-    if (root && root[0]) scan_tree(root, "");
+    if (root && root[0]) {
+        if (game_mode.menu.numitems) scan_tree(root, "maps");
+        if (!net_map_count) scan_tree(root, "");
+    }
     if (net_map_count) qsort(net_maps, (size_t)net_map_count, sizeof(net_maps[0]), compare_net_maps);
 }
 
@@ -726,6 +779,109 @@ static void as_list(menuitem_t *item, int rows, int value, const char *(*row)(co
     item->row_height = item->font->line_h;
     item->align = 0;
     item->enabled = item->visible = true;
+}
+
+/* gluhist.bin has a single list for missions and cinematics. Keep the
+ * extracted folder names, including the 05a/05b and 04a..04f branches. */
+typedef struct {
+    char path[256], label[160];
+    bool movie;
+} history_row_t;
+static history_row_t history_rows[SC_DIALOG_CONTROLS];
+static int history_count;
+
+#ifdef RTS_SMACKER
+static void add_cinematic(const char *name) {
+    if (history_count == SC_DIALOG_CONTROLS) return;
+    history_row_t *row = &history_rows[history_count];
+    char absolute[2048];
+    snprintf(row->path, sizeof(row->path), "smk/%s", name);
+    native_path(absolute, sizeof(absolute), asset_root, row->path);
+    if (access(absolute, R_OK)) return;
+    snprintf(row->label, sizeof(row->label), "Cinematic: %.140s", name);
+    row->movie = true;
+    ++history_count;
+}
+#endif
+
+static const char *history_row(const menuitem_t *item, int row) {
+    (void)item;
+    return row >= 0 && row < history_count ? history_rows[row].label : "";
+}
+
+static int compare_missions(const void *a, const void *b) {
+    const history_row_t *left  = a;
+    const history_row_t *right = b;
+    bool left_bonus  = strstr(left->path, "/bonus/") != NULL;
+    bool right_bonus = strstr(right->path, "/bonus/") != NULL;
+    if (left_bonus != right_bonus) return left_bonus ? 1 : -1;
+    return strcmp(left->path, right->path);
+}
+
+static bool show_history(const char *race) {
+    bool extra = episode == &expansion;
+    char folder[96], absolute[2048];
+    snprintf(folder, sizeof(folder), "install/campaign/%s%s", extra ? "exp" : "", race);
+    snprintf(absolute, sizeof(absolute), "%s/%s", asset_root, folder);
+    DIR *dir = opendir(absolute);
+    if (!dir) return false;
+    history_count = 0;
+    struct dirent *entry;
+    while (history_count < SC_DIALOG_CONTROLS && (entry = readdir(dir))) {
+        if (entry->d_name[0] == '.') continue;
+        history_row_t *row = &history_rows[history_count];
+        int n = snprintf(row->path, sizeof(row->path), "%s/%s/staredit/scenario.chk", folder, entry->d_name);
+        if (n < 0 || (size_t)n >= sizeof(row->path)) continue;
+        snprintf(absolute, sizeof(absolute), "%s/%s", asset_root, row->path);
+        if (access(absolute, R_OK)) continue;
+        sc_netmap_t info;
+        /* Single-player maps have a title even when they fail the multiplayer seat count. */
+        fill_map(absolute, "scenario.chk", row->path, &info);
+        snprintf(row->label, sizeof(row->label), "%.30s  %.125s", info.filename, info.title);
+        row->label[strcspn(row->label, "\r\n")] = 0;
+        row->movie = false;
+        ++history_count;
+    }
+    closedir(dir);
+    if (!history_count) return false;
+    qsort(history_rows, (size_t)history_count, sizeof(history_rows[0]), compare_missions);
+#ifdef RTS_SMACKER
+    char name[64];
+    if (extra) {
+        snprintf(name, sizeof(name), "x%s.smk", race);
+        add_cinematic(name);
+    } else {
+        for (int i = 1; i <= 4; ++i) {
+            snprintf(name, sizeof(name), "%s%d.smk", race, i);
+            add_cinematic(name);
+        }
+        for (int i = 1; i <= 4; ++i) {
+            snprintf(name, sizeof(name), "pre%s_%d.smk", race, i);
+            add_cinematic(name);
+        }
+        add_cinematic("blizzard.smk");
+        add_cinematic("waradven.smk");
+        add_cinematic("diablo2.smk");
+    }
+#endif
+    menuitem_t *list = M_MenuFind(&history.menu, 6);
+    as_list(list, history_count, 0, history_row);
+    history.menu.itemOn = (int)(list - history.items);
+    M_SetupNextMenu(&history.menu);
+    return true;
+}
+
+static void history_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    if (action != MA_ACTIVATE) return;
+    if (item->id == 3) { single_escape(menu); return; }
+    if (item->id != 1 && item->id != 6) return;
+    int index = M_MenuFind(menu, 6)->value;
+    if (index < 0 || index >= history_count) return;
+    const history_row_t *row = &history_rows[index];
+#ifdef RTS_SMACKER
+    if (row->movie) { play_movie(menu->app, row->path); return; }
+#endif
+    if (!open_briefing(row->path)) show_notice("Could not read this campaign briefing.");
 }
 
 static void as_drop(menuitem_t *item, int rows, const char *(*row)(const menuitem_t *, int)) {
@@ -2018,6 +2174,9 @@ bool G_InitMenus(app_t *app,const char *root) {
     for(int i=0;i<front.numitems;i++) {
         menuitem_t *item=&front.items[i];
         item->routine=item->id==3?begin:item->id==2?M_MenuQuitGame:item->id==4?open_multi:unavailable;
+#ifdef RTS_SMACKER
+        if(item->id==8)item->routine=begin;
+#endif
     }
     if(!load_screen(&registry,app,root,"rez/glulogin.bin","glue/palnl/backgnd.pcx",frontend)||
        !load_screen(&new_id,app,root,"rez/glunewch.bin","glue/palnl/backgnd.pcx",frontend)||
@@ -2032,6 +2191,27 @@ bool G_InitMenus(app_t *app,const char *root) {
        !load_screen(&create,app,root,"rez/glucreat.bin","glue/palnl/backgnd.pcx",multi)||
        !load_screen(&chat,app,root,"rez/gluchat.bin","glue/palnl/backgnd.pcx",multi))return false;
     if(!wire_multi()||!wire_single())return false;
+    /* A classic-only installation goes directly from Single Player to
+     * the registry. Offer edition selection only with both retail dialogs. */
+    episode = &campaign;
+    char mode_path[2048];
+    native_path(mode_path, sizeof(mode_path), root, "rez/glugamemode.bin");
+    if (!access(mode_path, R_OK) &&
+        build_screen(&game_mode,app,root,"rez/glugamemode.bin",main_screen.theme,"retail_ex.pcx",mode_action) &&
+        M_MenuFind(&game_mode.menu,6) && M_MenuFind(&game_mode.menu,7) &&
+        build_screen(&expansion,app,root,"rez/gluexpcmpgn.bin",campaign.theme,NULL,frontend)) {
+        game_mode.menu.background = NULL;
+        game_mode.menu.escape = mode_escape;
+        expansion.menu.escape = single_escape;
+        if (build_screen(&history,app,root,"rez/gluhist.bin",campaign.theme,"glue/campaign/phist.pcx",history_action) &&
+            M_MenuFind(&history.menu,6) && M_MenuFind(&history.menu,1)) {
+            history.menu.background = NULL;
+            history.menu.escape = single_escape;
+        } else free_art(&history);
+    } else {
+        free_art(&game_mode);
+        free_art(&expansion);
+    }
     screen_t *singles[]={&registry,&new_id,&campaign,&briefings[0],&briefings[1],&briefings[2],&load_game,&custom};
     for(unsigned s=0;s<sizeof(singles)/sizeof(*singles);s++)singles[s]->menu.escape=single_escape;
     menuitem_t *list=M_MenuFind(&registry.menu,8);
@@ -2071,7 +2251,7 @@ menu_t *G_ControlPanel(app_t *app,bool inlevel) {
 void G_ShutdownMenus(void) {
     sc_stop_brief_voice();
     M_NetStop();
-    screen_t *screens[]={&main_screen,&registry,&new_id,&campaign,&briefings[0],&briefings[1],&briefings[2],
+    screen_t *screens[]={&main_screen,&registry,&new_id,&campaign,&game_mode,&expansion,&history,&briefings[0],&briefings[1],&briefings[2],
         &load_game,&custom,&notice,&confirm,&conn,&join,&create,&chat,&score,&title};
     for(unsigned s=0;s<sizeof(screens)/sizeof(*screens);s++)free_art(screens[s]);
     free_ingame();score_theme[0]=0;title_done=false;
