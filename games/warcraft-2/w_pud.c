@@ -228,10 +228,15 @@ bool w2_campaign_infos(const char *root, bool orc, w2_pud_info_t infos[W2_CAMPAI
 }
 
 bool w2_extract_campaign_level(const char *root, int level, bool orc, char *path, size_t size) {
-    if (level < 1 || level > W2_CAMPAIGN_LEVELS) return false;
+    if (level < 1 || level > W2_LAST_LEVEL) return false;
     char name[64];
     snprintf(name, sizeof(name), "campaign-level%02d%c.pud", level, orc ? 'o' : 'h');
-    return w2_extract_map(root, W2_CAMPAIGN_ENTRY + 2 * (level - 1) + (orc ? 1 : 0), name, path, size);
+    int first = W2_CAMPAIGN_ENTRY;
+    if (level > W2_CAMPAIGN_LEVELS) {
+        first = W2_PORTAL_ENTRY;
+        level -= W2_CAMPAIGN_LEVELS;
+    }
+    return w2_extract_map(root, first + 2 * (level - 1) + (orc ? 1 : 0), name, path, size);
 }
 
 bool w2_extract_map(const char *root, int entry, const char *name, char *path, size_t size) {
@@ -629,6 +634,18 @@ static bool load_named_sprite(const w2_archive_t *arc, const uint32_t palette[25
                               int era, int pud, spritesheet_t *out, int *phases) {
     const mobjinfo_t *unit = &mobjinfo[pud + 1];
     int entry = w2_grp_entry(unit, era, arc->count);
+    if (!entry && pud + 1 == MT_DEATHWING) {
+        /* Classic PUDs leave type 35 unused. The expansion's default UDTA
+         * omits the PUD use-default word. Its first graphic table names
+         * MAINDAT resource 1036 for Deathwing and 0x8000 | 1036 for Dragon. */
+        w2_blob_t defaults = {0};
+        if (w2_archive_extract(arc, 472, &defaults) && defaults.size == 5948) {
+            const uint8_t *graphics = defaults.data + 2 * UDTA_UNITS;
+            if (read_u16_le(graphics + 2 * pud) == 1036 &&
+                read_u16_le(graphics + 2 * (MT_DRAGON - 1)) == (0x8000 | 1036)) entry = 36;
+        }
+        w2_blob_free(&defaults);
+    }
     if (!entry) {
         fprintf(stderr, "warcraft-2: no GRP entry for %s\n", unit->name ? unit->name : "unit");
         return false;
@@ -670,7 +687,7 @@ bool w2_load_assets(const char *data_root, const level_t *map, const char *sprit
     uint32_t palette[256];
     w2_blob_t pal;
     int phases = 1;
-    bool ok = w2_archive_extract(&arc, w2_era_palette(era), &pal) &&
+    bool ok = w2_archive_extract(&arc, w2_map_palette(&arc, era), &pal) &&
               w2_decode_palette(&pal, palette) &&
               load_named_sprite(&arc, palette, era, named, unit_sprite, &phases);
     w2_blob_free(&pal);
@@ -688,7 +705,7 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
     int era = pud ? pud->era : 0;
     w2_blob_t pal;
     uint32_t palette[256];
-    if (!w2_archive_extract(&arc, w2_era_palette(era), &pal) || !w2_decode_palette(&pal, palette)) {
+    if (!w2_archive_extract(&arc, w2_map_palette(&arc, era), &pal) || !w2_decode_palette(&pal, palette)) {
         w2_blob_free(&pal);
         w2_archive_close(&arc);
         return false;
@@ -730,7 +747,7 @@ bool w2_cache_unit_sprite(const char *root, spritecache_t *cache, int pud) {
     int era = map ? map->era : 0;
     w2_blob_t pal = { 0 };
     uint32_t palette[256];
-    bool ok = w2_archive_extract(&arc, w2_era_palette(era), &pal) && w2_decode_palette(&pal, palette);
+    bool ok = w2_archive_extract(&arc, w2_map_palette(&arc, era), &pal) && w2_decode_palette(&pal, palette);
     w2_blob_free(&pal);
     if (!ok) {
         w2_archive_close(&arc);

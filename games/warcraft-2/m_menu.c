@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "warcraft-2.h"
 #include "w2_local.h"
+#include "w_media.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -14,14 +15,14 @@
 /* Native dialog geometry comes from REZDAT linked records; assets come from
  * its GFUs and bitmaps. Callback dispatch and dynamic contents belong here.
  *
- * Single-player campaign entry follows the executable: New Campaign, race,
- * the mission briefing, then the map. In-game popups are the REZDAT dialogs
+ * The classic campaign starts at the race's first briefing. The expansion
+ * menu also offers a mission list. In-game popups are the REZDAT dialogs
  * named by the game menu's result switch. Screens are built when opened.
  * A popup over a level leaves the background empty so the map shows; the
  * front end uses the title, or the dimmed title behind a full-screen page.
  * A mission briefing uses that mission's MAINDAT introscreen. */
 
-static void menu_note(menu_t *menu, menuitem_t *item, menuaction_t action);
+static void replay_intro(menu_t *menu, menuitem_t *item, menuaction_t action);
 static void return_to_game(menu_t *menu, menuitem_t *item, menuaction_t action);
 static void end_scenario(menu_t *menu, menuitem_t *item, menuaction_t action);
 static void single_player(menu_t *menu, menuitem_t *item, menuaction_t action);
@@ -44,9 +45,15 @@ static w2_menu_art_t art;
  * introscreen palette. art.widgets keeps palette 14 for the menus. */
 static spritesheet_t brief_button;
 
-static void menu_note(menu_t *menu, menuitem_t *item, menuaction_t action) {
+static void replay_intro(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    (void)item;
+    if (action != MA_ACTIVATE) return;
+#ifdef RTS_SMACKER
+    if (!W2_Clip(menu->app, 0, true)) M_StartMessage("Introduction unavailable.");
+#else
     (void)menu;
-    if (action == MA_ACTIVATE && item->userdata) M_StartMessage(item->userdata);
+    M_StartMessage("The introduction is not played in this build.");
+#endif
 }
 
 static void return_to_game(menu_t *menu, menuitem_t *item, menuaction_t action) {
@@ -288,20 +295,30 @@ static void open_single(void) {
     show(&single_screen.menu);
 }
 
+static bool has_portal_campaign(void) {
+    return art.expansion && w2_expansion_strings() && M_MenuFind(&campaign_screen.menu, 3) &&
+           M_MenuFind(&campaign_screen.menu, 4);
+}
+
 static void open_campaign(void) {
     button_race = 1;
     if (!native_scene(&campaign_screen, 3043, backdrop(), NULL, escape_to_single)) return;
     for (int i = 1; i < campaign_screen.menu.numitems; ++i) {
         menuitem_t *item = &campaign_screen.items[i];
+        if (item->kind != MI_BUTTON) continue;
         item->routine = campaign_action;
-        item->hotkey = item->id == 1 ? SDLK_o : item->id == 2 ? SDLK_h : SDLK_ESCAPE;
+        if (item->id == 3 || item->id == 4) {
+            item->enabled = has_portal_campaign();
+            item->hotkey = item->id == 3 ? SDLK_r : SDLK_u;
+        } else item->hotkey = item->id == 1 ? SDLK_o : item->id == 2 ? SDLK_h : SDLK_ESCAPE;
     }
     show(&campaign_screen.menu);
 }
 
 /* STRDAT keeps each campaign map's name: pairs of human then orc after the objectives. */
 static void level_title(int level, bool orc, char *out, size_t size) {
-    label_t title = L(STR_LEVELS, 35 + 2 * (level - 1) + (orc ? 1 : 0), "");
+    int first = w2_expansion_strings() ? 59 : 35;
+    label_t title = L(STR_LEVELS, first + 2 * (level - 1) + (orc ? 1 : 0), "");
     snprintf(out, size, "%s", title.text[0] ? title.text : M_va("%d", level));
 }
 
@@ -520,6 +537,11 @@ static void open_scenario(void) {
     s->items[panel_index].layer = true;
     menuitem_t *type = M_MenuFind(&s->menu, 2), *size = M_MenuFind(&s->menu, 3);
     menuitem_t *players = M_MenuFind(&s->menu, 4), *ok = M_MenuFind(&s->menu, -2);
+    /* The expansion's Select Scenario dialog uses ID 13 for OK. */
+    if (!ok && w2_expansion_strings()) {
+        ok = M_MenuFind(&s->menu, 13);
+        if (ok) ok->id = -2;
+    }
     menuitem_t *cancel = M_MenuFind(&s->menu, -3), *bar = M_MenuFind(&s->menu, (int16_t)0x8001);
     menuitem_t *list = M_MenuFind(&s->menu, 1);
     if (!type || !size || !players || !ok || !cancel || !bar || !list ||
@@ -653,7 +675,47 @@ static void show_dialog(menu_t *menu) {
     show(dialog_return);
 }
 
-/* STRDAT 64+ is one briefing string per side, human then orc. */
+/* Use the retail full-screen list for installations with both campaigns.
+ * The original four-control race dialog still starts the first mission. */
+static void missions_escape(menu_t *menu) { (void)menu; open_campaign(); }
+
+static void mission_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    if (action != MA_ACTIVATE) return;
+    if (item->id == -3) { missions_escape(menu); return; }
+    if (item->id != 1 && item->id != -2) return;
+    menuitem_t *list = M_MenuFind(menu, 1);
+    if (!list || list->value < 0 || list->value >= list->rows) return;
+    brief_level = (brief_level > W2_CAMPAIGN_LEVELS ? W2_CAMPAIGN_LEVELS + 1 : 1) + list->value;
+    open_briefing();
+}
+
+static void open_missions(void) {
+    screen_t *s = &pick_screen;
+    button_race = 1;
+    if (!native_scene(s, 3065, &art.dimmed, NULL, missions_escape)) return;
+    menuitem_t *list  = M_MenuFind(&s->menu, 1);
+    menuitem_t *title = M_MenuFind(&s->menu, -1);
+    menuitem_t *ok    = M_MenuFind(&s->menu, -2);
+    if (!list || !title || !ok) return;
+    bool extra = brief_level > W2_CAMPAIGN_LEVELS;
+    int first = extra ? W2_CAMPAIGN_LEVELS + 1 : 1;
+    entry_count = extra ? W2_PORTAL_LEVELS : W2_CAMPAIGN_LEVELS;
+    for (int i = 0; i < entry_count; ++i)
+        level_title(first + i, brief_orc, entries[i].label, sizeof(entries[i].label));
+    native_rows(list);
+    list->row = pick_row;
+    list->value = brief_level - first;
+    list->first_row = list->value;
+    M_MenuSetRows(list, entry_count);
+    link_bar(s, list, (int16_t)0x8001);
+    s->menu.itemOn = (int)(list - s->items);
+    apply_label(title, L(STR_CAMPAIGN, (extra ? 5 : 2) + !brief_orc, ""));
+    apply_label(ok, L(STR_PICK, 1, "OK"));
+    ok->hotkey = SDLK_RETURN;
+    wire(s, mission_action);
+    show(&s->menu);
+}
+
 static void begin_briefed_level(void) {
     char path[sizeof(launch_path)];
     if (!w2_extract_campaign_level(data_root, brief_level, brief_orc, path, sizeof(path))) {
@@ -671,7 +733,8 @@ static void briefing_action(menu_t *menu, menuitem_t *item, menuaction_t action)
 
 static void briefing_escape(menu_t *menu) {
     (void)menu;
-    if (brief_from_menu) open_campaign();
+    if (brief_from_menu && has_portal_campaign()) open_missions();
+    else if (brief_from_menu) open_campaign();
     else show(&stats_screen.menu);
 }
 
@@ -681,7 +744,7 @@ static void briefing_escape(menu_t *menu) {
 static int briefing_band(int level) {
     static const int last[2][5] = {{4, 6, 10, 12, 14}, {4, 7, 10, 12, 14}};
     const int *ends = last[brief_orc ? 1 : 0];
-    if (level < 1) level = 1;
+    if (level < 1 || level > W2_CAMPAIGN_LEVELS) level = 1;
     for (int band = 0; band < 5; ++band)
         if (level <= ends[band]) return band;
     return 4;
@@ -692,11 +755,13 @@ static void open_briefing(void) {
     const spritesheet_t *backdrop = &art.briefing[button_race][briefing_band(brief_level)];
     if (!backdrop->numlumps) backdrop = &art.dimmed;
     if (!native_scene(&brief_screen, brief_orc ? 3083 : 3082, backdrop, NULL, briefing_escape)) return;
-    int side_index = (brief_orc ? 1 : 0);
-    w2_label_copy(64 + 2 * (brief_level - 1) + side_index, 0, briefing_text, sizeof(briefing_text));
+    int index = 2 * (brief_level - 1) + (brief_orc ? 1 : 0);
+    int base = w2_expansion_strings() ? 65 : 64;
+    if (brief_level > W2_CAMPAIGN_LEVELS) base = 99 - 2 * W2_CAMPAIGN_LEVELS;
+    w2_label_copy(base + index, 0, briefing_text, sizeof(briefing_text));
     menuitem_t *body = M_MenuFind(&brief_screen.menu, 1);
     if (body) { body->prose = briefing_text; body->text[0] = '\0'; }
-    w2_label_copy(STR_LEVELS, 2 * (brief_level - 1) + side_index, objective_text, sizeof(objective_text));
+    w2_label_copy(STR_LEVELS, index, objective_text, sizeof(objective_text));
     menuitem_t *goals = M_MenuFind(&brief_screen.menu, -4);
     if (goals) { goals->prose = objective_text; goals->text[0] = '\0'; }
     menuitem_t *title = M_MenuFind(&brief_screen.menu, -5);
@@ -722,13 +787,15 @@ static void open_briefing(void) {
     }
     wire(&brief_screen, briefing_action);
     show(&brief_screen.menu);
+    if (speech_on) W2_BriefingSpeech(&brief_screen.menu, brief_level, brief_orc);
 }
 
-static void start_campaign(bool orc) {
-    brief_level = 1;
-    brief_orc = orc;
+static void start_campaign(int id) {
+    brief_level = id > 2 ? W2_CAMPAIGN_LEVELS + 1 : 1;
+    brief_orc = id == 1 || id == 3;
     brief_from_menu = true;
-    open_briefing();
+    if (has_portal_campaign()) open_missions();
+    else if (id <= 2) open_briefing();
 }
 
 /* Credits are REZDAT 84 over the title. The prose is STRDAT 57. */
@@ -985,7 +1052,8 @@ static void open_objectives(menu_t *menu, menuitem_t *item, menuaction_t action)
     if (!native_scene(&options_screen, 3081, playing() ? NULL : &art.dimmed, game_panel(), show_parent)) return;
     const w2_mission_t *mission = level.mission;
     int index = mission && mission->campaign.number > 0
-                    ? 2 * (mission->campaign.number - 1) + (mission->campaign.orc ? 1 : 0) : 34;
+                    ? 2 * (mission->campaign.number - 1) + (mission->campaign.orc ? 1 : 0)
+                    : w2_expansion_strings() ? 58 : 34;
     w2_label_copy(STR_LEVELS, index, objective_text, sizeof(objective_text));
     menuitem_t *body = M_MenuFind(&options_screen.menu, -4);
     if (body) { body->prose = objective_text; body->text[0] = '\0'; }
@@ -1084,7 +1152,7 @@ static void leave_match(void) {
  * adds the earlier missions' best scores to the rank score
  * (reference/wargus/scripts/menus/results.lua); it persists them in
  * preferences, this build keeps them for the session only. */
-static int best_score[2][W2_CAMPAIGN_LEVELS + 1];
+static int best_score[2][W2_LAST_LEVEL + 1];
 
 static void set_text(menu_t *menu, int id, const char *text) {
     menuitem_t *item = M_MenuFind(menu, id);
@@ -1129,8 +1197,9 @@ static void open_stats(bool victory) {
     int mine = own ? own->score + (victory ? 500 : 0) : 0;
     int rank_score = mine;
     int number = mission && !netgame ? mission->campaign.number : 0;
-    if (number > 0) {
-        for (int i = 1; i < number; ++i) rank_score += best_score[race][i];
+    if (number > 0 && number <= W2_LAST_LEVEL) {
+        int first = number > W2_CAMPAIGN_LEVELS ? W2_CAMPAIGN_LEVELS + 1 : 1;
+        for (int i = first; i < number; ++i) rank_score += best_score[race][i];
         if (victory && mine > best_score[race][number]) best_score[race][number] = mine;
     }
     set_text(menu, 2, W2_RankName(race == 1, rank_score));
@@ -1184,8 +1253,9 @@ static void result_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
      * A campaign win advances unless it is the last mission (state 9).
      * A campaign loss keeps the mission id and returns through state 5. */
     w2_campaign_t campaign = mission->campaign;
-    if (!netgame && campaign.number > 0 &&
-        (!mission->victory || campaign.number < W2_CAMPAIGN_LEVELS)) {
+    int last = campaign.number > W2_CAMPAIGN_LEVELS ? W2_LAST_LEVEL : W2_CAMPAIGN_LEVELS;
+    if (!netgame && campaign.number > 0 && campaign.number <= last &&
+        (!mission->victory || campaign.number < last)) {
         int next = mission->victory ? campaign.number + 1 : campaign.number;
         same_briefing(next, campaign.orc);
         return;
@@ -1336,7 +1406,8 @@ bool G_LoadExtra(const void *data, size_t size) {
     extra_t extra;
     if (size < sizeof(extra)) return false;
     memcpy(&extra, data, sizeof(extra));
-    if (extra.campaign_level < 0 || extra.campaign_level > W2_CAMPAIGN_LEVELS) return false;
+    if (extra.campaign_level < 0 || extra.campaign_level > W2_LAST_LEVEL) return false;
+    if (extra.campaign_level > W2_CAMPAIGN_LEVELS && (!art.expansion || !w2_expansion_strings())) return false;
     const uint8_t *map = (const uint8_t *)data + sizeof(extra);
     if (!W2_MapStateValid(map, size - sizeof(extra)) || !level.mission) return false;
     W2_SetCombatState(extra.dice);
@@ -1516,7 +1587,7 @@ static void single_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
 
 static void campaign_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (action != MA_ACTIVATE) return;
-    if (item->id == 1 || item->id == 2) start_campaign(item->id == 1);
+    if (item->id >= 1 && item->id <= 4) start_campaign(item->id);
     else if (item->id == -3 && menu->escape) menu->escape(menu);
 }
 
@@ -1559,9 +1630,44 @@ static void single_player(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (action == MA_ACTIVATE) open_single();
 }
 
+#ifdef RTS_SMACKER
+static screen_t movies;
+
+static void movie_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    if (action != MA_ACTIVATE) return;
+    if (item->id < 0) open_title();
+    else W2_Clip(menu->app, item->id, true);
+}
+
+static void show_movies(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    (void)item;
+    if (action != MA_ACTIVATE || netgame) return;
+    screen_begin(&movies, &art.dimmed, escape_to_title);
+    int rows = 0;
+    for (int i = 0; i < 17; ++i) {
+        const char *title = W2_Clip(menu->app, i, false);
+        if (!title) continue;
+        irect_t r = {88 + (rows % 2) * 240, 56 + (rows / 2) * 36, 224, 28};
+        menuitem_t *button = screen_add(&movies, MI_BUTTON, r);
+        button->id = i;
+        button->routine = movie_action;
+        snprintf(button->text, sizeof(button->text), "%s", title);
+        bind_button(button, &art.widgets[1]);
+        ++rows;
+    }
+    menuitem_t *back = screen_add(&movies, MI_BUTTON, (irect_t){208, 404, 224, 28});
+    back->id = -1;
+    back->routine = movie_action;
+    snprintf(back->text, sizeof(back->text), "Back");
+    bind_button(back, &art.widgets[1]);
+    show(&movies.menu);
+}
+#endif
+
 bool G_InitMenus(app_t *app, const char *root) {
     front_app = app;
     snprintf(data_root, sizeof(data_root), "%s", root && root[0] ? root : g_game_default_root);
+    W2_StartMedia(data_root, &cd_music_on);
     memset(&chosen, 0, sizeof(chosen));
     scenario_type = size_filter = 0;
     resources_mode = launch_resources = 0;
@@ -1589,15 +1695,24 @@ menu_t *G_ControlPanel(app_t *app, bool inlevel) {
                       inlevel ? &art.panel[button_race][W2_PANEL_GAME] : NULL,
                       inlevel ? game_escape : NULL)) return NULL;
     if (!inlevel) {
-        const menuroutine_t routines[] = {NULL, single_player, open_multiplayer, menu_note, show_credits};
+        const menuroutine_t routines[] = {NULL, single_player, open_multiplayer, replay_intro, show_credits};
         const SDL_Keycode keys[] = {0, SDLK_s, SDLK_m, SDLK_r, SDLK_h};
         for (int i = 1; i < screen->menu.numitems; ++i) {
             menuitem_t *item = &screen->items[i];
             if (item->id != -3 && (item->id < 1 || item->id > 4)) continue;
             item->routine = item->id == -3 ? M_MenuQuitGame : routines[item->id];
             item->hotkey = item->id == -3 ? SDLK_x : keys[item->id];
-            if (item->id == 3) item->userdata = "The introduction is not played in this build.";
         }
+#ifdef RTS_SMACKER
+        if (W2_Clip(app, 0, false)) {
+            menuitem_t *gallery = screen_add(screen, MI_BUTTON, (irect_t){208, 420, 224, 28});
+            gallery->id = 5;
+            gallery->routine = show_movies;
+            gallery->hotkey = SDLK_v;
+            snprintf(gallery->text, sizeof(gallery->text), "Movies");
+            bind_button(gallery, &art.widgets[1]);
+        }
+#endif
         return M_SimpleControlPanel(&screen->menu);
     }
     const menuroutine_t routines[] = {NULL, open_save, open_load, open_options, open_help_menu,
@@ -1614,6 +1729,7 @@ menu_t *G_ControlPanel(app_t *app, bool inlevel) {
 }
 
 void G_ShutdownMenus(void) {
+    G_StopMusic();
     w2_free_menu_art(&art);
     w2_strings_free();
 }

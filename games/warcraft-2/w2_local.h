@@ -133,7 +133,11 @@ typedef struct {
 bool w2_pud_info_bytes(const uint8_t *data, size_t size, w2_pud_info_t *out);
 bool w2_pud_info(const char *path, w2_pud_info_t *out);
 /* Campaign levels are MAINDAT entries 192.. (human even, orc odd). */
-enum { W2_CAMPAIGN_ENTRY = 192, W2_CAMPAIGN_LEVELS = 14 };
+enum {
+    W2_CAMPAIGN_ENTRY = 192, W2_CAMPAIGN_LEVELS = 14,
+    W2_PORTAL_ENTRY = 446, W2_PORTAL_LEVELS = 12,
+    W2_LAST_LEVEL = W2_CAMPAIGN_LEVELS + W2_PORTAL_LEVELS
+};
 /* The built-in (skirmish) scenarios, MAINDAT 220..247. */
 enum { W2_FIRST_SCENARIO = 220, W2_SCENARIOS = 28 };
 typedef struct { int number; bool orc; } w2_campaign_t;
@@ -202,6 +206,7 @@ bool w2_load_assets(const char *data_root, const level_t *map, const char *sprit
 bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
                              mobj_t *const *units, int unit_count, spritecache_t *cache);
 int w2_era_palette(int era);
+int w2_map_palette(const w2_archive_t *arc, int era);
 bool w2_can_board(const mobj_t *passenger, const mobj_t *carrier);
 void w2_on_carrier_lost(mobj_t *passenger, mobj_t *carrier);
 void w2_mark_footprint(int x, int y, isize2_t foot);
@@ -222,6 +227,8 @@ enum {
 typedef struct { char text[160]; int mark_at, mark_len; } w2_text_t;
 bool w2_strings_load(const char *root);
 void w2_strings_free(void);
+bool w2_expansion_strings(void);
+bool w2_speech_blob(int entry, w2_blob_t *out);
 bool w2_label(int entry, int index, w2_text_t *out);
 bool w2_resource_label(int resource, int index, w2_text_t *out);
 /* One string, without w2_text_t's 160-byte limit. Briefings and credits need it. */
@@ -248,7 +255,7 @@ typedef struct {
     spritesheet_t briefing[2][5];
     spritesheet_t results[2][2]; /* race; victory/defeat images and their native palettes */
     bitmapfont_t font, small_font, tiny_font; /* MAINDAT 281, 282, 283 */
-    bool ready;
+    bool ready, expansion;
 } w2_menu_art_t;
 
 typedef struct {

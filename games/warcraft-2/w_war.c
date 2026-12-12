@@ -150,10 +150,21 @@ static const int w2_tileset_entries[4][4] = {
     { 2, 3, 4, 5 },
     { 18, 19, 20, 21 },
     { 10, 11, 12, 13 },
-    /* This MAINDAT ends at 437. Expansion swamp tiles 438-441 are absent,
-     * so swamp reuses the wasteland tiles the way non-expansion Wargus does. */
-    { 10, 11, 12, 13 },
+    { 438, 439, 440, 441 },
 };
+
+/* Original MAINDAT has 438 entries and uses the wasteland fallback.
+ * Both checked expansion archives have this swamp palette and tile bank. */
+int w2_map_palette(const w2_archive_t *arc, int era) {
+    if (era != 3 || !arc || arc->count != 528) return w2_era_palette(era);
+    static const uint32_t sizes[] = {768, 12288, 245952, 6636};
+    for (int i = 0; i < 4; ++i) {
+        size_t at = arc->offsets[w2_tileset_entries[3][i]];
+        if (at > arc->file_size || arc->file_size - at < 4 ||
+            (read_u32_le(arc->file + at) & 0x00ffffff) != sizes[i]) return w2_era_palette(era);
+    }
+    return 438;
+}
 
 static void blit_minitile(uint8_t *tile, int mx, int my, const uint8_t *mini,
                           size_t mini_size, unsigned ref) {
@@ -174,7 +185,8 @@ static void blit_minitile(uint8_t *tile, int mx, int my, const uint8_t *mini,
 bool w2_decode_tileset(const w2_archive_t *arc, int era, tileset_t *out) {
     memset(out, 0, sizeof(*out));
     if (era < 0 || era > 3) era = 0;
-    const int *entries = w2_tileset_entries[era];
+    int bank = era == 3 && w2_map_palette(arc, era) != 438 ? 2 : era;
+    const int *entries = w2_tileset_entries[bank];
     w2_blob_t palette_blob = { 0 }, mega = { 0 }, mini = { 0 }, map = { 0 };
     bool ok = false;
     if (!w2_archive_extract(arc, entries[0], &palette_blob) ||

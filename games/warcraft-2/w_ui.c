@@ -334,6 +334,14 @@ bool w2_load_menu_art(const char *root, w2_menu_art_t *art) {
     w2_archive_t maindat;
     bool assets = false;
     if (open_data(&maindat, root, "MAINDAT.WAR")) {
+        art->expansion = maindat.count == 528;
+        for (int i = 0; i < 2 * W2_PORTAL_LEVELS && art->expansion; ++i) {
+            w2_blob_t blob = {0};
+            w2_pud_info_t info;
+            art->expansion = w2_archive_extract(&maindat, W2_PORTAL_ENTRY + i, &blob) &&
+                             w2_pud_info_bytes(blob.data, blob.size, &info);
+            w2_blob_free(&blob);
+        }
         assets = load_font(&maindat, 281, &art->font) && load_font(&maindat, 282, &art->small_font) &&
                  load_font(&maindat, 283, &art->tiny_font);
         for (int result = 0; result < 2 && assets; ++result)
@@ -375,7 +383,7 @@ bool w2_load_hud_art(const char *root, int era, bool orc, w2_hud_art_t *art) {
     if (!open_data(&arc, root, "MAINDAT.WAR")) return false;
     w2_blob_t pal = { 0 };
     uint32_t palette[256];
-    int pal_i = w2_era_palette(era);
+    int pal_i = w2_map_palette(&arc, era);
     bool colors = take_entry(&arc, pal_i, &pal) && w2_decode_palette(&pal, palette);
     w2_blob_free(&pal);
     if (!colors) fprintf(stderr, "warcraft-2: entry %d failed\n", pal_i);
@@ -394,7 +402,7 @@ bool w2_load_hud_art(const char *root, int era, bool orc, w2_hud_art_t *art) {
             plates = load_img_entry(&arc, chrome[i] + side, palette, slots[i]) && plates;
         info = load_gfu_entry(&arc, 354 + side, palette, &art->info);
         w2_blob_t icons = { 0 };
-        int icon_i = icon_entry(era);
+        int icon_i = pal_i == 438 ? 471 : icon_entry(era);
         if (take_entry(&arc, icon_i, &icons))
             icon_ok = w2_decode_grp(&icons, palette, &art->icons, false, NULL);
         if (!icon_ok) fprintf(stderr, "warcraft-2: entry %d failed\n", icon_i);

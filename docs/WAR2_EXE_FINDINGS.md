@@ -916,8 +916,9 @@ income reads living owned structures' catalog improvements.
   oil patches, circle of power and both start markers now retain that flag.
   Domain is separate from `SeaUnit`: naval resource structures can have
   `Type="naval"` without being ship units.
-- Deathwing has complete reference stats (HP 800) but its native GRP lookup
-  is still unknown, `{0,0,0,0}`. No Dragon graphic is silently substituted.
+- The original set left Deathwing (HP 800) without a native GRP lookup.
+  The [expansion tables](WAR2_PORTAL.md#deathwing-graphics) identify
+  resource 1036 for this unit.
 
 **Warcraft 2000 comparison:** `MapDiscr.h::GeneralObject` groups capability
 flags, `cost`, `delay`, `capMagic`, `ResourceID[]` and `ResAmount[]`;

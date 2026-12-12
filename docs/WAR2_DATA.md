@@ -186,6 +186,9 @@ high bit of the offset clears and the width grows by 256. Row zero is
 `n = control & 0x3F` times; otherwise it copies `n` bytes. `n == 0` fails the
 sprite. Forest footman is entry 45: 60 frames, 72×72, eight rotations.
 
+The [expansion UDTA](WAR2_PORTAL.md#deathwing-graphics) binds Deathwing
+(`fire-breeze`, PUD type 35) to resource 1036, MAINDAT entry 36.
+
 A mobile GRP whose frame count is a positive multiple of 5 is directional.
 Five authored facings fill eight slots, counter-clockwise from north:
 N, NW (flip), W (flip), SW (flip), S, SE, E, NE. West-side slots set
@@ -371,8 +374,6 @@ These are engine choices, not traced `WAR2.EXE` behavior.
   engine divides the Wargus speed by 8 (`W2_SPEED_DIVISOR`), so a footman
   (speed 10) walks at 1.25 cells per second. Walk states last 4 tics
   (`W2_WALK_TICS`). Both are presentation choices.
-- Deathwing (archive name fire-breeze, PUD type 35) has GRP entries `{0,0,0,0}`. No graphic is
-  borrowed.
 - Whether retail draws a damage frame. Frame 0 is the intact picture and
   frame 1 the half-built one (Wargus `main` frame 1 at 50%); every
   buildable structure's GRP holds exactly those two.
