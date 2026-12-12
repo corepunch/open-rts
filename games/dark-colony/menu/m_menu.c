@@ -16,11 +16,15 @@ static char root[1024], leader[128], mapname[1024];
 static int race;
 static int bright_pushed, bright_highlight;
 /* The native screen object has 300 controls (0x34 bytes each at +0x88); an
- * item's index is its native control ID. Prose and the PIC globe are extra
+ * item's index is its native control ID. Prose, globe and campaign selector are extra
  * items outside the native screen controls. */
-enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, NUMITEMS };
+enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, NUMITEMS };
 static menuitem_t items[NUMITEMS];
-static bool initialized, training;
+typedef enum { ORIGINAL, TRAINING, COUNCIL_WARS } campaign_t;
+static campaign_t campaign;
+static bool initialized, have_council;
+static bitmapfont_t council_font;
+static int first_scene, council_count[2];
 static void menu_escape(menu_t *screen);
 static int gadget_tics(const menuitem_t *item);
 static void refresh(menu_t *screen);
@@ -141,6 +145,7 @@ static bool screen_palette(spritesheet_t *sprite, const blob_t *rmp) {
 }
 
 static void free_screen(void) {
+    if (page == BRIEFING) DC_StopBriefing();
     for (int i = 0; i < 3; ++i) HU_FreeFont(&fonts[i]);
     R_FreeSprite(&background);
     R_FreeSprite(&pictures);
@@ -175,7 +180,8 @@ void G_ShutdownMenus(void) {
         free(screenart[i]);
         screenart[i] = NULL;
     }
-    initialized = false;
+    HU_FreeFont(&council_font);
+    initialized = have_council = false;
 }
 
 static const spritesheet_t *load_image(const char *name) {
@@ -255,11 +261,11 @@ static int compare_maps(const void *a, const void *b) {
     return order ? order : strcmp(left->path, right->path);
 }
 
-static bool load_skirmish_maps(void) {
+static bool scan_skirmish_maps(const char *folder, bool variants) {
     char directory[1024];
-    M_PathJoin(directory, sizeof(directory), root, "SCENARIO/MPLAYER");
+    M_PathJoin(directory, sizeof(directory), root, folder);
     DIR *dir = opendir(directory);
-    if (!dir) return false;
+    if (!dir) return variants && errno == ENOENT;
     struct dirent *entry;
     bool ok = true;
     while ((entry = readdir(dir))) {
@@ -278,12 +284,18 @@ static bool load_skirmish_maps(void) {
         if (!valid || map.players < 1 || map.players > 8) continue;
         terrain[strcspn(terrain, ".\r\n")] = '\0';
         map.title[strcspn(map.title, "\r\n")] = '\0';
+        if (variants) {
+            size_t end = strlen(map.title);
+            while (end && map.title[end - 1] == ' ') --end;
+            if (end + sizeof(" [ALT]") <= sizeof(map.title)) strcpy(map.title + end, " [ALT]");
+        }
         const char *description = !strcasecmp(terrain, "desert") ? "Desert Map " :
             !strcasecmp(terrain, "jungle") ? "Jungle Map " :
             !strcasecmp(terrain, "atlantis") ? "Underground" : terrain;
         snprintf(map.label, sizeof(map.label), "%-43.43s (%d Player %s)", map.title, map.players, description);
-        snprintf(map.path, sizeof(map.path), "SCENARIO/MPLAYER/%.*s.MAP",
-                 (int)(extension - entry->d_name), entry->d_name);
+        int length = snprintf(map.path, sizeof(map.path), "%s/%.*s.MAP", folder,
+                              (int)(extension - entry->d_name), entry->d_name);
+        if (length < 0 || (size_t)length >= sizeof(map.path)) continue;
         M_PathJoin(path, sizeof(path), root, map.path);
         file = fopen(path, "rb");
         /* The level loader also resolves logical .MAP names to retail .MTG. */
@@ -299,8 +311,14 @@ static bool load_skirmish_maps(void) {
         maps[nummaps++] = map;
     }
     closedir(dir);
+    return ok;
+}
+
+static bool load_skirmish_maps(void) {
+    if (!scan_skirmish_maps("SCENARIO/MPLAYER", false)) return false;
+    if (have_council && !scan_skirmish_maps("SCENARIO/EXTRA", true)) return false;
     if (nummaps) qsort(maps, nummaps, sizeof(*maps), compare_maps);
-    return ok && nummaps > 0;
+    return nummaps > 0;
 }
 
 static int active_players(void) {
@@ -607,6 +625,14 @@ static void option_values(void) {
     strcpy(items[48].text, messages[10 + editing.detail]);
 }
 
+static void council_choice(void) {
+    menuitem_t *choice = &items[COUNCIL_BUTTON];
+    *choice = items[3];
+    choice->rect.x -= choice->rect.w + 1;
+    choice->enabled = true;
+    snprintf(choice->text, sizeof(choice->text), "MISSION %d/%d  >", first_scene + 1, council_count[race]);
+}
+
 static bool load_screen(int next) {
     static const char *const scripts[] = {"INTROE", "NEWGAMEE", "STORYE", "SHUMANE", "MULTIE", "LQCE", "NETOPTE", "DPLAYSE", "GETSVRE", "LOPTE", "LOBJE", "LSGE", "LOADGE",
                                           "WINGAMEE", "MULTIWNE"};
@@ -773,6 +799,11 @@ static bool load_screen(int next) {
     if (rmp.size < 0x10000) { W_FreeFile(&rmp); return false; }
     ok = screen_palette(&pictures, &rmp) && ok;
     for (int i = 0; i < 3; ++i) ok = screen_palette(&fonts[i].sprite, &rmp) && ok;
+    bool expansion_text = ((page == STORY || page == BRIEFING) && campaign == COUNCIL_WARS) ||
+                          (page == OBJECTIVES && DC_CouncilMap(level.map_path));
+    if (expansion_text && council_font.sprite.numlumps)
+        ok = screen_palette(&council_font.sprite, &rmp) && ok;
+    const bitmapfont_t *prose_font = expansion_text && council_font.sprite.numlumps ? &council_font : &fonts[0];
     for (int i = 0; i < images.count; ++i) ok = screen_palette(&images.entries[i].sprite, &rmp) && ok;
     W_FreeFile(&rmp);
     for (int i = 0; i < NUMCONTROLS; ++i) {
@@ -804,9 +835,23 @@ static bool load_screen(int next) {
     }
     menu.background = &background;
     menu.palette = background.source_palette;
+    if (page == MAIN && have_council && items[0].visible && items[0].kind == MI_BUTTON) {
+        /* Use the installed campaign button's own face and row spacing.
+         * The expansion's INTROE replaces the whole menu, losing LAN and training. */
+        menuitem_t *button = &items[COUNCIL_BUTTON];
+        *button = items[0];
+        button->enabled = true;
+        button->rect.x = (screen.w - button->rect.w) / 2;
+        button->rect.y -= items[1].rect.y > items[0].rect.y ? items[1].rect.y - items[0].rect.y : button->rect.h;
+        strcpy(button->text, "THE COUNCIL WARS");
+    }
     if (page == SETUP) {
         items[5].kind = MI_TEXTFIELD;
-        items[training ? 3 : 2].visible = false;
+        items[campaign == TRAINING ? 3 : 2].visible = false;
+        if (campaign == COUNCIL_WARS) {
+            strcpy(items[3].text, "START COUNCIL WARS");
+            council_choice();
+        }
         items[19].visible = items[20].visible = false;
         for (int i = 21; i <= 26; ++i) items[i].visible = false;
         items[race ? 26 : 23].visible = true;
@@ -817,14 +862,17 @@ static bool load_screen(int next) {
     /* Text viewport arguments at 0x4023f8/0x403030, separate from widgets.
      * Its two arrow buttons scroll it a line at a time. */
     if (page == STORY || page == BRIEFING) {
-        items[PROSE] = (menuitem_t){.visible = true, .font = &fonts[0],
+        items[PROSE] = (menuitem_t){.visible = true, .font = prose_font,
             .rect = page == STORY ? (irect_t){10, 13, 579, 420} : (irect_t){310, 212, 294, 225}};
         menuitem_t *up = &items[page == STORY ? 2 : 4], *down = &items[3];
         up->link = down->link = PROSE;
         up->step = -1;
         down->step = 1;
     }
-    if (page == STORY && !read_text(race ? "INTRFACE/ASTORY.TXT" : "INTRFACE/HSTORY.TXT")) ok = false;
+    if (page == STORY) {
+        const char *path = race ? "INTRFACE/ASTORY.TXT" : "INTRFACE/HSTORY.TXT";
+        if (!read_text(campaign == COUNCIL_WARS ? M_va("EXP/%s", path) : path)) ok = false;
+    }
     if (page == BRIEFING) {
         items[10].visible = false;
         items[race ? 36 : 35].visible = false;
@@ -896,7 +944,8 @@ static bool load_screen(int next) {
             else ok = false;
         }
         menuitem_t *list = &items[50];
-        list->row_height = fonts[0].line_h;
+        if (expansion_text) list->font = prose_font;
+        list->row_height = list->font->line_h;
         list->ownerdraw = draw_objectives;
         M_MenuSetRows(list, V_TextWrappedHeight(list->rect.w, list->font, prose) / list->row_height);
         list->value = -1;
@@ -919,14 +968,52 @@ static bool load_screen(int next) {
      * 0x425214 plays sound 186 as each entrance gadget starts. */
     S_StartUISound(UI_SOUND_SCREEN);
     if (numentrances) S_StartUISound(UI_SOUND_GADGET);
-    return ok && screen.w > 0 && screen.h > 0 &&
+    ok = ok && screen.w > 0 && screen.h > 0 &&
         (popup() || background.numlumps) && fonts[0].sprite.numlumps;
+    if (ok && page == BRIEFING && campaign == COUNCIL_WARS)
+        DC_PlayCouncilBriefing(root, race, scene);
+    return ok;
+}
+
+static bool council_installed(void) {
+    /* A combined install retains the original scene tables, audio and menu.
+     * Only advertise the add-on if both races can enter their first mission. */
+    static const char *const required[] = {
+        "EXP/INTRFACE/HSTORY.TXT", "EXP/INTRFACE/ASTORY.TXT",
+        "SCENARIO/AEROGEN/AERO01.MAP", "SCENARIO/COUNCIL/COUN01.MAP"
+    };
+    char path[1200];
+    for (int side = 0; side < 2; ++side) {
+        M_PathJoin(path, sizeof(path), root, side ? "GAMESTAT/GXSCENE.TXT" : "GAMESTAT/HXSCENE.TXT");
+        FILE *file = fopen(path, "r");
+        if (!file) return false;
+        char line[256];
+        int rows = 0;
+        while (rows < 9 && fgets(line, sizeof(line), file)) ++rows;
+        fclose(file);
+        if (rows != 9 || sscanf(line, "%d", &council_count[side]) != 1 ||
+            council_count[side] <= 0 || council_count[side] > 99) return false;
+    }
+    for (size_t i = 0; i < sizeof(required) / sizeof(*required); ++i) {
+        M_PathJoin(path, sizeof(path), root, required[i]);
+        FILE *file = fopen(path, "rb");
+        if (!file) return false;
+        fclose(file);
+    }
+    return DC_CouncilMap(path);
 }
 
 bool G_InitMenus(app_t *app, const char *data_root) {
     menu.app = app;
     if (strlen(data_root) >= sizeof(root)) return false;
     strcpy(root, data_root);
+    campaign = ORIGINAL;
+    have_council = council_installed();
+    menu.numitems = have_council ? NUMITEMS : COUNCIL_BUTTON;
+    if (have_council) {
+        /* Localized base games may use the Latin lowercase slots for another alphabet. */
+        DC_LoadFont(root, "EXP/INTRFACE/MFONTO5.SPR", &council_font);
+    }
     initialized = load_screen(MAIN);
     if (!initialized) G_ShutdownMenus();
     return initialized;
@@ -982,11 +1069,11 @@ void DC_OpenSave(app_t *app) {
  * then each mission's .scn, title, region and map prefix lines. Reads entry
  * `index`, or with `map` set finds the entry for that map; returns its
  * index or -1. */
-static int read_scene(int side, bool trainer, int index, const char *map,
+static int read_scene(int side, campaign_t mode, int index, const char *map,
                       char factions[8][32]) {
     char path[1024], line[256], title[128] = "", region[128] = "", prefix[256] = "";
-    M_PathJoin(path, sizeof(path), root,
-               M_va("GAMESTAT/%sSCENE.TXT", side ? (trainer ? "GT" : "G") : (trainer ? "HT" : "H")));
+    const char *suffix = mode == COUNCIL_WARS ? "X" : mode == TRAINING ? "T" : "";
+    M_PathJoin(path, sizeof(path), root, M_va("GAMESTAT/%c%sSCENE.TXT", side ? 'G' : 'H', suffix));
     FILE *file = fopen(path, "r");
     if (!file) return -1;
     int found = -1, entry = -1;
@@ -1021,12 +1108,10 @@ static int read_scene(int side, bool trainer, int index, const char *map,
 }
 
 static bool scene_mission(int index) {
-    if (read_scene(race, training, index, NULL, NULL) != index) return false;
+    if (read_scene(race, campaign, index, NULL, NULL) != index) return false;
     scene = index;
     return true;
 }
-
-static bool first_mission(void) { return scene_mission(0); }
 
 static void network_failure(void) {
     const char *why = M_NetNotice();
@@ -1066,7 +1151,7 @@ static void result_values(void) {
     snprintf(items[8].text, sizeof(items[8].text), "%s",
              page == DEBRIEF ? messages[won ? 20 : 21] : won ? "Victory" : "Defeat");
     char factions[8][32] = {{0}};
-    if (scene >= 0) read_scene(race, training, -1, level.map_path, factions);
+    if (scene >= 0) read_scene(race, campaign, -1, level.map_path, factions);
     for (int owner = 0, row = 0; owner < 8 && row < 8; ++owner) {
         const sidestats_t *stats = G_SideStats(owner);
         if (!(level.sides & (1u << owner)) && !stats->kills && !stats->losses) continue;
@@ -1093,10 +1178,10 @@ void DC_ShowResult(outcome_t result) {
     scene = -1;
     if (!DC_LevelSkirmish(&level) && !netgame)
         for (int side = 0; side < 2 && scene < 0; ++side)
-            for (int trainer = 0; trainer < 2 && scene < 0; ++trainer)
-                if ((scene = read_scene(side, trainer, -1, level.map_path, NULL)) >= 0) {
+            for (int mode = ORIGINAL; mode <= (have_council ? COUNCIL_WARS : TRAINING) && scene < 0; ++mode)
+                if ((scene = read_scene(side, (campaign_t)mode, -1, level.map_path, NULL)) >= 0) {
                     race = side;
-                    training = trainer;
+                    campaign = (campaign_t)mode;
                 }
     if (menuactive) M_ClearMenus();
     if (!load_screen(scene >= 0 ? DEBRIEF : RESULT)) {
@@ -1192,8 +1277,9 @@ static void activate(app_t *app, int id) {
     } else if (page == MAIN) {
         if (id == 12) app->running = false;
         else if (id == 2 && !netgame) ok = load_screen(LOAD);
-        else if ((id == 0 || id == 1) && !netgame) {
-            training = id == 1;
+        else if ((id == 0 || id == 1 || (id == COUNCIL_BUTTON && have_council)) && !netgame) {
+            campaign = id == COUNCIL_BUTTON ? COUNCIL_WARS : id == 1 ? TRAINING : ORIGINAL;
+            first_scene = 0;
             race = 0;
             ok = load_screen(SETUP);
         } else if (id == 3 && !netgame) {
@@ -1214,13 +1300,20 @@ static void activate(app_t *app, int id) {
     } else if (page == SETUP) {
         if (id == 0 || id == 1) {
             race = id;
+            if (campaign == COUNCIL_WARS) {
+                first_scene %= council_count[race];
+                council_choice();
+            }
             items[23].visible = race == 0;
             items[26].visible = race == 1;
             animate(race ? 26 : 23, MANIM_LOOP);
+        } else if (id == COUNCIL_BUTTON && campaign == COUNCIL_WARS) {
+            first_scene = (first_scene + 1) % council_count[race];
+            council_choice();
         } else if (id == 4) ok = load_screen(MAIN);
         else if (id == 2 || id == 3) {
             if (!leader[0]) { menu.itemOn = 5; notice = "Type a name for your leader"; }
-            else ok = first_mission() && load_screen(training ? BRIEFING : STORY);
+            else ok = scene_mission(first_scene) && load_screen(campaign == TRAINING || first_scene ? BRIEFING : STORY);
         }
     } else if (page == STORY) {
         if (id == 4) ok = load_screen(SETUP);
@@ -1295,8 +1388,8 @@ static void activate(app_t *app, int id) {
     } else if (page == RESULT) {
         if (id == 9) leave_level();
     } else if (page == BRIEFING) {
-        if (id == 0) ok = load_screen(training ? SETUP : STORY);
-        else if (id == 2) { menumap = mapname; M_ClearMenus(); }
+        if (id == 0) ok = load_screen(campaign == TRAINING || (campaign == COUNCIL_WARS && scene > 0) ? SETUP : STORY);
+        else if (id == 2) { DC_StopBriefing(); menumap = mapname; M_ClearMenus(); }
         else if (id == 1) notice = "Encyclopedia is not implemented yet";
     }
     if (!ok) {
@@ -1432,7 +1525,7 @@ static void menu_routine(menu_t *screen, menuitem_t *item, menuaction_t action) 
      * acts on the control it hit. */
     if (page == SKIRMISH && id == 25 && screen->held == item) return; /* A click only focuses. */
     if (screen->held != item) {
-        if (page == SETUP && id == 5) id = training ? 2 : 3;
+        if (page == SETUP && id == 5) id = campaign == TRAINING ? 2 : 3;
         else if (page == CONNECT && id == 3) id = 0;
         else if ((page == BROWSE || page == LOAD) && id == 0) id = 5;
         else if (page == SAVE && (id == 54 || id == 50)) id = 56;

@@ -479,7 +479,8 @@ bool load_dark_colony_unit_sprites(const char *data_root,
                                    const level_t *map, mobj_t *const *units, int unit_count,
                                    spritecache_t *cache) {
     bool ok = true;
-    for (int i = 0; i < NUMSPRITES; ++i)
+    const gameinfo_t *defs = map && DC_CouncilMap(map->map_path) ? gameinfo : &game_info;
+    for (int i = 0; i < defs->sprite_count; ++i)
         ok &= sprite_cache_load_dark_colony(cache, data_root, sprnames[i]);
     if (map) {
         for (int i = 0; i < map->decoration_count; ++i) {
@@ -496,5 +497,5 @@ bool load_dark_colony_unit_sprites(const char *data_root,
     if (!cache->ui) cache->ui = calloc(1, sizeof(*cache->ui));
     if (!cache->ui) return false;
     ok &= load_ui_sprites(data_root, cache->ui);
-    return R_BindSprites(cache, &game_info) && ok;
+    return R_BindSprites(cache, defs) && ok;
 }

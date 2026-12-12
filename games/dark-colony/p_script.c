@@ -68,6 +68,10 @@ typedef enum {
     COND_COUNTER_GT_STATE, /* c > s(team,type,slot) */
     COND_STATE_ARRAY_EQ,   /* s(team,arr,idx) == val */
     COND_UNSUPPORTED,
+    COND_CITY_SLOTS,
+    COND_TYPE_LOSSES,
+    COND_TEAM_EMPTY,
+    COND_FLAGS_SET,
 } ConditionKind;
 
 typedef struct {
@@ -75,6 +79,17 @@ typedef struct {
     int slots[5];
     int slot_count;
 } BuildingCondition;
+
+/* The supported Council conjunctions use one predicate kind each. The
+ * longest city condition names 25 slots, across five different teams. */
+typedef struct {
+    uint8_t city[8];
+    uint8_t indices[4];
+    int count, team, value;
+    bool greater;
+} CouncilCondition;
+
+_Static_assert(sizeof(CouncilCondition) <= sizeof(BuildingCondition), "keep the mission save layout");
 
 typedef struct {
     int team;
@@ -86,6 +101,7 @@ typedef struct {
 enum {
     SCRIPT_COUNTER_MS = 1000,
     MAX_CITY_SLOTS = 5,
+    COUNCIL_VARIABLES = 15,
 };
 
 typedef struct {
@@ -118,7 +134,10 @@ typedef struct {
     int command_count;
     ConditionKind condition_kind;
     bool condition_negated; /* true if condition should be negated (e.g. enabled=0) */
-    BuildingCondition building_cond;
+    union {
+        BuildingCondition building_cond;
+        CouncilCondition council_cond;
+    };
     UnitStateCondition unit_state_cond;
     int counter_gt_state_team;
     int counter_gt_state_type;
@@ -147,9 +166,21 @@ struct ScriptState {
     MissionState state;
     int city_slot_count;
     CitySlotInfo city_slots[32];
-    int script_arrays[16];
+    /* Reuse the 16 reserved script words without growing old archives.
+     * Council uses s(0,2,n) for flags and timers, s(team,0,type) for losses. */
+    int council;
+    int variables[COUNCIL_VARIABLES];
     int state_arrays[8][128];
 };
+
+void G_UnitKilled(mobj_t *victim, mobj_t *killer) {
+    (void)killer;
+    Mission *mission = level.mission;
+    ScriptState *script = mission ? mission->script : NULL;
+    if (!script || !script->council || !victim || victim->team >= 8 || victim->native_type_id >= 128) return;
+    int *count = &script->state_arrays[victim->team][victim->native_type_id];
+    if (*count < INT_MAX) ++*count;
+}
 
 const void *DC_MissionArchive(size_t *size) {
     const Mission *mission = level.mission;
@@ -167,8 +198,17 @@ bool DC_ValidateMissionArchive(const void *data, size_t size) {
         (unsigned)copy.state > MISSION_ALLY_LOST) return false;
     for (int i = 0; i < copy.message_count; ++i)
         if (!memchr(copy.messages[i].text, 0, sizeof(copy.messages[i].text))) return false;
-    for (int i = 0; i < copy.block_count; ++i)
-        if (copy.blocks[i].command_count < 0 || copy.blocks[i].command_count > 32) return false;
+    if (copy.council != 0 && copy.council != 1) return false;
+    for (int i = 0; i < copy.block_count; ++i) {
+        const ScriptBlock *block = &copy.blocks[i];
+        if (block->command_count < 0 || block->command_count > 32) return false;
+        if (block->condition_kind <= COND_UNSUPPORTED) continue;
+        const CouncilCondition *cond = &block->council_cond;
+        if (!copy.council || block->condition_kind > COND_FLAGS_SET ||
+            (unsigned)cond->team >= 8 || (unsigned)cond->count > sizeof(cond->indices)) return false;
+        for (int j = 0; j < cond->count; ++j)
+            if (cond->indices[j] >= (block->condition_kind == COND_FLAGS_SET ? COUNCIL_VARIABLES : 128)) return false;
+    }
     return true;
 }
 
@@ -176,6 +216,9 @@ bool DC_RestoreMission(const void *data, size_t size) {
     Mission *mission = level.mission;
     if (!size) return !mission;
     if (!mission || !mission->script || !DC_ValidateMissionArchive(data, size)) return false;
+    int council;
+    memcpy(&council, (const uint8_t *)data + offsetof(ScriptState, council), sizeof(council));
+    if (mission->script->council != council) return false;
     memcpy(mission->script, data, size);
     return true;
 }
@@ -262,9 +305,9 @@ static void execute_script_block(ScriptState *script, ScriptBlock *block,
             }
         } else if (cmd->type == SCRIPT_CMD_BAIL) {
             int n = cmd->a[0], m = cmd->a[1];
-            if (n >= 0 && n < script->block_count)
+            if (!script->council && n >= 0 && n < script->block_count)
                 script->blocks[n].fired = true;
-            if (m >= 0 && m < script->block_count)
+            if (!script->council && m >= 0 && m < script->block_count)
                 script->blocks[m].fired = false;
             {
                 /* bail 0 <reason> wins and bail 1 <reason> loses: reason
@@ -275,6 +318,8 @@ static void execute_script_block(ScriptState *script, ScriptBlock *block,
                 if (n == 0) {
                     new_state = MISSION_WON;
                     if (m == 1) msg = "ALIEN HIVE DESTROYED.";
+                } else if (script->council && (n == 2 || n == 3) && (m == 2 || m == 3)) {
+                    new_state = m == 3 ? MISSION_ALLY_LOST : MISSION_LOST;
                 } else if (n == 1 && m == 3) {
                     new_state = MISSION_ALLY_LOST;
                     msg = "ALLIED BASE LOST.";
@@ -288,7 +333,7 @@ static void execute_script_block(ScriptState *script, ScriptBlock *block,
                                 new_state, n, m);
                     }
                     script->state = new_state;
-                    if (msg) HU_PushMessage(hud, msg, -1);
+                    if (msg && !script->council) HU_PushMessage(hud, msg, -1);
                 }
             }
         } else if (cmd->type == SCRIPT_CMD_EXOMONEY) {
@@ -310,11 +355,19 @@ static void execute_script_block(ScriptState *script, ScriptBlock *block,
             } else {
                 val = cmd->a[2];
             }
-            if (slot >= 0 && slot < 128)
+            if (script->council) {
+                if ((unsigned)slot < COUNCIL_VARIABLES) script->variables[slot] = val;
+            } else if (slot >= 0 && slot < 128)
                 script->state_arrays[0][slot] = val;
         } else if (cmd->type == SCRIPT_CMD_SETLIFES) {
             int blk = cmd->a[0], val = cmd->a[1];
-            if (blk >= 0 && blk < script->block_count)
+            if (script->council) {
+                for (int j = 0; j < script->block_count; ++j) {
+                    if (script->blocks[j].id != blk) continue;
+                    script->blocks[j].fired = val == 0;
+                    break;
+                }
+            } else if (blk >= 0 && blk < script->block_count)
                 script->blocks[blk].fired = val == 0;
         }
     }
@@ -468,6 +521,64 @@ static void parse_block_condition(ScriptBlock *block, const char *cond) {
     }
 }
 
+/* Parse only the complete forms in AEROGEN and COUNCIL. In particular,
+ * do not fire a compound timer just because its leading c>N matches. */
+static void council_condition(ScriptBlock *block, char *expr) {
+    char *dst = expr;
+    for (const char *p = expr; *p; ++p)
+        if (*p != '(' && *p != ')') *dst++ = *p;
+    *dst = '\0';
+
+    CouncilCondition *cond = &block->council_cond;
+    int n = 0, index, team, value;
+    if (sscanf(expr, "c>%d%n", &value, &n) == 1 && !expr[n] && value >= 0 && value <= INT_MAX / SCRIPT_COUNTER_MS) {
+        block->c_gt = value;
+        block->condition_kind = COND_COUNTER_GT;
+    } else if (sscanf(expr, "c>s0,2,%d%n", &index, &n) == 1 && !expr[n] && (unsigned)index < COUNCIL_VARIABLES) {
+        block->cond_d = index;
+        block->condition_kind = COND_COUNTER_GT_STATE;
+    } else if (sscanf(expr, "s%d,6<1%n", &team, &n) == 1 && n && !expr[n] && (unsigned)team < 8) {
+        cond->team = team;
+        block->condition_kind = COND_TEAM_EMPTY;
+    } else if (expr[0] == 'b') {
+        for (char *p = expr;; p += 2) {
+            if (sscanf(p, "b%d,%d==%d%n", &team, &index, &value, &n) != 3 ||
+                (unsigned)team >= 8 || (unsigned)index >= MAX_CITY_SLOTS ||
+                (value && (value != 1 || p != expr || p[n]))) return;
+            cond->city[team] |= 1u << index;
+            cond->value = value;
+            p += n;
+            if (!*p) break;
+            if (strncmp(p, "&&", 2)) return;
+        }
+        block->condition_kind = COND_CITY_SLOTS;
+    } else if (expr[0] == 's') {
+        ConditionKind kind = COND_UNSUPPORTED;
+        for (char *p = expr;; p += 2) {
+            int array;
+            char op[3];
+            if (sscanf(p, "s%d,%d,%d%2[=>]%d%n", &team, &array, &index, op, &value, &n) != 5 ||
+                (unsigned)team >= 8 || (unsigned)cond->count >= sizeof(cond->indices)) return;
+            bool greater = !strcmp(op, ">");
+            if (!greater && strcmp(op, "==")) return;
+            ConditionKind term;
+            if (array == 0 && (unsigned)index < 128) term = COND_TYPE_LOSSES;
+            else if (team == 0 && array == 2 && (unsigned)index < COUNCIL_VARIABLES && !greater && value == 1) term = COND_FLAGS_SET;
+            else return;
+            if (p != expr && (term != kind || team != cond->team || greater != cond->greater || value != cond->value)) return;
+            kind = term;
+            cond->team = team;
+            cond->value = value;
+            cond->greater = greater;
+            cond->indices[cond->count++] = (uint8_t)index;
+            p += n;
+            if (!*p) break;
+            if (strncmp(p, kind == COND_TYPE_LOSSES ? "||" : "&&", 2)) return;
+        }
+        block->condition_kind = kind;
+    }
+}
+
 static void parse_tro(ScriptState *script, const char *path) {
     char *text = load_text(path);
     if (!text) return;
@@ -478,8 +589,8 @@ static void parse_tro(ScriptState *script, const char *path) {
             char nl = *next; *next++ = '\0';
             if (nl == '\r' && *next == '\n') next++;
         }
-        char token[256];
-        trim_copy(token, sizeof(token), line);
+        char token[512]; /* COUN08 block 2 is 334 bytes. */
+        trim_copy(token, script->council ? sizeof(token) : 256, line);
         if (token[0] == '\0') {
             line = next;
             continue;
@@ -497,6 +608,14 @@ static void parse_tro(ScriptState *script, const char *path) {
                 block->trigger_x = -1;
                 block->trigger_y = -1;
                 block->condition_kind = block->trip ? COND_TRIP_PLAYER_NEAR : COND_UNSUPPORTED;
+                if (script->council) {
+                    /* Zero lives means dormant until setlifes enables this ID. */
+                    block->fired = !enabled;
+                    char *expr = strchr(token, '(');
+                    if (expr && !block->trip) council_condition(block, expr);
+                    line = next;
+                    continue;
+                }
                 block->condition_negated = (enabled == 0);
                 block->cond_type = 0;
                 if (sscanf(token, "%*d %*s %*d (c>%d)", &c_gt) == 1) {
@@ -757,12 +876,13 @@ ScriptState *DC_LoadScript(const char *map_path) {
     if (!map_path) return NULL;
     ScriptState *script = calloc(1, sizeof(*script));
     if (!script) return NULL;
+    script->council = DC_CouncilMap(map_path);
     char msg_path[1024], tro_path[1024];
     replace_extension(msg_path, sizeof(msg_path), map_path, ".MSG");
     replace_extension(tro_path, sizeof(tro_path), map_path, ".TRO");
     parse_messages(script, msg_path);
     parse_tro(script, tro_path);
-    load_city_slot_data(script, map_path);
+    if (!script->council) load_city_slot_data(script, map_path);
     if (getenv("OPEN_RTS_DEBUG_SCRIPT")) {
         fprintf(stderr, "Dark Colony mission %s: %d messages, %d blocks, %d city slots\n",
                 map_path, script->message_count, script->block_count, script->city_slot_count);
@@ -813,7 +933,33 @@ static bool building_alive_at_slot(const ScriptState *script, int team, int slot
 
 static bool evaluate_condition(const ScriptState *script, const ScriptBlock *block,
                                 mobj_t *const *units, int unit_count) {
+    const CouncilCondition *cond = &block->council_cond;
     switch (block->condition_kind) {
+    case COND_CITY_SLOTS:
+        /* Each team has one city. Match its modules, including upgrades. */
+        for (int i = 0; i < unit_count; ++i) {
+            const mobj_t *unit = units[i];
+            if (unit->remove || unit->hp <= 0 || unit->team >= 8) continue;
+            unsigned slots = cond->city[unit->team];
+            for (int slot = 0; slots; ++slot, slots >>= 1)
+                if ((slots & 1) && DC_ProductActorMatches(unit->type_id, DC_CityActor(DC_PlayerRace(unit->team), slot)))
+                    return cond->value != 0;
+        }
+        return cond->value == 0;
+    case COND_TYPE_LOSSES:
+        for (int i = 0; i < cond->count; ++i) {
+            int losses = script->state_arrays[cond->team][cond->indices[i]];
+            if (cond->greater ? losses > cond->value : losses == cond->value) return true;
+        }
+        return false;
+    case COND_FLAGS_SET:
+        for (int i = 0; i < cond->count; ++i)
+            if (script->variables[cond->indices[i]] != 1) return false;
+        return true;
+    case COND_TEAM_EMPTY:
+        for (int i = 0; i < unit_count; ++i)
+            if (units[i]->team == cond->team && !units[i]->remove && units[i]->hp > 0) return false;
+        return true;
     case COND_ALL_BUILDINGS_DESTROYED: {
         int team = block->building_cond.team;
         for (int i = 0; i < block->building_cond.slot_count; ++i) {
@@ -845,6 +991,9 @@ static bool evaluate_condition(const ScriptState *script, const ScriptBlock *blo
             return script->state_arrays[block->cond_a][block->cond_d] == block->cond_c;
         return false;
     case COND_COUNTER_GT_STATE:
+        if (script->council)
+            return (unsigned)block->cond_d < COUNCIL_VARIABLES &&
+                script->elapsed_ms > (int64_t)script->variables[block->cond_d] * SCRIPT_COUNTER_MS;
         if (block->cond_a >= 0 && block->cond_a < 8 &&
             block->cond_d >= 0 && block->cond_d < 128)
             return script->elapsed_ms >
@@ -894,7 +1043,7 @@ bool DC_ScriptDecidesOutcome(const ScriptState *script) {
     for (int i = 0; script && i < script->block_count; ++i)
         for (int j = 0; j < script->blocks[i].command_count; ++j) {
             const ScriptCommand *cmd = &script->blocks[i].commands[j];
-            if (cmd->type == SCRIPT_CMD_BAIL && (cmd->a[0] == 0 || cmd->a[0] == 1)) return true;
+            if (cmd->type == SCRIPT_CMD_BAIL && (unsigned)cmd->a[0] <= (script->council ? 3u : 1u)) return true;
         }
     return false;
 }

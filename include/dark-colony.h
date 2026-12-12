@@ -24,8 +24,20 @@ void DC_ControlLooks(menuitem_t *item, int normal, int pushed, int remap,
 /* Gameplay lookup is hand-authored, independent of generated state tables. */
 const struct mobjtype_s *actor_type_by_id(uint16_t type_id);
 
+/* DC.EXE (0x4117fc/0x411a30) moves an object speed/256 of a cell once per
+ * 66 ms world tick; the simulation stores cells per second. */
+#define DC_SPEED(raw) ((fixed_t)(((int64_t)(raw) * 1000 * FIXED_ONE + 66 * 128) / (66 * 256)))
+
+/* Additional map objects belong only to The Council Wars campaigns. */
+bool DC_CouncilMap(const char *path);
+bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors, int count);
+uint16_t DC_CouncilActor(int native_type);
+int DC_CityActor(int race, int slot);
+
 /* SOUND2.DAT, SLIST.DAT and tileset ambience (sounds.c). */
 extern const soundinfo_t dc_soundinfo;
+void DC_PlayCouncilBriefing(const char *root, int race, int scene);
+void DC_StopBriefing(void);
 
 /* Scenario TEAM records are native map data, but AI consumption belongs to
  * the simulation.  owner 0 is the human side; non-zero owners are DC's

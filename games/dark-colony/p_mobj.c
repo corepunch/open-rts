@@ -22,6 +22,8 @@ mobj_t *DC_Occupant(ivec2_t cell, bool airborne, bool buried) {
 }
 
 static uint16_t script_unit_type(int team, int type) {
+    uint16_t council = DC_CouncilActor(type);
+    if (council) return council;
     if (team != 0) {
         if (type == 0 || (type >= 69 && type <= 76)) return MT_GREY;
         return MT_GREY;
@@ -52,7 +54,7 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type) {
     }
     unit->core.position = fixed3_with_xy(unit->core.position,
         fixed2_cell_center((ivec2_t){ spawn_x, spawn_y }));
-    unit->owner = netgame ? team : team == 0 ? 0 : 1;
+    unit->owner = (netgame || (type_id >= MT_VATO && (unsigned)team < 8)) ? team : team == 0 ? 0 : 1;
     if (unit->owner == consoleplayer) {
         bool has_selected_player = false;
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {

@@ -699,6 +699,11 @@ static int city_unit_type_for_slot(int race, int slot) {
     return city_types[race == 1 ? 1 : 0][slot];
 }
 
+int DC_CityActor(int race, int slot) {
+    int type = city_unit_type_for_slot(race, slot);
+    return type ? mobj_type_for_type(type, race) : MT_NULL;
+}
+
 ivec2_t DC_CitySlotOffset(int slot) {
     static const ivec2_t offsets[DARK_COLONY_SCN_CITY_SLOTS] = {
         { -64, 15 }, { 0, 0 }, { 32, 64 }, { 64, 10 }, { -32, 65 }, { 0, 32 }, { 0, 0 },
@@ -748,7 +753,8 @@ typedef struct {
 static void spawn_object(InitialUnits *units, int type, int team, int race,
                          int allegiance, ivec2_t position, int health, int city_slot) {
     int mobj_type = mobj_type_for_type(type, race);
-    if (mobj_type <= 0 || !actor_type_by_id((uint16_t)mobj_type)) return;
+    if (!mobj_type) mobj_type = DC_CouncilActor(type);
+    if (!mobj_type || !actor_type_by_id((uint16_t)mobj_type)) return;
     mobj_t *u = P_SpawnMobj(fixed3_zero(), (uint16_t)mobj_type);
     if (!u) return;
     /* Preserve native signed 8.8 gameplay positions, including city slots.
@@ -769,11 +775,11 @@ static void spawn_object(InitialUnits *units, int type, int team, int race,
     u->ability_charge = 0x40; /* DC.EXE 0x419d44: object byte +0x0a. */
     u->owner = (allegiance == DC_ALLEGIANCE_PLAYER || mobj_type == MT_COMMS_DISH) ? 0 :
                (allegiance == DC_ALLEGIANCE_ALLIED ? 2 : 1);
-    if (netgame || level.player_teams) u->owner = (uint8_t)team;
+    if (netgame || level.player_teams || (mobj_type >= MT_VATO && team < 8)) u->owner = (uint8_t)team;
     u->team = (uint8_t)team;
     u->allegiance = allegiance == DC_ALLEGIANCE_PLAYER ? ALLEGIANCE_PLAYER :
                     allegiance == DC_ALLEGIANCE_ALLIED ? ALLEGIANCE_ALLIED : ALLEGIANCE_ENEMY;
-    u->hp = health;
+    u->hp = health < 0 ? u->max_hp : health;
     P_MobjSetSelected(u, u->owner == 0 && (u->traits & MF_SELECTABLE) &&
                       (u->traits & MF_MOBILE) && !units->player_selected);
     if (P_MobjIsSelected(u)) units->player_selected = true;
@@ -797,7 +803,8 @@ static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario,
     int allegiance = allegiances[object.team];
     ivec2_t position = ivec2_add(ivec2_scale(object.cell, 256),
                                (ivec2_t){ FIXED_TILE_CENTER, FIXED_TILE_CENTER });
-    int health = object.status >= 0 ? object.status : default_health_for_type(object.type);
+    int health = object.status;
+    if (health < 0 && object.type < GAMESTAT_UNIT_COUNT) health = default_health_for_type(object.type);
     if (race != 1 && object.type == 16)
         spawn_object(units, 81, object.team, race, allegiance, position, health, -1);
     spawn_object(units, object.type, object.team, race, allegiance, position, health, -1);

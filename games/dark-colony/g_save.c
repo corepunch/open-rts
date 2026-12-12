@@ -49,7 +49,8 @@ static bool save_signature(const char *path, uint32_t *signature) {
     if (!W_ReadFile(path, &file)) return false;
     uint32_t hash = checksum(file.bytes, file.size);
     W_FreeFile(&file);
-    for (int i = 0; i < NUMSTATES; ++i) {
+    const int count = DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
+    for (int i = 0; i < count; ++i) {
         const state_t *state = &states[i];
         int fields[] = {i, state->sprite, state->frame, state->count, state->tics,
                         state->nextstate, state->group};
@@ -87,6 +88,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (expected != save->body_size ||
         (checksum(&checked, sizeof(checked)) ^
          checksum(file->bytes + sizeof(*save), save->body_size)) != stored) goto fail;
+    const bool council = DC_CouncilMap(save->info.map);
     const uint8_t *records = file->bytes + sizeof(*save) + cells * 5 +
         (size_t)save->vents * sizeof(resourcevent_t);
     for (int i = 0; i < save->objects; ++i) {
@@ -97,7 +99,8 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
             object->attack.target || object->harvest.base || object->production ||
             object->thinker.next || object->thinker.prev || object->thinker.function ||
             object->owner >= 8 || object->team >= 16 || object->core.state_id < 0 ||
-            object->core.state_id >= NUMSTATES || object->waypoints.count < 0 ||
+            object->core.state_id >= (council ? NUM_COUNCIL_STATES : NUMSTATES) ||
+            (!council && object->type_id >= MT_VATO) || object->waypoints.count < 0 ||
             object->waypoints.count > MAXWAYPOINTS || object->movement.path.count < 0 ||
             object->movement.path.count > NAV_MAX_WAYPOINTS) goto fail;
         for (int j = 0; j < i; ++j) {

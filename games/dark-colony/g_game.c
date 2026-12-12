@@ -12,10 +12,6 @@
 #include <string.h>
 #include <strings.h>
 
-/* DC.EXE (0x4117fc/0x411a30) moves an object speed/256 of a cell once per
- * 66 ms world tick; the simulation stores cells per second. */
-#define DC_SPEED(raw) ((fixed_t)(((int64_t)(raw) * 1000 * FIXED_ONE + 66 * 128) / (66 * 256)))
-
 bool load_dark_colony_map(const char *map_path, level_t *out);
 int load_dark_colony_initial_units(void);
 extern bool load_dark_colony_tileset(const char *path, tileset_t *out);
@@ -47,7 +43,7 @@ static const int8_t rocket_weave[] = {
     0,-19,-38,-55,-70,-83,-92,-98,-99,-98,-92,-83,-70,-55,-38,-19
 };
 
-const mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
+static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
     {
         .id = MT_TROOPER,
         .defense = {256,204,170},
@@ -564,6 +560,14 @@ const mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
       .max_hp = 800, .armor_class = 7,
       .attack = { .range = FIXED_FROM_INT(1), .damage = 1300, .cooldown_ms = 150 * 66,
                   .projectile_type = MT_MINE_BLAST, .health_cost = 300 } },
+    /* Only these rows acquire their stats from EXP/GAMESTAT/GAMESTAT.TXT. */
+    { .id = MT_VATO, .native_type_id = 106, .name = "VATO", .sprite_name = "SPRITES/VATO.SPR" },
+    { .id = MT_URUR, .native_type_id = 107, .name = "URUR", .sprite_name = "SPRITES/URUR.SPR" },
+    { .id = MT_PIMP, .native_type_id = 108, .name = "PIMP", .sprite_name = "SPRITES/PIMP.SPR" },
+    { .id = MT_SCID, .native_type_id = 109, .name = "SCID", .sprite_name = "SPRITES/SCID.SPR" },
+    { .id = MT_HORN, .native_type_id = 111, .name = "HORN", .sprite_name = "SPRITES/HORN.SPR" },
+    { .id = MT_CARA, .native_type_id = 113, .name = "CARA", .sprite_name = "SPRITES/CARR.SPR" },
+    { .id = MT_TRANSMITTER, .native_type_id = 117, .name = "Transmitter", .sprite_name = "SPRITES/SCID.SPR" },
 };
 
 const mobjtype_t *actor_type_by_id(uint16_t type_id) {
@@ -612,7 +616,7 @@ const char *const g_game_default_sprite = "SPRITES/TROOPER1.SPR";
 const int g_cell_w = 32;
 const int g_cell_h = 32;
 const uint16_t g_debug_enemy_type = MT_GREY;
-static state_t runtime_states[NUMSTATES];
+static state_t runtime_states[NUM_COUNCIL_STATES];
 static gameinfo_t runtime_info;
 
 const gameinfo_t *gameinfo = &runtime_info;
@@ -675,6 +679,10 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
     }
     strcpy(out->map_path, map_path);
     free(canonical);
+    if (!DC_ConfigureCouncil(out->map_path, &runtime_info, DARK_COLONY_ACTOR_TYPES, num_actor_types)) {
+        P_FreeLevel(out);
+        return false;
+    }
     DC_InitAlliances(out);
     char root[1024];
     snprintf(root, sizeof(root), "%s", path);

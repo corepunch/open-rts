@@ -2,7 +2,8 @@
  *
  * SOUND/SOUND2.DAT lists the 200 sound objects: index, path, buffer count,
  * an always-1 field, DirectSound volume in centibels and a loop flag. Object
- * n becomes sfx n + 1.
+ * n becomes sfx n + 1 in the base bank. Council Wars reuses those slots
+ * unless its SOUND2 entry resolves to an expansion sample.
  *
  * SOUND/SLIST.DAT gives each native object type (or weapon sound value, or
  * explosion type) up to ten objects per category, at 13 bytes per entry in
@@ -49,7 +50,14 @@ enum {
     SND_MSG = 187,
 };
 
-static int slist[DC_NUMSLISTIDS][NUMCATEGORIES];
+typedef struct {
+    int samples[DC_NUMSOUNDS];
+    int slist[DC_NUMSLISTIDS][NUMCATEGORIES];
+} dc_soundbank_t;
+
+static dc_soundbank_t standard, council, *bank = &standard;
+static bool council_checked, council_ready;
+static int briefing_sfx;
 static int ambience[DC_NUMBLOCKTYPES][2]; /* Preallocated groups, refilled per level. */
 static uint8_t blocktypes[DC_NUMTILES];
 static uint32_t ambient_a, ambient_b, alert_unit, alert_base;
@@ -65,7 +73,7 @@ static char *next_line(char **cursor) {
     return line;
 }
 
-static bool read_text(const char *root, const char *name, blob_t *out) {
+static bool read_optional(const char *root, const char *name, blob_t *out) {
     char path[1024];
     M_PathJoin(path, sizeof(path), root, name);
     FILE *fp = fopen(path, "rb");
@@ -83,11 +91,13 @@ static void native_path(char *dst, size_t size, const char *src) {
     dst[i] = '\0';
 }
 
-static bool load_sound2(const char *root) {
+static bool load_sound2(const char *root, dc_soundbank_t *sounds) {
     blob_t file;
-    if (!read_text(root, "SOUND/SOUND2.DAT", &file)) return false;
-    for (int i = 0; i < DC_NUMSOUNDS; ++i)
-        if (S_AddSfx(&(sfxinfo_t){0}) != DC_SFX(i)) { W_FreeFile(&file); return false; }
+    if (!read_optional(root, sounds == &council ? "EXP/SOUND/SOUND2.DAT" : "SOUND/SOUND2.DAT", &file)) return false;
+    for (int i = 0; i < DC_NUMSOUNDS; ++i) {
+        sounds->samples[i] = DC_SFX(i);
+        if (sounds == &standard && S_AddSfx(&(sfxinfo_t){0}) != DC_SFX(i)) { W_FreeFile(&file); return false; }
+    }
     char *cursor = (char *)file.bytes, *line;
     while ((line = next_line(&cursor)) != NULL) {
         if (line[0] == '*') break;
@@ -95,18 +105,32 @@ static bool load_sound2(const char *root) {
         char name[256];
         if (sscanf(line, "%d %255s %d %d %d %d", &index, name, &count, &field, &volume, &loop) != 6 ||
             index < 0 || index >= DC_NUMSOUNDS) continue;
-        sfxinfo_t *sfx = S_Sfx(DC_SFX(index));
-        native_path(sfx->name, sizeof(sfx->name), name);
-        sfx->instances = count > 0 ? count : 1;
-        sfx->volume = volume < 0 ? volume : 0;
-        sfx->loop = loop == 1;
+        sfxinfo_t sfx = {.instances = count > 0 ? count : 1, .volume = volume < 0 ? volume : 0, .loop = loop == 1};
+        if (sounds == &standard) {
+            native_path(sfx.name, sizeof(sfx.name), name);
+            *S_Sfx(DC_SFX(index)) = sfx;
+            continue;
+        }
+        /* EXP is an overlay. A same-named WAV (WATER) can also differ.
+         * Leave samples absent from EXP pointing to their original slots. */
+        const size_t prefix = sizeof("EXP/") - 1;
+        const size_t folder = sizeof("EXP/SOUND/") - 1;
+        memcpy(sfx.name, "EXP/", prefix);
+        native_path(sfx.name + prefix, sizeof(sfx.name) - prefix, name);
+        if (strncmp(sfx.name, "EXP/SOUND/", folder) || strchr(sfx.name + folder, '/') ||
+            sfx.name[folder] == '.' || !sfx.name[folder]) continue;
+        blob_t wav;
+        if (!read_optional(root, sfx.name, &wav)) continue;
+        int id = S_AddSfx(&sfx);
+        if (id && S_LoadSound(id, wav.bytes, wav.size)) sounds->samples[index] = id;
+        W_FreeFile(&wav);
     }
     W_FreeFile(&file);
     return true;
 }
 
 /* Reads "id id ... -1" into a group; returns the text after the -1. */
-static const char *read_group(const char *text, sfxinfo_t *group) {
+static const char *read_group(const char *text, sfxinfo_t *group, const dc_soundbank_t *sounds) {
     group->numlinks = 0;
     for (;;) {
         char *end;
@@ -114,13 +138,13 @@ static const char *read_group(const char *text, sfxinfo_t *group) {
         if (end == text || value == -1) return end == text ? text : end;
         text = end;
         if (value >= 0 && value < DC_NUMSOUNDS && group->numlinks < MAXSFXLINKS)
-            group->links[group->numlinks++] = (int16_t)DC_SFX(value);
+            group->links[group->numlinks++] = (int16_t)sounds->samples[value];
     }
 }
 
-static bool load_slist(const char *root) {
+static bool load_slist(const char *root, dc_soundbank_t *sounds) {
     blob_t file;
-    if (!read_text(root, "SOUND/SLIST.DAT", &file)) return false;
+    if (!read_optional(root, sounds == &council ? "EXP/SOUND/SLIST.DAT" : "SOUND/SLIST.DAT", &file)) return false;
     char *cursor = (char *)file.bytes, *line;
     while ((line = next_line(&cursor)) != NULL) {
         if (line[0] == '%' || strlen(line) < 3) continue;
@@ -135,7 +159,7 @@ static bool load_slist(const char *root) {
             if (!strcmp(name, categorynames[c])) category = c;
         if (category < 0) continue;
         sfxinfo_t group = { .priority = 200 };
-        const char *rest = read_group(end + consumed, &group);
+        const char *rest = read_group(end + consumed, &group, sounds);
         if (category == CAT_ACK || category == CAT_SEL) {
             /* The trailing number orders barks; lower plays (0x42ef5c). */
             char *after;
@@ -145,23 +169,41 @@ static bool load_slist(const char *root) {
         }
         if (!group.numlinks) continue;
         /* A repeated row replaces the earlier one, as the native load does. */
-        sfxinfo_t *existing = S_Sfx(slist[id][category]);
+        sfxinfo_t *existing = S_Sfx(sounds->slist[id][category]);
         if (existing) *existing = group;
-        else slist[id][category] = S_AddSfx(&group);
+        else sounds->slist[id][category] = S_AddSfx(&group);
     }
     W_FreeFile(&file);
     return true;
 }
 
 static bool dc_sound_init(const char *root) {
-    memset(slist, 0, sizeof(slist));
-    if (!load_sound2(root) || !load_slist(root)) {
+    bank = &standard;
+    council_checked = council_ready = false;
+    memset(&standard, 0, sizeof(standard));
+    memset(&council, 0, sizeof(council));
+    if (!load_sound2(root, bank) || !load_slist(root, bank)) {
         fprintf(stderr, "warning: Dark Colony sound tables not found under %s/SOUND\n", root);
         return false;
     }
     for (int type = 0; type < DC_NUMBLOCKTYPES; ++type)
         for (int tod = 0; tod < 2; ++tod) ambience[type][tod] = S_AddSfx(&(sfxinfo_t){0});
+    briefing_sfx = S_AddSfx(&(sfxinfo_t){0});
     return true;
+}
+
+void DC_StopBriefing(void) {
+    S_UnloadSound(briefing_sfx);
+}
+
+void DC_PlayCouncilBriefing(const char *root, int race, int scene) {
+    if (!S_Sfx(briefing_sfx) || scene < 0) return;
+    char name[64];
+    snprintf(name, sizeof(name), "EXP/MISSION/%c%d.WAV", race ? 'G' : 'H', scene + 1);
+    blob_t wav;
+    if (!read_optional(root, name, &wav)) return;
+    if (S_LoadSound(briefing_sfx, wav.bytes, wav.size)) S_StartLocalSound(briefing_sfx);
+    W_FreeFile(&wav);
 }
 
 static void dc_sound_level_start(const level_t *map, const char *root) {
@@ -171,7 +213,15 @@ static void dc_sound_level_start(const level_t *map, const char *root) {
             if (group) *group = (sfxinfo_t){0};
         }
     ambient_a = ambient_b = alert_unit = alert_base = 0;
+    bank = &standard;
     if (!map) return;
+    if (DC_CouncilMap(map->map_path)) {
+        if (!council_checked) {
+            council_checked = true;
+            council_ready = load_sound2(root, &council) && load_slist(root, &council);
+        }
+        if (council_ready) bank = &council;
+    }
 
     /* 0x44e9e8: every tile id takes the block type most of its cells have. */
     static uint16_t votes[DC_NUMTILES][32];
@@ -194,8 +244,8 @@ static void dc_sound_level_start(const level_t *map, const char *root) {
 
     blob_t file;
     char name[64];
-    snprintf(name, sizeof(name), "SOUND/%s.AMB", map->tileset_name);
-    if (!map->tileset_name[0] || !read_text(root, name, &file)) return;
+    snprintf(name, sizeof(name), "%sSOUND/%s.AMB", bank == &council ? "EXP/" : "", map->tileset_name);
+    if (!map->tileset_name[0] || !read_optional(root, name, &file)) return;
     char *cursor = (char *)file.bytes, *line;
     while ((line = next_line(&cursor)) != NULL) {
         if (line[0] == '%' || strlen(line) < 3) continue;
@@ -205,7 +255,7 @@ static void dc_sound_level_start(const level_t *map, const char *root) {
         if (end == line || end2 == end || tod < 0 || tod > 1 ||
             type < 0 || type >= DC_NUMBLOCKTYPES) continue;
         sfxinfo_t *group = S_Sfx(ambience[type][tod]);
-        if (group) read_group(end2, group);
+        if (group) read_group(end2, group, bank);
     }
     W_FreeFile(&file);
 }
@@ -221,7 +271,7 @@ static int weapon_sound(const mobj_t *actor) {
 }
 
 static int category_sound(int id, category_t category) {
-    return id >= 0 && id < DC_NUMSLISTIDS ? slist[id][category] : 0;
+    return id >= 0 && id < DC_NUMSLISTIDS ? bank->slist[id][category] : 0;
 }
 
 static int dc_actor_sound(const mobj_t *actor, soundevent_t event) {

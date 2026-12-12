@@ -350,6 +350,10 @@ build/bin/dark-reign data/REIGN/dark scenario/FIXED/M01F/M01F.SCN ucfcnst0.spr
 
 ### Dark Colony
 
+An optional [combined installation with The Council Wars](docs/DC_COUNCIL_WARS.md)
+adds the Human and Gray expansion campaigns. The additional mission scripts
+and unit behavior are partially implemented.
+
 Dark Colony is very close to completion. We've played several sessions with
 friends over LAN and had a great time.
 

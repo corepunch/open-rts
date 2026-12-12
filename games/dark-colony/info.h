@@ -230,7 +230,10 @@ typedef enum {
     SPR_ROBO,
     SPR_SAUC2,
     SPR_SAUC4,
-    NUMSPRITES
+    NUMSPRITES,
+    /* The original sprite and state counts are also compatibility boundaries. */
+    SPR_VATO = NUMSPRITES, SPR_URUR, SPR_PIMP, SPR_SCID, SPR_HORN, SPR_CARR, SPR_CARB,
+    NUM_COUNCIL_SPRITES
 } spritenum_t;
 
 typedef enum {
@@ -632,7 +635,14 @@ typedef enum {
     S_XDEPLOY_STND1,
     S_XDEPLOY_ATTACK,
     S_XDEPLOY_DIE1,
-    NUMSTATES
+    NUMSTATES,
+    S_VATO_STAND = NUMSTATES, S_VATO_MOVE, S_VATO_DIE,
+    S_URUR_STAND, S_URUR_MOVE, S_URUR_DIE,
+    S_PIMP_STAND, S_PIMP_DIE,
+    S_SCID_STAND, S_SCID_MOVE, S_SCID_DIE,
+    S_HORN_STAND, S_HORN_DIE,
+    S_CARA_STAND, S_CARA_MOVE, S_CARA_DIE,
+    NUM_COUNCIL_STATES
 } statenum_t;
 
 enum {
@@ -690,6 +700,7 @@ enum {
     MT_ALIEN_MINE,
     MT_ROCKET_SMOKE,
     MT_SCOUT_BOMB,
+    MT_VATO, MT_URUR, MT_PIMP, MT_SCID, MT_HORN, MT_CARA, MT_TRANSMITTER,
     NUMMOBJTYPES,
 };
 
@@ -697,8 +708,8 @@ typedef struct { const char *name; int state; } dc_building_sequence_t;
 /* Human types EXCOPOD..RSCHPOD; columns SCRCH, BURN, DIE. */
 extern const dc_building_sequence_t dc_building_sequences[MT_RSCHPOD - MT_EXCOPOD + 1][3];
 
-extern const char *const sprnames[NUMSPRITES];
-extern const state_t states[NUMSTATES];
+extern const char *const sprnames[NUM_COUNCIL_SPRITES];
+extern const state_t states[NUM_COUNCIL_STATES];
 extern const mobjinfo_t mobjinfo[NUMMOBJTYPES];
 extern const gameinfo_t game_info;
 
