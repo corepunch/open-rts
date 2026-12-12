@@ -1,5 +1,9 @@
 # DC.EXE Fog-of-War Visibility and Compositing
 
+The [Council Wars data layout and findings](DC_COUNCIL_WARS.md) cover
+the add-on separately. Those observations come from installed resources
+and engine probes. They do not assume the same executable offsets.
+
 The opening investigation contains superseded hypotheses. See “Confirmed fog,
 map flags and day/night clock (2026-09-10)” below for the instruction-verified
 implementation and its remaining fidelity limits.

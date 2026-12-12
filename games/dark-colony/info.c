@@ -3,7 +3,7 @@
 #include "info.h"
 #include "dark-colony.h"
 
-const char *const sprnames[NUMSPRITES] = {
+const char *const sprnames[NUM_COUNCIL_SPRITES] = {
     "DROP3", "DROP4", "ACAR", "ACOM", "AIRD", "ALBU", "ALIEN1", "ARTILER2",
     "ARTY", "ATRIL", "ATTACK2", "AVII", "BARR", "BBIT", "BEAC", "BEES",
     "BEON", "BIGC", "BITS", "BLAH", "BLAM", "BLAZ", "BLOO", "BOIG", "BRIT",
@@ -27,12 +27,13 @@ const char *const sprnames[NUMSPRITES] = {
     "TROOPER1", "TROOPER2", "TRSC", "TRUK", "TURR", "VCAL", "VCEA", "VENT",
     "VENT2", "WATC", "WEATH", "WINA", "WINB", "WINC", "WIND", "WINE", "WINF",
     "XENO", "YABA", "ZISP", "BURN", "BURN2", "PART2", "PART4", "ROBO", "SAUC2", "SAUC4",
+    "VATO", "URUR", "PIMP", "SCID", "HORN", "CARR", "CARB",
 };
 
 /* sprite, first logical frame, frames, tics per frame, action, next state, group,
  * then TICS(...) where the frames' durations differ. Logical frames are the
  * SPR cell count plus the native FIN frame. */
-const state_t states[NUMSTATES] = {
+const state_t states[NUM_COUNCIL_STATES] = {
     { 0, 0, 0, -1, NULL, S_NULL, 0, NULL },
     /* ALBU */
     [S_ALIEN_MINDHIVE_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE_STND, 1, NULL },
@@ -480,6 +481,23 @@ const state_t states[NUMSTATES] = {
     [S_XDEPLOY_STND1] = { SPR_XENO, 288, 2, 4, NULL, S_XDEPLOY_STND1, 1, NULL },
     [S_XDEPLOY_ATTACK] = { SPR_XENO, 289, 1, 0, A_Attack, S_XDEPLOY_STND1, 3, NULL },
     [S_XDEPLOY_DIE1] = { SPR_XENO, 326, 12, 0, NULL, S_NULL, 4, TICS(4,4,4,4,4,4,4,4,4,4,4,73) },
+    /* The Council Wars. See docs/DC_COUNCIL_OBJECTS.md for FIN label ranges. */
+    [S_VATO_STAND] = { SPR_VATO, 9, 1, -1, NULL, S_VATO_STAND, 1, NULL },
+    [S_VATO_MOVE] = { SPR_VATO, 133, 1, -1, NULL, S_VATO_MOVE, 2, NULL },
+    [S_VATO_DIE] = { SPR_VATO, 96, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_URUR_STAND] = { SPR_URUR, 70, 7, 0, NULL, S_URUR_STAND, 1, TICS(5,4,5,5,5,4,5) },
+    [S_URUR_MOVE] = { SPR_URUR, 9, 7, 0, NULL, S_URUR_MOVE, 2, TICS(5,4,5,5,5,4,5) },
+    [S_URUR_DIE] = { SPR_VATO, 72, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_PIMP_STAND] = { SPR_PIMP, 4, 3, 0, NULL, S_PIMP_STAND, 1, TICS(5,4,2) },
+    [S_PIMP_DIE] = { SPR_PIMP, 75, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_SCID_STAND] = { SPR_SCID, 34, 1, -1, NULL, S_SCID_STAND, 1, NULL },
+    [S_SCID_MOVE] = { SPR_SCID, 22, 1, -1, NULL, S_SCID_MOVE, 2, NULL },
+    [S_SCID_DIE] = { SPR_SCID, 461, 55, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5) },
+    [S_HORN_STAND] = { SPR_HORN, 1, 1, -1, NULL, S_HORN_STAND, 1, NULL },
+    [S_HORN_DIE] = { SPR_HORN, 2, 24, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5) },
+    [S_CARA_STAND] = { SPR_CARR, 36, 1, -1, NULL, S_CARA_STAND, 1, NULL },
+    [S_CARA_MOVE] = { SPR_CARR, 100, 1, -1, NULL, S_CARA_MOVE, 2, NULL },
+    [S_CARA_DIE] = { SPR_CARB, 16, 21, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4) },
 };
 
 const dc_building_sequence_t dc_building_sequences[MT_RSCHPOD - MT_EXCOPOD + 1][3] = {
@@ -876,6 +894,13 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .flags = MF_SELECTABLE | MF_RENDERABLE | MF_ATTACK | MF_LANDMINE },
     [MT_SCOUT_BOMB] = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1,
         .deathstate = S_SCOUT_BOMB_IMPACT, .damage = 100, .flags = MF_MISSILE },
+    [MT_VATO] = { .spawnstate = S_VATO_STAND, .seestate = S_VATO_MOVE, .deathstate = S_VATO_DIE },
+    [MT_URUR] = { .spawnstate = S_URUR_STAND, .seestate = S_URUR_MOVE, .deathstate = S_URUR_DIE },
+    [MT_PIMP] = { .spawnstate = S_PIMP_STAND, .deathstate = S_PIMP_DIE },
+    [MT_SCID] = { .spawnstate = S_SCID_STAND, .seestate = S_SCID_MOVE, .deathstate = S_SCID_DIE },
+    [MT_HORN] = { .spawnstate = S_HORN_STAND, .deathstate = S_HORN_DIE },
+    [MT_CARA] = { .spawnstate = S_CARA_STAND, .seestate = S_CARA_MOVE, .deathstate = S_CARA_DIE },
+    [MT_TRANSMITTER] = { .spawnstate = S_SCID_STAND },
 };
 
 extern const uint32_t dc_random_table[256];
@@ -885,7 +910,7 @@ const gameinfo_t game_info = {
     states,
     NUMSTATES,
     mobjinfo,
-    NUMMOBJTYPES,
+    MT_VATO, /* End of the original object table. */
     S_NULL,
     RTS_STATE_COORDS_FIN_TOP_LEFT,
     { .style = SELECTION_STYLE_SPRITE, .image = "INTRFACE/CLIENT.SPR" },

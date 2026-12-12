@@ -1,0 +1,86 @@
+#include "dark-colony.h"
+#include "gamestat.h"
+#include "info.h"
+#include <ctype.h>
+#include <strings.h>
+
+/* Keep the original table intact even in a combined installation. Only
+ * expansion maps consume the additional rows of the 118-entry retail file. */
+static const char *council_table(const char *path) {
+    if (!path) return NULL;
+    const char *dir = strstr(path, "/SCENARIO/AEROGEN/");
+    if (!dir) dir = strstr(path, "/SCENARIO/COUNCIL/");
+    if (!dir) return NULL;
+    return M_va("%.*s/EXP/GAMESTAT/GAMESTAT.TXT", (int)(dir - path), path);
+}
+
+bool DC_CouncilMap(const char *path) {
+    const char *table = council_table(path);
+    FILE *file = table ? fopen(table, "r") : NULL;
+    if (!file) return false;
+    int count;
+    bool ok = fscanf(file, "%d", &count) == 1 && count == 118;
+    fclose(file);
+    return ok;
+}
+
+uint16_t DC_CouncilActor(int native_type) {
+    if (native_type < GAMESTAT_UNIT_COUNT || !gameinfo || gameinfo->state_count != NUM_COUNCIL_STATES)
+        return MT_NULL;
+    for (int i = num_actor_types - 1; i >= 0 && actor_types[i].id >= MT_VATO; --i)
+        if (actor_types[i].native_type_id == native_type) return actor_types[i].id;
+    return MT_NULL;
+}
+
+bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors, int count) {
+    game->state_count = NUMSTATES;
+    game->sprite_count = NUMSPRITES;
+    game->mobj_type_count = MT_VATO;
+    const char *table = council_table(path);
+    if (!table) return true;
+    FILE *file = fopen(table, "r");
+    if (!file) return errno == ENOENT;
+
+    /* Only the campaign objects with known SCN or reinforcement semantics
+     * have actor rows. In particular CARA uses the shared CARR sheet, while
+     * the stationary transmitter and the mobile robot both name SCID. */
+    char line[256];
+    int row = 0, expected = 0;
+    int index = count - (NUMMOBJTYPES - MT_VATO);
+    bool ok = index >= 0 && fgets(line, sizeof(line), file) &&
+              sscanf(line, "%d", &expected) == 1 && expected == 118;
+    while (ok && fgets(line, sizeof(line), file)) {
+        const char *start = line + strspn(line, " \t");
+        if (!isalpha((unsigned char)*start)) continue;
+        int native_type = row++;
+        if (index >= count || actors[index].native_type_id != native_type) continue;
+        mobjtype_t *actor = &actors[index++];
+        char sprite[9];
+        int speed, day, night, layer, hp;
+        if (sscanf(start, "%8s %*d %*d %d %d %d %*d %*d %*d %*d %*d %d %d",
+                   sprite, &speed, &day, &night, &layer, &hp) != 6 ||
+            strcasecmp(sprite, actor->id == MT_TRANSMITTER ? "SCID" : actor->name) ||
+            speed < 0 || speed > 255 || day < 0 || day > 255 ||
+            night < 0 || night > 255 || hp <= 0) {
+            ok = false;
+            break;
+        }
+        actor->max_hp = hp;
+        actor->speed = DC_SPEED(speed);
+        actor->traits = MF_RENDERABLE | MF_SELECTABLE;
+        if (speed) actor->traits |= MF_MOBILE;
+        if (layer == 2) actor->traits |= MF_FLY;
+        actor->sight.day = day;
+        actor->sight.night = night;
+    }
+    ok = ok && !ferror(file) && row == expected && index == count;
+    fclose(file);
+    if (!ok) {
+        fprintf(stderr, "Invalid Council Wars object table: %s\n", table);
+        return false;
+    }
+    game->state_count = NUM_COUNCIL_STATES;
+    game->sprite_count = NUM_COUNCIL_SPRITES;
+    game->mobj_type_count = NUMMOBJTYPES;
+    return true;
+}
