@@ -76,6 +76,11 @@ typedef struct {
     void (*text_input)(void *userdata, bool enabled);
     void (*log)(void *userdata, const char *message);
     const RtsNetwork *network;
+
+    /* Optional v1 extension for full-color movies. Each pixel is four
+     * bytes R,G,B,A and pitch is in bytes. Storage is borrowed. */
+    void (*video_rgba)(void *userdata, const uint8_t *pixels, uint32_t width,
+                       uint32_t height, uint32_t pitch);
 } RtsHost;
 
 typedef struct {

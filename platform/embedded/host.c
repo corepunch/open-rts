@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "i_platform.h"
+#include <stddef.h>
 
 /* A linked game already owns a single world. Bind its platform for the
  * duration of D_RunGame, including network and input cleanup. */
@@ -31,7 +32,7 @@ void I_DriverLog(const char *format, ...) {
 }
 
 int rts_run(const RtsHost *host, const RtsConfig *config) {
-    if (rts_host || !host || host->version != RTS_HOST_VERSION || host->size < sizeof(*host) ||
+    if (rts_host || !host || host->version != RTS_HOST_VERSION || host->size < offsetof(RtsHost, video_rgba) ||
         !host->video || !host->poll_event || !host->time_us || !host->sleep_ms ||
         !config || !config->data_directory || !config->data_directory[0] ||
         !config->user_directory || !config->user_directory[0]) return 1;
