@@ -1,0 +1,94 @@
+# Warcraft II campaign archives with Beyond the Dark Portal
+
+## Identification
+
+Both checked English and Russian sets have 528 MAINDAT, 127 STRDAT,
+104 REZDAT, 111 SNDDAT and 19 MUDDAT entries. The MAINDAT SHA-256 values
+are `8587c3cbf8d70d8305ab7bd2de1543e9f073b361a35d3edc0180ba4f786ba965`
+and `eef9189547acd7171367d0a9dd37fb3f3f246bdd19cb6ce085bef90dd20c0afb`.
+All 52 campaign PUDs were byte-identical across the two languages. The
+numbering below agrees with the Wargus `wartool.h` catalog linked from
+[REFERENCES.md](../REFERENCES.md).
+
+The expansion menu requires valid PUD metadata for all 24 additional
+entries, the expansion text layout and both additional buttons in REZDAT
+scene 3043. The classic dialog continues to open the first briefing directly.
+The expansion dialog has two captions and four native race buttons. IDs 1
+and 2 select the original Orc and Human campaigns. IDs 3 and 4 select the
+expansion Orc and Human campaigns. In this layout open-rts uses the native
+full-screen list from scene 3065 to let the player choose an installed
+mission. This list is a convenience provided by open-rts.
+
+## Entries and slots
+
+For the one-based episode mission number, let `i = 2 * (number - 1) + orc`,
+with 0 for Humans and 1 for Orcs. Table slots below are zero-based.
+
+| Data | Original campaign on these discs | Beyond the Dark Portal |
+| --- | --- | --- |
+| Number per race | 14 | 12 |
+| Engine and save ID per race | 1–14 | 15–26 |
+| PUD in MAINDAT | 192 + i | 446 + i |
+| Objectives in STRDAT 54 | i | 28 + i |
+| Titles in STRDAT 54 | 59 + i | 87 + i |
+| Briefing prose in STRDAT, slot 0 | 65 + i | 99 + i |
+| Narration in SNDDAT | 4–45 | 55–109 |
+
+STRDAT 54 contains 117 strings, with the custom-game objective in slot
+58. Classic-only data uses STRDAT 53 with the custom objective in slot
+34 and titles from 35. Fixed table references from Setup through Scenarios
+move up by one in the expansion layout. REZDAT records already contain
+absolute string IDs. The expansion version of Select Scenario (scene
+3089) uses control 13 for OK.
+
+The swamp set occupies MAINDAT 438–441 with unpacked lengths 768, 12,288,
+245,952 and 6,636 bytes. Its HUD uses icons 471. The older layout retains
+the existing wasteland fallback. The expansion's eight 640×480 act maps
+are REZDAT 96–103 with palette 17. These are separate from the briefing
+panels. No automatic act transitions were inferred. Expansion briefings
+use the first native briefing background for their race.
+
+## Deathwing graphics
+
+The unit graphics table starts at UDTA byte 222 in a PUD, with one
+little-endian 16-bit value per unit. The default 5,948-byte UDTA in
+MAINDAT entry 472 omits the first two bytes and starts this table at 220.
+In both languages the default table and all 24 expansion maps contain
+`0x040c` for Deathwing (PUD type 35) and `0x840c` for Dragon (type 43).
+The lower 15 bits select resource 1036, MAINDAT entry 36. The 28 original
+maps leave type 35 at `0xffff`. The loader checks the expansion table
+before binding the sprite. The [Wargus unit definitions](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/units.lua#L600-L632)
+independently associate both units with the same 88×80 image.
+
+The decoded entry is 69,649 bytes in both languages, SHA-256
+`29f9ee8ddfa633fc70febd210973c176fe863e390848d9e7f04b6de3e016bc82`.
+Its 50 pictures supply ten phases with eight facings each. The two
+campaign UNIT records for Deathwing occur at (72, 86) for player 5
+in entry 458 and (120, 8) for player 0 in entry 469. A native render
+with visibility temporarily enabled and the fallback sprite disabled
+drew the 800 HP actor on both maps in each language.
+
+## Checks and boundaries
+
+- Native SDL dummy runs loaded all 52 maps per language with `--check`
+  and no missing-sprite warnings.
+  Each campaign selection was exercised through the menu, including arrow
+  keys, returning to the final row and pressing OK. The extracted bytes,
+  mission ID, race, title, objectives and briefing matched the archive.
+  The custom picker showed 28 built-in scenarios and launched entry 221.
+- Both languages produced nonzero 22,050 Hz stereo PCM for all 97
+  briefing WAVs with CD playback disabled. The test captured the mixer
+  output in memory while advancing the menus.
+- Save metadata survived round trips for each mission. The file-based
+  save/load path also passed on IDs 1, 14, 15 and 26 for both races and
+  languages. Injected victory results exercised the score screen and
+  confirmed that mission 14 ends the original campaign. Accumulated
+  scores restart at ID 15. The initial and final mission results were
+  tested independently of campaign triggers.
+- All 28 original PUDs in both sets returned the same checksums after
+  30 solo tics before and after the changes. A temporary synthetic
+  classic layout with four race-dialog records, STRDAT 53 and 438 MAINDAT
+  entries confirmed direct launch of both first missions. No separate
+  classic-only installation was available.
+- Expansion-specific victory triggers remain unimplemented. The engine
+  checks defeat and exposes each map separately.

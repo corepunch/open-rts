@@ -52,6 +52,9 @@ unsigned G_LevelObjectives(mobj_t *const *units, int count) {
     mission->countdown = 30;
     if (!level.native_data) return 0;
     if (!mission->campaign.number) return ELIMINATE_ALL;
+    /* Beyond the Dark Portal uses distinct triggers. Never apply the
+     * original missions' goals or award victory for generic elimination. */
+    if (mission->campaign.number > W2_CAMPAIGN_LEVELS) return ELIMINATE_DEFEAT;
     /* Human missions 2-14 have their own triggers (p_obj_human.c). Orc missions
      * and campaign 1 keep the rules below. */
     if (!mission->campaign.orc && mission->campaign.number >= 2 &&
