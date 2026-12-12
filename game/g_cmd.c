@@ -284,7 +284,16 @@ void G_ConsistencyVector(uint32_t out[CONSISTENCY_COUNT]) {
     BEGIN();
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *u = (mobj_t *)th;
-        HASH(u->id); HASH(u->type_id); HASH(u->owner); HASH(u->team); HASH(u->allegiance);
+        HASH(u->id); HASH(u->type_id); HASH(u->owner); HASH(u->team);
+        int allegiance = u->allegiance;
+#ifdef RTS_LOCAL_ALLEGIANCE
+        /* A local player's friendly/enemy tint changes with consoleplayer.
+         * Hash the view from seat zero while preserving neutral and allied
+         * states and the authoritative owner and team on every peer. */
+        if (netgame && (allegiance == ALLEGIANCE_PLAYER || allegiance == ALLEGIANCE_ENEMY))
+            allegiance = u->owner == 0 ? ALLEGIANCE_PLAYER : ALLEGIANCE_ENEMY;
+#endif
+        HASH(allegiance);
         HASH(u->core.position.x); HASH(u->core.position.y); HASH(u->core.position.z);
         HASH(u->core.momentum.x); HASH(u->core.momentum.y); HASH(u->core.momentum.z);
         HASH(u->missile.clock); HASH(u->missile.age); HASH(u->missile.duration);
