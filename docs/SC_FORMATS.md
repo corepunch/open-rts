@@ -734,7 +734,9 @@ not a claim that every unknown name was recovered. StormLib's synthetic names
 are retained when used. Paths are normalized to lowercase `/`; data bytes
 are not rewritten. No original EXE is executed during extraction.
 
-Confirmed local counts: 782 installer output files and 2,897 game output files.
+A full import produced 782 installer output files and 2,897 game output files.
+See the [post-import layout](SC_EXE_FINDINGS.md#verified-post-import-layout-2026-12-13)
+for the files to keep after extraction.
 Use `rg --files --hidden --no-ignore` when recounting: ordinary `rg --files`
 hides eleven installer files under the current ignore rules. The game output
 includes 782 GRPs, 477 SMKs, 368 PCXs, 966 WAVs, 79 BINs, 20 TBLs and 11 DATs.
