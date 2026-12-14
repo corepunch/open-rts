@@ -567,12 +567,16 @@ load_level:
         return 0;
     }
 
-    uint64_t prev = I_GetPerformanceCounter();
-    double freq = (double)I_GetPerformanceFrequency();
-    int title_resources = -1;
-    uint32_t signature;
-    if (!G_NetSignature(map_path, &signature)) {
-        I_DriverLog("Could not fingerprint map %s\n", map_path);
+    uint64_t prev            = I_GetPerformanceCounter();
+    double   freq            = (double)I_GetPerformanceFrequency();
+    int      title_resources = -1;
+
+    /* a loader can extract the requested scenario to a different file.
+     * keep the portable name for the session and hash the file actually loaded. */
+    const char *loaded_map = level.map_path[0] ? level.map_path : map_path;
+    uint32_t    signature;
+    if (!G_NetSignature(loaded_map, &signature)) {
+        I_DriverLog("Could not fingerprint map %s\n", loaded_map);
         snprintf(neterror, sizeof(neterror), "Map fingerprint failed");
     } else if (playback.file && signature != playback.signature) {
         snprintf(neterror, sizeof(neterror), "Demo map or initial state differs (%08x versus %08x)",
