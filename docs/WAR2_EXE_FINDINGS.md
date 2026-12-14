@@ -2479,3 +2479,26 @@ not decoded from WAR2.EXE.
 ```sh
 env SDL_VIDEODRIVER=dummy build/bin/tests/warcraft-2/test_stats
 ```
+
+## Network signatures for archive scenarios (2026-12-14)
+
+Confirmed in the port with the Russian data set. No retail executable was
+examined. The third built-in multiplayer scenario, «Битвы на мостах», names
+MAINDAT entry 222 as `scenario-222.pud`. Its DESC is `Bridge to bridge combat`.
+The extracted file has 121902 bytes and SHA-256
+`1b128b333d73c5517747d1ac2f08f81cfbc59506e1ae54c09cab3e39c4f16514`.
+
+The loader extracts the PUD to each player's user directory and records
+that file in `level.map_path`. The driver previously reopened the logical
+name under the data root for the network signature. That open returned
+ENOENT even when both extracted files matched. Keep the logical name in
+the session and read the loaded file for the signature. A changed PUD on
+one peer still triggers a setup mismatch.
+
+Run these commands in two terminals with different writable user directories.
+Both peers reached tic 120 with consistency `26758a3c` in this data set.
+
+```sh
+env SDL_VIDEODRIVER=dummy OPEN_RTS_USER_DIR="$(mktemp -d)" build/bin/warcraft-2 --nosound --host --players 2 --map scenario-222.pud --net-check 120
+env SDL_VIDEODRIVER=dummy OPEN_RTS_USER_DIR="$(mktemp -d)" build/bin/warcraft-2 --nosound --join 127.0.0.1 --net-check 120
+```
