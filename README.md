@@ -615,9 +615,14 @@ Host and join are engine commands. Both processes need the same build and the
 same retail data. The host chooses the map and the slots.
 
 ```sh
-build/bin/dark-colony --host --map SCENARIO/MPLAYER/D2PLAY01.MAP
-build/bin/dark-colony --join 192.168.1.10
+build/bin/dark-colony --player-name Alex --host --map SCENARIO/MPLAYER/D2PLAY01.MAP
+build/bin/dark-colony --player-name Sam --join 192.168.1.10
 ```
+
+Set `OPEN_RTS_PLAYER_NAME` for a default name across games. The command-line
+option takes precedence. Embedded hosts can also supply `--player-name` through
+`RtsConfig.argv`. Dark Colony lets both players edit their names on its LAN
+screen. The host name appears in the list of available games.
 
 `127.0.0.1` runs two windows on one machine. `J2PLAY01.MAP` is human versus
 human. `--players 4` with `SCENARIO/MPLAYER/J4PLAY01.MAP` is four players.

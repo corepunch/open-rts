@@ -8058,3 +8058,30 @@ driver can keep the already loaded absolute guest name for later saves,
 provided it has no dot or empty components. Native canonicalization and other
 failure modes are unchanged. HUMAN01 loaded 34 units and 1382 terrain tiles
 under both sets of permissions.
+
+## Russian multiplayer text and LAN names (2026-12-14)
+
+Confirmed from installed resources and rendered menus. No executable was
+examined for this change. The Russian MFONTO5 sheet identified above and
+MFONTO7 (SHA-256
+`52cdeb4a111b7c1fd190017d4a1071111557a19ca9b9274e677f2aa65ad16778`)
+each contain 123 frames. DPLAYSE and MULTIE use offset 31. Latin capitals
+remain in place. The capitals А through Я occupy 0x5b through 0x79 with
+no separate Й or Ё in this run. Lowercase English letters therefore select
+Cyrillic glyphs, as do the square brackets in the generated ALT suffix.
+INTROE textmsg 1 contains `gh][y d[fi[gcy`, displayed as НОВАЯ КАМПАНИЯ.
+This identifies the installed translation. Other Russian releases may use
+different encodings.
+
+Reproduce with the LAN browser and the skirmish map list. Compare the
+generated description for 4 KINGDOMS with the native race labels. Only the
+generated strings and new input need conversion. Applying the same conversion
+to script text would corrupt the existing Cyrillic. For new input the port
+uses И for Й and Е for Ё. It uses NETOPTE's unused connection rows for
+the player name. These choices describe the port.
+
+Run `SDL_VIDEODRIVER=dummy build/bin/tests/dark-colony/test_menu` with
+the installed resources. It checks the unadvertised setup, one connected
+player in four reserved slots, name entry, exchange of both names, chat and
+the final roster. Initialize the keyboard event member in the SDL union
+so that the repeat flag is zero for a fresh key press.

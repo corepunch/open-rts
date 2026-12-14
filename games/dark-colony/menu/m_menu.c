@@ -22,7 +22,7 @@ enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, INTRO_BUTT
 static menuitem_t items[NUMITEMS];
 typedef enum { ORIGINAL, TRAINING, COUNCIL_WARS } campaign_t;
 static campaign_t campaign;
-static bool initialized, have_council;
+static bool initialized, have_council, russian;
 static bitmapfont_t council_font;
 static int first_scene, council_count[2];
 static void menu_escape(menu_t *screen);
@@ -51,6 +51,7 @@ static int numsaves;
  * the same MULTI lobby 0x40fb20 as the host (both call 0x401210 with a
  * lobby argument); host-only controls assert player_number == 0 (0x410a53). */
 static bool lan, waiting, client;
+static char lan_name[NET_NAME_SIZE];
 /* Ready checks 16..23 (DC.EXE message 'h', 0x41e3bc): control 133 toggles
  * the local player's own. A ready slot is locked (0x410a32). The match
  * starts once every human is ready; the engine applies that rule. */
@@ -127,6 +128,49 @@ static void refresh_skirmish(void);
 static bool load_skirmish_maps(void);
 static void network_failure(void);
 static void result_values(void);
+
+/* the Russian MFONTO sheets put А..Я at 0x5b..0x79, sharing И/Й
+ * and Е/Ё. Only convert generated and typed text, scripts already use
+ * these slots. The Latin capitals are intact. */
+void               G_EncodeText(char *out, size_t size, const char *utf8) {
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)utf8; *p && n + 1 < size; ++p) {
+        unsigned ch = *p;
+        if (russian && (ch == 0xd0 || ch == 0xd1) && (p[1] & 0xc0) == 0x80) {
+            ch = ((ch & 31) << 6) | (*++p & 63);
+            if (ch == 0x401 || ch == 0x451) {
+                ch = 0x415;
+            }
+            if (ch < 0x410 || ch > 0x44f) {
+                continue;
+            }
+            unsigned letter = (ch - 0x410) % 32;
+            ch = 0x5b + letter - (letter >= 9);
+        } else if (ch >= 32 && ch < 127) {
+            if (russian) {
+                ch = (unsigned)toupper((int)ch);
+                if (ch >= 0x5b || ch == '#') {
+                    ch = '-';
+                }
+            }
+        } else if (ch != '\n') {
+            continue;
+        }
+        out[n++] = (char)ch;
+    }
+    if (size) {
+        out[n] = '\0';
+    }
+}
+
+static const char *caption(const char *english, const char *translation)  {
+    if (!russian) {
+        return english;
+    }
+    char *text = M_va("%s", translation);
+    G_EncodeText(text, strlen(text) + 1, text);
+    return text;
+}
 
 static bool screen_palette(spritesheet_t *sprite, const blob_t *rmp) {
     if (!sprite->numlumps) return true;
@@ -288,12 +332,14 @@ static bool scan_skirmish_maps(const char *folder, bool variants) {
         if (variants) {
             size_t end = strlen(map.title);
             while (end && map.title[end - 1] == ' ') --end;
-            if (end + sizeof(" [ALT]") <= sizeof(map.title)) strcpy(map.title + end, " [ALT]");
+            if (end + sizeof(" [ALT]") <= sizeof(map.title)) {
+                strcpy(map.title + end, russian ? " (ALT)" : " [ALT]");
+            }
         }
-        const char *description = !strcasecmp(terrain, "desert") ? "Desert Map " :
-            !strcasecmp(terrain, "jungle") ? "Jungle Map " :
-            !strcasecmp(terrain, "atlantis") ? "Underground" : terrain;
-        snprintf(map.label, sizeof(map.label), "%-43.43s (%d Player %s)", map.title, map.players, description);
+        const char *description = !strcasecmp(terrain, "desert") ? caption("Desert Map", "ПУСТЫНЯ") :
+                                  !strcasecmp(terrain, "jungle") ? caption("Jungle Map", "ДЖУНГЛИ") :
+                                  !strcasecmp(terrain, "atlantis") ? caption("Underground", "ПОДЗЕМЕЛЬЕ") : M_Upper(terrain);
+        snprintf(map.label, sizeof(map.label), "%-43.43s (%d %s %s)", map.title, map.players, caption("Player", "ИГР."), description);
         int length = snprintf(map.path, sizeof(map.path), "%s/%.*s.MAP", folder,
                               (int)(extension - entry->d_name), entry->d_name);
         if (length < 0 || (size_t)length >= sizeof(map.path)) continue;
@@ -348,11 +394,11 @@ static void gadget_pose(int id, int pose) {
  * the skirmish rules. */
 static bool dc_net_bad;
 
-static const char *dc_chat_name(void) {
-    return client ? M_va("Player %d", doomcom->consoleplayer + 1) : "Host";
+static const char *dc_chat_name(void)        {
+    return lan_name;
 }
 
-static void push_lobby(void) {
+static void        push_lobby(void)          {
     for (int i = 0; i < 8; ++i) {
         const dc_skirmish_player_t *p = &skirmish.players[i];
         netseat_t seat = {.race = (uint8_t)p->race, .type = (uint8_t)p->type,
@@ -365,18 +411,24 @@ static void push_lobby(void) {
     M_NetSetOptions(opt, sizeof(opt));
 }
 
-static bool pull_lobby(void) {
+static bool        pull_lobby(void)          {
     uint8_t opt[16];
     if (M_NetOptions(opt, sizeof(opt)) != sizeof(opt)) return true;
     if (opt[4] < 1 || opt[4] > 20 || opt[5] < 1 || opt[5] > 20 || opt[6] > 3) return false;
-    dc_skirmish_t shared = {.storage = opt[0], .artifacts = opt[1], .erupting = opt[2], .renewable = opt[3],
-                            .flow = opt[4], .quantity = opt[5], .rank = opt[6], .seed = opt[7]};
+    const int     joined = I_NetPlayerCount();
+    dc_skirmish_t shared = {.storage = opt[0], .artifacts = opt[1], .erupting = opt[2], .renewable = opt[3], .flow = opt[4], .quantity = opt[5], .rank = opt[6], .seed = opt[7]};
     for (int i = 0; i < 8; ++i) {
         const netseat_t *seat = M_NetSeat(i);
         if (!seat || seat->race > 1 || seat->type > DC_PLAYER_NONE || seat->color > 7 || seat->team > 7) return false;
         shared.players[i] = (dc_skirmish_player_t){.race = seat->race, .type = seat->type,
                                                    .color = seat->color, .team = seat->team};
-        snprintf(shared.players[i].name, sizeof(shared.players[i].name), "%s", i ? "LAN Player" : "Host");
+        if (i < joined) {
+            const char *name = I_NetPlayerName(i);
+            if (!name[0]) {
+                name = i ? M_va("%s %d", caption("Player", "ИГРОК"), i + 1) : caption("Host", "ХОСТ");
+            }
+            snprintf(shared.players[i].name, sizeof(shared.players[i].name), "%s", name);
+        }
         lobby_ready[i] = seat->ready;
     }
     skirmish = shared;
@@ -388,21 +440,20 @@ static bool pull_lobby(void) {
     return true;
 }
 
-static void dc_net_commit(void) {
+static void        dc_net_commit(void)       {
     dc_net_bad = !pull_lobby() || M_NetOptions(&(uint8_t){0}, 1) == 0;
     if (!dc_net_bad) DC_RequestSkirmish(M_NetLaunchMap(), &skirmish);
 }
 
-static void use_net(void) {
-    netplay_t net = {.max_players = 4, .race_count = 2, .joiner_fields = NET_FIELD_RACE,
-                     .commit = dc_net_commit, .chat_name = dc_chat_name};
+static void        use_net(void)             {
+    netplay_t net = {.max_players = 4, .race_count = 2, .joiner_fields = NET_FIELD_RACE, .commit = dc_net_commit, .chat_name = dc_chat_name};
     M_NetUse(&net);
     dc_net_bad = false;
 }
 
-static int consoleplayer_slot(void) { return client ? doomcom->consoleplayer : 0; }
+static int         consoleplayer_slot(void)  { return client ? doomcom->consoleplayer : 0; }
 
-static void refresh_skirmish(void) {
+static void        refresh_skirmish(void)    {
     for (int i = 0; i < 8; ++i) {
         const dc_skirmish_player_t *p = &skirmish.players[i];
         snprintf(items[i].text, sizeof(items[i].text), "%s", p->type == DC_PLAYER_HUMAN ? p->name : "");
@@ -419,27 +470,35 @@ static void refresh_skirmish(void) {
     if (selectedmap >= 0 && maps[selectedmap].players < active_players()) selectedmap = -1;
     snprintf(items[26].text, sizeof(items[26].text), "%s", selectedmap < 0 ? "" : maps[selectedmap].title);
     if (lan) {
-        int me = consoleplayer_slot();
+        int me     = consoleplayer_slot();
+        int seats  = active_players();
+        int joined = waiting ? I_NetPlayerCount() : 1;
         for (int i = 0; i < 8; ++i) {
-            if (i) snprintf(items[i].text, sizeof(items[i].text), "%s",
-                            i >= active_players() ? "" : client && i == consoleplayer_slot() ? "You" :
-                            waiting && i >= I_NetPlayerCount() ? "Open" : "LAN Player");
-            items[16 + i].visible = waiting && i < active_players();
-            items[16 + i].value = lobby_ready[i];
+            if (i >= joined && i < seats) {
+                strcpy(items[i].text, caption("Open", "СВОБОДНО"));
+                items[72 + i].text[0] = '\0';
+            }
+            items[16 + i].visible  = waiting && i < joined;
+            items[16 + i].value    = lobby_ready[i];
             items[180 + i].visible = false;
-            items[8 + i].visible = items[80 + i].visible = i < active_players();
-            items[96 + i].visible = items[142 + i].visible = i < active_players();
-            items[32 + i].visible = items[40 + i].visible = i < active_players();
-            items[150 + i].visible = items[158 + i].visible = i < active_players();
+            items[8 + i].visible   = items[80 + i].visible  = i < seats;
+            items[96 + i].visible  = items[142 + i].visible = i < seats;
+            items[32 + i].visible  = items[40 + i].visible  = i < seats;
+            items[150 + i].visible = items[158 + i].visible = i < seats;
         }
+        strcpy(items[72 + me].text, caption("You", "ВЫ"));
         items[137].visible = items[139].visible = items[140].visible = items[141].visible = false;
-        snprintf(items[133].text, sizeof(items[133].text), "%s",
-                 !waiting ? "CREATE" : lobby_ready[me] ? "UNREADY" : "READY");
+        strcpy(items[133].text, !waiting ? caption("CREATE", "СОЗДАТЬ") : lobby_ready[me] ? caption("UNREADY", "НЕ ГОТОВ") : caption("READY", "ГОТОВ"));
         /* Chat window 24 shows the log above the lobby status; 25 is the
          * input line (DC.EXE sends "<name>: <text>" as message 'e'). */
-        const char *status = network_notice[0] ? network_notice : client ?
-            "Choose your race, then READY.\nThe game starts when everyone is ready." :
-            "Select map and 2-4 LAN player slots.\nPlayers choose their own race.\nThe game starts when everyone is ready.";
+        const char *status = network_notice;
+        if (!status[0] && !waiting) {
+            status = caption("Server offline. Choose a map and 2-4\nplayers, then press CREATE.", "СЕРВЕР ЕЩЕ НЕ СОЗДАН.\nВЫБЕРИТЕ КАРТУ И ЧИСЛО ИГРОКОВ (2-4).\nНАЖМИТЕ СОЗДАТЬ, ЧТОБЫ ОТКРЫТЬ ИГРУ.");
+        } else if (!status[0]) {
+            const char *state = client ? caption("Connected", "ПОДКЛЮЧЕНО") : caption("Server online", "СЕРВЕР СОЗДАН");
+            const char *hint  = joined < seats ? caption("Waiting for players.", "ОЖИДАНИЕ ИГРОКОВ.") : caption("Everyone must press READY to start.", "ДЛЯ СТАРТА ВСЕ НАЖИМАЮТ ГОТОВ.");
+            status = M_va("%s. %s %d/%d\n%s", state, caption("Players", "ИГРОКОВ"), joined, seats, hint);
+        }
         const char *log = waiting ? M_NetLog() : "";
         size_t used = (size_t)snprintf(lobby_log, sizeof(lobby_log), "%s", log);
         snprintf(lobby_log + used, sizeof(lobby_log) - used, "%s", status);
@@ -453,13 +512,13 @@ static void refresh_skirmish(void) {
     }
 }
 
-static void send_chat(void) {
+static void        send_chat(void)           {
     if (!items[25].text[0]) return;
     if (M_NetChat(items[25].text)) items[25].text[0] = '\0';
     else notice = "Chat is busy; try again";
 }
 
-static void activate_skirmish(int id) {
+static void        activate_skirmish(int id) {
     if (id >= 8 && id < 16) skirmish.players[id - 8].race ^= 1;
     else if (id >= 89 && id < 96) {
         dc_skirmish_player_t *p = &skirmish.players[id - 88];
@@ -730,7 +789,7 @@ static bool load_screen(int next) {
             sscanf(line, "bright_highlight %d", &bright_highlight) == 1) continue;
         if (sscanf(line, "colour %15s %d %d %d", name, &red, &green, &blue) == 4) {
             if (numcolours == 8) { ok = false; break; }
-            snprintf(colours[numcolours].name, sizeof(colours[numcolours].name), "%s", name);
+            snprintf(colours[numcolours].name, sizeof(colours[numcolours].name), "%.15s", name);
             colours[numcolours++].argb = 0xff000000u | (uint32_t)red << 16 |
                 (uint32_t)green << 8 | (uint32_t)blue;
         } else if (sscanf(line, "background %127s", name) == 1) {
@@ -933,6 +992,8 @@ static bool load_screen(int next) {
     if (page == SKIRMISH) {
         selectedmap = -1;
         if (!load_skirmish_maps()) ok = false;
+        strcpy(items[120].text, caption(messages[5], "ЗАПАС РЕСУРСОВ"));
+        strcpy(items[124].text, caption(messages[4], "СКОРОСТЬ ДОБЫЧИ"));
         items[0].kind = MI_TEXTFIELD;
         items[27].row = map_row;
         /* The four option rows are each one choice. 133 is a native check
@@ -949,11 +1010,15 @@ static bool load_screen(int next) {
         refresh_skirmish();
     }
     if (page == NETWORK) {
-        items[0].value = items[0].group = 1;
-        for (int i = 1; i <= 3; ++i) {
-            items[i].visible = false;
-            items[7 + i].visible = false;
-        }
+        /* use the two unused transport rows for the local LAN name. */
+        items[0].value    = items[0].group = 1;
+        items[1].kind     = MI_STATIC;
+        items[2].kind     = MI_TEXTFIELD;
+        items[2].maxchars = NET_NAME_SIZE - 1;
+        items[3].visible  = items[10].visible = false;
+        strcpy(items[0].text, "LAN / UDP");
+        strcpy(items[1].text, caption("Player name", "ИМЯ ИГРОКА"));
+        strcpy(items[2].text, lan_name);
     }
     if (page == CONNECT) {
         menu.itemOn = 3;
@@ -964,12 +1029,13 @@ static bool load_screen(int next) {
     if (page == BROWSE) {
         items[0].row = session_row;
         selected_server[0] = '\0';
-        strcpy(items[6].text, "Select LAN Session");
-        strcpy(items[5].text, "JOIN");
+        strcpy(items[6].text, caption("Select LAN Session", "СЕТЕВЫЕ ИГРЫ"));
+        strcpy(items[5].text, caption("JOIN", "ВХОД"));
+        snprintf(items[0].text, sizeof(items[0].text), "%s", caption("Searching for LAN games...\nChoose a map and press CREATE on the host.\nUse ADDRESS to connect directly.", "ПОИСК ИГР В СЕТИ...\nНА СЕРВЕРЕ ВЫБЕРИТЕ КАРТУ И НАЖМИТЕ СОЗДАТЬ.\nДЛЯ ВХОДА ПО IP НАЖМИТЕ АДРЕС."));
         /* Use the native button row's unused interval for direct connection. */
         items[18] = items[4];
         items[18].rect.x = items[17].rect.x + items[17].rect.w;
-        strcpy(items[18].text, "ADDRESS");
+        strcpy(items[18].text, caption("ADDRESS", "АДРЕС"));
     }
     if (page == OPTIONS) {
         editing = gamesettings;
@@ -985,8 +1051,7 @@ static bool load_screen(int next) {
         size_t prefix = strlen(root);
         if (!strncmp(briefing, root, prefix) && briefing[prefix] == '/') relative += prefix + 1;
         if (!dot || !read_text(relative)) {
-            const char *goal = DC_LevelSkirmish(&level) ?
-                "Destroy the opposing colonies and protect your colony." : "No mission briefing is available.";
+            const char *goal = DC_LevelSkirmish(&level) ? caption("Destroy the opposing colonies and protect your colony.", "УНИЧТОЖЬТЕ КОЛОНИИ ПРОТИВНИКА И ЗАЩИТИТЕ СВОЮ.") : caption("No mission briefing is available.", "НЕТ ОПИСАНИЯ МИССИИ.");
             prose = malloc(strlen(goal) + 1);
             if (prose) strcpy(prose, goal);
             else ok = false;
@@ -1004,7 +1069,8 @@ static bool load_screen(int next) {
         list->row = save_row;
         list->value = -1;
         M_MenuSetRows(list, numsaves);
-        list->prose = "No saved games";
+        strcpy(list->text, caption("No saved games", "НЕТ СОХРАНЕННЫХ ИГР"));
+        list->prose = list->text;
         if (page == SAVE) { items[54].kind = MI_TEXTFIELD; menu.itemOn = 54; }
         else for (int i = 17; i <= 23; ++i) items[i].visible = false;
     }
@@ -1063,6 +1129,10 @@ bool G_InitMenus(app_t *app, const char *data_root) {
         DC_LoadFont(root, "EXP/INTRFACE/MFONTO5.SPR", &council_font);
     }
     initialized = load_screen(MAIN);
+    /* the first INTROE message spells НОВАЯ КАМПАНИЯ in this alphabet. */
+    russian = initialized && !strcmp(messages[1], "gh][y d[fi[gcy");
+    strcpy(lan_name, G_PlayerName());
+    strcpy(leader, lan_name);
     if (!initialized) G_ShutdownMenus();
     return initialized;
 }
@@ -1178,6 +1248,9 @@ static void network_failure(void) {
     if (why && why[0]) snprintf(network_notice, sizeof(network_notice), "%.127s", why);
     else if (neterror[0]) snprintf(network_notice, sizeof(network_notice), "%.127s", neterror);
     else if (!network_notice[0]) snprintf(network_notice, sizeof(network_notice), "The connection failed");
+    if (russian) {
+        M_Upper(network_notice);
+    }
     M_NetStop();
     waiting = false;
     notice = network_notice;
@@ -1202,23 +1275,19 @@ static const char *side_name(int owner, char factions[8][32]) {
      * the engine remembers the one a side's units carried, lost or not. */
     int team = G_SideStats(owner)->team - 1;
     if (team >= 0 && team < 8 && factions[team][0]) return factions[team];
-    return M_va("Player%d", owner); /* 0x410091 */
+    return M_va("%s%d", caption("Player", "ИГРОК"), owner); /* 0x410091 */
 }
 
 static void result_values(void) {
     bool won = outcome == OUTCOME_VICTORY;
     /* 0x404758: MULTIWNE's title; WINGAMEE has its own textmsg 20/21. */
-    snprintf(items[8].text, sizeof(items[8].text), "%s",
-             page == DEBRIEF ? messages[won ? 20 : 21] : won ? "Victory" : "Defeat");
+    snprintf(items[8].text, sizeof(items[8].text), "%s", page == DEBRIEF ? messages[won ? 20 : 21] : won ? caption("Victory", "ПОБЕДА") : caption("Defeat", "ПОРАЖЕНИЕ"));
     char factions[8][32] = {{0}};
     if (scene >= 0) read_scene(race, campaign, -1, level.map_path, factions);
     for (int owner = 0, row = 0; owner < 8 && row < 8; ++owner) {
         const sidestats_t *stats = G_SideStats(owner);
         if (!(level.sides & (1u << owner)) && !stats->kills && !stats->losses) continue;
-        snprintf(items[row++].text, sizeof(items[0].text),
-                 "%.16s Money:%6.6d       Kills:%4.4d       Losses:%4.4d",
-                 side_name(owner, factions), level.player_resources[owner][0],
-                 stats->kills, stats->losses);
+        snprintf(items[row++].text, sizeof(items[0].text), "%.16s %s%6.6d       %s%4.4d       %s%4.4d", side_name(owner, factions), caption("Money:", "ДЕНЬГИ "), level.player_resources[owner][0], caption("Kills:", "УБИТО "), stats->kills, caption("Losses:", "ПОТЕРИ "), stats->losses);
     }
     if (page != DEBRIEF) return;
     snprintf(items[11].text, sizeof(items[11].text), "%s", leader);
@@ -1356,7 +1425,8 @@ static void activate(app_t *app, int id) {
                 skirmish.players[i] = (dc_skirmish_player_t){.race = i & 1,
                     .type = i ? (i == 1 ? DC_PLAYER_AI : DC_PLAYER_NONE) : DC_PLAYER_HUMAN,
                     .color = i == 1 ? 1 : 0, .team = i};
-            strcpy(skirmish.players[0].name, "Player0"); /* 0x410091: Player%d. */
+            const char *name = G_PlayerName();
+            strcpy(skirmish.players[0].name, name[0] ? name : caption("Player0", "ИГРОК"));
             ok = load_screen(SKIRMISH);
         } else notice = menuinlevel ? "Escape resumes the current game" : "This menu is not implemented yet";
     } else if (page == SETUP) {
@@ -1389,7 +1459,7 @@ static void activate(app_t *app, int id) {
             for (int i = 0; i < 8; ++i)
                 skirmish.players[i] = (dc_skirmish_player_t){.race = i & 1, .color = i, .team = i,
                     .type = i < 2 ? DC_PLAYER_HUMAN : DC_PLAYER_NONE};
-            strcpy(skirmish.players[0].name, "Host");
+            strcpy(skirmish.players[0].name, lan_name[0] ? lan_name : caption("Host", "ХОСТ"));
             network_notice[0] = '\0';
             ok = load_screen(SKIRMISH);
         } else if (id == 5) {
@@ -1441,8 +1511,14 @@ static void activate(app_t *app, int id) {
                 skirmish.seed = (uint8_t)I_GetTicks();
                 memset(lobby_ready, 0, sizeof(lobby_ready));
                 push_lobby();
-                if (M_NetHost(maps[selectedmap].title, maps[selectedmap].path, active_players())) waiting = true;
-                else network_failure();
+                const skirmishmap_t *map   = &maps[selectedmap];
+                const char          *title = lan_name[0] ? M_va("%s - %s", lan_name, map->title) : map->title;
+                network_notice[0] = '\0';
+                if (M_NetHost(title, map->path, active_players())) {
+                    waiting = true;
+                } else {
+                    network_failure();
+                }
             }
             refresh_skirmish();
         } else if (!lan) activate_skirmish(id);
@@ -1510,8 +1586,10 @@ static const char *session_row(const menuitem_t *item, int row) {
     static char label[128];
     int count;
     const netgame_t *games = I_NetGames(&count);
-    snprintf(label, sizeof(label), "%.24s  %d/%d", games[row].name[0] ? games[row].name : games[row].map,
-             games[row].players, games[row].capacity);
+    if (row < 0 || row >= count) {
+        return "";
+    }
+    snprintf(label, sizeof(label), "%.31s  %d/%d", games[row].name[0] ? games[row].name : games[row].map, games[row].players, games[row].capacity);
     return label;
 }
 
@@ -1535,8 +1613,7 @@ static void refresh(menu_t *screen) {
         for (int i = 0; i < rows; ++i)
             if (!strcmp(games[i].address, selected_server)) list->value = i;
         M_MenuSetRows(list, rows);
-        list->prose = network_notice[0] ? network_notice :
-            "Searching for LAN games...\nUse ADDRESS to connect directly.";
+        list->prose = network_notice[0] ? network_notice : list->text;
     }
     if (page == CONNECT) items[3].prose = notice == network_notice ? network_notice : NULL;
     if (page == OPTIONS) option_values();
@@ -1563,10 +1640,12 @@ static void menu_routine(menu_t *screen, menuitem_t *item, menuaction_t action) 
         return;
     }
     if (action == MA_CHANGE && item->kind == MI_TEXTFIELD) {
-        if (page == CONNECT && id == 3 && !waiting)
+        if (page == NETWORK && id == 2) {
+            snprintf(lan_name, sizeof(lan_name), "%.16s", item->text);
+        } else if (page == CONNECT && id == 3 && !waiting) {
             snprintf(server_address, sizeof(server_address), "%s", item->text);
-        else if (page == SKIRMISH && id == 0 && !lan) {
-            snprintf(skirmish.players[0].name, sizeof(skirmish.players[0].name), "%s", item->text);
+        } else if (page == SKIRMISH && id == 0 && !lan) {
+            snprintf(skirmish.players[0].name, sizeof(skirmish.players[0].name), "%.16s", item->text);
             refresh_skirmish();
         } else if (page == SETUP && id == 5) snprintf(leader, sizeof(leader), "%s", item->text);
         else return;
@@ -1576,7 +1655,9 @@ static void menu_routine(menu_t *screen, menuitem_t *item, menuaction_t action) 
     if (action == MA_CHANGE && page == BROWSE && id == 0) {
         int count;
         const netgame_t *games = I_NetGames(&count);
-        if (item->value < count) strcpy(selected_server, games[item->value].address);
+        if (item->value >= 0 && item->value < count) {
+            strcpy(selected_server, games[item->value].address);
+        }
         return;
     }
     if (action == MA_CHANGE && page == SKIRMISH && id == 27) {
@@ -1656,7 +1737,7 @@ static void menu_ticker(menu_t *screen) {
             uint8_t opt[16];
             if (M_NetOptions(opt, sizeof(opt)) != sizeof(opt)) {
                 /* A command-line host has no lobby setup; its joiners just wait. */
-                strcpy(items[3].text, "Joined; waiting for the host");
+                strcpy(items[3].text, caption("Joined. Waiting for the host", "ОЖИДАНИЕ СЕРВЕРА"));
             } else {
                 /* Joined: enter the host's lobby (0x405670 -> 0x401210 -> 0x40fb20). */
                 lan = client = true;
@@ -1684,18 +1765,9 @@ static void menu_ticker(menu_t *screen) {
                 }
                 return;
             }
-            if (M_NetHosting() && doomcom) {
-                if (I_NetPlayerCount() == doomcom->numplayers)
-                    snprintf(network_notice, sizeof(network_notice),
-                             "All %d players joined.\nThe game starts when everyone is ready.", doomcom->numplayers);
-                else
-                    snprintf(network_notice, sizeof(network_notice),
-                             "Waiting for LAN players: %d/%d\nEscape cancels the session.",
-                             I_NetPlayerCount(), doomcom->numplayers);
-            }
             refresh_skirmish();
         } else if (page == CONNECT) {
-            strcpy(items[3].text, "Connecting... Escape cancels");
+            strcpy(items[3].text, caption("Connecting... Escape cancels", "ПОДКЛЮЧЕНИЕ... ESC - ОТМЕНА"));
         }
     }
     if (page == BROWSE) {

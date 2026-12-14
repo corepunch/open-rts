@@ -5,10 +5,11 @@ flow. The host plays as player 1 and relays UDP traffic; every machine runs the
 full lock-step simulation. This is a listen server, not a dedicated server.
 
 Dark Colony also exposes this flow under **MULTI PLAYER WAR** in its native
-main menu. Select **ACT AS SERVER**, enter a session name, choose a map, and
-click the third/fourth player-type controls to reserve two to four LAN slots.
-**CREATE** advertises the session and waits without blocking the menu; the
-button then becomes **READY**. The match starts once every reserved slot has
+main menu. Edit the player name on the LAN screen. Select **ACT AS SERVER**,
+choose a map and use the third and fourth player-type controls to reserve
+two to four LAN slots. Open seats are available for guests. **CREATE** opens
+the socket and advertises the host name and map. The button then becomes
+**READY**. The match starts once every reserved slot has
 connected and every player, host included, is ready.
 
 Other players select **CONNECT TO SERVER** to browse LAN games. Select a row
@@ -20,7 +21,8 @@ exactly like the host path `0x405600`, so both reach the shared MULTI lobby
 `0x40fb20`. There each player toggles only their own race gadget (DC.EXE sends
 proto.c message `'f'`, `0x41e650`); slot types, map and options stay
 host-only (`0x410a53` asserts `ss->player_number==0`). The lobby shows the
-host's map and the current setup, and marks the joiner's own slot "You".
+host's map, the current setup and each connected player's name. The local
+slot is marked "You".
 
 Each player's **READY** button (control 133) toggles their own ready check;
 checks 16–23 show every slot's state. DC.EXE sends these as message `'h'`
@@ -36,7 +38,7 @@ in the input line (control 25) and press Enter. As in DC.EXE (message `'e'`,
 the last 32 lines and relays them to every joiner in order. Host cancellation releases waiting clients, and cancelled
 joins release their reserved slot. Browsing sends UDP broadcasts to port 5029;
 unanswered offers expire after three seconds. Direct connection works when
-broadcasts are unavailable. The host configures the session name, player count,
+broadcasts are unavailable. The host configures the player count,
 map, colors, teams and options; each player picks their own race.
 
 For Dark Colony, start a two-player game with a human host and an alien joiner:
@@ -75,16 +77,21 @@ The same options work in `build/bin/dark-reign`, `build/bin/7legion` and
 `build/bin/kknd`; choose a map appropriate to that game. The executable selects
 the game. A client running a different game is rejected.
 
-The setup protocol version is 3; the session protocol version is 7. JOIN
+The setup protocol version is 7. The session protocol version is 9. JOIN
 retries carry up to 8 opaque bytes of the joiner's own lobby choice
 (`I_SetNetChoice`; the host reads it with `I_NetChoice`), the id of the last
 chat line received and at most one outgoing chat line with a sequence number.
+The final 17 bytes hold the joiner's name in the game's single-byte font
+encoding, with space for a terminating zero. LOBBY ends with eight such
+fields in player order. WELCOME includes the same roster before the final
+speed byte, including for command-line sessions that skip the lobby.
+When a player leaves, the last player's name moves with their seat.
 Until a menu host calls `I_LaunchNetGame`, it answers each JOIN with LOBBY
 (slot, roster size, setup, map, the acknowledged chat sequence and the next
 log line) instead of WELCOME. A joiner re-sends immediately while lines
 remain, so chat arrives in order without a separate retransmit timer. Dark
-Colony's 48-byte setup is four bytes per slot (race, type, color, team), eight
-option bytes, then each slot's ready flag. Command-line hosts still launch as soon as the
+Colony's 56-byte setup is four bytes per slot (race, type, color, team), sixteen
+option bytes (eight used), then each slot's ready flag. Command-line hosts still launch as soon as the
 roster is full. WELCOME carries the host's lobby settings as launched and its
 game speed. A menu host's lobby does not time out; a joiner's 60-second
 timeout counts host silence. Tic commands encode all three fixed-point position

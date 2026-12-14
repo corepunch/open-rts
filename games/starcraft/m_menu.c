@@ -1099,10 +1099,15 @@ static void chat_refresh(menu_t *menu) {
         name->value = shut;
         name->inset = (ivec2_t){choice ? 4 : 0, 0};
         name->align = choice ? MALIGN_VCENTER : 0;
-        if (shut) set_text(name, seat_row(name, 1));
-        else if (!filled) set_text(name, seat_row(name, 0));
-        else if (p == local) set_text(name, chat_name());
-        else set_text(name, M_va("Player %d", p + 1));
+        if (shut) {
+            set_text(name, seat_row(name, 1));
+        } else if (!filled) {
+            set_text(name, seat_row(name, 0));
+        } else if (I_NetPlayerName(p)[0]) {
+            set_text(name, I_NetPlayerName(p));
+        } else {
+            set_text(name, p == local ? chat_name() : M_va("Player %d", p + 1));
+        }
         name->look[MS_NORMAL].palette = choice || (filled && seat->ready) ? 1 : 0;
         if (!seat) continue;
         race->value = seat->race;
@@ -2162,6 +2167,8 @@ static bool load_title(app_t *app) {
 }
 
 bool G_InitMenus(app_t *app,const char *root) {
+    const char *name = G_PlayerName();
+    snprintf(player_name, sizeof(player_name), "%s", name[0] ? name : "Player");
     snprintf(asset_root,sizeof(asset_root),"%s",root);
     const char *names[]={"font10","font14","font16","font16x"};
     for(int i=0;i<4;i++) {

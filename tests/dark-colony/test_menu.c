@@ -13,8 +13,7 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
 static void key(app_t *app, SDL_Keycode code, bool inlevel) {
-    SDL_Event event = {.type = SDL_KEYDOWN};
-    event.key.keysym.sym = code;
+    SDL_Event event = {.key = {.type = SDL_KEYDOWN, .keysym.sym = code}};
     CHECK(M_Responder(app, &event, inlevel));
     CHECK(app->running);
 }
@@ -123,6 +122,7 @@ static void join_lan_menu(app_t *app, SDL_Surface *surface) {
         close(ready[0]); close(done[1]);
         CHECK(fcntl(done[0], F_SETFL, O_NONBLOCK) == 0);
         CHECK(I_HostNetGame("dark-colony", "Menu LAN test", "SCENARIO/MPLAYER/D2PLAY01.MAP", 2));
+        I_SetNetName("SERVER");
         /* Lobby setup: eight seats, eight option bytes, then eight ready flags.
          * Human host, alien joiner. Ready lives at offset 48. */
         uint8_t setup[56] = {0};
@@ -145,7 +145,8 @@ static void join_lan_menu(app_t *app, SDL_Surface *surface) {
             uint8_t choice[5];
             if (!status && I_NetPlayerCount() == 2 && I_NetChoice(1, choice, 5) == 5 &&
                 choice[0] == 0 && choice[4] == 1) {
-                CHECK(I_NetChatCount() == 1 && !strcmp(I_NetChatLine(1), "Player 2: gg"));
+                CHECK(!strcmp(I_NetPlayerName(1), "GUEST"));
+                CHECK(I_NetChatCount() == 1 && !strcmp(I_NetChatLine(1), "GUEST: GG"));
                 setup[4] = choice[0];
                 setup[48] = setup[49] = 1;
                 CHECK(I_SetNetSetup(setup, sizeof(setup)) && I_LaunchNetGame());
@@ -161,6 +162,9 @@ static void join_lan_menu(app_t *app, SDL_Surface *surface) {
     char byte;
     CHECK(read(ready[0], &byte, 1) == 1);
     click(app, 400, 325);
+    click(app, 120, 150);
+    SDL_Event name = {.text = {.type = SDL_TEXTINPUT, .text = "GUEST"}};
+    CHECK(M_Responder(app, &name, false));
     click(app, 530, 420);
     I_QueryNetGames("127.0.0.1");
     int count;
@@ -176,6 +180,7 @@ static void join_lan_menu(app_t *app, SDL_Surface *surface) {
     do { M_Ticker(); SDL_Delay(1); } while (!I_NetLobby() && SDL_GetTicks64() < deadline);
     for (int i = 0; i < 70; ++i) { SDL_Delay(17); M_Ticker(); }
     CHECK(menuactive && !menumap && I_NetLobby() && doomcom->consoleplayer == 1);
+    CHECK(!strcmp(I_NetPlayerName(0), "SERVER") && !strcmp(I_NetPlayerName(1), "GUEST"));
     screenshot(app, surface, "/private/tmp/dc-menu-lan-lobby.bmp");
     click(app, 215, 30); /* The host's race gadget is not the joiner's. */
     for (int i = 0; i < 30; ++i) { SDL_Delay(5); M_Ticker(); }
@@ -183,12 +188,12 @@ static void join_lan_menu(app_t *app, SDL_Surface *surface) {
     click(app, 215, 50); /* Own race gadget: alien -> human. */
     click(app, 100, 458); /* Chat input line. */
     SDL_Event text = {.type = SDL_TEXTINPUT};
-    strcpy(text.text.text, "gg");
+    strcpy(text.text.text, "GG");
     CHECK(M_Responder(app, &text, false));
     key(app, SDLK_RETURN, false);
     deadline = SDL_GetTicks64() + 3000;
     do { M_Ticker(); SDL_Delay(1); } while (I_NetChatCount() < 1 && SDL_GetTicks64() < deadline);
-    CHECK(I_NetChatCount() == 1 && !strcmp(I_NetChatLine(1), "Player 2: gg"));
+    CHECK(I_NetChatCount() == 1 && !strcmp(I_NetChatLine(1), "GUEST: GG"));
     screenshot(app, surface, "/private/tmp/dc-menu-lan-chat.bmp");
     CHECK(menuactive && !menumap); /* Not ready yet: the host waits. */
     click(app, 575, 465); /* READY. */
@@ -198,6 +203,7 @@ static void join_lan_menu(app_t *app, SDL_Surface *surface) {
     CHECK(doomcom->consoleplayer == 1 && doomcom->numplayers == 2 && I_NetMenuSession());
     dc_skirmish_t shared;
     CHECK(DC_TakeSkirmish(menumap, &shared) && shared.players[0].race == 0 && shared.players[1].race == 0);
+    CHECK(!strcmp(shared.players[0].name, "SERVER") && !strcmp(shared.players[1].name, "GUEST"));
     char map[512] = "";
     CHECK(I_StartNetGame("dark-colony", map, sizeof(map)) && !I_NetMenuSession());
     CHECK(write(done[1], "Q", 1) == 1);
@@ -330,6 +336,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 5; ++i) CHECK(changed[i]);
     CHECK(menuactive && !netgame);
     click(&app, 530, 390); /* Act as Server. */
+    CHECK(!netgame && I_NetPlayerCount() == 1);
     /* Opens map/slot selection directly; the next clicks require MULTIE. */
     screenshot(&app, surface, "/private/tmp/dc-menu-lan-setup.bmp");
     click(&app, 110, 65); /* Three LAN slots. */
@@ -337,6 +344,7 @@ int main(int argc, char **argv) {
     click(&app, 150, 205); /* Select a map with enough slots. */
     click(&app, 570, 465); /* Create and advertise. */
     CHECK(menuactive && netgame && doomcom->numplayers == 4 && !menumap);
+    CHECK(I_NetPlayerCount() == 1 && !I_NetPlayerName(1)[0]);
     check_session_name();
     M_Ticker();
     screenshot(&app, surface, "/private/tmp/dc-menu-lan-wait.bmp");

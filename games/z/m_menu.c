@@ -424,6 +424,8 @@ static bool winz_menu_sprites(const char *root) {
 
 bool G_InitMenus(app_t *app, const char *data_root) {
     G_ShutdownMenus();
+    const char *name = G_PlayerName();
+    snprintf(playername, sizeof(playername), "%s", name[0] ? name : "Player");
     const char *root = data_root && *data_root ? data_root : g_game_default_root;
     menu.app = app;
     char path[1200]; M_PathJoin(path, sizeof(path), root, "WARDATA.PAC");

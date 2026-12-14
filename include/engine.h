@@ -1,5 +1,5 @@
-#ifndef __ENGINE__
-#define __ENGINE__
+#ifndef OPEN_RTS_INCLUDE_ENGINE_H
+#define OPEN_RTS_INCLUDE_ENGINE_H
 
 #if defined(RTS_MOVIES_FFMPEG) && !defined(RTS_MOVIES)
 #define RTS_MOVIES
@@ -1298,6 +1298,14 @@ extern int netresyncs; /* Completed resyncs this game. */
 extern int nettics[MAXNETNODES];
 extern ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];
 extern char neterror[256];
+
+/* names use the game's single-byte alphabet on the wire and in the HUD. */
+enum { NET_NAME_SIZE = 17 };
+extern char player_name_utf8[65];
+void        G_EncodeText(char *out, size_t size, const char *utf8);
+const char *G_PlayerName(void);
+const char *I_NetPlayerName(int player);
+void        I_SetNetName(const char *name);
 
 /* Remove network switches from argv before the game parses its arguments. */
 bool I_InitNetwork(int *argc, char **argv);
@@ -3375,7 +3383,7 @@ typedef struct {
     int race_count;    /* 0 hides races; otherwise 2..8 */
     int joiner_fields; /* NET_FIELD_* a joiner may change on its own seat */
     void (*commit)(void); /* level is about to start; M_NetPlayerRace is valid */
-    const char *(*chat_name)(void); /* NULL uses Host / Player N */
+    const char *(*chat_name)(void); /* optional in-game override when hosting or joining */
 } netplay_t;
 void M_NetUse(const netplay_t *play);
 const netseat_t *M_NetSeat(int player);
@@ -3566,4 +3574,4 @@ void renderer_end_frame(renderer_t *renderer);
 bool renderer_save_screenshot(renderer_t *renderer, const char *path);
 
 
-#endif
+#endif /* OPEN_RTS_INCLUDE_ENGINE_H */

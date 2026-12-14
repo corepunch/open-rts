@@ -215,7 +215,8 @@ int main(int argc, char **argv) {
 #ifdef RTS_EMBEDDED
     window = (isize2_t){ (int)rts_config->width, (int)rts_config->height };
 #endif
-    const char *paths[3] = {NULL, NULL, NULL};
+    const char *paths[3]    = {NULL, NULL, NULL};
+    const char *player_name = getenv("OPEN_RTS_PLAYER_NAME");
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--check")) check_only = true;
@@ -229,6 +230,12 @@ int main(int argc, char **argv) {
                 play_demo = argv[i];
                 demo_check = !strcmp(arg, "--demo-check");
             }
+        }
+        else if (!strcmp(arg, "--player-name")) {
+            if (++i == argc || !argv[i][0]) {
+                goto usage;
+            }
+            player_name = argv[i];
         }
         else if (!strcmp(arg, "--software")) software_renderer = true;
         else if (!strcmp(arg, "--nosound")) nosound = true;
@@ -276,6 +283,7 @@ int main(int argc, char **argv) {
     if (((play_demo || record_demo || attract_demo) && (netgame || check_only || check_tics || screenshot_only)) ||
         (play_demo && (paths[1] || record_demo || attract_demo)) ||
         (record_demo && (!paths[1] || attract_demo)) || (attract_demo && paths[1])) goto usage;
+    snprintf(player_name_utf8, sizeof(player_name_utf8), "%s", player_name ? player_name : "");
     const char *data_root = paths[0] ? paths[0] : default_data_root();
     const char *sprite_name = paths[2] ? paths[2] : g_game_default_sprite;
     if (play_demo && !G_OpenDemo(&playback, play_demo)) {
@@ -877,6 +885,7 @@ usage:
 help:
     printf("Usage: %s [options] [data-root [map [sprite]]]\n"
            "  --host                 Host a game (you are player 1)\n"
+           "  --player-name <name>   Override OPEN_RTS_PLAYER_NAME for this run\n"
            "  --players <2..%d>       Players to wait for; default 2\n"
            "  --join <host[:port]>   Join; receive the host's map and player slot\n"
            "  --port <1..65535>      Local UDP port; host 5029, client automatic\n"
