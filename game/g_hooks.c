@@ -4,6 +4,19 @@
  * one defines it in games/<id>/ and the linker prefers that definition. */
 #define WEAK __attribute__((weak))
 
+/* the default bitmap fonts accept printable ASCII. */
+WEAK void G_EncodeText(char *out, size_t size, const char *utf8) {
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)utf8; *p && n + 1 < size; ++p) {
+        if (*p >= 32 && *p < 127) {
+            out[n++] = (char)*p;
+        }
+    }
+    if (size) {
+        out[n] = '\0';
+    }
+}
+
 WEAK uint32_t G_ConsistencyExtra(uint32_t hash) { return hash; }
 WEAK bool G_GameCommand(int player, const ticcmd_t *cmd) { (void)player; (void)cmd; return false; }
 WEAK bool G_UnitCommandable(const mobj_t *unit) { (void)unit; return true; }

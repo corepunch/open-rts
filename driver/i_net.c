@@ -125,18 +125,22 @@ static bool decode(const uint8_t *wire, size_t size) {
 
 /* Session discovery is separate from Doom's tic protocol. The host relays
  * addressed tic packets so joiners only need one reachable UDP endpoint. */
-enum { SESSION_MAGIC = 0x4f525453, SESSION_VERSION = 8,
+enum { SESSION_MAGIC = 0x4f525453, SESSION_VERSION = 9,
        JOIN = 1, WELCOME, REJECT, DATA, DISCOVER, OFFER, LEAVE, LOBBY,
        GAME_LENGTH = 32, MAP_LENGTH = 512,
        SETUP_LENGTH = 64, CHOICE_LENGTH = 8, CHAT_LENGTH = NETCHAT_LENGTH, CHAT_LINES = 32,
        CHAT_QUEUE = 4,
-       /* JOIN: game, choice size and bytes, last chat line seen, outgoing
-        * chat sequence number and text (empty when none is pending). */
-       JOIN_SIZE = 8 + GAME_LENGTH + 1 + CHOICE_LENGTH + 8 + CHAT_LENGTH,
-       /* LOBBY: roster, setup, map, acknowledged chat sequence, then one
-        * log line (id 0: none) after the one the joiner has seen. */
-       LOBBY_SIZE = 10 + SETUP_LENGTH + MAP_LENGTH + 8 + CHAT_LENGTH,
-       WELCOME_SIZE = 10 + GAME_LENGTH + MAP_LENGTH + 1 + SETUP_LENGTH + 1 };
+       /* join carries one name. Both replies carry the host's roster, even
+        * when the last player joins just as the host starts the match. */
+       ROSTER_SIZE = MAXPLAYERS * NET_NAME_SIZE,
+       JOIN_SIZE = 8 + GAME_LENGTH + 1 + CHOICE_LENGTH + 8 + CHAT_LENGTH + NET_NAME_SIZE,
+       /* lobby sends the next unread chat line (id 0 means none)
+        * after the setup, map and chat acknowledgement, before the names. */
+       LOBBY_SIZE = 10 + SETUP_LENGTH + MAP_LENGTH + 8 + CHAT_LENGTH + ROSTER_SIZE,
+       WELCOME_SIZE = 10 + GAME_LENGTH + MAP_LENGTH + 1 + SETUP_LENGTH + ROSTER_SIZE + 1 };
+char        player_name_utf8[65];
+static char local_name[NET_NAME_SIZE];
+static char player_names[MAXPLAYERS][NET_NAME_SIZE];
 static bool hosting, joining, session_received;
 static int joined;
 static char session_game[GAME_LENGTH], session_map[MAP_LENGTH];
@@ -166,6 +170,44 @@ static int numgames;
 
 bool I_NetJoining(void) { return joining; }
 
+static void copy_name(char *out, const char *name) {
+    size_t n = 0;
+    memset(out, 0, NET_NAME_SIZE);
+    for (size_t i = 0; i < NET_NAME_SIZE - 1 && name[i]; ++i) {
+        if ((unsigned char)name[i] >= 32 && (n || name[i] != ' ')) {
+            out[n++] = name[i];
+        }
+    }
+    while (n && out[n - 1] == ' ') {
+        out[--n] = '\0';
+    }
+}
+
+const char *G_PlayerName(void)                     {
+    static char name[NET_NAME_SIZE];
+    char        encoded[NET_NAME_SIZE];
+    G_EncodeText(encoded, sizeof(encoded), player_name_utf8);
+    copy_name(name, encoded);
+    return name;
+}
+
+void        I_SetNetName(const char *name)         {
+    copy_name(local_name, name ? name : G_PlayerName());
+    if (hosting) {
+        memcpy(player_names[0], local_name, NET_NAME_SIZE);
+    }
+}
+
+const char *I_NetPlayerName(int player)            {
+    return player >= 0 && player < MAXPLAYERS ? player_names[player] : "";
+}
+
+static void read_roster(const uint8_t *names)      {
+    for (int i = 0; i < MAXPLAYERS; ++i) {
+        copy_name(player_names[i], (const char *)names + i * NET_NAME_SIZE);
+    }
+}
+
 static bool same_address(const RtsAddress *a, const RtsAddress *b) {
     return a->ipv4 == b->ipv4 && a->port == b->port;
 }
@@ -187,18 +229,22 @@ static void reject_join(const RtsAddress *to, const char *reason) {
     send_wire(wire, sizeof(wire), to);
 }
 
-/* Later joiners move down one slot; their choices move with them. */
+/* fill the gap with the last joiner, including their name and choices. */
 static void remove_joiner(int node) {
-    sendaddress[node] = sendaddress[joined];
-    joined_time[node] = joined_time[joined];
-    memcpy(session_choice[node], session_choice[joined], CHOICE_LENGTH);
-    session_choice_size[node] = session_choice_size[joined];
-    chat_ack[node] = chat_ack[joined];
+    if (node != joined) {
+        sendaddress[node]         = sendaddress[joined];
+        joined_time[node]         = joined_time[joined];
+        session_choice_size[node] = session_choice_size[joined];
+        chat_ack[node]            = chat_ack[joined];
+        memcpy(session_choice[node], session_choice[joined], CHOICE_LENGTH);
+        memcpy(player_names[node],   player_names[joined],   NET_NAME_SIZE);
+    }
+    memset(player_names[joined], 0, NET_NAME_SIZE);
     --joined;
 }
 
 static void append_chat(const char *line) {
-    snprintf(chat_log[chat_total++ % CHAT_LINES], CHAT_LENGTH, "%s", line);
+    snprintf(chat_log[chat_total++ % CHAT_LINES], CHAT_LENGTH, "%.*s", CHAT_LENGTH - 1, line);
 }
 
 /* Returns a logical Doom node for DATA, or -1 for handled session traffic. */
@@ -256,6 +302,7 @@ static int session_packet(uint8_t *wire, size_t size, const RtsAddress *from) {
                     reject_join(from, "Server is full; late joining is not supported"); return -1;
                 }
                 sendaddress[node] = *from;
+                copy_name(player_names[node], (const char *)wire + JOIN_SIZE - NET_NAME_SIZE);
                 session_choice_size[node] = 0;
                 chat_ack[node] = 0;
                 ++joined;
@@ -292,6 +339,7 @@ static int session_packet(uint8_t *wire, size_t size, const RtsAddress *from) {
                     put32(line + 4, next);
                     memcpy(line + 8, chat_log[(next - 1) % CHAT_LINES], CHAT_LENGTH);
                 }
+                memcpy(reply + LOBBY_SIZE - ROSTER_SIZE, player_names, ROSTER_SIZE);
                 send_wire(reply, sizeof(reply), from);
                 return -1;
             }
@@ -304,6 +352,7 @@ static int session_packet(uint8_t *wire, size_t size, const RtsAddress *from) {
             memcpy(reply + 10 + GAME_LENGTH, session_map, MAP_LENGTH);
             reply[10 + GAME_LENGTH + MAP_LENGTH] = (uint8_t)session_setup_size;
             memcpy(reply + 11 + GAME_LENGTH + MAP_LENGTH, session_setup, SETUP_LENGTH);
+            memcpy(reply + WELCOME_SIZE - 1 - ROSTER_SIZE, player_names, ROSTER_SIZE);
             reply[WELCOME_SIZE - 1] = (uint8_t)game_speed;
             send_wire(reply, sizeof(reply), from);
             return -1;
@@ -317,7 +366,7 @@ static int session_packet(uint8_t *wire, size_t size, const RtsAddress *from) {
     if (wire[4] != SESSION_VERSION) return -1;
     if (joining && !session_received && wire[5] == REJECT && size > 8 &&
         memchr(wire + 8, 0, size - 8)) {
-        snprintf(neterror, sizeof(neterror), "%s", (char *)wire + 8);
+        snprintf(neterror, sizeof(neterror), "%.*s", (int)sizeof(neterror) - 1, (char *)wire + 8);
         return -1;
     }
     if (joining && !session_received && wire[5] == LOBBY) {
@@ -342,6 +391,7 @@ static int session_packet(uint8_t *wire, size_t size, const RtsAddress *from) {
             session_retry = 0; /* More lines may follow. */
         }
         lobby_players = wire[8];
+        read_roster(wire + LOBBY_SIZE - ROSTER_SIZE);
         session_setup_size = wire[9];
         memcpy(session_setup, wire + 10, SETUP_LENGTH);
         session_lobby = true;
@@ -362,6 +412,7 @@ static int session_packet(uint8_t *wire, size_t size, const RtsAddress *from) {
         doomcom->numplayers = doomcom->numnodes = wire[7];
         doomcom->ticdup = wire[8]; doomcom->extratics = wire[9];
         D_SetGameSpeed(wire[WELCOME_SIZE - 1]);
+        read_roster(wire + WELCOME_SIZE - 1 - ROSTER_SIZE);
         session_received = true;
         return -1;
     }
@@ -392,6 +443,7 @@ static bool begin_session(const char *game, const char *map) {
         return false;
     }
     strcpy(session_game, game);
+    I_SetNetName(NULL);
     strcpy(session_map, map);
     snprintf(session_name, sizeof(session_name), "%s", game);
     session_started = true;
@@ -418,6 +470,7 @@ int I_PollNetGame(char *map, size_t capacity) {
         memcpy(wire + 8, session_game, GAME_LENGTH);
         wire[8 + GAME_LENGTH] = (uint8_t)session_choice_size[0];
         memcpy(wire + 9 + GAME_LENGTH, session_choice[0], CHOICE_LENGTH);
+        memcpy(wire + JOIN_SIZE - NET_NAME_SIZE, local_name, NET_NAME_SIZE);
         uint8_t *chat = wire + 9 + GAME_LENGTH + CHOICE_LENGTH;
         put32(chat, chat_total);
         if (chat_queued) {
@@ -522,6 +575,7 @@ bool I_InitNetwork(int *argc, char **argv) {
     discovery_retry = 0;
     session_name[0] = '\0';
     joined = 0;
+    memset(player_names, 0, sizeof(player_names));
     memset(sendaddress, 0, sizeof(sendaddress));
     memset(session_game, 0, sizeof(session_game));
     memset(session_map, 0, sizeof(session_map));

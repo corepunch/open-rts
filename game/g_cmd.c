@@ -113,8 +113,14 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
     if (cmd->order == TC_CHAT) {
         if (cmd->text[0] && memchr(cmd->text, 0, sizeof(cmd->text)) &&
             (cmd->target & (1u << consoleplayer))) {
-            char message[256];
-            snprintf(message, sizeof(message), "Player %d: %s", player + 1, cmd->text);
+            char        message[256];
+            char        fallback[NET_NAME_SIZE];
+            const char *name = I_NetPlayerName(player);
+            if (!name[0]) {
+                G_EncodeText(fallback, sizeof(fallback), M_va("Player %d", player + 1));
+                name = fallback;
+            }
+            snprintf(message, sizeof(message), "%s: %s", name, cmd->text);
             HU_PushMessage(&chat_text, message, 10000);
         }
         return;

@@ -180,11 +180,9 @@ static void type_text(menu_t *menu, menuitem_t *item, const char *text, bool era
     if (erase) {
         if (length) item->text[length - 1] = '\0';
     } else if (text) {
-        for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
-            if (*p < 32 || *p >= 127 || (int)length >= limit) continue;
-            item->text[length++] = (char)*p;
+        if (length < (size_t)limit) {
+            G_EncodeText(item->text + length, (size_t)limit - length + 1, text);
         }
-        item->text[length] = '\0';
     }
     call_routine(menu, item, MA_CHANGE);
 }
@@ -774,9 +772,13 @@ static void draw_text(const menuitem_t *item, menustate_t state, irect_t rect, b
         V_DrawText((ivec2_t){at.x + V_TextWidth(font, prefix), at.y}, font, letter,
                    text_remap(item, font, state, item->hotkey_ink, key_tint));
     }
-    /* Engine behaviour: the field being edited ends in an underscore. */
-    if (caret && font->glyph_index['_'] >= 0)
-        V_DrawText((ivec2_t){at.x + V_TextWidth(font, item->text), at.y}, font, "_", remap);
+    if (caret) {
+        char cursor[2];
+        G_EncodeText(cursor, sizeof(cursor), "_");
+        if (cursor[0] && font->glyph_index[(unsigned char)cursor[0]] >= 0) {
+            V_DrawText((ivec2_t){at.x + V_TextWidth(font, item->text), at.y}, font, cursor, remap);
+        }
+    }
 }
 
 static void draw_list(const menu_t *menu, const menuitem_t *item, irect_t rect) {

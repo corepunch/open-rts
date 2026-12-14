@@ -255,12 +255,14 @@ void M_NetToggleReady(void) {
 
 bool M_NetChat(const char *text) {
     if (!text || !text[0] || (!waiting && !hosting)) return false;
-    char speaker[32];
-    const char *who = play.chat_name ? play.chat_name() : NULL;
-    if (!who || !who[0]) who = hosting ? "Host" : M_va("Player %d", local_slot() + 1);
-    snprintf(speaker, sizeof(speaker), "%s", who);
+    char        fallback[NET_NAME_SIZE];
+    const char *who = I_NetPlayerName(local_slot());
+    if (!who[0]) {
+        G_EncodeText(fallback, sizeof(fallback), hosting ? "Host" : M_va("Player %d", local_slot() + 1));
+        who = fallback;
+    }
     char line[NETCHAT_LENGTH];
-    snprintf(line, sizeof(line), "%s: %s", speaker, text);
+    snprintf(line, sizeof(line), "%s: %s", who, text);
     return I_SendNetChat(line);
 }
 
@@ -290,6 +292,9 @@ bool M_NetHost(const char *title, const char *path, int count) {
         waiting = hosting = browsing = in_lobby = false;
         if (I_NetMenuSession()) I_CancelNetGame();
         return false;
+    }
+    if (play.chat_name) {
+        I_SetNetName(play.chat_name());
     }
     hosting = waiting = in_lobby = true;
     browsing = false;
@@ -321,6 +326,9 @@ bool M_NetJoinAddress(const char *where) {
         snprintf(status, sizeof(status), "%s", neterror[0] ? neterror : "The connection failed");
         if (I_NetMenuSession()) I_CancelNetGame();
         return false;
+    }
+    if (play.chat_name) {
+        I_SetNetName(play.chat_name());
     }
     waiting = true;
     return true;
@@ -629,10 +637,13 @@ static void build_host(void) {
 }
 
 static void seat_name(char *out, size_t size, int slot) {
-    int joined = I_NetPlayerCount();
-    if (slot >= joined) snprintf(out, size, "%s", word(NETTEXT_OPEN));
-    else if (slot == local_slot()) snprintf(out, size, "%s", word(NETTEXT_YOU));
-    else snprintf(out, size, "Player %d", slot + 1);
+    const char *name = I_NetPlayerName(slot);
+    if (slot >= I_NetPlayerCount()) {
+        name = word(NETTEXT_OPEN);
+    } else if (!name[0]) {
+        name = slot == local_slot() ? word(NETTEXT_YOU) : M_va("Player %d", slot + 1);
+    }
+    snprintf(out, size, "%s", name);
 }
 
 static void paint_lobby(void) {
