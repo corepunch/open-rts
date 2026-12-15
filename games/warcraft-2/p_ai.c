@@ -152,9 +152,12 @@ bool w2_ai_dispatch(level_t *map, int owner, mobj_t *const *wave, int count, mob
         else if ((unit->traits & MF_FLY) || reach(unit, at, 3, NULL)) march[marching++] = unit;
         else ferry[ferried++] = unit;
     }
-    for (int i = 0; i < marching; ++i) march[i]->attack.target = goal;
-    P_MoveUnitsAt(map, march, marching, fixed3_xy(goal->core.position));
-    for (int i = 0; i < marching; ++i) march[i]->attack.target = goal;
+    if (marching) {
+        P_MoveUnitsAt(map, march, marching, fixed3_xy(goal->core.position));
+        for (int i = 0; i < marching; ++i) {
+            march[i]->attack.target = goal;
+        }
+    }
     call_transport(ferry, ferried, at);
     return true;
 }
@@ -304,16 +307,27 @@ static int worth(const mobj_t *caster, int spell, const mobj_t *target, mobj_t *
         return n >= 3 ? n : 0;
     }
     case W2_SPELL_DEATH_COIL: return enemy && organic && warrior ? target->hp : 0;
-    case W2_SPELL_FIREBALL: return enemy && warrior ? s->priority : 0;
+    case W2_SPELL_FIREBALL:
+        if (!enemy || !warrior) {
+            return 0;
+        }
+        /* the fallback shot also hits friends inside its impact radius */
+        for (int i = 0; i < count; ++i) {
+            const mobj_t *near = units[i];
+            if (alive(near) && !(near->traits & MF_NOBLOCKMAP) && P_IsAlly(caster, near) && W2_Distance(target, near) < w2_effects[W2_FX_FIREBALL].range) {
+                return 0;
+            }
+        }
+        return s->priority;
     default: return 0;
     }
 }
 
 static bool cast_best(mobj_t *caster, mobj_t *const *units, int count) {
     static const w2_spell_id_t order[] = {
-        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY, W2_SPELL_DEATH_COIL,
+        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY,
         W2_SPELL_POLYMORPH, W2_SPELL_BLOODLUST, W2_SPELL_HASTE, W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD,
-        W2_SPELL_WHIRLWIND, W2_SPELL_FIREBALL,
+        W2_SPELL_WHIRLWIND, W2_SPELL_DEATH_COIL, W2_SPELL_FIREBALL,
     };
     bool battle = false;
     for (int i = 0; i < count && !battle; ++i)
