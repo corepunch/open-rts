@@ -2547,3 +2547,23 @@ Crowded units can still turn to follow a new waypoint. Retail path geometry
 and speed equivalence remain unverified. Run test_movement and
 PRINT_SIM_HASH=1 test_determinism_fixed. The new position/angle hash on
 x86-64 is 88ee8e1d and consistency is 071ece69.
+
+## CD field check and open-ground turns (2026-12-15)
+
+**Confirmed by playback of the same 2X 1.3 image.** In WAR2RUS under the
+disc's DOSBox 0.74 in Wine, start the first Human mission. Order one more
+worker and let it emerge. Ordering another leaves gold at 600 and displays
+the build-more-farms warning. The earlier order costs 400. The production
+panel substitutes the training label and portrait for the hall's income.
+
+A worker walking northeast on the snowfield at the initial game speed
+(speed=6, 40,000 DOSBox cycles) moved the top-left pixel of its selection
+box from (400,304) through (432,272), (478,226), (499,208), (510,208)
+to (528,208). The 96-pixel diagonal component finished before the final
+32-pixel horizontal component. Roughly 1.4 seconds elapsed in this capture.
+This single measurement does not establish a general speed conversion.
+For unobstructed land routes between cell centres, preserve that turn
+when both segments fit. The shared planner still handles irregular paths
+and local avoidance. Test all eight off-axis variants with test_movement.
+The elapsed time on every speed setting, naval turning and crowded paths
+remain unverified against the CD.
