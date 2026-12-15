@@ -136,8 +136,9 @@ static uint32_t scripted_run(int type, uint32_t *consistency) {
 #define EXPECTED_SIM_HASH UINT32_C(0x8a8dadfb)
 #define EXPECTED_CONSISTENCY UINT32_C(0x99dd8746)
 #elif defined(RTS_GAME_WARCRAFT_2)
-#define EXPECTED_SIM_HASH UINT32_C(0xeb2089f0)
-#define EXPECTED_CONSISTENCY UINT32_C(0x6d75e618)
+/* the sprite uses eight rotations, path following retains the full heading */
+#define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
+#define EXPECTED_CONSISTENCY UINT32_C(0x071ece69)
 #else /* KKnD */
 #define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
 #define EXPECTED_CONSISTENCY UINT32_C(0x0502885a)
