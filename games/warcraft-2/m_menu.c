@@ -1227,6 +1227,9 @@ void W2_ShowResult(bool victory) {
     int race = button_race = side();
     w2_mission_t *mission = level.mission;
     if (mission) { mission->done = true; mission->victory = victory; }
+    if (!front_app) {
+        return;
+    }
     if (netgame) { open_stats(victory); return; }
     if (!native_scene(s, victory ? 3057 : 3058, NULL, &art.panel[race][W2_PANEL_DIALOG], NULL)) return;
     for (int i = 1; i < s->menu.numitems; ++i) {
@@ -1390,7 +1393,10 @@ static void open_load(menu_t *menu, menuitem_t *item, menuaction_t action) {
 typedef struct { uint32_t dice; int campaign_orc, campaign_level, launch_resources; uint64_t research[8]; w2_tally_t tally[8]; } extra_t;
 
 /* The changed map planes follow the fixed record. */
-size_t G_SaveExtraSize(void) { return sizeof(extra_t) + W2_MapStateSize(); }
+size_t G_SaveExtraSize(void) {
+    const w2_mission_t *mission = level.mission;
+    return sizeof(extra_t) + W2_MapStateSize() + (mission && mission->campaign.number ? sizeof(w2_progress_t) : 0);
+}
 
 void G_SaveExtra(void *out) {
     const w2_mission_t *mission = level.mission;
@@ -1399,7 +1405,11 @@ void G_SaveExtra(void *out) {
     memcpy(extra.research, level.w2_research, sizeof(extra.research));
     memcpy(extra.tally, level.w2_tally, sizeof(extra.tally));
     memcpy(out, &extra, sizeof(extra));
-    W2_MapStateSave((uint8_t *)out + sizeof(extra));
+    uint8_t *map = (uint8_t *)out + sizeof(extra);
+    W2_MapStateSave(map);
+    if (mission && mission->campaign.number) {
+        memcpy(map + W2_MapStateSize(), &mission->progress, sizeof(mission->progress));
+    }
 }
 
 bool G_LoadExtra(const void *data, size_t size) {
@@ -1409,7 +1419,21 @@ bool G_LoadExtra(const void *data, size_t size) {
     if (extra.campaign_level < 0 || extra.campaign_level > W2_LAST_LEVEL) return false;
     if (extra.campaign_level > W2_CAMPAIGN_LEVELS && (!art.expansion || !w2_expansion_strings())) return false;
     const uint8_t *map = (const uint8_t *)data + sizeof(extra);
-    if (!W2_MapStateValid(map, size - sizeof(extra)) || !level.mission) return false;
+    size_t map_size = W2_MapStateSize();
+    if (size - sizeof(extra) < map_size || !W2_MapStateValid(map, map_size) || !level.mission) {
+        return false;
+    }
+    size_t        tail     = size - sizeof(extra) - map_size;
+    w2_progress_t progress = {0};
+    if (tail) {
+        if (!extra.campaign_level || tail != sizeof(progress)) {
+            return false;
+        }
+        memcpy(&progress, map + map_size, tail);
+        if (progress.countdown < 0 || progress.countdown > 30 || progress.hold < 0 || progress.hold > 4) {
+            return false;
+        }
+    }
     W2_SetCombatState(extra.dice);
     memcpy(level.w2_research, extra.research, sizeof(level.w2_research));
     memcpy(level.w2_tally, extra.tally, sizeof(level.w2_tally));
@@ -1417,7 +1441,8 @@ bool G_LoadExtra(const void *data, size_t size) {
     if (!mission) return false;
     mission->campaign = (w2_campaign_t){extra.campaign_level, extra.campaign_orc != 0};
     W2_VictoryReset();
-    launch_resources = extra.launch_resources;
+    mission->progress = progress;
+    launch_resources  = extra.launch_resources;
     W2_MapStateLoad(map);
     return true;
 }

@@ -90,5 +90,33 @@ drew the 800 HP actor on both maps in each language.
   classic layout with four race-dialog records, STRDAT 53 and 438 MAINDAT
   entries confirmed direct launch of both first missions. No separate
   classic-only installation was available.
-- Expansion-specific victory triggers remain unimplemented. The engine
-  checks defeat and exposes each map separately.
+- The original archive integration only checked defeat. The objective
+  implementation and its checks below supersede that limitation.
+
+## Campaign checks (2026-12-15)
+
+Run the C tests with SDL_VIDEODRIVER=dummy and SDL_AUDIODRIVER=dummy.
+The working directory must contain data/WAR2. Each test_campaign process
+uses a temporary directory for the extracted maps.
+
+- `test_campaign` plays both first missions to victory using resource
+  gathering and construction commands. For all 52 maps it checks startup,
+  rescue ownership changes, extra save data and the ability to reach a
+  victory through controlled world-state fixtures. Selected failure cases
+  include losing heroes, the roost or the portal.
+- `test_campaign data/WAR2 --soak` also runs one simulated minute per map
+  with computer players, serializes the whole level, reloads it and compares
+  the checksum. Using the English and Russian CD roots gave identical logs
+  across both runs. The first missions finished at 13,801 and 13,081 ticks.
+- Human 2 and 10 keep the initial prisoners' object IDs so a starting
+  archer or a newly trained worker cannot stand in for the prisoner. The
+  map recreates these IDs on load. The optional fixed-width save tail holds
+  rescue progress, escort progress and the objective timers. Older saves
+  without the tail start with zero progress in those counters.
+
+There has been no end-to-end playthrough of missions 2–14 or the expansion.
+The objective tests manipulate positions and unit health. The shipyard
+regions, rescue proximity, spell timing, AI behaviour and script-specific
+events still require comparison during longer games. The computer uses
+open-rts plans and selected AIPL variants. It does not interpret the complete
+CD AI scripts. See [the CD dispatch analysis](WAR2_EXE_FINDINGS.md).

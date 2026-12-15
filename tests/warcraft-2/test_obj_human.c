@@ -43,7 +43,7 @@ static unsigned check(void) {
     int n = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap && n < 4096; th = th->next)
         if (th->function == P_MobjThinker) list[n++] = (mobj_t *)th;
-    ((w2_mission_t *)level.mission)->countdown = 0;
+    ((w2_mission_t *)level.mission)->progress.countdown = 0;
     return G_LevelObjectives(list, n);
 }
 
@@ -53,12 +53,15 @@ static int mission2(void) {
     fixture(2, false, 0);
     spawn(MT_RANGER, FIXED2_LIT(10.5, 10.5), 0);
     spawn(MT_CIRCLE_OF_POWER, FIXED2_LIT(11.5, 10.5), 15);
-    /* A hostile archer keeps player 6 in the fight: no victory however long. */
-    mobj_t *enemy = spawn(MT_ARCHER, FIXED2_LIT(20.5, 20.5), 6);
+    mobj_t *archer = spawn(MT_ARCHER, FIXED2_LIT(20.5, 20.5), 6);
+    ((w2_mission_t *)level.mission)->prisoners[0] = archer->id;
     CHECK(check() == ELIMINATE_DEFEAT);
-    for (int i = 0; i < 6; ++i) check();
+    for (int i = 0; i < 6; ++i) {
+        check();
+    }
     CHECK(level.outcome == OUTCOME_NONE);
-    kill(enemy);
+    archer->owner         = 0;
+    archer->core.position = fixed3_from_fixed2(FIXED2_LIT(10.5, 9.5), 0);
     /* 120 cycles held: four checks. */
     for (int i = 0; i < 3; ++i) check();
     CHECK(level.outcome == OUTCOME_NONE);
@@ -183,10 +186,12 @@ static int mission10(void) {
 static int mission11(void) {
     fixture(11, false, 0);
     spawn(MT_FOOTMAN, FIXED2_LIT(5.5, 5.5), 0);
-    mobj_t *p3 = spawn(MT_FOOTMAN, FIXED2_LIT(20.5, 20.5), 3);
+    mobj_t *p3 = spawn(MT_MAGE, FIXED2_LIT(20.5, 20.5), 3);
     check();
     CHECK(level.outcome == OUTCOME_NONE);
-    kill(p3);
+    p3->owner = p3->team = 0;
+    p3->allegiance = ALLEGIANCE_PLAYER;
+    ((w2_mission_t *)level.mission)->progress.rescued = 1;
     check();
     CHECK(level.outcome == OUTCOME_VICTORY);
     return 0;
@@ -222,7 +227,7 @@ static int mission14(void) {
     return 0;
 }
 
-/* Orc missions never take the human triggers, and mission 2 with no units only defeats by elimination. */
+/* no rescuable archer left makes the second human objective impossible */
 static int orc_and_defaults(void) {
     fixture(3, true, 0);
     spawn(MT_HUMAN_SHIPYARD, FIXED2_LIT(5.5, 5.5), 0);
@@ -231,8 +236,9 @@ static int orc_and_defaults(void) {
     CHECK(level.outcome == OUTCOME_NONE);
 
     fixture(2, false, 0);
+    spawn(MT_FOOTMAN, FIXED2_LIT(5.5, 5.5), 0);
     CHECK(check() == ELIMINATE_DEFEAT);
-    CHECK(level.outcome == OUTCOME_NONE);
+    CHECK(level.outcome == OUTCOME_DEFEAT);
     return 0;
 }
 

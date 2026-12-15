@@ -553,7 +553,9 @@ void w2_clear_footprint(int x, int y, isize2_t foot) {
 static uint8_t allegiance_for(const w2_pud_t *pud, uint8_t player) {
     if (player < 8 && player == (uint8_t)consoleplayer) return ALLEGIANCE_PLAYER;
     if (player >= 8) return ALLEGIANCE_NEUTRAL;
-    if (pud && pud->owners[player] == 2) return ALLEGIANCE_NEUTRAL;
+    if (pud && (pud->owners[player] == 2 || pud->owners[player] == 6)) {
+        return ALLEGIANCE_NEUTRAL;
+    }
     return ALLEGIANCE_ENEMY;
 }
 
@@ -591,7 +593,9 @@ int w2_spawn_units(void) {
     const w2_pud_t *pud = level.native_data;
     if (!pud) return 0;
     int spawned = 0;
-    bool placed[8] = { false };
+    bool          placed[8] = {false};
+    int           prisoners = 0;
+    w2_mission_t *mission   = level.mission;
     for (int i = 0; i < pud->unit_count; ++i) {
         const w2_pud_unit_t *rec = &pud->units[i];
         if (rec->type >= W2_TYPE_COUNT) continue;
@@ -605,6 +609,18 @@ int w2_spawn_units(void) {
         unit->owner = rec->player;
         unit->team = rec->player < 8 ? rec->player : 8;
         unit->allegiance = allegiance_for(pud, rec->player);
+        if (rec->player < 8 && pud->owners[rec->player] == 6) {
+            unit->traits |= MF_NOAUTOTARGET;
+            /* also collect before G_LoadExtra restores the identity of an older campaign */
+            bool archer  = rec->player == 6 && unit->type_id == MT_ARCHER;
+            bool traitor = rec->player == 4 && unit->type_id == MT_PEASANT;
+            if (mission && (archer || traitor) && prisoners < 8) {
+                mission->prisoners[prisoners++] = unit->id;
+            }
+        }
+        if (mission && !mission->campaign.orc && mission->campaign.number == 23 && unit->type_id == MT_RUNESTONE) {
+            unit->hp = 400;
+        }
         unit->core.angle = ANG270;
         if (info->w2.flags & W2_STRUCTURE) w2_mark_footprint(rec->x, rec->y, foot);
         if ((rec->type == 92 || rec->type == 93 || rec->type == 86 || rec->type == 87) &&
