@@ -556,23 +556,6 @@ static angle_t angle_from_map_vector_fixed(const level_t *map, fixed_t dx, fixed
     return angle_from_screen_vector_fixed(dx, dy);
 }
 
-#ifdef RTS_MODULE_WARCRAFT_2
-static fixed2_t snap_move_direction_45(fixed2_t direction) {
-    const fixed_t diagonal_threshold = FIXED_LIT(0.41421356237);
-    const fixed_t diagonal = FIXED_LIT(0.70710678118);
-    fixed_t ax = direction.x < 0 ? -direction.x : direction.x;
-    fixed_t ay = direction.y < 0 ? -direction.y : direction.y;
-    fixed_t sx = direction.x < 0 ? -1 : 1, sy = direction.y < 0 ? -1 : 1;
-    if (ax == 0) return (fixed2_t){0, sy * FIXED_ONE};
-    if (ay == 0) return (fixed2_t){sx * FIXED_ONE, 0};
-    /* Within 22.5 degrees of an axis (tan 22.5 = 0.414) it walks the axis. */
-    if (ay < fixed_mul32(ax, diagonal_threshold)) return (fixed2_t){sx * FIXED_ONE, 0};
-    if (ax < fixed_mul32(ay, diagonal_threshold)) return (fixed2_t){0, sy * FIXED_ONE};
-    return (fixed2_t){sx * diagonal, sy * diagonal};
-}
-
-#endif
-
 void P_AngleToVec(angle_t angle, fixed_t *dx, fixed_t *dy) {
     angle_to_screen_vector_fixed(angle, dx, dy);
 }
@@ -1771,16 +1754,9 @@ static void tick_actor(mobj_t *u) {
                  * facing it would make the next tic turn back in place. */
                 fixed2_t heading = direction;
                 if (!flying) direction = P_SteerAvoid(u, direction, step);
-                fixed2_t steered = direction;
-#ifdef RTS_MODULE_WARCRAFT_2
-                direction = heading = snap_move_direction_45(direction);
-#endif
                 u->core.angle = angle_from_map_vector_fixed(map, heading.x, heading.y);
                 fixed3_t before = u->core.position;
-                bool moved = move_unit_if_walkable_fixed(u, fixed2_scale(direction, step));
-                /* A snapped heading can run into a door jamb the steered one clears. */
-                if (!moved && !flying && (steered.x != direction.x || steered.y != direction.y))
-                    moved = move_unit_if_walkable_fixed(u, fixed2_scale(steered, step));
+                bool     moved  = move_unit_if_walkable_fixed(u, fixed2_scale(direction, step));
                 if (moved && !flying) {
                     fixed3_t travelled = fixed3_planar_displacement(before, u->core.position);
                     fixed_t made = fixed_hypot32(travelled.x, travelled.y);

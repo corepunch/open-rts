@@ -44,7 +44,7 @@ static int check_cycles(void) {
 
 /* Units walk the eight Warcraft II headings: a goal off at 45 degrees is
  * reached along the diagonal, not by an axis run and a turn. */
-static int check_diagonal(void) {
+static void open_field(void) {
     P_FreeLevel(&level); P_InitThinkers(); G_InitGame();
     level.width = level.height = 32;
     level.tile_ids = calloc(1024, sizeof(*level.tile_ids));
@@ -54,6 +54,10 @@ static int check_diagonal(void) {
     level.speeds = calloc(1, sizeof(*level.speeds));
     level.speeds->class_count = 2;
     level.speeds->terrain[1][0] = 100;
+}
+
+static int check_diagonal(void) {
+    open_field();
     mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5, 4.5), 0), MT_FOOTMAN);
     CHECK(unit);
     unit->traits |= MF_NOAUTOTARGET;
@@ -69,6 +73,26 @@ static int check_diagonal(void) {
     }
     CHECK(steps > 10 && diagonal >= steps - 2);
     CHECK(fixed2_near(fixed3_xy(unit->core.position), FIXED2_LIT(14.5, 14.5), FIXED_LIT(0.1)));
+    P_FreeLevel(&level);
+    return 0;
+}
+
+static int check_oblique(void) {
+    open_field();
+    mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5, 4.5), 0), MT_PEASANT);
+    CHECK(unit);
+    fixed2_t goal = FIXED2_LIT(24.5, 12.5);
+    CHECK(P_MoveUnitTo(&level, unit, goal));
+    int last  = -1;
+    int prior = -1;
+    for (int i = 0; i < 2000 && P_HasMoveOrder(unit); ++i) {
+        P_Ticker();
+        int dir = angle_to_direction(unit->core.angle, 8, ANG90, false);
+        CHECK(dir == last || dir != prior);
+        prior = last;
+        last  = dir;
+    }
+    CHECK(fixed2_near(fixed3_xy(unit->core.position), goal, FIXED_LIT(0.1)));
     P_FreeLevel(&level);
     return 0;
 }
@@ -89,6 +113,7 @@ int main(void) {
     RTS_RUN(check_cycles());
     R_FreeSpriteCache(&cache);
     RTS_RUN(check_diagonal());
+    RTS_RUN(check_oblique());
     P_FreeLevel(&level);
     puts("PASS: 17 Warcraft II movement cycles before and after native GRP loading; diagonal headings");
     return 0;

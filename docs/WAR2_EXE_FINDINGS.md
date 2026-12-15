@@ -2534,3 +2534,16 @@ Run `test_research` and `test_match --full` with SDL_VIDEODRIVER=dummy
 from a working directory containing data/WAR2. The former covers unfinished
 farms, loss of a farm, reservation, cancellation and a sealed exit. The
 latter uses two UDP peers, real training durations and per-tic comparisons.
+
+## Direction changes on straight segments (2026-12-15)
+
+**Confirmed in open-rts.** The move from (4.5, 4.5) to (24.5, 12.5)
+on a clear field alternated east, southeast, east on tics 16–18. Snapping
+each displacement to octants changed the remaining slope every tic.
+Keep fixed-point steering and face along the route. The GRP renderer
+already quantizes the heading to eight facings. In the 450-tic crossing
+test one walker went from 43 immediate reversals of facing to zero.
+Crowded units can still turn to follow a new waypoint. Retail path geometry
+and speed equivalence remain unverified. Run test_movement and
+PRINT_SIM_HASH=1 test_determinism_fixed. The new position/angle hash on
+x86-64 is 88ee8e1d and consistency is 071ece69.
