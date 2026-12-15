@@ -129,17 +129,17 @@ bool W_LoadAssets(const char *root, const level_t *map, const char *sprite,
 
 int P_LoadThings(const char *path) {
     (void)path;
-    return w2_spawn_units();
+    int                 count   = w2_spawn_units();
+    const w2_mission_t *mission = level.mission;
+    if (mission && mission->campaign.number) {
+        w2_start_campaign(mission->campaign);
+    }
+    return count;
 }
 
 bool R_InitSprites(const char *root, const level_t *map,
                    mobj_t *const *mobjs, int count, spritecache_t *cache) {
     return w2_load_runtime_sprites(root, map, mobjs, count, cache);
-}
-
-void G_MissionTicker(level_t *map, mobj_t *const *mobjs, int *count,
-                     hudtext_t *hud_text, int dt_ms) {
-    (void)map; (void)mobjs; (void)count; (void)hud_text; (void)dt_ms;
 }
 
 bool G_UpdateProduction(level_t *map, mobj_t *const *units, int *unit_count, int dt_ms) {

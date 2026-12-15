@@ -1,5 +1,9 @@
 # Warcraft II gathering and HUD evidence (2026-10-04)
 
+For the newer 2X 1.3 executable and the current training, movement and
+campaign checks, see the December 15 entries at the end. Older addresses
+and statements about missing objectives refer to earlier builds.
+
 ## Completeness recheck (2026-10-11)
 
 The [current source/regression audit](BLIZZARD_COMPLETENESS_AUDIT.md#warcraft-ii)
@@ -2567,3 +2571,71 @@ when both segments fit. The shared planner still handles irregular paths
 and local avoidance. Test all eight off-axis variants with test_movement.
 The elapsed time on every speed setting, naval turning and crowded paths
 remain unverified against the CD.
+
+## CD campaign dispatch, restrictions and rescues (2026-12-15)
+
+The following addresses use the same CD 2X SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+Check the relocated data in linear/obj2.bin at address minus 0x80000.
+For code without a recovered function use the full assembly listing.
+
+**Confirmed.** Index 0..51 alternates Human and Orc. The map IDs
+0x4a8..0x4c3 and 0x5a6..0x5bd map to entries 192..219 and 446..469.
+0x22948 reads the objective and escort requirement as the low word
+of four-byte records at 0x8202c and 0x820fc. The dispatcher at 0x48d4c
+chooses the handler in 0x981a0. 0x49254 and 0x4939c are the successful
+and failed result paths. The generic handler 0x47c08 tests elimination
+with flag 0x100 and escort counts with 0x200. The counter table at
+0x819c4 maps native PUD IDs to word arrays indexed by player.
+
+0x2c44d loads three 32-bit masks per index from 0x821cc, 0x8229c and
+0x8236c into 0x80008, 0x80108 and 0x80088 per player. Unit pairs share
+predicates. Compare 0x3a6f8 (workers), 0x3a7b0 (infantry), 0x3a914
+(tankers), the building table at 0x848f8 and the final 52 dwords in
+a CD UGRD section. The opening unit mask 0x04030003 enables workers,
+infantry, farms, barracks and halls. The campaign UI and issued orders
+share these restrictions. Custom PUD ALOW rules remain separate. The
+existing ALOW interpretation is still unverified.
+
+0x4493c increments the receiving player's transfer counter and re-registers
+the unit. 0x44af0 checks the town attribute before transferring remaining
+units. The circle handler at 0x218e2 consumes an eligible arrival and
+increments 0x802e2. Hero requirements carry bit 0x1000. Map 194 includes
+friendly archers in addition to the six prisoners in slot 6. 210 uses eight
+ordinary PUD type 2 peasants in slot 4. Checking only attack peasants
+made the mission impossible. Orc 8's 0x47f8c requires a surviving captured
+runestone and the loss of the opposing castle. Destroying the runestone
+loses the objective.
+
+**Expansion dispatch.** The following rows identify the branch selected
+for each PUD pair. The generic handler is shared by several missions.
+STRDAT 54 and actual PUD slots were checked against the predicates.
+
+| Episode | Human handler and objective | Orc handler and objective |
+| --- | --- | --- |
+| 1 | 48590, three heroes to circle | 480b4, Grom survives, enemy death knights and temple gone |
+| 2 | 48640, Danath and elimination | 4814c, Dentarg and Kargath and elimination |
+| 3 | 486cc, clear strongholds and fortresses then escort Turalyon | 47c08, elimination |
+| 4 | 487b0, castle and clear active enemies except slot 7 | 481c4, Teron and elimination |
+| 5 | 48808, three shipyards and no opposing yards | 48234, secure the dragon roost and dragons |
+| 6 | 48858, clear slot 4 then escort two heroes | 481c4, Teron and elimination |
+| 7 | 48988, Deathwing, lair and three surviving heroes | 4828c, five yards and no enemy fleet or yards |
+| 8 | 47c08, elimination | 47c08, elimination |
+| 9 | 48a80, slot 5 fortress and slot 4 stones | 4833c, the daemon in slot 1 |
+| 10 | 48ac0, survive siege | 48384, rescue mage, clear enemies and reach circle |
+| 11 | 48bdc, three heroes and elimination | 48448, eliminate slot 3 |
+| 12 | 48c88, Khadgar survives and portal falls | 484e8, capture portal and eliminate opponents |
+
+0x48a4c assigns 400 HP to the stones. 0x48b64 compares enemy gold
+to 400. The Human siege handler scans for four hero types even though
+five are present on the map. 0x48cf0 checks the neutral portal counter.
+
+**Adaptations and remaining uncertainty.** The engine uses footprint contact,
+stable IDs and saved escort bits in place of DOS object flags. Per-type
+restrictions apply to the campaign player. The computer still uses its
+own planner. The siege check considers surviving enemy slots, portal
+capture uses adjacent friendly units, and the final Human mission enforces
+the Khadgar-only objective given in STRDAT. Exact CD eligibility, timing,
+scripted alliances and campaign AI have not all been traced. Run
+`test_campaign data/WAR2 --soak`, `test_obj_human` and `test_orc_objectives`.
+See WAR2_PORTAL.md for the difference between playable and staged checks.

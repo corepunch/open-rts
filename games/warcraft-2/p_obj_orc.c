@@ -110,17 +110,15 @@ unsigned W2_OrcObjectives(w2_mission_t *mission, mobj_t *const *units, int count
     if (me < 0 || me >= 8) return ELIMINATE_DEFEAT;
     switch (mission->campaign.number) {
     case 2:
-        /* level02o: Zuljin is rescued to a circle of power once player 2 has
-         * no Zuljin left. Victory: no player 2 Zuljin and ours near a circle.
-         * Approximation: a rescued unit is the local player's Zuljin, with no
-         * rescue transfer simulated here. Losing him after holding him is defeat. */
+        /* a lost prisoner also makes the objective impossible before rescue */
         if (count_of(units, count, SLOT_RESCUE, MT_ZULJIN, false) == 0 &&
             near_circle(units, count, me, MT_ZULJIN)) {
             G_EndLevel(OUTCOME_VICTORY);
             break;
         }
-        if (count_of(units, count, me, MT_ZULJIN, false) > 0) mission->hero_seen = true;
-        else if (mission->hero_seen) G_EndLevel(OUTCOME_DEFEAT);
+        if (!count_of(units, count, me, MT_ZULJIN, false) && !count_of(units, count, SLOT_RESCUE, MT_ZULJIN, false)) {
+            G_EndLevel(OUTCOME_DEFEAT);
+        }
         break;
     case 3:
         /* level03o: one shipyard and four oil platforms. */
@@ -141,10 +139,11 @@ unsigned W2_OrcObjectives(w2_mission_t *mission, mobj_t *const *units, int count
             G_EndLevel(OUTCOME_DEFEAT);
         break;
     case 8:
-        /* level08o: player 7's runestone and player 1's castle are both gone. */
-        if (count_of(units, count, SLOT_RUNESTONE, MT_RUNESTONE, false) == 0 &&
-            count_of(units, count, SLOT_CASTLE, MT_CASTLE, false) == 0)
+        if (!count_of(units, count, me, MT_RUNESTONE, false) && !count_of(units, count, SLOT_RUNESTONE, MT_RUNESTONE, false)) {
+            G_EndLevel(OUTCOME_DEFEAT);
+        } else if (count_of(units, count, me, MT_RUNESTONE, false) && !count_of(units, count, SLOT_CASTLE, MT_CASTLE, false)) {
             G_EndLevel(OUTCOME_VICTORY);
+        }
         break;
     case 9:
         /* level09o: a fortress in its zone and a shipyard in any shipyard zone. */

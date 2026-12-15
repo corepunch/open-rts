@@ -30,18 +30,9 @@ static int type_count(mobj_t *const *units, int count, int owner, int type) {
     return n;
 }
 
-/* GetPlayerData(owner, "TotalNumUnits"): the owner's units that hold its side. */
-static int total_count(mobj_t *const *units, int count, int owner) {
-    int n = 0;
-    for (int i = 0; i < count; ++i)
-        if (live(units[i]) && units[i]->owner == owner && G_UnitHoldsSide(units[i])) ++n;
-    return n;
-}
-
 /* IfNearUnit and IfRescuedNearUnit: some unit of target type has between min
  * and max units of the given type within one cell of it, the scan Stratagus
- * makes with SelectAroundUnit(centre, 1). Rescue is approximated: a unit of
- * this owner counts as rescued, since the port does not convert rescued units. */
+ * makes with SelectAroundUnit(centre, 1). */
 static bool around_target(mobj_t *const *units, int count, int owner, int type,
                           int target, int min, int max) {
     for (int c = 0; c < count; ++c) {
@@ -78,19 +69,53 @@ unsigned W2_HumanObjectives(w2_mission_t *mission, mobj_t *const *units, int cou
     if (me < 0 || me >= 8) return ELIMINATE_DEFEAT;
     bool won = false, lost = false;
     switch (mission->campaign.number) {
-    case 2:
-        /* Player 6 has no rangers or archers, and one of ours was rescued onto
-         * a circle of power. Held for 120 cycles. */
-        if (!type_count(units, count, 6, MT_RANGER) && !type_count(units, count, 6, MT_ARCHER) &&
-            (around_target(units, count, me, MT_RANGER, MT_CIRCLE_OF_POWER, 1, INT_MAX) ||
-             around_target(units, count, me, MT_ARCHER, MT_CIRCLE_OF_POWER, 1, INT_MAX)))
-            won = ++mission->hold >= W2_HUMAN_HOLD_CHECKS;
+    case 2: {
+        /* the CD supplies both friendly archers and prisoners of the same type */
+        bool returned = false;
+        int  living   = 0;
+        for (int i = 0; i < count; ++i) {
+            const mobj_t *unit = units[i];
+            if (!live(unit) || (unit->type_id != MT_ARCHER && unit->type_id != MT_RANGER)) {
+                continue;
+            }
+            bool prisoner = !mission->prisoners[0] && (unit->owner == me || unit->owner == 6);
+            for (int j = 0; !prisoner && j < 8; ++j) {
+                prisoner = unit->id == mission->prisoners[j];
+            }
+            if (!prisoner) {
+                continue;
+            }
+            ++living;
+            if (unit->owner == me && !unit->transport.boarded) {
+                for (int j = 0; j < count; ++j) {
+                    if (live(units[j]) && units[j]->type_id == MT_CIRCLE_OF_POWER && W2_Distance(unit, units[j]) <= 1) {
+                        returned = true;
+                    }
+                }
+            }
+        }
+        if (returned) {
+            won = ++mission->progress.hold >= W2_HUMAN_HOLD_CHECKS;
+        } else {
+            mission->progress.hold = 0;
+        }
+        lost = living == 0;
         break;
-    case 3:
+    }
+    case 3: {
         /* A shipyard and four oil platforms. */
-        won = type_count(units, count, me, MT_HUMAN_SHIPYARD) >= 1 &&
-              type_count(units, count, me, MT_HUMAN_OIL_PLATFORM) >= 4;
+        int yards     = 0;
+        int platforms = 0;
+        for (int i = 0; i < count; ++i) {
+            const mobj_t *unit = units[i];
+            if (live(unit) && unit->owner == me && !W2_UnderConstruction(unit)) {
+                yards     += unit->type_id == MT_HUMAN_SHIPYARD;
+                platforms += unit->type_id == MT_HUMAN_OIL_PLATFORM;
+            }
+        }
+        won = yards && platforms >= 4;
         break;
+    }
     case 4: case 5: case 6: case 13:
         /* GetNumOpponents == 0: destroy every enemy. */
         won = !opponents_left(units, count, me);
@@ -113,16 +138,40 @@ unsigned W2_HumanObjectives(w2_mission_t *mission, mobj_t *const *units, int cou
         lost = type_count(units, count, me, MT_UTHER_LIGHTBRINGER) == 0 &&
                type_count(units, count, 3, MT_UTHER_LIGHTBRINGER) == 0;
         break;
-    case 10:
-        /* Four attack peasants rescued onto a circle of power. Lost when fewer
-         * than four attack peasants remain between this player and player 4. */
-        won = around_target(units, count, me, MT_ATTACK_PEASANT, MT_CIRCLE_OF_POWER, 4, INT_MAX);
-        lost = type_count(units, count, me, MT_ATTACK_PEASANT) +
-               type_count(units, count, 4, MT_ATTACK_PEASANT) < 4;
+    case 10: {
+        int survivors = 0;
+        for (int i = 0; i < count; ++i) {
+            const mobj_t *unit = units[i];
+            if (!live(unit) || (unit->owner != me && unit->owner != 4)) {
+                continue;
+            }
+            bool prisoner = unit->type_id == MT_ATTACK_PEASANT;
+            for (int j = 0; !prisoner && j < 8; ++j) {
+                prisoner = unit->id == mission->prisoners[j];
+            }
+            if (!prisoner) {
+                continue;
+            }
+            ++survivors;
+            if (unit->owner == me && !unit->transport.boarded) {
+                for (int j = 0; j < count; ++j) {
+                    if (live(units[j]) && units[j]->type_id == MT_CIRCLE_OF_POWER && W2_Distance(unit, units[j]) <= 1) {
+                        ++mission->progress.escorted;
+                        --survivors;
+                        P_RemoveMobj(units[i]);
+                        break;
+                    }
+                }
+            }
+        }
+        won  = mission->progress.escorted >= 4;
+        lost = survivors + mission->progress.escorted < 4;
         break;
+    }
     case 11:
-        /* Player 3 has no units left, and no opponents. */
-        won = total_count(units, count, 3) == 0 && !opponents_left(units, count, me);
+        /* the CD checks the receiving player’s transfer counter */
+        won = mission->progress.rescued && !opponents_left(units, count, me);
+        lost = !mission->progress.rescued && !type_count(units, count, 3, MT_PEASANT) && !type_count(units, count, 3, MT_MAGE);
         break;
     case 12:
         /* Player 0 has no transport, refinery or shipyard. */

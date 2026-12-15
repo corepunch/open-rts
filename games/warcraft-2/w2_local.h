@@ -156,12 +156,22 @@ enum {
 enum { W2_FIRST_SCENARIO = 220, W2_SCENARIOS = 28 };
 typedef struct { int number; bool orc; } w2_campaign_t;
 typedef struct {
+    uint32_t rescued;
+    uint32_t escorted;
+    int32_t  hold;
+    int32_t  countdown;
+} w2_progress_t;
+
+typedef struct {
     w2_campaign_t campaign;
-    bool done, victory;
-    int countdown;
-    int hold;   /* Human level 2: checks the rescue victory has held so far. */
-    bool hero_seen; /* Orc mission 2: the local player has held Zuljin (p_obj_orc.c). */
+    w2_progress_t progress;
+    uint32_t      prisoners[8]; /* stable spawn IDs from the original UNIT records */
+    bool          done;
+    bool          victory;
 } w2_mission_t;
+
+unsigned w2_portal_objectives(w2_mission_t *mission, mobj_t *const *units, int count);
+void     w2_start_campaign(w2_campaign_t campaign);
 /* Result-scene counters, score and rank (p_stats.c). */
 const w2_tally_t *W2_Tally(int owner);
 void W2_TallyProduced(const mobj_t *unit);

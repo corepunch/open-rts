@@ -46,7 +46,7 @@ static mobj_t *spawn(int type, int x, int y, int owner) {
 /* Runs one objectives check now and reports the outcome it reached. */
 static outcome_t check_now(void) {
     mobjlist_t list = P_ListMobjs();
-    ((w2_mission_t *)level.mission)->countdown = 0;
+    ((w2_mission_t *)level.mission)->progress.countdown = 0;
     G_LevelObjectives(list.items, list.count);
     P_FreeMobjList(&list);
     return G_LevelOutcome();
@@ -126,7 +126,7 @@ static int zuljin(void) {
     return 0;
 }
 
-/* Mission 8: player 7's runestone and player 1's castle must both be gone. */
+/* securing the runestone transfers it alive */
 static int runestone_castle(void) {
     fixture(8);
     mobj_t *runestone = spawn(MT_RUNESTONE, 10, 10, 7);
@@ -135,8 +135,12 @@ static int runestone_castle(void) {
     CHECK(check_now() == OUTCOME_NONE);
     castle->hp = 0;
     CHECK(check_now() == OUTCOME_NONE);
-    runestone->hp = 0;
+    runestone->owner = runestone->team = 0;
     CHECK(check_now() == OUTCOME_VICTORY);
+
+    fixture(8);
+    spawn(MT_GRUNT, 4, 4, 0);
+    CHECK(check_now() == OUTCOME_DEFEAT);
     return 0;
 }
 

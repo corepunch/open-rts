@@ -40,23 +40,73 @@ void G_ShowOutcome(outcome_t outcome) {
 
 void W2_VictoryReset(void) {
     w2_mission_t *mission = level.mission;
-    if (mission) { mission->done = false; mission->countdown = 0; mission->hold = 0; mission->hero_seen = false; }
+    if (mission) {
+        mission->done     = false;
+        mission->victory  = false;
+        mission->progress = (w2_progress_t){0};
+    }
     level.outcome = OUTCOME_NONE;
+}
+
+static void rescue(mobj_t *unit, const mobj_t *rescuer, w2_mission_t *mission) {
+    P_ClearMove(unit);
+    unit->attack.target = NULL;
+    unit->owner         = rescuer->owner;
+    unit->team          = rescuer->team;
+    unit->allegiance    = rescuer->allegiance;
+    if (unit->info && !(unit->info->traits & MF_NOAUTOTARGET)) {
+        unit->traits &= ~MF_NOAUTOTARGET;
+    }
+    if (mission->campaign.number && unit->owner == consoleplayer) {
+        ++mission->progress.rescued;
+    }
+}
+
+/* OWNR 6 and 7 change hands on contact. Taking a hall frees the rest of that slot. */
+void G_MissionTicker(level_t *map, mobj_t *const *units, int *count, hudtext_t *hud, int dt_ms) {
+    (void)hud;
+    (void)dt_ms;
+    const w2_pud_t *pud     = map->native_data;
+    w2_mission_t   *mission = map->mission;
+    if (!pud || !mission || mission->done || !count) {
+        return;
+    }
+    for (int i = 0; i < *count; ++i) {
+        mobj_t *unit  = units[i];
+        int     owner = unit->owner;
+        if (owner >= 8 || (pud->owners[owner] != 6 && pud->owners[owner] != 7) || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT) {
+            continue;
+        }
+        for (int j = 0; j < *count; ++j) {
+            const mobj_t *near = units[j];
+            if (near->owner >= 8 || pud->owners[near->owner] != 5 || near->remove || near->hp <= 0 || !(near->traits & MF_MOBILE) || (near->traits & MF_NOBLOCKMAP) || near->transport.boarded || W2_Distance(near, unit) > 1) {
+                continue;
+            }
+            rescue(unit, near, mission);
+            if (mobjinfo[unit->type_id].w2.flags & W2_HALL) {
+                for (int k = 0; k < *count; ++k) {
+                    mobj_t *other = units[k];
+                    if (other->owner == owner && !other->remove && other->hp > 0 && other->type_id <= W2_TYPE_COUNT) {
+                        rescue(other, near, mission);
+                    }
+                }
+            }
+            break;
+        }
+    }
 }
 
 /* Checked every 30 tics. Losing every unit ends a campaign mission as it
  * ends a custom map; a campaign's victory is its own objective. */
 unsigned G_LevelObjectives(mobj_t *const *units, int count) {
     w2_mission_t *mission = level.mission;
-    if (!mission || mission->done || --mission->countdown > 0) return 0;
-    mission->countdown = 30;
+    if (!mission || mission->done || --mission->progress.countdown > 0) return 0;
+    mission->progress.countdown = 30;
     if (!level.native_data) return 0;
     if (!mission->campaign.number) return ELIMINATE_ALL;
-    /* Beyond the Dark Portal uses distinct triggers. Never apply the
-     * original missions' goals or award victory for generic elimination. */
-    if (mission->campaign.number > W2_CAMPAIGN_LEVELS) return ELIMINATE_DEFEAT;
-    /* Human missions 2-14 have their own triggers (p_obj_human.c). Orc missions
-     * and campaign 1 keep the rules below. */
+    if (mission->campaign.number > W2_CAMPAIGN_LEVELS) {
+        return w2_portal_objectives(mission, units, count);
+    }
     if (!mission->campaign.orc && mission->campaign.number >= 2 &&
         mission->campaign.number <= W2_CAMPAIGN_LEVELS)
         return W2_HumanObjectives(mission, units, count);

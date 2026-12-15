@@ -23,6 +23,15 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
         hash = G_HashValue(hash, (uint32_t)level.w2_research[p]);
         hash = G_HashValue(hash, (uint32_t)(level.w2_research[p] >> 32));
     }
+    const w2_mission_t *mission = level.mission;
+    if (mission && mission->campaign.number) {
+        hash = G_HashValue(hash, mission->campaign.number);
+        hash = G_HashValue(hash, mission->campaign.orc);
+        hash = G_HashValue(hash, mission->progress.rescued);
+        hash = G_HashValue(hash, mission->progress.escorted);
+        hash = G_HashValue(hash, mission->progress.hold);
+        hash = G_HashValue(hash, mission->progress.countdown);
+    }
     return W2_WallHash(W2_TallyHash(hash));
 }
 
