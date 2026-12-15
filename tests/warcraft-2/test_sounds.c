@@ -123,7 +123,7 @@ static int test_events(void) {
 static int test_failed_init(void) {
     /* The click loads before the second archive fails. Its sample must be
      * freed, and a later S_Init must begin again at sound id one. */
-    char root[] = "/private/tmp/open-rts-w2-sound-XXXXXX";
+    char root[] = "/tmp/open-rts-w2-sound-XXXXXX";
     REQUIRE(mkdtemp(root), "temporary missing-bank fixture");
     char data[1024], link[1024], source[2048], cwd[1024];
     M_PathJoin(data, sizeof(data), root, "DATA");

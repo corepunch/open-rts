@@ -392,7 +392,7 @@ static int test_hud(const char *capture, bool orc) {
     CHECK(native.small_font.glyph_size.h < native.font.glyph_size.h);
     CHECK(native.font.sprite.source_palette[2] == tiles.palette[246]);
     CHECK(native.font.sprite.source_palette[13] == tiles.palette[192]);
-    CHECK(native.info.numlumps == 4 && native.menu_widgets.numlumps == 50);
+    CHECK(native.info.numlumps == 4 && native.menu_widgets.numlumps == (native.icons.numlumps == 196 ? 53 : 50));
     CHECK(native.spell_icons.numlumps == W2_BUFF_COUNT);
     for (int i = 0; i < W2_BUFF_COUNT; ++i)
         CHECK(native.spell_icons.cells[i].rect.w == 16 && native.spell_icons.cells[i].rect.h == 16);

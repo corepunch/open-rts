@@ -220,11 +220,11 @@ static int test_ui_art(void) {
     RTS_CHECK(sheet_wh(&hud.resource, 0, 448, 16) &&
               sheet_wh(&hud.status, 0, 448, 16), "ui", "bars");
     RTS_CHECK(sheet_wh(&hud.filler, 0, 16, 480), "ui", "filler");
-    RTS_CHECK(hud.icons.numlumps == 186, "ui", "icons");
+    RTS_CHECK(hud.icons.numlumps == (menu.expansion ? 196 : 186), "ui", "icons");
     RTS_CHECK(hud.font.glyph_index[(unsigned)'0'] >= 0, "ui", "hud font");
     w2_free_hud_art(&hud);
     RTS_CHECK(w2_load_hud_art("data/WAR2", 0, true, &hud), "ui", "orc hud");
-    RTS_CHECK(sheet_wh(&hud.menu_button, 0, 176, 24) && hud.icons.numlumps == 186,
+    RTS_CHECK(sheet_wh(&hud.menu_button, 0, 176, 24) && hud.icons.numlumps == (menu.expansion ? 196 : 186),
               "ui", "orc chrome");
 
     w2_free_menu_art(&menu);
