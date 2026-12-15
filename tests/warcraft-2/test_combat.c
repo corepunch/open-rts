@@ -308,6 +308,7 @@ static int test_neutral_and_cowards(void) {
 /* Losing the producer cancels its queue; a stop order drops the target. */
 static int test_orders_and_losses(void) {
     fixture();
+    spawn(MT_PIG_FARM, 20, 20, 1);
     mobj_t *barracks = spawn(MT_ORC_BARRACKS, 10, 4, 1);
     mobj_t *grunt = spawn(MT_GRUNT, 9, 4, 1);
     mobj_t *knight = spawn(MT_KNIGHT, 5, 5, 0);

@@ -296,12 +296,14 @@ static int test_hall_upgrades(void) {
     stock[2] = 200;
     /* A training hall finishes that first; an upgrading hall trains nothing. */
     stock[0] = 2400;
+    CHECK(!order(hall, 3) && !hall->production && stock[0] == 2400);
+    CHECK(!order(barracks, 1) && !barracks->production && stock[0] == 2400);
+    mobj_t *farm = spawn(MT_FARM, 26, 20, 0);
     CHECK(order(hall, 3) && stock[0] == 2000);
     CHECK(!G_PlayerBuildProduct(hall, product(W2_UI_KEEP)) && stock[0] == 2000);
+    /* losing supply does not trap an accepted order at completion */
+    P_RemoveMobj(farm);
     produce(50, idle, hall);
-    CHECK(hall->production); /* Paid training waits for food at release. */
-    spawn(MT_FARM, 26, 20, 0);
-    produce(1, idle, hall);
     CHECK(!hall->production && stock[0] == 2000);
     hall->hp = 600;
     CHECK(order(hall, W2_UI_KEEP) && stock[0] == 0 && stock[1] == 0 && stock[2] == 0);
@@ -320,6 +322,7 @@ static int test_hall_upgrades(void) {
     CHECK(level.cell_solid[L_Index(&level, 4, 4)] && level.cell_solid[L_Index(&level, 7, 7)]);
     CHECK(G_ModelHasActorType(NULL, 0, MT_KEEP) && !G_ModelHasActorType(NULL, 0, MT_TOWN_HALL));
     CHECK(W2_ResourceIncome(0, 0) == 110);
+    spawn(MT_FARM, 26, 20, 0);
     CHECK(G_FindProducer(0, product(3)) == hall); /* Still trains peasants. */
     CHECK(!available(0, W2_UI_KEEP) && !available(0, W2_UI_CASTLE));
     /* The peasant returns gold to the keep, with its bonus. */
@@ -351,7 +354,46 @@ static int test_hall_upgrades(void) {
     return 0;
 }
 
+static int test_supply(void) {
+    char text[96];
+    CHECK(w2_strings_load("data/WAR2"));
+    CHECK(w2_label_copy(1, W2_NO_FOOD - 1, text, sizeof(text)) > 0);
+    CHECK(!w2_label_copy(1, 65535, text, sizeof(text)));
+    w2_strings_free();
+    for (int race = 0; race < 2; ++race) {
+        fixture();
+        int    *stock    = level.player_resources[race];
+        mobj_t *hall     = spawn(MT_TOWN_HALL + race,      4,  4, race);
+        mobj_t *barracks = spawn(MT_HUMAN_BARRACKS + race, 12, 4, race);
+        mobj_t *farm     = spawn(MT_FARM + race,           22, 4, race);
+        spawn(MT_PEASANT + race, 10, 10, race);
+        spawn(MT_FARM, 19, 16, 1 - race);
+        stock[0] = 10000;
+        farm->w2.build_left_tics = 1;
+        CHECK(!order(hall, 3 + race) && stock[0] == 10000);
+        farm->w2.build_left_tics = 0;
+        for (int i = 0; i < 4; ++i) {
+            CHECK(G_PlayerBuildProduct(hall, product(3 + race)));
+        }
+        int paid = stock[0];
+        CHECK(!G_PlayerBuildProduct(barracks, product(1 + race)) && stock[0] == paid);
+        CHECK(W2_CancelProduction(hall) && stock[0] == paid + product(3 + race)->cost);
+        CHECK(order(barracks, 1 + race));
+        CHECK(!G_QueueProduct(hall, product(3 + race)));
+        produce(200, idle, hall);
+        CHECK(!hall->production && !barracks->production && W2_Tally(race)->units == 4);
+        spawn(MT_FARM + race, 12, 14, race);
+        CHECK(order(hall, 3 + race));
+        memset(level.cell_solid, 1, (size_t)level.width * level.height);
+        paid = stock[0];
+        produce(100, idle, hall);
+        CHECK(!hall->production && stock[0] == paid + product(3 + race)->cost && W2_Tally(race)->units == 4);
+    }
+    return 0;
+}
+
 int main(void) {
+    RTS_RUN(test_supply());
     RTS_RUN(test_catalog());
     RTS_RUN(test_research());
     RTS_RUN(test_hall_upgrades());

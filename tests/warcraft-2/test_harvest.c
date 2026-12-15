@@ -224,6 +224,7 @@ static int test_income_and_training(void) {
     mill->owner = 0;
     mobj_t *barracks = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(20, 5), 0), 61);
     barracks->owner = 0;
+    P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14, 14), 0), MT_FARM)->owner = 0;
     const StaticProductDefinition *archer = G_ModelProductByUIId(NULL, 5);
     level.player_resources[0][0] = 1000;
     level.player_resources[0][1] = 49;

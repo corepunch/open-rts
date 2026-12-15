@@ -290,6 +290,9 @@ static int test_computer_player(void) {
     CHECK(site && ai->owned(1, W2_UI_FARM) == 1 && ai->is_busy(peasant));
     CHECK(level.player_resources[1][0] == 500);
     /* Training and research go the usual way; a keep is a town hall. */
+    CHECK(ai->can_purchase(&level, 1, 3) == AI_BUY_BLOCKED);
+    tick(site->w2.build_left_tics);
+    CHECK(!W2_UnderConstruction(site));
     CHECK(ai->can_purchase(&level, 1, 3) == AI_BUY_OK && ai->purchase(&level, 1, 3));
     CHECK(hall->production && ai->owned(1, 3) == 2);
     CHECK(W2_TransformUnit(hall, MT_KEEP) && ai->owned(1, W2_UI_TOWN_HALL) == 1 && ai->owned(1, W2_UI_KEEP) == 1);

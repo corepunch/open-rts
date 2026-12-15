@@ -8,9 +8,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-/* Only the production relationships live here. Prices and durations belong
- * to mobjinfo[] and the research table; G_PlayerBuildProduct spends lumber
- * and oil on the training command, G_QueueProduct the gold. */
+/* rebuild all three prices together after applying PUD overrides */
 #define U RTS_PRODUCT_UNIT
 #define R RTS_PRODUCT_UPGRADE
 #define B RTS_PRODUCT_BUILDING
@@ -349,7 +347,9 @@ void w2_rebuild_product_costs(void) {
     for (int i = 0; i < product_count(); ++i) {
         StaticProductDefinition *product = &W2_PRODUCTS[i];
         const w2_upgrade_t *upgrade = product_upgrade(product);
-        product->cost = upgrade ? upgrade->gold : mobjinfo[product->product_type].w2.costs.resources[0];
+        product->cost           = upgrade ? upgrade->gold : mobjinfo[product->product_type].w2.costs.resources[0];
+        product->extra_costs[0] = W2_ProductLumber(product);
+        product->extra_costs[1] = W2_ProductOil(product);
     }
 }
 
@@ -432,30 +432,22 @@ int G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
     return w2_cost_ms(mobjinfo[product->product_type].w2.costs.time);
 }
 
-/* Units leave the engine's queue as new actors. Research and hall upgrades
- * finish here instead: the effect lands on the player or the building, and
- * the order is taken off the queue. */
-bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
-                                   const StaticProductDefinition *product,
-                                   uint16_t actor_id) {
-    (void)model; (void)actor_id;
-    if (!producer || !product) return false;
+/* a paid unit keeps its place even if its farm is destroyed during training */
+bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id) {
+    (void)model;
+    (void)actor_id;
+    if (!producer || !product) {
+        return false;
+    }
     if (product->product_class == RTS_PRODUCT_UNIT) {
-        int used = 0, supply = 0, units = 0;
-        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-            mobj_t *unit = (mobj_t *)th;
-            if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 ||
-                unit->owner != producer->owner || unit->type_id > W2_TYPE_COUNT) continue;
-            const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
-            used += stats->food.demand;
-            if (!W2_UnderConstruction(unit)) supply += stats->food.supply;
-            if (!(stats->flags & W2_STRUCTURE)) ++units;
+        if (!producer->production || !producer->production->blocked) {
+            return false;
         }
-        /* Stratagus action_train checks supply when releasing a completed
-         * unit. Keep the paid queue waiting until a farm becomes available. */
-        bool blocked = units >= 200 || used + mobjinfo[actor_id].w2.food.demand > supply;
-        if (blocked && producer->production) producer->production->time_left_ms = 0;
-        return blocked;
+        /* the placement search already failed on the preceding delivery attempt */
+        if (producer->owner == consoleplayer) {
+            w2_production_notice(W2_NO_EXIT);
+        }
+        return W2_CancelProduction(producer);
     }
     if (product->product_class == RTS_PRODUCT_UPGRADE)
         W2_ApplyUpgrade(producer->owner, product->product_type);
@@ -494,14 +486,78 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
                      snapshot->player_resources[consoleplayer][0]);
 }
 
-bool G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
-    if (!producer || !product || producer->owner >= 8) return false;
-    int lumber = W2_ProductLumber(product), oil = W2_ProductOil(product);
-    int *stock = level.player_resources[producer->owner];
-    if (stock[1] < lumber || stock[2] < oil || !G_QueueProduct(producer, product)) return false;
-    stock[1] -= lumber;
-    stock[2] -= oil;
-    return true;
+w2_food_t  w2_food(int owner) {
+    w2_food_t food = {0};
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        const mobj_t *unit = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->owner != owner || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT) {
+            continue;
+        }
+        const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
+        if (!(stats->flags & W2_STRUCTURE)) {
+            ++food.units;
+            if (unit->type_id < MT_SKELETON) {
+                food.used += stats->food.demand;
+            }
+        }
+        if (W2_UnderConstruction(unit)) {
+            food.planned += stats->food.supply;
+        } else {
+            food.supply += stats->food.supply;
+        }
+        if (unit->w2.build_phase == W2_BUILD_TO_SITE && unit->w2.build_type <= W2_TYPE_COUNT) {
+            food.planned += mobjinfo[unit->w2.build_type].w2.food.supply;
+        }
+        const production_t *queue = unit->production;
+        if (queue && queue->product_class == RTS_PRODUCT_UNIT) {
+            for (int i = 0; i < queue->queue_count; ++i) {
+                food.queued += mobjinfo[P_ProductionItem(queue, i).actor_id].w2.food.demand;
+            }
+        }
+    }
+    return food;
+}
+
+static int training_limit(int owner, const StaticProductDefinition *product) {
+    if (product->product_class == RTS_PRODUCT_UNIT) {
+        w2_food_t food = w2_food(owner);
+        if (food.units + food.queued >= 200) {
+            return W2_UNIT_LIMIT;
+        }
+        if (food.used + food.queued + mobjinfo[product->product_type].w2.food.demand > food.supply) {
+            return W2_NO_FOOD;
+        }
+    }
+    return 0;
+}
+
+static int training_error(int owner, const StaticProductDefinition *product) {
+    int limit = training_limit(owner, product);
+    if (limit) {
+        return limit;
+    }
+    const int *stock = level.player_resources[owner];
+    if (stock[0] < product->cost) {
+        return W2_NO_GOLD;
+    }
+    if (stock[1] < product->extra_costs[0]) {
+        return W2_NO_WOOD;
+    }
+    return stock[2] < product->extra_costs[1] ? W2_NO_OIL : 0;
+}
+
+bool      G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
+    if (!producer || !product || producer->owner >= 8) {
+        return false;
+    }
+    if (G_QueueProduct(producer, product)) {
+        return true;
+    }
+    if (producer->owner == consoleplayer) {
+        int error = training_error(producer->owner, product);
+        w2_production_notice(error ? error : W2_QUEUE_FULL);
+    }
+    return false;
 }
 
 bool W2_CancelProduction(mobj_t *producer) {
@@ -535,8 +591,17 @@ int W2_ProductOil(const StaticProductDefinition *product) {
  * construction order with a site (W2_ConstructOrder). */
 bool G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinition *product) {
     if (!producer || !product) return false;
-    if (product_is_site(product)) return false;
-    if (product->product_class == RTS_PRODUCT_UNIT) return true;
+    if (product_is_site(product) || W2_UnderConstruction(producer)) {
+        return false;
+    }
+    if (product->product_class == RTS_PRODUCT_UNIT) {
+        for (int i = 0; i < product->maker_count; ++i) {
+            if (product->makers[i] == producer->type_id) {
+                return producer->owner < 8 && !training_limit(producer->owner, product);
+            }
+        }
+        return false;
+    }
     return !producer->production || producer->production->queue_count <= 0;
 }
 
@@ -595,26 +660,12 @@ bool W2_EnemyByLand(const level_t *map, int owner) {
     return false;
 }
 
-/* Food in use, training included, against the farms standing, rising and
- * on the way with a worker; Stratagus caps an army at 200 units. */
+/* the planner may count future farms, the order may only use finished ones */
 static bool w2_ai_supply(int owner, int *used, int *cap) {
-    int units = 0;
-    *used = *cap = 0;
-    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
-        const mobj_t *unit = (const mobj_t *)th;
-        if (unit->owner != owner || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT) continue;
-        const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
-        *used += stats->food.demand;
-        *cap += stats->food.supply;
-        if (!(stats->flags & W2_STRUCTURE)) ++units;
-        if (unit->w2.build_phase == W2_BUILD_TO_SITE) *cap += mobjinfo[unit->w2.build_type].w2.food.supply;
-        const production_t *queue = unit->production;
-        if (queue && queue->product_class == RTS_PRODUCT_UNIT && queue->product_type > 0 &&
-            queue->product_type <= W2_TYPE_COUNT)
-            *used += mobjinfo[queue->product_type].w2.food.demand * queue->queue_count;
-    }
-    return units < 200;
+    w2_food_t food = w2_food(owner);
+    *used = food.used + food.queued;
+    *cap  = food.supply + food.planned;
+    return food.units + food.queued < 200;
 }
 
 static int builders_bound_for(int owner, uint16_t type) {
