@@ -46,6 +46,13 @@ bool P_SteerTarget(const level_t *map, mobj_t *unit, fixed2_t *target, bool *fin
     }
     while (path->current + 1 < path->count) {
         fixed2_t here = path->points[path->current], next = path->points[path->current + 1];
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* retain a clear final turn, but let a blocked unit take a shortcut */
+        fixed2_t delta = fixed2_sub(here, position);
+        if (P_MobjMoveClass(unit) == 1 && path->count == 2 && !unit->movement.stuck_tics && !unit->movement.replans && (here.x == next.x || here.y == next.y) && delta.x && abs(delta.x) == abs(delta.y)) {
+            break;
+        }
+#endif
         bool near = fixed2_distance_squared64(position, here) < FIXED_LIT_64(0.3 * 0.3);
         /* Skip a corner only when the next leg clears terrain, even when near
          * the waypoint. Throttle the long-leg checks, but check every tic near

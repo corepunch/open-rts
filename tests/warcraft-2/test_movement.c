@@ -78,22 +78,30 @@ static int check_diagonal(void) {
 }
 
 static int check_oblique(void) {
-    open_field();
-    mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5, 4.5), 0), MT_PEASANT);
-    CHECK(unit);
-    fixed2_t goal = FIXED2_LIT(24.5, 12.5);
-    CHECK(P_MoveUnitTo(&level, unit, goal));
-    int last  = -1;
-    int prior = -1;
-    for (int i = 0; i < 2000 && P_HasMoveOrder(unit); ++i) {
-        P_Ticker();
-        int dir = angle_to_direction(unit->core.angle, 8, ANG90, false);
-        CHECK(dir == last || dir != prior);
-        prior = last;
-        last  = dir;
+    for (int dir = 0; dir < 8; ++dir) {
+        open_field();
+        fixed2_t start = FIXED2_LIT(14.5, 14.5);
+        int      dx    = (dir & 1 ? -1 : 1) * (dir & 4 ? 3 : 8);
+        int      dy    = (dir & 2 ? -1 : 1) * (dir & 4 ? 8 : 3);
+        fixed2_t goal  = fixed2_add(start, (fixed2_t){dx * FIXED_ONE, dy * FIXED_ONE});
+        mobj_t  *unit  = P_SpawnMobj(fixed3_from_fixed2(start, 0), MT_PEASANT);
+        CHECK(unit && P_MoveUnitTo(&level, unit, goal));
+        int last  = -1;
+        int turns = 0;
+        for (int i = 0; i < 2000 && P_HasMoveOrder(unit); ++i) {
+            P_Ticker();
+            int facing = angle_to_direction(unit->core.angle, 8, ANG90, false);
+            if (last >= 0 && facing != last) {
+                ++turns;
+            }
+            fixed2_t pos   = fixed3_xy(unit->core.position);
+            fixed2_t delta = fixed2_sub(pos, start);
+            CHECK(abs(delta.x) == abs(delta.y) || pos.y == goal.y || pos.x == goal.x);
+            last = facing;
+        }
+        CHECK(turns == 1 && fixed2_equal(fixed3_xy(unit->core.position), goal));
+        P_FreeLevel(&level);
     }
-    CHECK(fixed2_near(fixed3_xy(unit->core.position), goal, FIXED_LIT(0.1)));
-    P_FreeLevel(&level);
     return 0;
 }
 
@@ -115,6 +123,6 @@ int main(void) {
     RTS_RUN(check_diagonal());
     RTS_RUN(check_oblique());
     P_FreeLevel(&level);
-    puts("PASS: 17 Warcraft II movement cycles before and after native GRP loading; diagonal headings");
+    puts("PASS: 17 movement cycles, diagonal and oblique routes with stable GRP facings");
     return 0;
 }

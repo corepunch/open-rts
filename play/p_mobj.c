@@ -1734,6 +1734,12 @@ static void tick_actor(mobj_t *u) {
                 int percent = L_MoveSpeed(map, P_MobjMoveClass(u), under.x, under.y);
                 step = (fixed_t)(((int64_t)step * (percent > 0 ? percent : 100)) / 100);
             }
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* a walker covers the same pixels per axis on a diagonal */
+            if (P_MobjMoveClass(u) == 1 && abs(delta.x) == abs(delta.y)) {
+                step = fixed_hypot32(step, step);
+            }
+#endif
             if (dist <= step || dist < FIXED_LIT(0.001)) {
                 if (dist >= FIXED_LIT(0.001))
                     u->core.angle = angle_from_map_vector_fixed(map, delta.x, delta.y);

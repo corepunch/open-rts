@@ -514,6 +514,23 @@ bool P_NavPlan(const level_t *map, int move_class, fixed_t radius, fixed2_t from
     }
     free(chain);
     free(prefix);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* the CD walks the shared diagonal first, then the remaining row or column */
+    if (out->complete && out->count == 1 && cls == 1 && fixed2_equal(from, node_point(layer->size, start)) && fixed2_equal(goal, node_point(layer->size, end))) {
+        int dx   = end.x - start.x;
+        int dy   = end.y - start.y;
+        int span = abs(dx) < abs(dy) ? abs(dx) : abs(dy);
+        if (span && abs(dx) != abs(dy)) {
+            ivec2_t  turn   = {start.x + (dx < 0 ? -span : span), start.y + (dy < 0 ? -span : span)};
+            fixed2_t corner = node_point(layer->size, turn);
+            if (P_NavLineClear(map, cls, from, corner, radius) && P_NavLineClear(map, cls, corner, goal, radius)) {
+                out->points[0] = corner;
+                out->points[1] = goal;
+                out->count     = 2;
+            }
+        }
+    }
+#endif
     return out->count > 0;
 }
 
