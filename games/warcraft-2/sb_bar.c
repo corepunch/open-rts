@@ -195,11 +195,20 @@ static void draw_ink(int x, int y, const char *text) {
                     V_DrawSize());
 }
 
-/* Wargus panel ~| marks the label's right edge, before the colon. */
-static void draw_stat(ivec2_t anchor, const char *label, const char *value) {
-    char text[64];
-    snprintf(text, sizeof(text), "%s: %s", label, value);
-    draw_ink(anchor.x - V_TextWidth(&art.font, label), anchor.y, text);
+/* the game table uses one-based IDs, unlike the dialog API */
+static const char *hud_label(int id, const char *fallback) {
+    static char text[64];
+    if (w2_expansion_strings() && w2_label_copy(1, id - 1, text, sizeof(text))) {
+        return text;
+    }
+    return fallback;
+}
+
+static void        draw_stat(ivec2_t anchor, int id, const char *fallback, const char *value) {
+    const char *label = hud_label(id, fallback);
+    int         width = V_TextWidth(&art.font, label);
+    draw_ink(anchor.x - width, anchor.y, label);
+    draw_ink(anchor.x + V_TextWidth(&art.font, " "), anchor.y, value);
 }
 
 static void pretty_name(const char *src, char *dst, size_t n) {
@@ -642,7 +651,7 @@ static void place_building(menu_t *menu, menuitem_t *item, const cmd_t *cmd) {
     }
     int *res = stock();
     if (!res || res[0] < cmd->gold || res[1] < cmd->wood || res[2] < cmd->oil) {
-        set_note("Not enough resources.");
+        w2_production_notice(!res || res[0] < cmd->gold ? W2_NO_GOLD : res[1] < cmd->wood ? W2_NO_WOOD : W2_NO_OIL);
         M_MenuTarget(menu, NULL);
         return;
     }
@@ -650,7 +659,7 @@ static void place_building(menu_t *menu, menuitem_t *item, const cmd_t *cmd) {
     cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
     if (!builder || !W2_CanPlace((uint16_t)(pud + 1), (ivec2_t){cell.x, cell.y}, builder) ||
         !G_ConstructOrder(builder, pud + 1, (ivec2_t){cell.x, cell.y})) {
-        set_note("Cannot build there.");
+        set_note(hud_label(443, "Cannot build there."));
         M_MenuTarget(menu, item);
         return;
     }
@@ -825,10 +834,15 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
     if (portrait_count != 1 || !portrait) return;
     int pud = (int)portrait->type_id - 1;
     if (pud < 0 || pud >= W2_TYPE_COUNT) return;
-    char name[64], hp[32];
+    char name[64], hp[80];
     const mobjinfo_t *type = &mobjinfo[portrait->type_id];
-    if (type->label) snprintf(name, sizeof(name), "%s", type->label);
-    else pretty_name(type->name, name, sizeof(name));
+    if (!w2_label_copy(1, portrait->type_id, name, sizeof(name))) {
+        if (type->label) {
+            snprintf(name, sizeof(name), "%s", type->label);
+        } else {
+            pretty_name(type->name, name, sizeof(name));
+        }
+    }
     char *second = NULL;
     if (V_TextWidth(&art.font, name) > 110) {
         second = strrchr(name, ' ');
@@ -863,42 +877,51 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
         /* Retail: the bar fills as the structure rises; no number. */
         V_FillRect((irect_t){rect.x + 12, rect.y + 153, 152 * W2_BuildProgress(portrait) / 100, 14},
                    V_NearestIndex(0xff306404u));
-        const char *label = "% Complete";
+        const char *label = hud_label(434, "% Complete");
         draw_ink(rect.x + 12 + (152 - V_TextWidth(&art.font, label)) / 2, rect.y + 154, label);
+    } else if (portrait->production && portrait->production->queue_count) {
+        int         kind  = portrait->production->product_class;
+        const char *label = kind == RTS_PRODUCT_UNIT ? hud_label(422, "Training:") : kind == RTS_PRODUCT_UPGRADE ? hud_label(425, "Researching:") : hud_label(423, "Upgrading:");
+        draw_ink(items[IT_TRAIN].rect.x - V_TextWidth(&art.font, label) - 8, items[IT_TRAIN].rect.y + 6, label);
+        if (portrait->production->queue_count > 1) {
+            snprintf(hp, sizeof(hp), "x%d", portrait->production->queue_count);
+            draw_ink(items[IT_TRAIN].rect.x - V_TextWidth(&art.font, hp) - 8, items[IT_TRAIN].rect.y + 22, hp);
+        }
     } else if (type->w2.flags & W2_MOBILE) {
-        snprintf(hp, sizeof(hp), "Level %d", type->w2.level);
-        draw_ink(rect.x + 154 - V_TextWidth(&art.font, "Level "), rect.y + 41, hp);
+        snprintf(hp, sizeof(hp), "%s %d", hud_label(411, "Level"), type->w2.level);
+        draw_ink(rect.x + 164 - V_TextWidth(&art.font, hp), rect.y + 41, hp);
         snprintf(hp, sizeof(hp), "%d", W2_Armor(portrait));
-        draw_stat((ivec2_t){rect.x + 100, rect.y + 71}, "Armor", hp);
+        draw_stat((ivec2_t){rect.x + 100, rect.y + 71}, 412, "Armor:", hp);
         if (type->damage) {
             int bonus = W2_PiercingDamage(portrait) - type->w2.piercing_damage;
             if (bonus) snprintf(hp, sizeof(hp), "%d-%d +%d", type->w2.damage_min, type->damage, bonus);
             else snprintf(hp, sizeof(hp), "%d-%d", type->w2.damage_min, type->damage);
-            draw_stat((ivec2_t){rect.x + 100, rect.y + 86}, "Damage", hp);
+            draw_stat((ivec2_t){rect.x + 100, rect.y + 86}, 413, "Damage:", hp);
         }
         snprintf(hp, sizeof(hp), "%d", fixed_floor_int(W2_AttackRange(portrait)));
-        draw_stat((ivec2_t){rect.x + 100, rect.y + 102}, "Range", hp);
+        draw_stat((ivec2_t){rect.x + 100, rect.y + 102}, 414, "Range:", hp);
         snprintf(hp, sizeof(hp), "%d", W2_SightRange(portrait));
-        draw_stat((ivec2_t){rect.x + 100, rect.y + 118}, "Sight", hp);
+        draw_stat((ivec2_t){rect.x + 100, rect.y + 118}, 415, "Sight:", hp);
         snprintf(hp, sizeof(hp), "%d", type->w2.mana.max ? portrait->w2.mana : type->w2.speed);
-        draw_stat((ivec2_t){rect.x + 100, rect.y + 133}, type->w2.mana.max ? "Mana" : "Speed", hp);
+        draw_stat((ivec2_t){rect.x + 100, rect.y + 133}, type->w2.mana.max ? 417 : 416, type->w2.mana.max ? "Mana:" : "Speed:", hp);
     } else if (type->w2.flags & W2_HALL) {
-        draw_ink(rect.x + 16, rect.y + 71, "Production");
+        draw_ink(rect.x + 16, rect.y + 71, hud_label(427, "Production"));
         int gold = W2_ResourceIncome(portrait->owner, 0) - 100;
         snprintf(hp, sizeof(hp), "100%s", gold ? (gold == 20 ? "+20" : "+10") : "");
-        draw_stat((ivec2_t){rect.x + 85, rect.y + 86}, "Gold", hp);
-        draw_stat((ivec2_t){rect.x + 85, rect.y + 102}, "Lumber", W2_ResourceIncome(portrait->owner, 1) > 100 ? "100+25" : "100");
-        draw_stat((ivec2_t){rect.x + 85, rect.y + 118}, "Oil", W2_ResourceIncome(portrait->owner, 2) > 100 ? "100+25" : "100");
+        draw_stat((ivec2_t){rect.x + 85, rect.y + 86}, 428, "Gold:", hp);
+        draw_stat((ivec2_t){rect.x + 85, rect.y + 102}, 429, "Lumber:", W2_ResourceIncome(portrait->owner, 1) > 100 ? "100+25" : "100");
+        draw_stat((ivec2_t){rect.x + 85, rect.y + 118}, 430, "Oil:", W2_ResourceIncome(portrait->owner, 2) > 100 ? "100+25" : "100");
     } else if (pud == 58 || pud == 59) {
         w2_food_t food = w2_food(consoleplayer);
-        draw_ink(rect.x + 100 - V_TextWidth(&art.font, "Usage"), rect.y + 71, "Usage");
+        const char *usage = hud_label(419, "Usage");
+        draw_ink(rect.x + 100 - V_TextWidth(&art.font, usage), rect.y + 71, usage);
         snprintf(hp, sizeof(hp), "%d", food.supply);
-        draw_stat((ivec2_t){rect.x + 100, rect.y + 86}, "Supply", hp);
+        draw_stat((ivec2_t){rect.x + 100, rect.y + 86}, 420, "Supply:", hp);
         snprintf(hp, sizeof(hp), "%d", food.used + food.queued);
-        draw_stat((ivec2_t){rect.x + 100, rect.y + 102}, "Demand", hp);
+        draw_stat((ivec2_t){rect.x + 100, rect.y + 102}, 421, "Demand:", hp);
     } else if (pud == 76 || pud == 77) {
-        draw_ink(rect.x + 16, rect.y + 86, "Production");
-        draw_stat((ivec2_t){rect.x + 85, rect.y + 102}, "Lumber", "100+25");
+        draw_ink(rect.x + 16, rect.y + 86, hud_label(427, "Production"));
+        draw_stat((ivec2_t){rect.x + 85, rect.y + 102}, 429, "Lumber:", "100+25");
     }
     if (portrait->production && portrait->production->queue_count) {
         const production_t *prod = portrait->production;
@@ -908,17 +931,17 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
         V_FillRect((irect_t){rect.x + 12, rect.y + 153, 152 * completed / 100, 14},
                    V_NearestIndex(0xff306404u));
         /* The native bar shows progress only by fill; the label has no number. */
-        const char *label = "% Complete";
+        const char *label = hud_label(434, "% Complete");
         draw_ink(rect.x + 12 + (152 - V_TextWidth(&art.font, label)) / 2, rect.y + 154, label);
     }
 }
 
 static void draw_resources(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     (void)item;
-    int *res = stock();
-    w2_food_t food = w2_food(consoleplayer);
+    int      *res      = stock();
+    w2_food_t food     = w2_food(consoleplayer);
     char      text[32];
-    int width = menu->app ? menu->app->win.w / R_UIScale(menu->app) : 640;
+    int       width    = menu->app ? menu->app->win.w / R_UIScale(menu->app) : 640;
     snprintf(text, sizeof(text), "%d", res ? res[0] : 0);
     draw_ink(rect.x + 18, rect.y + 1, text);
     snprintf(text, sizeof(text), "%d", res ? res[1] : 0);

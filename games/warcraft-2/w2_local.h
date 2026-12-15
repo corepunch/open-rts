@@ -73,6 +73,7 @@ typedef struct {
 } w2_food_t;
 
 enum { W2_NO_FOOD = 0x1b6, W2_NO_GOLD, W2_NO_WOOD, W2_NO_OIL, W2_UNIT_LIMIT = -1, W2_NO_EXIT = -2, W2_QUEUE_FULL = -3 };
+enum { W2_SUBMIT_SURRENDER = 1 };
 
 w2_food_t w2_food(int owner);
 void      w2_production_notice(int error);
@@ -246,7 +247,7 @@ enum {
     STR_QUIT = 14, STR_RESTART = 15, STR_WIN = 20, STR_LOSE = 21, STR_SAVE = 26, STR_LOAD = 27,
     STR_MESSAGES = 40, STR_SETUP = 44, STR_SETUP_VALUES = 45, STR_HELP_SCREEN = 47,
     STR_OBJECTIVES = 52, STR_LEVELS = 53, STR_DISPATCH = 54, STR_CREDITS_BUTTON = 56,
-    STR_CREDITS = 57, STR_KEYS = 59, STR_CONNECTION = 60, STR_PICK = 62, STR_SCENARIOS = 63
+    STR_CREDITS = 57, STR_RANKS = 58, STR_KEYS = 59, STR_CONNECTION = 60, STR_PICK = 62, STR_SCENARIOS = 63
 };
 typedef struct { char text[160]; int mark_at, mark_len; } w2_text_t;
 bool w2_strings_load(const char *root);

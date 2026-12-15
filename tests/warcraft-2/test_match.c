@@ -7,9 +7,67 @@
 #define CHECK(c) RTS_CHECK(c, "Warcraft II network production", #c)
 
 /* run two independent worlds through the same UDP session and tic commands as play */
-static int peer(int player, int read_fd, int write_fd, bool full) {
+static bool    advance(RtsGameModel *model, uint32_t *digest, uint64_t deadline) {
+    int before = gametic;
+    while (gametic == before) {
+        if (SDL_GetTicks64() >= deadline || !rts_game_model_tick(model, RTS_TICK_MS) || neterror[0] || netresyncs) {
+            return false;
+        }
+        if (gametic == before) {
+            SDL_Delay(1);
+        }
+    }
+    *digest = G_HashValue(*digest, G_Consistency());
+    return true;
+}
+
+static mobj_t *owned(int player, int type) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function == P_MobjThinker && !unit->remove && unit->hp > 0 && unit->owner == player && unit->type_id == type && !W2_UnderConstruction(unit)) {
+            return unit;
+        }
+    }
+    return NULL;
+}
+
+/* a real one-worker opening, including two rejected orders before the farm */
+static int     opening(RtsGameModel *model, int player, uint32_t *digest) {
+    mobj_t *builder = owned(player, MT_PEASANT + player);
+    CHECK(builder && w2_food(player).used == 1 && !w2_food(player).supply);
+    int      types[]  = {MT_TOWN_HALL + player, MT_HUMAN_BARRACKS + player, MT_FARM + player};
+    int      stock[3] = {0};
+    uint64_t deadline = SDL_GetTicks64() + 150000;
+    memcpy(stock, level.player_resources[player], sizeof(stock));
+    for (int step = 0; step < 3; ++step) {
+        int     type = types[step];
+        ivec2_t site = {0};
+        CHECK(W2_FindBuildSite(player, type, &site) && G_ConstructOrder(builder, type, site));
+        for (int r = 0; r < 3; ++r) {
+            stock[r] -= mobjinfo[type].w2.costs.resources[r];
+        }
+        mobj_t *producer = NULL;
+        while (!(producer = owned(player, type))) {
+            CHECK(advance(model, digest, deadline));
+        }
+        CHECK(producer && !memcmp(stock, level.player_resources[player], sizeof(stock)));
+        if (step < 2) {
+            CHECK(w2_food(player).supply == 1);
+            CHECK(G_BuildOrder(producer, (step ? 1 : 3) + player));
+        }
+    }
+    mobj_t *barracks = owned(player, MT_HUMAN_BARRACKS + player);
+    mobj_t *hall     = owned(player, MT_TOWN_HALL + player);
+    CHECK(hall && barracks && !barracks->production && !hall->production && !W2_Tally(player)->units);
+    CHECK(G_BuildOrder(barracks, 1 + player));
+    return 0;
+}
+
+static int     peer(int player, int read_fd, int write_fd, bool full, bool start) {
     char address[64];
-    char map[512] = "EARS.PUD";
+    char map[512];
+    const char *selected = start ? "HOURGLAS.PUD" : "EARS.PUD";
+    snprintf(map, sizeof(map), "%s", selected);
     snprintf(address, sizeof(address), "127.0.0.1:%s", getenv("OPEN_RTS_NET_PORT"));
     char *host[]  = {"test", "--host", "--port", getenv("OPEN_RTS_NET_PORT"), NULL};
     char *guest[] = {"test", "--join", address, NULL};
@@ -22,7 +80,10 @@ static int peer(int player, int read_fd, int write_fd, bool full) {
     CHECK(I_InitNetwork(&argc, player ? guest : host));
     CHECK(I_StartNetGame("warcraft-2", map, sizeof(map)));
     consoleplayer = doomcom->consoleplayer;
-    CHECK(consoleplayer == player && !strcmp(map, "EARS.PUD"));
+    CHECK(consoleplayer == player && !strcmp(map, selected));
+    if (start) {
+        W2_SetStartResources(2);
+    }
 
     RtsGameModel       *model  = rts_game_model_create();
     RtsGameModelConfig  config = {.data_root = "data/WAR2", .map_path = map};
@@ -30,8 +91,18 @@ static int peer(int player, int read_fd, int write_fd, bool full) {
     mobj_t *hall[2]    = {0};
     mobj_t *worker[2]  = {0};
     int     balance[2] = {0};
+    uint32_t digest = 0;
+    if (start) {
+        D_CheckNetGame(G_Consistency());
+        RTS_RUN(opening(model, player, &digest));
+    }
     for (int p = 0; p < 2; ++p) {
         const StaticProductDefinition *product = G_ModelProductByUIId(model, 3 + p);
+        if (start) {
+            hall[p] = owned(p, MT_TOWN_HALL + p);
+            CHECK(hall[p]);
+            continue;
+        }
         hall[p]    = G_FindProducer(p, product);
         balance[p] = level.player_resources[p][0] - product->cost;
         CHECK(hall[p] && hall[p]->type_id == MT_TOWN_HALL + p);
@@ -41,25 +112,23 @@ static int peer(int player, int read_fd, int write_fd, bool full) {
             mobjinfo[MT_PEASANT + p].w2.costs.time = 1;
         }
     }
-    D_CheckNetGame(G_Consistency());
+    if (!start) {
+        D_CheckNetGame(G_Consistency());
+    }
     CHECK(G_BuildOrder(hall[player], 3 + player));
     uint32_t first_id = level.next_mobj_id;
-    uint32_t digest   = 0;
-    uint64_t deadline = SDL_GetTicks64() + 30000;
-    int      end      = full ? 450 : 90;
-    while (gametic < end && SDL_GetTicks64() < deadline) {
-        int before = gametic;
-        CHECK(rts_game_model_tick(model, RTS_TICK_MS) && !neterror[0] && !netresyncs);
-        if (gametic == before) {
-            SDL_Delay(1);
-            continue;
-        }
-        digest = G_HashValue(digest, G_Consistency());
+    uint64_t deadline = SDL_GetTicks64() + (start ? 130000 : 30000);
+    int      end      = start ? 5400 : full ? 450 : 90;
+    while (gametic < end) {
+        CHECK(advance(model, &digest, deadline));
         for (int p = 0; p < 2; ++p) {
             if (worker[p] || !W2_Tally(p)->units) {
                 continue;
             }
-            CHECK(!hall[p]->production && level.player_resources[p][0] == balance[p]);
+            if (start && !owned(p, MT_FARM + p)) {
+                continue;
+            }
+            CHECK(!hall[p]->production && (start || level.player_resources[p][0] == balance[p]));
             for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
                 mobj_t *unit = (mobj_t *)th;
                 if (th->function == P_MobjThinker && unit->id >= first_id && unit->type_id == MT_PEASANT + p && unit->owner == p) {
@@ -69,20 +138,30 @@ static int peer(int player, int read_fd, int write_fd, bool full) {
             CHECK(worker[p] && worker[p]->hp > 0 && worker[p]->team == p);
             if (p == player) {
                 P_MobjSetSelected(worker[p], true);
-                CHECK(G_SelectedTiccmd(TC_MOVE, &worker[p], 1, fixed2_cell_center((ivec2_t){p ? 28 : 70, 20}), 0));
+                CHECK(G_SelectedTiccmd(TC_MOVE, &worker[p], 1, fixed2_cell_center(start ? (ivec2_t){43, p ? 56 : 25} : (ivec2_t){p ? 28 : 70, 20}), 0));
             }
         }
     }
     CHECK(gametic == end && worker[0] && worker[1]);
     for (int p = 0; p < 2; ++p) {
-        CHECK(W2_Tally(p)->units == 1 && w2_food(p).used == 2 && !w2_food(p).queued);
+        CHECK(W2_Tally(p)->units == (start ? 2 : 1) && w2_food(p).used == (start ? 3 : 2) && !w2_food(p).queued);
+        if (start) {
+            CHECK(owned(p, MT_FOOTMAN + p) && W2_Tally(p)->buildings == 3);
+        }
         CHECK(worker[p]->movement.order_arrived || P_HasMoveOrder(worker[p]));
     }
+    if (player) {
+        CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_SUBMIT, .product = W2_SUBMIT_SURRENDER}));
+    }
+    while (!level.outcome && gametic < end + 60) {
+        CHECK(advance(model, &digest, deadline));
+    }
+    CHECK(level.outcome == (player ? OUTCOME_DEFEAT : OUTCOME_VICTORY));
     uint32_t remote = 0;
     CHECK(write(write_fd, &digest, sizeof(digest)) == sizeof(digest));
     CHECK(read(read_fd, &remote, sizeof(remote)) == sizeof(remote) && digest == remote);
     if (!player) {
-        printf("PASS: EARS, both races trained and commanded workers over UDP, %d tics, digest %08x\n", end, digest);
+        printf("PASS: %s, training, movement and surrender over UDP, %d tics, digest %08x\n", map, gametic, digest);
     }
     D_QuitNetGame();
     rts_game_model_destroy(model);
@@ -91,20 +170,21 @@ static int peer(int player, int read_fd, int write_fd, bool full) {
     return 0;
 }
 
-int        main(int argc, char **argv) {
+int            main(int argc, char **argv) {
     int up[2], down[2];
     CHECK(rts_test_net_port() && !pipe(up) && !pipe(down));
     bool  full  = argc == 2 && !strcmp(argv[1], "--full");
+    bool  start = argc == 2 && !strcmp(argv[1], "--opening");
     pid_t child = fork();
     CHECK(child >= 0);
     if (!child) {
         close(up[0]);
         close(down[1]);
-        _exit(peer(1, down[0], up[1], full));
+        _exit(peer(1, down[0], up[1], full, start));
     }
     close(up[1]);
     close(down[0]);
-    int result = peer(0, up[0], down[1], full);
+    int result = peer(0, up[0], down[1], full, start);
     int status = 0;
     close(down[1]);
     CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));

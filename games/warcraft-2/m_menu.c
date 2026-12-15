@@ -1112,9 +1112,19 @@ static void confirm_action(menu_t *menu, menuitem_t *item, menuaction_t action) 
     if (action != MA_ACTIVATE) return;
     if (item->id == -3) { show_dialog(menu); return; }
     if (item->id != -2) return;
-    if (confirm_kind == CONFIRM_QUIT) M_MenuQuitGame(menu, item, action);
-    else if (confirm_kind == CONFIRM_RESTART || confirm_kind == CONFIRM_CUSTOM) reload_level();
-    else end_scenario(menu, item, action);
+    if (confirm_kind == CONFIRM_SURRENDER) {
+        if (!netgame) {
+            G_EndLevel(OUTCOME_DEFEAT);
+        } else if (G_QueueTiccmd(&(ticcmd_t){.order = TC_SUBMIT, .product = W2_SUBMIT_SURRENDER})) {
+            M_ClearMenus();
+        }
+    } else if (confirm_kind == CONFIRM_QUIT) {
+        M_MenuQuitGame(menu, item, action);
+    } else if (confirm_kind == CONFIRM_RESTART || confirm_kind == CONFIRM_CUSTOM) {
+        reload_level();
+    } else {
+        end_scenario(menu, item, action);
+    }
 }
 
 static void open_confirm(int resource) {
@@ -1174,7 +1184,9 @@ static void open_stats(bool victory) {
     if (!native_scene(&stats_screen, resource, &art.results[race][victory ? 0 : 1], NULL, result_escape)) return;
     menu_t *menu = &stats_screen.menu;
     menuitem_t *result = M_MenuFind(menu, 1);
-    if (result) apply_label(result, L(victory ? STR_WIN : STR_LOSE, 1, ""));
+    if (result) {
+        apply_label(result, L(STR_RANKS, victory ? 40 : 39, victory ? "Victory" : "Defeat"));
+    }
     menuitem_t *next = M_MenuFind(menu, -2);
     if (!next && resource == 3062) {
         /* The eight-row record has no Continue control. Borrow the one from
@@ -1202,15 +1214,19 @@ static void open_stats(bool victory) {
         for (int i = first; i < number; ++i) rank_score += best_score[race][i];
         if (victory && mine > best_score[race][number]) best_score[race][number] = mine;
     }
-    set_text(menu, 2, W2_RankName(race == 1, rank_score));
+    int rank = W2_RankIndex(rank_score);
+    set_text(menu, 2, L(STR_RANKS, 2 * rank + race, W2_RankName(race == 1, rank_score)).text);
     set_text(menu, 3, M_va("%d", rank_score));
     for (int row = 0; row < count; ++row) {
         int owner = owners[row];
         const w2_tally_t *t = W2_Tally(owner);
-        bool orc = pud->sides[owner] == 1;
-        const char *relation = owner == consoleplayer ? "You" :
-            (G_AllianceMasks(&level)[consoleplayer] >> owner & 1) ? "Ally" : "Enemy";
-        set_text(menu, 4 + row, M_va("%s - %s", orc ? "Orc" : "Human", relation));
+        bool        orc      = pud->sides[owner] == 1;
+        bool        allied   = (G_AllianceMasks(&level)[consoleplayer] & (UINT32_C(0x40000000) >> owner)) != 0;
+        bool        local    = owner == consoleplayer;
+        label_t     relation = L(STR_MESSAGES, local ? 31 : allied ? 33 : 32, local ? "You" : allied ? "Ally" : "Enemy");
+        label_t     faction  = L(STR_MESSAGES, orc ? 29 : 30, orc ? "Orc" : "Human");
+        const char *name     = netgame && D_PlayerIsHuman(owner) ? I_NetPlayerName(owner) : "";
+        set_text(menu, 4 + row, M_va("%s - %s", *name ? name : faction.text, relation.text));
         const int columns[7] = {t->units, t->buildings, t->resources[0], t->resources[1],
                                 t->resources[2], t->kills, t->razings};
         for (int c = 0; c < 7; ++c) set_text(menu, 12 + 8 * c + row, M_va("%d", columns[c]));
