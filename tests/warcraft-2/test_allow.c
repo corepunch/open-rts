@@ -55,8 +55,10 @@ static int test_pud_file(void) {
     put32(copy + file.size + 4, 256);
     everything_allowed(copy + file.size + 8);
     put32(copy + file.size + 8 + (0 * 16 + 1) * 4, ~(1u << 2));
-    const char *path = "/private/tmp/open-rts-w2-allow.pud";
-    FILE *out = fopen(path, "wb");
+    char  path[] = "/tmp/open-rts-w2-allow-XXXXXX";
+    int   fd     = mkstemp(path);
+    CHECK(fd >= 0);
+    FILE *out = fdopen(fd, "wb");
     CHECK(out && fwrite(copy, 1, file.size + 8 + 256, out) == file.size + 8 + 256 && fclose(out) == 0);
     free(copy);
     W_FreeFile(&file);

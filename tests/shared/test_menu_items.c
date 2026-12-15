@@ -35,7 +35,7 @@ static const char *row(const menuitem_t *item, int index) {
 }
 
 static void key(SDL_Keycode code) {
-    SDL_Event event = {.type = SDL_KEYDOWN};
+    SDL_Event event = {.key = {.type = SDL_KEYDOWN}};
     event.key.keysym.sym = code;
     M_MenuResponder(&menu, &app, &event);
 }

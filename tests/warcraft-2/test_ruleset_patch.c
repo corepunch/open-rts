@@ -102,8 +102,10 @@ static int test_pud_file(void) {
     CHECK(udta_at);
     put16(copy + udta_at, 0);                 /* custom data, as authored: */
     put16(copy + udta_at + 1678 + 0, 88);     /* footman hit points */
-    const char *path = "/private/tmp/open-rts-w2-patched.pud";
-    FILE *out = fopen(path, "wb");
+    char  path[] = "/tmp/open-rts-w2-patched-XXXXXX";
+    int   fd     = mkstemp(path);
+    CHECK(fd >= 0);
+    FILE *out = fdopen(fd, "wb");
     CHECK(out && fwrite(copy, 1, file.size, out) == file.size && fclose(out) == 0);
     free(copy);
     W_FreeFile(&file);
