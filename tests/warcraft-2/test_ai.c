@@ -173,7 +173,7 @@ static int mage(void) {
     caster->w2.mana = 255;
     mobj_t *friend = spawn(MT_FOOTMAN, 13, 10, 1);
     tactics(1);
-    CHECK(caster->w2.cast.spell != W2_SPELL_BLIZZARD); /* A friend in the clump. */
+    CHECK(!caster->w2.cast.spell); /* both area spells would hit a friend */
     P_RemoveMobj(friend);
     tick(1);
     tactics(1);
