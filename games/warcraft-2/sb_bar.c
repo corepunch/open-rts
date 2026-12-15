@@ -81,6 +81,7 @@ static w2_hud_art_t art;
 static cmd_t shown[9];
 static char note[96];
 static char status_line[96];
+static int  production_error;
 static char root_copy[1024];
 static mobj_t *slot_unit[9];
 static const mobj_t *portrait;
@@ -164,7 +165,24 @@ static int *stock(void) {
 }
 
 static void set_note(const char *text) {
+    production_error = 0;
     snprintf(note, sizeof(note), "%s", text ? text : "");
+}
+
+void        w2_production_notice(int error) {
+    static const char *const fallback[] = {
+        "Not enough food. Build more farms.", "Not enough gold.", "Not enough lumber.", "Not enough oil."
+    };
+    production_error = error;
+    if (error == W2_NO_EXIT) {
+        snprintf(note, sizeof(note), "No free exit. Training refunded.");
+    } else if (error == W2_UNIT_LIMIT) {
+        snprintf(note, sizeof(note), "Unit limit reached.");
+    } else if (error == W2_QUEUE_FULL) {
+        snprintf(note, sizeof(note), "Cannot queue this order.");
+    } else if (error >= W2_NO_FOOD && error <= W2_NO_OIL && !w2_label_copy(1, error - 1, note, sizeof(note))) {
+        snprintf(note, sizeof(note), "%s", fallback[error - W2_NO_FOOD]);
+    }
 }
 
 static void draw_ink(int x, int y, const char *text) {
@@ -457,6 +475,7 @@ static void refresh(menu_t *menu) {
     uint32_t id = own ? own->id : 0;
     if (id != command_id) {
         command_id = id;
+        set_note("");
         page = 0;
         M_MenuTarget(menu, NULL);
     }
@@ -523,10 +542,14 @@ static void refresh(menu_t *menu) {
         for (int s = 0; s < MS_STATES; ++s) slot->look[s].cell = frame;
     }
     const menuitem_t *hover = M_MenuHover(menu);
-    if (hover && hover->tooltip && hover->tooltip[0])
-        snprintf(status_line, sizeof(status_line), "%s", hover->tooltip);
-    else
-        snprintf(status_line, sizeof(status_line), "%s", note);
+    if (production_error == W2_NO_FOOD) {
+        w2_food_t food = w2_food(consoleplayer);
+        if (food.used + food.queued < food.supply) {
+            set_note("");
+        }
+    }
+    const char *tip = !production_error && hover && hover->tooltip && hover->tooltip[0] ? hover->tooltip : note;
+    snprintf(status_line, sizeof(status_line), "%s", tip);
 }
 
 static fvec2_t cursor_goal(const menu_t *menu) {
@@ -638,18 +661,11 @@ static void place_building(menu_t *menu, menuitem_t *item, const cmd_t *cmd) {
 }
 
 static void train_product(mobj_t *producer, const cmd_t *cmd) {
-    int *res = stock();
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, cmd->arg);
-    if (!producer || !res || !product || res[0] < product->cost ||
-        res[1] < cmd->wood || res[2] < cmd->oil) {
-        set_note("Not enough resources.");
-        return;
-    }
-    if (!G_BuildOrder(producer, product->ui_id)) {
-        set_note("Cannot train.");
-        return;
-    }
     set_note("");
+    if (!producer || !product || !G_BuildOrder(producer, product->ui_id)) {
+        set_note("Cannot train.");
+    }
 }
 
 static void on_menu(menu_t *menu, menuitem_t *item, menuaction_t action) {
@@ -737,19 +753,6 @@ static void on_command(menu_t *menu, menuitem_t *item, menuaction_t action) {
         G_SelectedTiccmd(TC_STAND_GROUND, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
         break;
     default: break;
-    }
-}
-
-static void food_counts(int *used, int *have) {
-    *used = *have = 0;
-    for (int i = 0; i < hudview.unit_count; ++i) {
-        const mobj_t *unit = hudview.units ? hudview.units[i] : NULL;
-        int pud;
-        if (!unit || unit->remove || unit->hp <= 0 || unit->owner != consoleplayer) continue;
-        pud = (int)unit->type_id - 1;
-        if (pud < 0 || pud >= W2_TYPE_COUNT) continue;
-        if (!W2_UnderConstruction(unit)) *have += mobjinfo[unit->type_id].w2.food.supply;
-        *used += mobjinfo[unit->type_id].w2.food.demand;
     }
 }
 
@@ -887,12 +890,11 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
         draw_stat((ivec2_t){rect.x + 85, rect.y + 102}, "Lumber", W2_ResourceIncome(portrait->owner, 1) > 100 ? "100+25" : "100");
         draw_stat((ivec2_t){rect.x + 85, rect.y + 118}, "Oil", W2_ResourceIncome(portrait->owner, 2) > 100 ? "100+25" : "100");
     } else if (pud == 58 || pud == 59) {
-        int used, have;
-        food_counts(&used, &have);
+        w2_food_t food = w2_food(consoleplayer);
         draw_ink(rect.x + 100 - V_TextWidth(&art.font, "Usage"), rect.y + 71, "Usage");
-        snprintf(hp, sizeof(hp), "%d", have);
+        snprintf(hp, sizeof(hp), "%d", food.supply);
         draw_stat((ivec2_t){rect.x + 100, rect.y + 86}, "Supply", hp);
-        snprintf(hp, sizeof(hp), "%d", used);
+        snprintf(hp, sizeof(hp), "%d", food.used + food.queued);
         draw_stat((ivec2_t){rect.x + 100, rect.y + 102}, "Demand", hp);
     } else if (pud == 76 || pud == 77) {
         draw_ink(rect.x + 16, rect.y + 86, "Production");
@@ -914,17 +916,16 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
 static void draw_resources(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     (void)item;
     int *res = stock();
-    int used = 0, have = 0;
-    char text[32];
+    w2_food_t food = w2_food(consoleplayer);
+    char      text[32];
     int width = menu->app ? menu->app->win.w / R_UIScale(menu->app) : 640;
-    food_counts(&used, &have);
     snprintf(text, sizeof(text), "%d", res ? res[0] : 0);
     draw_ink(rect.x + 18, rect.y + 1, text);
     snprintf(text, sizeof(text), "%d", res ? res[1] : 0);
     draw_ink(rect.x + 93, rect.y + 1, text);
     snprintf(text, sizeof(text), "%d", res ? res[2] : 0);
     draw_ink(rect.x + 168, rect.y + 1, text);
-    snprintf(text, sizeof(text), "%d/%d", used, have);
+    snprintf(text, sizeof(text), "%d/%d", food.used + food.queued, food.supply);
     draw_ink(width - 16 - 154 + 18, rect.y + 1, text);
 }
 
@@ -932,7 +933,9 @@ static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect
     (void)item;
     draw_ink(rect.x + 2, rect.y + 2, status_line);
     const menuitem_t *hover = M_MenuHover(menu);
-    if (!hover || hover < &items[IT_CMD] || hover >= &items[IT_CMD + 9]) return;
+    if (production_error || !hover || hover < &items[IT_CMD] || hover >= &items[IT_CMD + 9]) {
+        return;
+    }
     const cmd_t *cmd = &shown[hover - &items[IT_CMD]];
     const int costs[] = {cmd->gold, cmd->wood, cmd->oil};
     int x = rect.x + 2 + V_TextWidth(&art.font, status_line);
@@ -959,6 +962,7 @@ static void draw_slot(const menu_t *menu, const menuitem_t *item, irect_t rect) 
 
 menu_t *G_InitHUD(app_t *app, const char *data_root) {
     const w2_pud_t *pud = level.native_data;
+    set_note("");
     if (!laid_out) {
         layout();
         hud.refresh = refresh;

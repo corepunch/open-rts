@@ -1,5 +1,5 @@
-#ifndef __W2_LOCAL__
-#define __W2_LOCAL__
+#ifndef OPEN_RTS_GAMES_WARCRAFT_2_W2_LOCAL_H
+#define OPEN_RTS_GAMES_WARCRAFT_2_W2_LOCAL_H
 
 #include "engine.h"
 #include "warcraft-2.h"
@@ -63,6 +63,20 @@ extern const soundinfo_t w2_soundinfo;
 void A_W2_Chop(mobj_t *actor);
 void A_W2_Platform(mobj_t *actor);
 void w2_init_products(void);
+
+typedef struct {
+    int used;
+    int supply;
+    int queued;
+    int planned;
+    int units;
+} w2_food_t;
+
+enum { W2_NO_FOOD = 0x1b6, W2_NO_GOLD, W2_NO_WOOD, W2_NO_OIL, W2_UNIT_LIMIT = -1, W2_NO_EXIT = -2, W2_QUEUE_FULL = -3 };
+
+w2_food_t w2_food(int owner);
+void      w2_production_notice(int error);
+
 /* The computer player's battle orders (p_ai.c): waves split by what can
  * reach the goal, ships, transports and spells. */
 /* PUD AIPL scripts that change the opening (rules.c variant_of). */
@@ -282,4 +296,4 @@ void w2_free_hud_art(w2_hud_art_t *art);
 void w2_draw_selection(const unitoverlaycontext_t *ctx);
 void w2_draw_buffs(const unitoverlaycontext_t *ctx);
 
-#endif
+#endif /* OPEN_RTS_GAMES_WARCRAFT_2_W2_LOCAL_H */

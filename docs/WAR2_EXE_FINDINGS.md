@@ -2502,3 +2502,35 @@ Both peers reached tic 120 with consistency `26758a3c` in this data set.
 env SDL_VIDEODRIVER=dummy OPEN_RTS_USER_DIR="$(mktemp -d)" build/bin/warcraft-2 --nosound --host --players 2 --map scenario-222.pud --net-check 120
 env SDL_VIDEODRIVER=dummy OPEN_RTS_USER_DIR="$(mktemp -d)" build/bin/warcraft-2 --nosound --join 127.0.0.1 --net-check 120
 ```
+
+## CD 2X 1.3 training and release (2026-12-15)
+
+The supplied WAR2ENG and WAR2RUS copies share SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+Addresses in this section use the supplied Ghidra export with LE code at
+0x10000 and data at 0x80000. The older address map differs.
+
+**Confirmed.** 0x1a52c dispatches through 0x8133c before charging the
+three resources at 0x1a5bb. Slot zero is 0x19f94. For PUD types below 58,
+it requires 0x90280[owner] > 0x90640[owner] - 0x90480[owner]. These are
+word arrays. The type counters at 0x819c4 identify the subtracted group
+as skeletons, daemons and critters. The callbacks at 0x81d34 select
+0x206c8 for 58/59 (+4) and 0x20740 for 74/75/88–91 (+1). Failure returns
+message 0x1b6 via 0x3e360. 0x3f36e loads resource 4001 and 0x5c4cc converts
+one-based message IDs to indices. Both CD sets have the food message at
+index 437. Gold, lumber and oil follow. The Russian first Human mission in
+DOSBox under Wine charged 400 gold on accepting a worker, from 1000 to 600.
+
+**Disproven.** Paid units must wait forever for a farm at completion.
+At 0x1a4ef the repeated check's return value is discarded before calling
+the second table (0x8134c). The unit handler 0x1a124 calls 0x44274 and
+refunds on failed placement (0x1a1c9). Some instructions are in the
+export's unassigned listing. Check the disassembly and relocated tables.
+The multi-order queue is an open-rts extension. It reserves food across
+all producers. The engine's existing 200-unit ceiling and placement search
+remain adaptations. A failed placement refunds at the next delivery check.
+
+Run `test_research` and `test_match --full` with SDL_VIDEODRIVER=dummy
+from a working directory containing data/WAR2. The former covers unfinished
+farms, loss of a farm, reservation, cancellation and a sealed exit. The
+latter uses two UDP peers, real training durations and per-tic comparisons.
