@@ -433,12 +433,13 @@ make warcraft-2
 build/bin/warcraft-2 --map SOME.PUD
 ```
 
-Campaign victory objectives are implemented only for the first Human and Orc
-missions. Later objectives, campaign restrictions and complete result statistics
-remain unfinished. Formats and limits: [docs/WAR2_DATA.md](docs/WAR2_DATA.md),
-[docs/WAR2_EXE_FINDINGS.md](docs/WAR2_EXE_FINDINGS.md). The current
-[completeness audit](docs/BLIZZARD_COMPLETENESS_AUDIT.md) compares both Blizzard
-games against Wargus and Stargus and lists the remaining work.
+Both races have objectives for the 14 original and 12 Beyond the Dark Portal
+missions. The CD build supplies per-mission restrictions, in-game messages
+and score labels. See [campaign checks and limits](docs/WAR2_PORTAL.md) and
+[executable findings](docs/WAR2_EXE_FINDINGS.md) for what has been verified.
+Run `test_campaign data/WAR2 --soak` for opening simulations and save checks.
+Run `test_match --opening` for a two-process UDP match from one worker to
+surrender. Allow several minutes and set `SDL_VIDEODRIVER=dummy` for tests.
 
 ### StarCraft
 

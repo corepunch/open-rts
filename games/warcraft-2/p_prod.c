@@ -546,7 +546,7 @@ static int training_error(int owner, const StaticProductDefinition *product) {
     return stock[2] < product->extra_costs[1] ? W2_NO_OIL : 0;
 }
 
-bool      G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
+bool       G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
     if (!producer || !product || producer->owner >= 8) {
         return false;
     }

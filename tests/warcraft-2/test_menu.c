@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
 #include "t_local.h"
+#include <ctype.h>
 #include "warcraft-2.h"
 #include "w2_local.h"
 
@@ -41,7 +42,17 @@ static const char *R(int resource, int index) {
     return w2_resource_label(resource, index, text) ? text->text : "?";
 }
 
-static const char *S(int entry, int index) { return R(4000 + entry, index); }
+static const char *S(int entry, int index) {
+    if (w2_expansion_strings()) {
+        if (entry == STR_CAMPAIGN && index > 0) {
+            index = index == 3 ? 7 : index + 1;
+        }
+        if (entry >= STR_SETUP) {
+            ++entry;
+        }
+    }
+    return R(4000 + entry, index);
+}
 static const char *N(int index) { return R(2047, index); }
 static const char *D(int index) { return R(2000, index); } /* MUDDAT 6001's captions */
 
@@ -78,6 +89,17 @@ static bool click_id(int id) {
     return click_at(r.x + r.w / 2, r.y + r.h / 2);
 }
 
+static bool campaign_choice(bool orc) {
+    if (!click_id(orc ? 1 : 2)) {
+        return false;
+    }
+    if (!w2_expansion_strings()) {
+        return true;
+    }
+    menuitem_t *list = kind(MI_LIST, 0);
+    return list && list->rows == W2_CAMPAIGN_LEVELS && list->value == 0 && click_id(-2);
+}
+
 static bool click(const char *text) {
     menuitem_t *item = find(text);
     if (!item || !item->enabled) return false;
@@ -86,7 +108,7 @@ static bool click(const char *text) {
 }
 
 static void press(SDL_Keycode key) {
-    SDL_Event event = {.type = SDL_KEYDOWN};
+    SDL_Event event = {.key = {.type = SDL_KEYDOWN}};
     event.key.keysym.sym = key;
     M_Responder(&app, &event, false);
     event.type = SDL_KEYUP;
@@ -223,22 +245,35 @@ int main(void) {
     press(SDLK_END);
     press(SDLK_RETURN);
     list = kind(MI_LIST, 0);
-    CHECK(list && list->rows == 2);
-    CHECK(!strcmp(list->row(list, 0), "dragon.pud") && !strcmp(list->row(list, 1), "icebrdge.pud"));
+    CHECK(list && list->rows > 0);
+    int filtered = list->rows;
+    for (int i = 0; i < filtered; ++i) {
+        char file[512];
+        snprintf(file, sizeof(file), "data/WAR2/%s", list->row(list, i));
+        for (char *p = file + strlen("data/WAR2/"); *p; ++p) {
+            *p = (char)toupper((unsigned char)*p);
+        }
+        w2_pud_info_t info;
+        CHECK(w2_pud_info(file, &info) && info.width == 128 && info.height == 128);
+    }
     size_choice = M_MenuFind(currentmenu, 3);
     choice_rect = M_MenuItemRect(currentmenu, size_choice);
     click_at(choice_rect.x + 5, choice_rect.y + 5);
     press(SDLK_HOME);
     press(SDLK_RETURN);
     list = kind(MI_LIST, 0);
-    CHECK(list && list->rows == 8 && list->value == -1 && !M_MenuFind(currentmenu, -2)->enabled);
+    CHECK(list && list->rows > filtered && list->value == -1 && !M_MenuFind(currentmenu, -2)->enabled);
     for (int i = 0; i < list->rows; ++i) CHECK(!strchr(list->row(list, i), '/'));
     draw("4c-custom");
     currentmenu->itemOn = (int)(list - currentmenu->items);
     press(SDLK_DOWN);
-    CHECK(list->value >= 0 && !strcmp(list->row(list, 0), "alamo.pud"));
+    CHECK(list->value >= 0);
     press(SDLK_HOME);
     CHECK(list->value == 0);
+    for (int i = 0; i < list->rows && strcmp(list->row(list, list->value), "alamo.pud"); ++i) {
+        press(SDLK_DOWN);
+    }
+    CHECK(!strcmp(list->row(list, list->value), "alamo.pud"));
     CHECK(M_MenuFind(currentmenu, 6)->text[0] && M_MenuFind(currentmenu, 7)->text[0]);
     CHECK(click(S(62, 1)));
     snprintf(line, sizeof(line), "%s\n%s", S(45, 1), "alamo.pud");
@@ -275,8 +310,8 @@ int main(void) {
     /* Race choice offers three native buttons, without a mission browser. */
     CHECK(click(N(1)));
     CHECK(find(S(6, 1)) && find(S(6, 2)) && find(S(6, 3)));
-    CHECK(currentmenu->numitems == 4 && !kind(MI_LIST, 0) && !kind(MI_SCROLLBAR, 0));
-    CHECK(M_MenuFind(currentmenu, 1)->rect.y == 240 && M_MenuFind(currentmenu, -3)->rect.y == 312);
+    CHECK(currentmenu->numitems == (w2_expansion_strings() ? 8 : 4) && !kind(MI_LIST, 0) && !kind(MI_SCROLLBAR, 0));
+    CHECK(M_MenuFind(currentmenu, 1)->rect.y == 240 && M_MenuFind(currentmenu, -3)->rect.y == (w2_expansion_strings() ? 420 : 312));
     draw("6-campaign");
     press(SDLK_ESCAPE);
     CHECK(find(N(1)) && !menumap);
@@ -332,7 +367,7 @@ int main(void) {
     for (int orc = 0; orc < 2; ++orc) {
         M_StartControlPanel(&app);
         CHECK(click(S(4, 1)) && click(N(1)));
-        CHECK(click(S(6, orc ? 1 : 2)));
+        CHECK(campaign_choice(orc));
         CHECK(menuactive);
         CHECK(currentmenu->background && currentmenu->background->frame_size.w == 640 &&
               currentmenu->background->frame_size.h == 480);
@@ -484,7 +519,7 @@ int main(void) {
         W2_SetCampaign(0, false);
         if (campaign) { /* enter the campaign through the menus, as a player would */
             M_StartControlPanel(&app);
-            CHECK(click(S(4, 1)) && click(N(1)) && click(S(6, orc ? 1 : 2)));
+            CHECK(click(S(4, 1)) && click(N(1)) && campaign_choice(orc));
             CHECK(menuactive && click(S(orc ? 55 : 54, 1)));
             CHECK(!menuactive && menumap);
         }
@@ -558,7 +593,7 @@ int main(void) {
         P_InitThinkers();
         W2_SetCampaign(0, false);
         M_StartControlPanel(&app);
-        CHECK(click(S(4, 1)) && click(N(1)) && click(S(6, 2)));
+        CHECK(click(S(4, 1)) && click(N(1)) && campaign_choice(false));
         CHECK(menuactive && click(S(54, 1)));
         CHECK(!menuactive && menumap);
         CHECK(G_DoLoadLevel(menumap, &level));
@@ -648,6 +683,7 @@ int main(void) {
         for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
         CHECK(menuactive && currentmenu->numitems >= 31 && currentmenu->background);
         CHECK(!find(S(21, 2))); /* no defeat acknowledgement */
+        CHECK(!strcmp(M_MenuFind(currentmenu, 1)->text, S(STR_RANKS, 39)));
         CHECK(click(S(22, 1)) && menuleave && !menuactive && !menumap);
         P_FreeMobjList(&all);
         P_FreeLevel(&level);
@@ -671,6 +707,7 @@ int main(void) {
         for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
         CHECK(menuactive && currentmenu->numitems >= 31 && currentmenu->background);
         CHECK(!find(S(20, 3)));
+        CHECK(!strcmp(M_MenuFind(currentmenu, 1)->text, S(STR_RANKS, 40)));
         CHECK(click(S(22, 1)) && menuleave && !menumap);
         P_FreeMobjList(&all);
         P_FreeLevel(&level);

@@ -2639,3 +2639,32 @@ the Khadgar-only objective given in STRDAT. Exact CD eligibility, timing,
 scripted alliances and campaign AI have not all been traced. Run
 `test_campaign data/WAR2 --soak`, `test_obj_human` and `test_orc_objectives`.
 See WAR2_PORTAL.md for the difference between playable and staged checks.
+
+## CD panel strings, results and multiplayer (2026-12-15)
+
+**Confirmed.** In the same CD 2X banks, resource 4001 uses zero-based
+index PUD type + 1 for unit names. Its one-based IDs 411–421 cover the
+stat labels, 422–425 the production verbs and 427–434 the resource and
+progress labels. REZDAT has 104 records, including non-dialog entries
+91, 93, 94 and 96–103. Scene 3043 has eight records and the race buttons
+follow a static title. Scene 3089 uses text table 4063 and root y=50.
+The widget sheets have 53 lumps and the icon sheets 196.
+Check test_ui_scenes, test_pud, test_hud and test_menu on the supplied data.
+
+**Disproven.** STRDAT 21 index 1 is the defeat caption. It is the OK
+button of the defeat dialog. On the result screen use table 59 indices
+39/40 for defeat/victory and 2 times rank plus race for titles. Table
+40 indices 29–33 describe the factions and local/enemy/allied players.
+The score formula still follows the engine's existing rules.
+
+**Engine behaviour.** An exit on the surrender button alone left the host
+playing after its opponent returned to the title. A Warcraft-specific
+TC_SUBMIT action now retires the issuing seat on the same simulation tic.
+Use matching engine versions. This does not turn a connection loss into
+surrender. In two mcview instances (Linux and Windows in Wine), EARS.PUD
+gave both sides a worker, accepted moves and showed complementary outcomes.
+On ARENA.PUD each player with 3/1 food retained 2,000 gold and saw the
+localized food warning. Run native test_match --full and test_match --opening
+for the UDP equivalents. The second uses HOURGLAS.PUD with medium stock,
+including hall, barracks and farm construction, rejected purchases, both
+training paths, movement, surrender and a digest over every simulation tic.

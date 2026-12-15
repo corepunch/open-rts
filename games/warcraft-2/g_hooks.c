@@ -35,7 +35,27 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
     return W2_WallHash(W2_TallyHash(hash));
 }
 
-bool G_UnitCommandable(const mobj_t *unit) { return !unit->transport.boarded; }
+/* a surrender command always applies to the issuing seat */
+bool     G_GameCommand(int player, const ticcmd_t *cmd) {
+    if (cmd->order != TC_SUBMIT || cmd->product != W2_SUBMIT_SURRENDER || cmd->count || !netgame || !D_PlayerIsHuman(player) || level.outcome) {
+        return false;
+    }
+    w2_mission_t *mission = level.mission;
+    if (mission) {
+        mission->progress.countdown = 0;
+    }
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->owner != player || unit->remove || unit->hp <= 0 || !G_UnitHoldsSide(unit)) {
+            continue;
+        }
+        unit->w2.buffs[W2_BUFF_ARMOR] = 0;
+        P_DamageMobj(unit, NULL, unit->hp);
+    }
+    return true;
+}
+
+bool     G_UnitCommandable(const mobj_t *unit) { return !unit->transport.boarded; }
 
 bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units,
                        int count, mobj_t *target) {
