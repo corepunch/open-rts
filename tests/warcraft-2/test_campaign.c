@@ -765,6 +765,18 @@ static int     save_opening(const char *root, const char *path) {
     RtsGameModel       *model  = rts_game_model_create();
     RtsGameModelConfig  config = {.data_root = root, .map_path = path};
     CHECK(model && rts_game_model_load(model, &config));
+    const w2_mission_t *mission = level.mission;
+    CHECK(mission && mission->campaign.number == number && mission->campaign.orc == orc);
+    if (!orc && number == 12) {
+        CHECK(consoleplayer == 1 && completed(MT_MAGE, 1) && completed(MT_HUMAN_TRANSPORT, 0));
+        CHECK(!W2_Banned(consoleplayer, G_ModelProductByClassType(model, RTS_PRODUCT_UPGRADE, W2_UPGRADE_POLYMORPH)));
+        CHECK(!W2_Banned(consoleplayer, G_ModelProductByClassType(model, RTS_PRODUCT_UPGRADE, W2_UPGRADE_BLIZZARD)));
+    }
+    if (orc && number == 14) {
+        CHECK(consoleplayer == 0 && completed(MT_KNIGHT, 0) && !completed(MT_HUMAN_SHIPYARD, 0));
+        CHECK(!W2_Banned(consoleplayer, G_ModelProductByClassType(model, RTS_PRODUCT_UPGRADE, W2_UPGRADE_UNHOLY_ARMOR)));
+        CHECK(!W2_Banned(consoleplayer, G_ModelProductByClassType(model, RTS_PRODUCT_UPGRADE, W2_UPGRADE_DEATH_AND_DECAY)));
+    }
     if (number == 2 && orc) {
         int guards = 0;
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -778,8 +790,6 @@ static int     save_opening(const char *root, const char *path) {
     for (int i = 0; i < RTS_TICRATE * 60; ++i) {
         CHECK(rts_game_model_tick(model, RTS_TICK_MS) && !level.outcome);
     }
-    const w2_mission_t *mission = level.mission;
-    CHECK(mission);
     for (int p = 0; p < AI_MAX_TEAMS; ++p) {
         bool active = G_AiInterface()->player_level(&level, p) != AI_LEVEL_NONE;
         CHECK((mission->scripts.player[p].pc != 0) == active);
@@ -1023,15 +1033,26 @@ int            main(int argc, char **argv) {
     G_InitGame();
     P_InitThinkers();
     CHECK(M_Init(&app, root));
-    int last = w2_expansion_strings() ? W2_LAST_LEVEL : W2_CAMPAIGN_LEVELS;
+    bool fleet = argc > 2 && !strcmp(argv[2], "--fleet");
+    int  last  = w2_expansion_strings() ? W2_LAST_LEVEL : W2_CAMPAIGN_LEVELS;
+    int  maps  = 0;
     for (number = 1; number <= last; ++number) {
         for (int race = 0; race < 2; ++race) {
             orc = race != 0;
+            if (fleet) {
+                if (number != (orc ? 14 : 12)) {
+                    continue;
+                }
+                /* exercise the portable name used in demos before the menu
+                 * extracts a temporary file and sets its campaign explicitly */
+                RTS_RUN(save_opening(root, orc ? "campaign-level14o.pud" : "campaign-level12h.pud"));
+            }
             RTS_RUN(scenario(root));
+            ++maps;
         }
     }
     M_Shutdown();
     CHECK(!rmdir(dir));
-    printf("PASS: %d real PUDs, opening state, rescues, mission data round trips and victory conditions\n", last * 2);
+    printf("PASS: %d real PUDs, opening state, rescues, mission data round trips and victory conditions\n", maps);
     return 0;
 }

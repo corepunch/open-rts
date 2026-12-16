@@ -160,17 +160,25 @@ bool                 W2_EliminationUnit(const mobj_t *unit) {
 /* the CD routine at 0x47c08 treats the local player differently. An active unit order
  * or construction site postpones elimination. With no mobile units, the
  * player needs 400 gold and one of the producers counted by 0x90540. */
-static outcome_t     battle_result(mobj_t *const *units, int count, int me, bool campaign) {
-    bool deployed = false;
-    bool producer = false;
-    bool foes     = false;
+static outcome_t     battle_result(mobj_t *const *units, int count, int me, w2_campaign_t campaign) {
+    bool count_all = campaign.number == (campaign.orc ? 14 : 12);
+    bool deployed  = false;
+    bool producer  = false;
+    bool foes      = false;
     for (int i = 0; i < count; ++i) {
         const mobj_t *unit = units[i];
         if (!unit || unit->remove || unit->hp <= 0 || unit->owner >= 8 || !G_UnitHoldsSide(unit)) {
             continue;
         }
+        /* use Wargus TotalNumUnits for defeat on these maps. GetNumOpponents
+         * keeps support craft in play and excludes walls on the opposing side. */
+        if (count_all) {
+            deployed |= unit->owner == me;
+            foes     |= unit->owner != me && unit->allegiance == ALLEGIANCE_ENEMY && unit->type_id != MT_HUMAN_WALL && unit->type_id != MT_ORC_WALL;
+            continue;
+        }
         if (unit->owner != me) {
-            if (campaign && W2_EliminationUnit(unit)) {
+            if (campaign.number && W2_EliminationUnit(unit)) {
                 foes = true;
             }
             continue;
@@ -249,7 +257,7 @@ unsigned             G_LevelObjectives(mobj_t *const *units, int count) {
         }
         return ELIMINATE_ALL;
     }
-    outcome_t battle = evaluate ? battle_result(units, count, me, campaign) : OUTCOME_NONE;
+    outcome_t battle = evaluate ? battle_result(units, count, me, mission->campaign) : OUTCOME_NONE;
     if (!campaign) {
         if (battle == OUTCOME_DEFEAT) {
             G_EndLevel(OUTCOME_DEFEAT);

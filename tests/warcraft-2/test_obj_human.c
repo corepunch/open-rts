@@ -260,22 +260,55 @@ static int      mission11(void) {
 }
 
 static int      mission12(void) {
-    /* Player 0 is the orc here, so this player is 1. */
+    /* check the three types in slot zero from Wargus level12h_c.sms */
     fixture(12, false, 1);
-    spawn(MT_FOOTMAN, FIXED2_LIT(5.5, 5.5), 1);
+    spawn(MT_MAGE, FIXED2_LIT(5.5, 5.5), 1);
+    mobj_t *tower     = spawn(MT_MAGE_TOWER,    FIXED2_LIT(10.5, 10.5), 1);
     mobj_t *transport = spawn(MT_ORC_TRANSPORT, FIXED2_LIT(20.5, 20.5), 0);
-    mobj_t *refinery = spawn(MT_ORC_REFINERY, FIXED2_LIT(22.5, 20.5), 0);
-    mobj_t *shipyard = spawn(MT_ORC_SHIPYARD, FIXED2_LIT(24.5, 20.5), 0);
+    mobj_t *refinery  = spawn(MT_ORC_REFINERY,  FIXED2_LIT(22.5, 20.5), 0);
+    mobj_t *shipyard  = spawn(MT_ORC_SHIPYARD,  FIXED2_LIT(24.5, 20.5), 0);
+    spawn(MT_ORC_OIL_PLATFORM, FIXED2_LIT(2.5, 14.5), 0);
+    spawn(MT_ORC_REFINERY,     FIXED2_LIT(2.5, 19.5), 3);
+    for (int id = W2_UPGRADE_POLYMORPH; id <= W2_UPGRADE_BLIZZARD; ++id) {
+        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, RTS_PRODUCT_UPGRADE, id);
+        CHECK(product && G_ModelProductAvailable(NULL, 1, product) && G_BuildOrder(tower, product->ui_id));
+        CHECK(tower->production && !W2_HasResearch(1, id));
+        G_ProductionTicker(tower->production->time_ms);
+        CHECK(!tower->production && W2_HasResearch(1, id));
+    }
     check();
     CHECK(level.outcome == OUTCOME_NONE);
     kill(transport);
     kill(shipyard);
-    mobj_t *platform = spawn(MT_HUMAN_OIL_PLATFORM, FIXED2_LIT(2.5, 14.5), 3);
     check();
     CHECK(level.outcome == OUTCOME_NONE);
-    kill(platform);
+    kill(refinery);
     check();
-    CHECK(level.outcome == OUTCOME_VICTORY && refinery->hp > 0);
+    CHECK(level.outcome == OUTCOME_VICTORY);
+    return 0;
+}
+
+static int      lordaeron(void) {
+    fixture(14, true, 0);
+    mobj_t *farm      = spawn(MT_PIG_FARM,         FIXED2_LIT( 4.5,  4.5), 0);
+    mobj_t *transport = spawn(MT_HUMAN_TRANSPORT,  FIXED2_LIT(10.5, 10.5), 6);
+    mobj_t *tanker    = spawn(MT_HUMAN_OIL_TANKER, FIXED2_LIT(12.5, 12.5), 2);
+    mobj_t *scout     = spawn(MT_FLYING_MACHINE,   FIXED2_LIT(14.5, 14.5), 1);
+    spawn(MT_HUMAN_WALL, FIXED2_LIT(20.5, 20.5), 1);
+    check();
+    CHECK(level.outcome == OUTCOME_NONE);
+    kill(transport);
+    kill(tanker);
+    check();
+    CHECK(level.outcome == OUTCOME_NONE);
+    kill(scout);
+    check();
+    CHECK(level.outcome == OUTCOME_VICTORY);
+    W2_VictoryReset();
+    kill(farm);
+    spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(11.5, 17.5), 6);
+    check();
+    CHECK(level.outcome == OUTCOME_DEFEAT);
     return 0;
 }
 
@@ -411,17 +444,18 @@ static int      contacts(void) {
 /* drive the 52 handlers selected by 0x48d4c with all positive goals
  * available, varying the last opponent, its slot and completion state.
  * The CD runs use the same zero-based UNIT type numbers and slot order. */
-static int      campaigns(void) {
+static int      campaigns(bool fleet) {
     static const uint8_t roster[] = {2, 2, 2, 2, 8, 10, 20, 21, 22, 23, 24, 25, 44, 46, 47, 49, 52, 53, 58, 58, 58, 58, 60, 71, 73, 73, 73, 73, 73, 86, 86, 86, 86, 91, 101, 102};
     static const uint32_t expected[][2] = {
         {0x4f730e45, 0x4f730e45}, {0x3634449f, 0x3634449f}, {0x61d5b2ed, 0x4f730e45}, {0x3f15122d, 0x4f730e45},
-        {0xe083dc0d, 0xbb207d7d}, {0x2003fba5, 0x2003fba5}, {0x469abc65, 0x4f730e45}, {0xded7e8dd, 0xded7e8dd},
+        {0xb8cc40a7, 0x8455a167}, {0x2003fba5, 0x2003fba5}, {0x469abc65, 0x4f730e45}, {0xded7e8dd, 0xded7e8dd},
         {0x803e126d, 0x4f730e45}, {0x1d61600d, 0x1d61600d}, {0xc3892a3f, 0xc3892a3f}, {0x5d8d3d6f, 0x67c02e47},
-        {0xb6ebe2bd, 0x8620de95}, {0xdb84aebf, 0x4f730e45}, {0x81a61b3f, 0x81a61b3f}, {0xdb40297f, 0xdb40297f}
+        {0xb6ebe2bd, 0x8620de95}, {0xdb84aebf, 0x4f730e45}, {0x81a61b3f, 0x81a61b3f}, {0xdb40297f, 0xdb40297f},
+        {0x31b82d97, 0x31b82d97}
     };
     static const uint8_t cases[][2] = {
         { 0,  0}, { 0,  0}, { 0,  0}, { 1,  1}, { 1,  1}, { 1,  0}, { 2,  1},
-        { 1,  3}, { 0,  0}, { 0,  1}, { 1,  1}, { 4,  1}, { 1,  1}, { 0,  1},
+        { 1,  3}, { 0,  0}, { 0,  1}, { 1,  1}, { 4,  1}, { 1,  1}, { 0, 16},
         { 0,  5}, { 1,  1}, { 6,  1}, { 7,  1}, { 8,  9}, {10,  1},
         {11, 12}, { 1,  1}, {13, 14}, { 1, 15}, { 1, 10}, { 0,  1}
     };
@@ -430,11 +464,14 @@ static int      campaigns(void) {
         int race   = entry & 1;
         int number = entry / 2 + 1;
         int me     = race ? 5 : 1;
+        if (fleet && number != (race ? 14 : 12)) {
+            continue;
+        }
         fixture(number, race, me);
         uint16_t      regions[32 * 32] = {0};
         w2_pud_t     *pud     = level.native_data;
         w2_mission_t *mission = level.mission;
-        mobj_t        foe     = {.hp = 1};
+        mobj_t        foe     = {.hp = 1, .allegiance = ALLEGIANCE_ENEMY};
         mobj_t       *units[sizeof(roster) + 2];
         pud->regions = regions;
         for (int p = 0; p < 8; ++p) {
@@ -486,13 +523,13 @@ static int      campaigns(void) {
                     ++total;
                 }
             }
-            printf("CD %02d%c mode %d, digest %08x\n", number, race ? 'o' : 'h', mode, digest);
+            printf("%s %02d%c mode %d, digest %08x\n", number == (race ? 14 : 12) ? "Wargus" : "CD", number, race ? 'o' : 'h', mode, digest);
             CHECK(digest == expected[cases[entry / 2][race]][mode]);
         }
         pud->regions = NULL;
     }
-    CHECK(total == 67704);
-    puts("PASS: 67,704 last-opponent cases across all 52 CD campaign maps");
+    CHECK(total == (fleet ? 2604 : 67704));
+    printf("PASS: %d last-opponent cases\n", total);
     return 0;
 }
 
@@ -509,15 +546,23 @@ static int      cadence(void) {
     return 0;
 }
 
-int             main(void) {
+int             main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--fleet")) {
+        RTS_RUN(campaigns(true));
+        RTS_RUN(mission12());
+        RTS_RUN(lordaeron());
+        P_FreeLevel(&level);
+        return 0;
+    }
     RTS_RUN(balance());
     RTS_RUN(cadence());
     RTS_RUN(contacts());
-    RTS_RUN(campaigns());
+    RTS_RUN(campaigns(false));
     RTS_RUN(mission1());
     RTS_RUN(mission2()); RTS_RUN(mission2_needs_circle()); RTS_RUN(mission3());
     RTS_RUN(no_opponents()); RTS_RUN(mission7()); RTS_RUN(mission8()); RTS_RUN(mission9());
     RTS_RUN(mission10()); RTS_RUN(mission11()); RTS_RUN(mission12()); RTS_RUN(mission14());
+    RTS_RUN(lordaeron());
     RTS_RUN(orc_and_defaults());
     P_FreeLevel(&level);
     puts("PASS: CD objectives 2-14, prisoner identity, unique arrivals, naval and elimination rules");

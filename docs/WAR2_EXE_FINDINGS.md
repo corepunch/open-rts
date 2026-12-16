@@ -3571,3 +3571,56 @@ farm. Each player finishes with six workers, two farms and exactly five
 training fees paid. The peers compare the consistency digest over all
 3,600 tics. `test_hud` compares the localized warning pixels after a
 new selection and checks that the warning clears on release.
+
+## Naval campaign rules compared with Wargus (2026-12-16)
+
+The DOS observations above apply to the English and Russian CD 2X LE
+executable with SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The following are deliberate choices for Open RTS based on the
+[pinned campaign and spell sources](../REFERENCES.md#warcraft-ii-naval-campaigns-and-spell-targets-2026-12-16).
+The earlier CD observations remain useful for comparison.
+
+- **Crestfall.** The CD's 0x47ed4 checks opposing transports, shipyards
+  and platforms. Wargus checks completed Orc transports, shipyards and
+  refineries owned by slot zero. The initial port has one transport,
+  four yards and three refineries. The objective text in the English
+  and Russian briefing and F10 menu follows this change. The Human 12
+  spell mask changes from `0x1000db` to `0x1003db`, enabling Polymorph
+  and Blizzard research at the mage tower.
+- **Lordaeron.** Wargus counts hostile players with any surviving
+  non-wall unit, including a tanker, transport or flying scout. On
+  both maps the player's last unit or building keeps the player in
+  the game. Network games retain the separate CD elimination rules.
+- **Healing and Exorcism.** A paladin spends six mana per missing HP
+  or four per undead HP on the selected unit. The CD's 40 HP limit
+  at 0x39336 and ring scan at 0x39388 do not apply. With 255 mana the
+  paladin heals 42 HP. Killing a three-HP target uses 12 mana and
+  leaves other nearby undead unharmed.
+- **Passengers.** Flame Shield costs 50 mana and spawns five effects
+  lasting 600 through 628 tics at seven-tic intervals. Each one follows
+  the transport while the subject is aboard, then follows the passenger
+  again. The carrier is excluded from that shield's damage. In a
+  96-tic test the adjacent ship loses 60 HP. Manual casts can stack.
+  An invisible demolition squad can board and land alive. Unholy Armor
+  kills a volatile target immediately. On an unprotected unit with 101 HP
+  the same spell leaves 51 HP and grants protection for 500 tics.
+- **Movement and targeting.** Haste and Slow each replace the opposing
+  effect for 1,000 tics. The 128-pixel transport route takes 126 tics
+  slowed and 64 at either normal speed or with Haste. Its movement
+  waits are already at the one-tic minimum. Unit spells follow the
+  target. Blizzard and Death and Decay use the selected cell even if a
+  ship moves away, with five fields of eleven delayed effects per volley.
+- **Navigation.** The CD boarding range and six-slot handoff still
+  apply. The local ship can now choose a berth connected to both
+  the passenger's land region and its own sea region. Lumber workers
+  retry from their current position after a failed route. Friendly
+  flyers reserve separate destinations and idle flyers separate on
+  the air layer. This still permits crossing paths in flight.
+
+Run `test_campaign data/WAR2 --fleet`, `test_obj_human --fleet`,
+`test_transport`, `test_naval`, `test_animation`, `test_ai`, `test_harvest`
+and `test_movement` with dummy SDL video and audio. The
+[campaign report](WAR2_PORTAL.md#two-naval-missions-with-spellcasters)
+separates the staged checks from two full games. Exact frame timing
+against a running Stratagus build and other strategies remain unverified.
