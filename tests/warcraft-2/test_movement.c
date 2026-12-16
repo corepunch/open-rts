@@ -139,6 +139,173 @@ static int narrow_turn(void) {
     return 0;
 }
 
+/* compare the raw destinations before open-rts finds free cells for
+ * overlapping orders. CD 0x3653c, 0x3668c with a 32x32 map. */
+static int formation(void) {
+    static const int      sizes[4]       = {1, 2, 4, 9};
+    static const uint32_t expected[2][4] = {
+        {0xe7229dc5, 0x540933d1, 0x58498775, 0xc75e3a79},
+        {0xe7229dc5, 0x0baf5dc5, 0x48d69dc5, 0x69b79dc5}
+    };
+    open_field();
+    mobj_t *units[9] = {0};
+    for (int j = 0; j < 9; ++j) {
+        units[j] = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(2.5, 3.5), 0), MT_FOOTMAN);
+        CHECK(units[j]);
+    }
+    for (int wall = 0; wall <= 1; ++wall) {
+        for (int s = 0; s < 4; ++s) {
+            uint32_t hash  = UINT32_C(2166136261);
+            int      n     = sizes[s];
+            int      scale = n > 1 ? n - 1 : 1;
+            for (int width = 0; width < 8; ++width) {
+                for (int height = 0; height < 8; ++height) {
+                    for (int j = 0; j < n; ++j) {
+                        int x = 13 + j * width / scale;
+                        int y = 14 + (j == n - 1 ? height : j * 5 % n * height / scale);
+                        units[j]->core.position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x, y}), 0);
+                    }
+                    for (int x = 0; x < 32; ++x) {
+                        for (int y = 0; y < 32; ++y) {
+                            ivec2_t slots[9];
+                            w2_order_slots(units, n, (ivec2_t){x, y}, wall, slots);
+                            for (int j = 0; j < n; ++j) {
+                                hash = (hash ^ slots[j].x) * UINT32_C(16777619);
+                                hash = (hash ^ slots[j].y) * UINT32_C(16777619);
+                            }
+                        }
+                    }
+                }
+            }
+            printf("CD formation, wall %d, group %d, digest %08x\n", wall, n, hash);
+            CHECK(hash == expected[wall][s]);
+        }
+    }
+    return 0;
+}
+
+/* CD 0x2a9b0 and 0x2aa08. A vessel presents its side, a projectile
+ * always points towards its destination. */
+static int facings(void) {
+    static const uint32_t expected[2][2] = {{0x5d21bf0d, 0x552f818d}, {0x8379f511, 0x80e2da95}};
+    open_field();
+    mobj_t *ship = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(17, 17), 0), MT_HUMAN_DESTROYER);
+    CHECK(ship);
+    for (int hull = 0; hull <= 1; ++hull) {
+        for (int building = 0; building <= 1; ++building) {
+            mobj_t  *target = P_SpawnMobj(fixed3_zero(), building ? MT_TOWN_HALL : MT_GRUNT);
+            uint32_t hash   = UINT32_C(2166136261);
+            CHECK(target);
+            int offset = building ? 2 * FIXED_ONE : FIXED_ONE / 2;
+            for (int y = 0; y < 32; ++y) {
+                for (int x = 0; x < 32; ++x) {
+                    target->core.position = (fixed3_t){FIXED_FROM_INT(x) + offset, FIXED_FROM_INT(y) + offset, 0};
+                    for (int dir = 0; dir < 8; ++dir) {
+                        ship->core.angle = direction_to_angle(dir, 8, ANG90, true);
+                        int facing = angle_to_direction(W2_AttackAngle(ship, target, hull), 8, ANG90, true);
+                        hash = (hash ^ facing) * UINT32_C(16777619);
+                    }
+                }
+            }
+            printf("CD facing, hull %d, building %d, digest %08x\n", hull, building, hash);
+            CHECK(hash == expected[hull][building]);
+        }
+    }
+    return 0;
+}
+
+static int move_orders(void) {
+    open_field();
+    consoleplayer = 0;
+    mobj_t *a = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(3.5, 3.5), 0), MT_FOOTMAN);
+    mobj_t *b = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(5.5, 3.5), 0), MT_FOOTMAN);
+    mobj_t *c = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5, 4.5), 0), MT_ARCHER);
+    CHECK(a && b && c);
+    ticcmd_t move = {.order = TC_ORDER, .count = 3, .units = {c->id, b->id, a->id}, .position = fixed3_from_fixed2(FIXED2_LIT(20.3, 14.8), 0)};
+    G_RunTiccmd(0, &move);
+    CHECK(fixed2_equal(a->movement.goal, FIXED2_LIT(19.5, 14.5)));
+    CHECK(fixed2_equal(b->movement.goal, FIXED2_LIT(21.5, 14.5)));
+    CHECK(fixed2_equal(c->movement.goal, FIXED2_LIT(20.5, 15.5)));
+    CHECK(a->movement.order_id && a->movement.order_id == b->movement.order_id && b->movement.order_id == c->movement.order_id);
+    for (int t = 0; t < 900 && (P_HasMoveOrder(a) || P_HasMoveOrder(b) || P_HasMoveOrder(c)); ++t) {
+        P_Ticker();
+    }
+    CHECK(a->movement.order_arrived && b->movement.order_arrived && c->movement.order_arrived);
+
+    /* a short patrol begins at each current position, including after Move */
+    ivec2_t start_a = fixed2_cell(fixed3_xy(a->core.position));
+    ivec2_t start_b = fixed2_cell(fixed3_xy(b->core.position));
+    ticcmd_t patrol = {.order = TC_PATH, .count = 2, .units = {a->id, b->id}, .path = {.mode = WP_BACKTRACK, .count = 1, .points = {{20, 6}}}};
+    G_RunTiccmd(0, &patrol);
+    CHECK(!a->move_only && !b->move_only && a->waypoints.count == 2 && b->waypoints.count == 2);
+    CHECK(ivec2_equal(a->waypoints.points[1], start_a) && ivec2_equal(b->waypoints.points[1], start_b));
+    CHECK(!ivec2_equal(a->waypoints.points[0], b->waypoints.points[0]));
+    bool returned = false;
+    for (int t = 0; t < 900 && !returned; ++t) {
+        P_Ticker();
+        returned = a->waypoints.current == 1 && b->waypoints.current == 1;
+    }
+    CHECK(returned);
+    return 0;
+}
+
+static int follow_orders(void) {
+    open_field();
+    consoleplayer = 0;
+    mobj_t *escort = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(3.5, 5.5), 0), MT_FOOTMAN);
+    mobj_t *leader = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(8.5, 5.5), 0), MT_KNIGHT);
+    CHECK(escort && leader);
+    ticcmd_t join = {.order = TC_ORDER, .count = 1, .units = {escort->id}, .position = leader->core.position, .target = leader->id};
+    ticcmd_t go   = {.order = TC_MOVE,  .count = 1, .units = {leader->id}, .position = fixed3_from_fixed2(FIXED2_LIT(20.5, 5.5), 0)};
+    ticcmd_t stop = {.order = TC_STOP,  .count = 1, .units = {escort->id}};
+    G_RunTiccmd(0, &join);
+    for (int t = 0; t < 220; ++t) {
+        P_Ticker();
+    }
+    CHECK(escort->target == leader && !P_HasMoveOrder(escort) && W2_Distance(escort, leader) == 1);
+    G_RunTiccmd(0, &go);
+    for (int t = 0; t < 650; ++t) {
+        P_Ticker();
+    }
+    CHECK(escort->target == leader && W2_Distance(escort, leader) == 1 && leader->movement.order_arrived);
+    /* a follower approaching from east or south must close the same gap
+     * as one approaching from the opposite direction */
+    go.position = fixed3_from_fixed2(FIXED2_LIT(6.5, 5.5), 0);
+    G_RunTiccmd(0, &go);
+    for (int t = 0; t < 750; ++t) {
+        P_Ticker();
+    }
+    fixed2_t gap = fixed2_sub(fixed3_xy(leader->core.position), fixed3_xy(escort->core.position));
+    CHECK(leader->movement.order_arrived && !P_HasMoveOrder(escort) && abs(gap.x) <= FIXED_ONE && abs(gap.y) <= FIXED_ONE);
+    G_RunTiccmd(0, &stop);
+    CHECK(!escort->target && !escort->w2.march && !P_HasMoveOrder(escort));
+    G_RunTiccmd(0, &join);
+    P_RemoveMobj(leader);
+    P_Ticker();
+    CHECK(!escort->target && !escort->w2.march && !P_HasMoveOrder(escort));
+    return 0;
+}
+
+/* a neighbour touches the unit at the narrow entrance. Separating the
+ * pair must not cause a replan to the same turn every four tics. */
+static int breach(void) {
+    open_field();
+    w2_mark_footprint(0,  9, (isize2_t){8,  1});
+    w2_mark_footprint(9,  9, (isize2_t){23, 1});
+    mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(8.5,  8.5), 0), MT_GRUNT);
+    mobj_t *near = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(7.74, 8.3), 0), MT_GRUNT);
+    CHECK(unit && near && P_MoveUnitTo(&level, unit, FIXED2_LIT(8.5, 12.5)));
+    P_SeparateUnits(&level);
+    CHECK(unit->core.position.x == FIXED_LIT(8.5));
+    for (int t = 0; t < 300 && P_HasMoveOrder(unit); ++t) {
+        P_Ticker();
+        CHECK(P_CheckPosition(&level, unit, fixed3_xy(unit->core.position)));
+        CHECK(!unit->movement.replans);
+    }
+    CHECK(unit->movement.order_arrived && fixed2_equal(fixed3_xy(unit->core.position), FIXED2_LIT(8.5, 12.5)));
+    return 0;
+}
+
 int        main(void) {
     G_InitGame();
     P_InitThinkers();
@@ -158,6 +325,11 @@ int        main(void) {
     RTS_RUN(check_oblique());
     RTS_RUN(blocked_turn());
     RTS_RUN(narrow_turn());
+    RTS_RUN(formation());
+    RTS_RUN(facings());
+    RTS_RUN(move_orders());
+    RTS_RUN(follow_orders());
+    RTS_RUN(breach());
     P_FreeLevel(&level);
     puts("PASS: 17 movement cycles, diagonal and oblique routes with stable GRP facings");
     return 0;

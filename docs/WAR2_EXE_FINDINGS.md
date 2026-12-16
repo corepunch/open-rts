@@ -3077,3 +3077,179 @@ selects reachable sites. It issues ordinary orders and advances the world
 until the mission ends. No resources, positions, units or victory flags
 are injected during these six runs. For the other 46 missions the tests
 still stage the objective conditions separately from the opening soak.
+
+## CD 2X 1.3 movement orders and defence (2026-12-16)
+
+The same English and Russian LE executable has SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The comparisons used the relocated code at 0x10000 and data at 0x80000.
+In the isolated qemu-i386 runs, initialize the UDTA fields with MAINDAT
+472 via descriptor pairs 0x88980 through 0x88a80. Set 0x80322 to the map
+width and provide terrain, region, ground and air planes at the pointers
+in 0x8ffa0, 0x8ff8c, 0x8ffa8 and 0x8ff90. The actor stride is 132 bytes.
+Each digest below uses the word fold from the preceding section.
+
+### Orders, movement and facing
+
+**Confirmed.** 0x32c68 dispatches a context order per selected unit through
+the entries at 0x849cc, indexed by the byte at 0x9916c plus the unit type.
+0x36720 handles explicit orders. Both call 0x43a40. 0x43dac installs the
+target pointer at +0x80 and goal coordinates at +0x7c and +0x7e.
+0x4508c writes the pending order at +0x27. 0x44ec8 transfers it to +0x26
+on an order marker. Slot 60 denotes no pending order.
+
+For a reference click put the acting player at 0x8fb77 and selected
+pointers in that player's nine entries at 0x96050. Give the acting unit
+idle order 2, visibility byte +0x21 equal to 255 and owner +0x24 equal
+to zero. Mark owner 1 hostile at 0x804bb. Call 0x32c68 with X in EAX,
+Y in EDX and the picked unit in EBX, zero for terrain. Inspect +0x27.
+
+| Context | Handler | Observed order |
+| --- | --- | --- |
+| Fighter on empty terrain | 0x32bbc, 0x2df1c | 3, move |
+| Own mobile unit | 0x2df1c | 6, follow, then 7 on arrival |
+| Own transport clicked by a land unit | 0x2dd84 | 34, board |
+| Hostile unit clicked by a fighter | 0x32bbc, 0x2e0bc | 9, attack a unit |
+| Wall under a fighter's cursor | 0x32bbc | 11, attack the wall |
+| Empty worker on a mine or forest | 0x32aac, 0x2de40 | 23, harvest |
+| Loaded worker clicking a matching depot | 0x32aac | 24, deliver |
+| Worker clicking an injured building | 0x32aac | 27, repair |
+| Empty tanker on an owned platform, loaded tanker at a shipyard | 0x32a58 | 23 or 24, according to cargo |
+
+**Correction.** An ordinary right-click to move has flags 0x0004 in
+0x846c2. The moving dispatcher at 0x3008c does not acquire targets in
+that order. Attack on an empty cell selects order 10 and can react to
+being attacked through 0x19100. Patrol (5) stores the starting point at
++0x64 and +0x66 in 0x2e010 and exchanges ends at 0x19de0. Each selected
+actor receives its own return point. The open-rts route book remains
+available. An escort follows the saved actor reference across stops.
+`test_movement`, `test_transport`, `test_harvest`, `test_hud` and
+`test_save` exercise command delivery, including a mixed selection,
+a more distant depot and restoring a follow order.
+
+0x3653c measures the selection's bounding box and mean on each axis.
+Clicking inside the box or on either wall flag disables translation.
+Otherwise each axis spanning at most three cells preserves offsets from
+its truncated mean. 0x3668c clamps the translated origins to the map.
+`test_movement` checks eight digests for groups of 1, 2, 4 and 9 on a
+32 by 32 map. Use the same positions as the test for each pair of spans
+0 through 7. Fold X and Y in group order at every destination, with and
+without wall bit 4. All 2,097,152 individual destinations matched before
+resolving collisions.
+
+0x2a920 uses a half-axis threshold for eight facings. 0x2a9b0 aims a tile
+into a building. 0x2aa08 uses the previous facing and table 0x834d9 to
+present the side of a surface ship. Set its anchor to (16,16) and aim at
+every cell with a grunt or town hall and eight previous headings. Compare
+the low byte of EAX for both calls. The four digests in `test_movement`
+cover 32,768 headings.
+
+**Adaptation.** The shared planner still reserves the nearest free cell
+for coincident destinations. The map can accommodate larger selections
+than the CD. Shared crowd separation used to knock a unit off the axis
+of a one-cell breach by less than a pixel. Replanning then exhausted
+all eight attempts. The Warcraft II steering check now preserves the
+lateral coordinate while entering the gap. This fixes both mission 2
+breaches without modifying the terrain or reducing collision radii.
+
+### Acquisition, range and defensive response
+
+**Correction.** 0x18a50 selects a search rectangle using the current order's
+flags. A human player's idle unit uses attack range. A patrol can use the
+larger human reaction radius from 0x99214. Computer fighters use 0x992f0.
+Towers include an extra column and row on the far side. Targets need to
+intersect the rectangle at 0x189dc. UDTA 0x98920 gives ships and flyers
+one cell in this calculation even when they require two for navigation.
+0x1f990 measures the longer axis from the attacker's anchor to the target,
+accounting for building size. For automatic targeting the minimum comes
+from 0x81924 minus one for nonzero entries. The direct reach check for
+order 9 at 0x2fde0 omits that minimum. A close siege shot may overshoot.
+
+In `test_combat` use a 32 by 32 sample grid with one candidate per call.
+Set the count at 0x97f0c to one, put the candidate pointer at 0x975a8 and
+set its visibility mask at +0x21 to 255. Use the same slot and hostility
+setup as the click test. Position the attacker at (16,16). Test PUD types
+0, 4, 8, 30, 32, 42, 96 and 98 against types 1, 30, 43 and 75 at every
+sample point. Set the sea or flying bit in the target word at +0x14.
+The four modes are a direct search (EDX = 1), human idle, computer idle
+and human patrol. Towers use order 14 throughout. Fold whether the function
+returned the candidate, then combine the four digests starting at zero.
+All 131,072 decisions matched. For the six mobile types also compare
+0x2fde0 with order 9 and the same target at +0x80. The 24,576 additional
+samples matched. These tests check isolated eligibility and reach. Ties
+between multiple equally ranked units still use open-rts thinker order.
+
+**Confirmed.** When a unit or building takes damage, 0x21390 calls
+0x1931c before checking the armor spell. The first hostile source at
++0x4c causes 0x18e88 to alert idle fighters of the same owner.
+The search extends two tiles for a human player's land unit, four for
+a ship and thirteen for a computer player. Its lower Y bound is unusual.
+0x18650 starts three rows earlier and this caller only retests X.
+A posted computer guard with bit 2 at +0x57 also needs to be within
+four tiles of the victim (0x190bd). 0x2beb4 sets the flag for assigned
+map guards. Workers, volatile units, mages, death knights and towers are
+excluded from this call for help. They retain their separate behaviours.
+
+For the eight response digests move one footman over (6,6) through
+(45,45). Call 0x18e88 with the victim at (24,24) and an opposing archer
+at (32,28). Record whether pending order 12 was set. Stub 0x28ee0 to
+avoid changing the test guard's post. The victim is a footman, destroyer
+or town hall. In 12,800 positions the eligible counts were 40, 108, 88
+for the human, 810, 810, 990 for the computer and 81, 144 for the posted
+cases. All eight digests matched. Open-rts additionally checks player
+visibility and uses a saved reference to avoid repeated alerts. During
+escort that reference holds the leader.
+
+### Sustained ground fire
+
+**Disproven.** The previous single-shot interpretation of ground fire
+failed the CD test. 0x367a7 admits
+only UDTA flag 0x4000 (types 4, 5, 32 and 33). 0x2e114 selects order 17
+or approach order 18. 0x19d0c returns to 17 after the approach. 0x19aa4
+repeats the release through 0x10ed8. A wall attack uses order 11 and
+0x1971f checks for a wall before the next cycle. An explicit ground order
+keeps the point even if a unit there moves away.
+
+`test_ground_attack` starts at anchor (16,16), fires at (20,16) and checks
+799 tics. The reference run used 0x44ec8, the interpreter at 0x10b8c
+and the callback at 0x8436c indexed by +0x26. Count allocated records
+at the pointer in 0x910e4 without advancing the projectiles. For the
+wall case clear terrain bit 4 on tic 310. The first two launches occur
+in both cases. Only the point order continues for the next pair.
+
+| PUD type | Observed point release tics |
+| --- | --- |
+| 4, ballista | 29, 229, 429, 629 |
+| 5, catapult | 4, 204, 404, 604 |
+| 32 and 33, capital ships | 4, 234, 464, 694 |
+
+### Integrated checks and limits
+
+Both languages and the sanitizer build produced identical
+`test_campaign data/WAR2 --soak` logs. The second mission scripts stop
+at guard posts and explicitly attack the wall. The Human script now
+breaks through at (5,9) and clears the gate for returning archers. The
+naval scripts regroup off the eastern platform before committing ships.
+
+| CD mission | Last tic | Simulation digest |
+| --- | ---: | --- |
+| Human 2 | 4,981 | `3d86c89f` |
+| Orc 2 | 7,291 | `0891a45d` |
+| Human 3 | 48,031 | `e8c624fb` |
+| Orc 3 | 48,541 | `a6251993` |
+
+Both first missions still win at 16,171 and 15,631 tics. The unattended
+9,000-tic run again left 51 missions active. Human 25 lost Turalyon at
+tic 8,641. The other 46 missions have staged objective checks.
+
+`test_match --opening` now sends the new fighters to escort workers
+and starts a patrol before surrender. Two independent peers compared
+the simulation every tic on HOURGLAS, EARS and ARENA. Two Linux mcview
+clients also exercised training, patrol, follow, formation changes and
+successive surrenders in a real WASM session on scenario 228.
+
+**Unknown.** Exact crowd queues, approach to unreachable shores, the
+duration of each command transition in a running battle, defender
+decisions with multiple simultaneous threats and recovery of a patrol
+after pursuit still need full-session comparisons. The isolated checks
+do not establish a percentage for the whole game.

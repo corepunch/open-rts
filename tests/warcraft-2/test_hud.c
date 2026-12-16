@@ -436,7 +436,7 @@ static int test_hud(const char *capture, bool orc) {
     G_Responder(&app, &level, units.items, units.count, &unit, &sprites, gameinfo, &event);
     ticcmd_t command;
     G_BuildTiccmd(&command);
-    CHECK(command.order == TC_ORDER && command.count == 1 && command.units[0] == worker_unit->id);
+    CHECK(command.order == TC_ORDER && command.count == 1 && command.units[0] == worker_unit->id && command.target == units.items[mine_hit]->id);
     netactive = false;
     G_RunTiccmd(consoleplayer, &command);
     CHECK(worker_unit->harvest.phase == HARVEST_PHASE_TO_MINE);

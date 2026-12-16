@@ -2261,6 +2261,7 @@ void w2_build_info(void) {
         .selection_marker = { .style = SELECTION_STYLE_DEFAULT },
         .draw_underlays   = w2_draw_selection,
         .draw_overlays    = w2_draw_buffs,
+        .mobj_ticker      = w2_tick_follow,
         .sound            = &w2_soundinfo,
         .draw_fog         = w2_draw_fog,
         .can_board        = w2_can_board,

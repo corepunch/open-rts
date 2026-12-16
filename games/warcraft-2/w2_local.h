@@ -8,6 +8,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* contextual orders from the CD selection dispatcher */
+void w2_order_slots(mobj_t *const *units, int count, ivec2_t goal, bool wall, ivec2_t *slots);
+void w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target);
+void w2_tick_follow(mobj_t *unit);
+bool w2_return_to(mobj_t *unit, mobj_t *depot);
+
 /* CD 0x4340c, 0x44fc0 and MAINDAT 278 slots 2 and 5 */
 enum { W2_SITE_STEP = 12, W2_ORDER_STEP = 5, W2_ORDER_START = 3 + 10 };
 int  w2_order_progress(const production_t *queue);

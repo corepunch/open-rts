@@ -577,11 +577,14 @@ static void unload_one(const menu_t *menu, uint32_t passenger) {
 
 static void order_at(const menu_t *menu, int kind) {
     fvec2_t goal = cursor_goal(menu);
-    if (kind == CK_REPAIR || kind == CK_BOARD) {
-        int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL,
-                             hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
-        if (hit >= 0) G_SelectedTiccmd(kind == CK_REPAIR ? TC_REPAIR : TC_BOARD, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal),
-                                      hudview.units[hit]->id);
+    if (kind == CK_REPAIR || kind == CK_BOARD || kind == CK_MOVE) {
+        int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL, hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
+        if (kind == CK_MOVE) {
+            uint32_t target = hit >= 0 && hudview.units[hit]->owner == consoleplayer ? hudview.units[hit]->id : 0;
+            G_SelectedTiccmd(TC_MOVE, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), target);
+        } else if (hit >= 0) {
+            G_SelectedTiccmd(kind == CK_REPAIR ? TC_REPAIR : TC_BOARD, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), hudview.units[hit]->id);
+        }
         return;
     }
     if (kind == CK_GROUND) {
@@ -589,30 +592,18 @@ static void order_at(const menu_t *menu, int kind) {
         return;
     }
     if (kind == CK_PATROL) {
-        mobj_t *own = NULL;
-        living_selected(&own);
-        if (own) {
-            waypoints_t route = {.count = 2, .mode = WP_LOOP,
-                .points = {fvec2_cell(fixed3_xy_to_fvec2(own->core.position)), fvec2_cell(goal)}};
-            G_PathOrder(hudview.units, hudview.unit_count, &route);
-        }
+        /* each peer takes the return point from each unit at command time */
+        waypoints_t route = {.count = 1, .mode = WP_BACKTRACK, .points = {fvec2_cell(goal)}};
+        G_PathOrder(hudview.units, hudview.unit_count, &route);
         return;
     }
     if (kind == CK_ATTACK) {
-        int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL,
-                             hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
+        int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL, hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
         if (hit >= 0 && hudview.units[hit]->owner != consoleplayer && hudview.units[hit]->hp > 0) {
-            G_SelectedTiccmd(TC_ATTACK, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal),
-                             hudview.units[hit]->id);
+            G_SelectedTiccmd(TC_ATTACK, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), hudview.units[hit]->id);
             return;
         }
-        /* Stratagus DoRightButton_Attack: a wall of the other race is attacked, not walked onto. */
-        ivec2_t cell = {(int)goal.x, (int)goal.y};
-        if (W2_WallRace(cell) == (orc_side() ? 1 : 2)) {
-            G_SelectedTiccmd(TC_ATTACK_GROUND, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), 0);
-            return;
-        }
-        G_SelectedTiccmd(TC_MOVE, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), 0);
+        G_SelectedTiccmd(TC_ATTACK, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), 0);
         return;
     }
     G_SelectedTiccmd(kind == CK_HARVEST ? TC_HARVEST : kind == CK_UNLOAD ? TC_UNLOAD : TC_MOVE,
@@ -703,8 +694,7 @@ static void on_command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     const cmd_t *cmd = &shown[slot];
     if (action == MA_TARGET) {
         if (cmd->kind == CK_SPELL) {
-            int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL,
-                                 hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
+            int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL, hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
             ticcmd_t order = {.order = TC_SPELL, .product = cmd->arg,
                 .position = fixed3_from_fixed2(fixed2_from_fvec2(cursor_goal(menu)), 0),
                 .target = hit >= 0 ? hudview.units[hit]->id : 0};

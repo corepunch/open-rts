@@ -347,9 +347,19 @@ See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and test
   The computer adjusts lumber assignments between trips and assigns
   repairs below three quarters of maximum HP. The Wargus-derived plans
   remain available for missing programs or custom factions.
-- Stand ground limits acquisition to attack range. Repair uses a worker
-  order. Ordinary repairs cost one gold and one lumber every second
-  stroke on the target. Save data includes campaign progress, cooldowns,
+- Right-click orders are resolved per selected actor. A worker can take
+  cargo to a chosen depot or repair a damaged building. Land units board
+  their own transports and follow other friendly units. A compact group
+  keeps its offsets independently on each axis. A patrol takes each unit's
+  own starting cell as its return point.
+- Idle human fighters and units standing ground search within attack
+  range. Patrols and computer units can react farther away. Nearby idle
+  defenders respond to attacks on a friendly unit or building. Surface
+  ships turn broadside when firing. Explicit ground fire from siege
+  units and capital ships repeats until replaced. Attacking a wall by
+  right-click ends when the wall falls. See the [CD order comparisons](WAR2_EXE_FINDINGS.md#cd-2x-13-movement-orders-and-defence-2026-12-16).
+- A worker spends one gold and one lumber every second repair stroke
+  on the target. Save data includes campaign progress, cooldowns,
   active projectile steps and computer program state.
 - The advanced build page is shown only when the player owns a lumber mill
   (PUD 76 or 77) or a keep, stronghold, castle, or fortress (PUD 88–91).
@@ -369,7 +379,7 @@ See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and test
 
 ## Unknown
 
-- Exact group movement, turns around moving blockers and naval routing.
+- Exact crowd queues, turns around moving blockers and naval routing.
 - Whether retail draws a damage frame. Frame 0 is the intact picture and
   frame 1 the half-built one (Wargus `main` frame 1 at 50%); every
   buildable structure's GRP holds exactly those two.

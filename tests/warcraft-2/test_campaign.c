@@ -81,26 +81,33 @@ static int     escort(RtsGameModel *model) {
         ticorder_t order;
         ivec2_t    cell;
     } command_t;
+    /* advance to each post, then stop to engage its defenders. Keep
+     * the exit clear for the prisoners once the stockade is breached. */
     static const command_t human[] = {
-        {   1, TC_ORDER,         { 5, 5}},
-        { 850, TC_ORDER,         { 5, 6}},
-        {1520, TC_ORDER,         { 6, 4}},
-        {2000, TC_ORDER,         { 5, 5}},
-        {2500, TC_ORDER,         { 6, 4}},
-        {2800, TC_ATTACK_GROUND, {10, 6}},
-        {3800, TC_ORDER,         { 5, 4}}
+        {   1, TC_ATTACK,        {18, 22}},
+        { 450, TC_STOP,          { 0,  0}},
+        {1150, TC_ATTACK,        {11, 15}},
+        {1450, TC_STOP,          { 0,  0}},
+        {2200, TC_ATTACK,        { 5, 11}},
+        {2380, TC_STOP,          { 0,  0}},
+        {3200, TC_ATTACK_GROUND, { 5,  9}},
+        {3950, TC_ATTACK,        { 5,  5}},
+        {4390, TC_MOVE,          {16, 14}}
     };
     static const command_t horde[] = {
-        {   1, TC_ORDER,         {51, 13}},
-        { 830, TC_ORDER,         {51, 14}},
-        {1500, TC_ORDER,         {51, 14}},
-        {2000, TC_ORDER,         {51, 14}},
-        {2500, TC_ORDER,         {51, 14}},
-        {2800, TC_ATTACK_GROUND, {51, 11}},
-        {3600, TC_MOVE,          {51, 13}},
-        {3700, TC_ORDER,         {33,  8}},
-        {4450, TC_ORDER,         {15, 10}},
-        {5250, TC_ORDER,         { 4, 25}}
+        {   1, TC_ATTACK,        {54, 27}},
+        { 500, TC_STOP,          { 0,  0}},
+        {1100, TC_ATTACK,        {57, 16}},
+        {1510, TC_STOP,          { 0,  0}},
+        {2200, TC_ATTACK,        {51,  9}},
+        {2520, TC_STOP,          { 0,  0}},
+        {3250, TC_ATTACK_GROUND, {51, 11}},
+        {3780, TC_MOVE,          {51, 13}},
+        {4000, TC_ATTACK,        {33,  8}},
+        {4400, TC_STOP,          { 0,  0}},
+        {5100, TC_ATTACK,        {15, 10}},
+        {5650, TC_STOP,          { 0,  0}},
+        {6400, TC_ATTACK,        { 4, 25}}
     };
 
     uint32_t army[9]      = {0};
@@ -122,7 +129,7 @@ static int     escort(RtsGameModel *model) {
     size_t           count   = orc ? sizeof(horde) / sizeof(*horde) : sizeof(human) / sizeof(*human);
     size_t           next    = 0;
     ivec2_t          circle  = orc ? (ivec2_t){3, 41} : (ivec2_t){31, 37};
-    ivec2_t          wall    = orc ? (ivec2_t){51, 11} : (ivec2_t){10, 6};
+    ivec2_t          wall    = orc ? (ivec2_t){51, 11} : (ivec2_t){5, 9};
     uint32_t         rescuer = 0;
     int              freed   = 0;
     CHECK(W2_WallAt(wall));
@@ -131,11 +138,11 @@ static int     escort(RtsGameModel *model) {
             const command_t *command  = &orders[next++];
             mobj_t          *group[9] = {0};
             int              selected = 0;
-            if (command->order == TC_MOVE) {
-                rescuer = army[4];
+            if (orc && command->order == TC_MOVE) {
+                rescuer = army[2];
             }
             for (int j = 0; j < fighters; ++j) {
-                if (command->order == TC_MOVE ? army[j] != rescuer : army[j] == rescuer) {
+                if (rescuer && (command->order == TC_MOVE ? army[j] != rescuer : army[j] == rescuer)) {
                     continue;
                 }
                 mobj_t *unit = P_MobjById(army[j]);
@@ -146,7 +153,7 @@ static int     escort(RtsGameModel *model) {
             }
             CHECK(G_SelectedTiccmd(command->order, group, selected, fixed2_cell_center(command->cell), 0));
         }
-        if (!orc || t >= 4500) {
+        if (!orc || t >= 5400) {
             for (int j = 0; j < captives; ++j) {
                 mobj_t *unit = P_MobjById(prisoners[j]);
                 if (unit && unit->owner == consoleplayer) {
@@ -188,7 +195,7 @@ static int     oil_fields(RtsGameModel *model) {
         {MT_HUMAN_OIL_PLATFORM, 44735, 45695}
     };
     ivec2_t field   = orc ? (ivec2_t){59, 1} : (ivec2_t){57, 57};
-    ivec2_t rally   = orc ? (ivec2_t){60, 3} : (ivec2_t){57, 53};
+    ivec2_t rally   = orc ? (ivec2_t){57, 13} : (ivec2_t){60, 50};
     int     sail    = orc ? 37900 : 23500;
     size_t  next    = 0;
     size_t  count   = sizeof(orders) / sizeof(*orders);

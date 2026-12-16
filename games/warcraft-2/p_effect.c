@@ -94,9 +94,8 @@ static bool launch(mobj_t *source, fixed3_t end, mobj_t *target, int drain) {
     if (!shot) {
         return true;
     }
-    const w2_effect_t *def   = &w2_effects[kind];
-    fixed2_t           delta = fixed2_sub(fixed3_xy(end), fixed3_xy(source->core.position));
-    shot->core.angle     = P_PointToAngle(delta.x, delta.y);
+    const w2_effect_t *def = &w2_effects[kind];
+    shot->core.angle     = W2_AttackAngle(source, target, false);
     shot->w2.fx.subject  = target ? target->id : 0;
     shot->w2.fx.basic    = W2_BasicDamage(source);
     shot->w2.fx.piercing = W2_PiercingDamage(source);

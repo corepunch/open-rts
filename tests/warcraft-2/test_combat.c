@@ -7,14 +7,13 @@
 
 #define CHECK(c) RTS_CHECK(c, "Warcraft II combat", #c)
 
-/* An open 24x20 field of plain land, as the harvest tests use. */
-static void fixture(void) {
+static void open_field(int width, int height) {
     P_FreeLevel(&level);
     P_InitThinkers();
     G_InitGame();
     consoleplayer = 0;
-    level.width = 24;
-    level.height = 20;
+    level.width  = width;
+    level.height = height;
     int cells = level.width * level.height;
     level.tile_ids = calloc((size_t)cells, sizeof(*level.tile_ids));
     level.blocked = calloc((size_t)cells, 1);
@@ -23,6 +22,10 @@ static void fixture(void) {
     level.speeds = calloc(1, sizeof(*level.speeds));
     level.speeds->class_count = 2;
     level.speeds->terrain[1][0] = 100;
+}
+
+static void fixture(void) {
+    open_field(24, 20);
 }
 
 /* Units stand at a cell centre; structures at the centre of their footprint
@@ -311,7 +314,7 @@ static int test_neutral_and_cowards(void) {
     return 0;
 }
 
-/* idle fighters respond outside melee range, guards stay on their tile */
+/* a human patrol and computer fighter can engage outside melee range */
 static int test_reaction(void) {
     fixture();
     mobj_t *footman = spawn(MT_FOOTMAN, 5, 5, 0);
@@ -321,6 +324,9 @@ static int test_reaction(void) {
     A_Look(grunt);
     CHECK(!footman->attack.target && grunt->attack.target == footman);
     grunt->core.position = fixed3_from_fixed2(FIXED2_LIT(9.5, 5.5), 0);
+    A_Look(footman);
+    CHECK(!footman->attack.target);
+    footman->waypoints = (waypoints_t){.mode = WP_LOOP, .count = 2, .points = {{12, 5}, {5, 5}}};
     A_Look(footman);
     CHECK(footman->attack.target == grunt && !P_InAttackRange(footman, grunt));
     tick(180);
@@ -338,6 +344,174 @@ static int test_reaction(void) {
     archer->w2.stand_ground = true;
     ogre->core.position = fixed3_from_fixed2(FIXED2_LIT(20.5, 6.5), 0);
     CHECK(P_AttackTarget(archer) == dragon);
+    return 0;
+}
+
+static int test_context_orders(void) {
+    fixture();
+    mobj_t  *footman = spawn(MT_FOOTMAN, 5, 5, 0);
+    mobj_t  *archer  = spawn(MT_ARCHER,  8, 6, 1);
+    ticcmd_t point   = {.order = TC_ORDER, .count = 1, .units = {footman->id}, .position = fixed3_from_fixed2(FIXED2_LIT(18.5, 5.5), 0)};
+    G_RunTiccmd(0, &point);
+    CHECK(P_HasMoveOrder(footman) && footman->move_only);
+    P_ProvokeMobj(footman, archer);
+    A_Look(footman);
+    CHECK(!footman->attack.target && P_HasMoveOrder(footman));
+    point.order = TC_ATTACK;
+    G_RunTiccmd(0, &point);
+    CHECK(footman->w2.march == W2_ADVANCE);
+    A_Look(footman);
+    CHECK(!footman->attack.target);
+    P_ProvokeMobj(footman, archer);
+    CHECK(footman->attack.target == archer);
+    point.order = TC_MOVE;
+    G_RunTiccmd(0, &point);
+    CHECK(!footman->attack.target && !footman->w2.march);
+    point.order    = TC_ORDER;
+    point.target   = archer->id;
+    point.position = archer->core.position;
+    G_RunTiccmd(0, &point);
+    CHECK(footman->attack.target == archer && !footman->move_only);
+    return 0;
+}
+
+/* the original 0x18e88 returned order 12 for each responder. Move a
+ * single idle footman across 40 by 40 candidate positions centred near
+ * a footman, destroyer or hall. The last two samples use posted guards. */
+static int test_alarm_area(void) {
+    static const struct {
+        int      type;
+        int      owner;
+        bool     posted;
+        uint32_t hash;
+    } cases[] = {
+        {MT_FOOTMAN,         0, false, 0x3ad6f645},
+        {MT_HUMAN_DESTROYER, 0, false, 0x153b5505},
+        {MT_TOWN_HALL,       0, false, 0x17fb371d},
+        {MT_FOOTMAN,         1, false, 0xce7ed7e5},
+        {MT_HUMAN_DESTROYER, 1, false, 0xce7ed7e5},
+        {MT_TOWN_HALL,       1, false, 0x78880757},
+        {MT_FOOTMAN,         1, true,  0xecda5a44},
+        {MT_TOWN_HALL,       1, true,  0x23376a55}
+    };
+    for (size_t s = 0; s < sizeof(cases) / sizeof(*cases); ++s) {
+        open_field(64, 64);
+        int      owner  = cases[s].owner;
+        mobj_t  *unit   = spawn(cases[s].type, 24, 24,  owner);
+        mobj_t  *enemy  = spawn(MT_ARCHER,     32, 28, !owner);
+        mobj_t  *guard  = spawn(MT_FOOTMAN,     1,  1,  owner);
+        uint32_t digest = UINT32_C(2166136261);
+        if (unit->type_id == MT_HUMAN_DESTROYER) {
+            unit->core.position = fixed3_from_fixed2(FIXED2_LIT(25, 25), 0);
+        }
+        guard->w2.guard_post = cases[s].posted;
+        for (int y = 6; y < 46; ++y) {
+            for (int x = 6; x < 46; ++x) {
+                guard->core.position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x, y}), 0);
+                guard->attack.target = NULL;
+                unit->target         = NULL;
+                W2_AlertDefenders(unit, enemy);
+                digest = (digest ^ (guard->attack.target == enemy)) * UINT32_C(16777619);
+            }
+        }
+        printf("CD defence, type %d, computer %d, posted %d, digest %08x\n", unit->type_id, owner, cases[s].posted, digest);
+        CHECK(digest == cases[s].hash);
+    }
+    return 0;
+}
+
+static int test_defenders(void) {
+    fixture();
+    mobj_t *hall    = spawn(MT_GREAT_HALL,       4,  5, 1);
+    mobj_t *source  = spawn(MT_ARCHER,          10,  6, 0);
+    mobj_t *guard   = spawn(MT_GRUNT,           12,  5, 1);
+    mobj_t *reserve = spawn(MT_AXETHROWER,      17,  4, 1);
+    mobj_t *peon    = spawn(MT_PEON,             7, 10, 1);
+    mobj_t *mage    = spawn(MT_DEATH_KNIGHT,     8, 10, 1);
+    mobj_t *sapper  = spawn(MT_GOBLIN_SAPPERS,   9, 10, 1);
+    mobj_t *posted  = spawn(MT_GRUNT,           11,  5, 1);
+    mobj_t *moving  = spawn(MT_GRUNT,            8,  2, 1);
+    mobj_t *hold    = spawn(MT_OGRE,             8,  3, 1);
+    guard->w2.guard_post  = 1;
+    posted->w2.guard_post = 1;
+    hold->w2.stand_ground = true;
+    CHECK(P_MoveUnitTo(&level, moving, FIXED2_LIT(14.5, 2.5)));
+    P_DamageMobj(hall, source, 5);
+    CHECK(hall->target == source && reserve->attack.target == source && posted->attack.target == source);
+    CHECK(!guard->attack.target && !peon->attack.target && !mage->attack.target && !sapper->attack.target);
+    CHECK(!moving->attack.target && !hold->attack.target);
+    reserve->attack.target = NULL;
+    P_DamageMobj(hall, source, 5);
+    CHECK(!reserve->attack.target);
+    P_RemoveMobj(source);
+    CHECK(!hall->target && !posted->attack.target);
+    source = spawn(MT_FOOTMAN, 10, 6, 0);
+    P_DamageMobj(hall, source, 5);
+    CHECK(reserve->attack.target == source);
+    return 0;
+}
+
+/* CD 0x18a50 with a single visible target. Columns select a direct
+ * search, an idle player, an idle computer and a player on patrol. */
+static int test_acquisition(void) {
+    static const struct {
+        int      type;
+        uint32_t hash[4];
+    } cases[] = {
+        {MT_FOOTMAN,            {0x8b923ddd, 0x8b923ddd, 0x246513f9, 0xc577fac5}},
+        {MT_BALLISTA,           {0x7eb15e68, 0x7eb15e68, 0x9d8dd8fc, 0x6f1e355c}},
+        {MT_ARCHER,             {0x53126fbb, 0x53126fbb, 0xbb0efb67, 0x47cf005b}},
+        {MT_HUMAN_DESTROYER,    {0x6656fec4, 0x6656fec4, 0x9979828c, 0x5c149db4}},
+        {MT_BATTLESHIP,         {0xbfac7704, 0xbfac7704, 0x49e6a804, 0x281f7cd4}},
+        {MT_GRYPHON_RIDER,      {0x53126fbb, 0x53126fbb, 0xe8872a43, 0x3ac68897}},
+        {MT_HUMAN_GUARD_TOWER,  {0x9e3b53dd, 0x9e3b53dd, 0x9e3b53dd, 0x9e3b53dd}},
+        {MT_HUMAN_CANNON_TOWER, {0x6483bb33, 0x6483bb33, 0x6483bb33, 0x6483bb33}}
+    };
+    static const int targets[] = {MT_GRUNT, MT_HUMAN_DESTROYER, MT_DRAGON, MT_GREAT_HALL};
+    /* 0x2fde0 checks distance for order 9 after a target has been chosen.
+     * The towers use their own search and firing callback at 0x19a50. */
+    static const uint32_t ordered[] = {0xee557dd3, 0xe8872a43, 0x53126fbb, 0x53126fbb, 0x3ac68897, 0x53126fbb};
+    fixture();
+    CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));
+    consoleplayer = 0;
+    for (size_t s = 0; s < sizeof(cases) / sizeof(*cases); ++s) {
+        for (int mode = 0; mode < 4; ++mode) {
+            uint32_t hash  = 0;
+            uint32_t reach = 0;
+            for (int k = 0; k < 4; ++k) {
+                int      owner  = mode == 2;
+                mobj_t  *unit   = spawn(cases[s].type, 16, 16,  owner);
+                mobj_t  *target = spawn(targets[k],     2,  2, !owner);
+                uint32_t part   = UINT32_C(2166136261);
+                uint32_t range  = UINT32_C(2166136261);
+                int      size   = unit->info->footprint.w;
+                unit->core.position   = (fixed3_t){FIXED_FROM_INT(16) + size * (FIXED_ONE / 2), FIXED_FROM_INT(16) + size * (FIXED_ONE / 2), 0};
+                unit->waypoints.count = mode == 3 ? 2 : 0;
+                for (int y = 0; y < 32; ++y) {
+                    for (int x = 0; x < 32; ++x) {
+                        isize2_t foot = target->info->footprint;
+                        target->core.position = (fixed3_t){FIXED_FROM_INT(x) + foot.w * (FIXED_ONE / 2), FIXED_FROM_INT(y) + foot.h * (FIXED_ONE / 2), 0};
+                        part = (part ^ (W2_AcquireTarget(unit, mode != 0) == target)) * UINT32_C(16777619);
+                        if (!mode && s < sizeof(ordered) / sizeof(*ordered)) {
+                            range = (range ^ P_InAttackRange(unit, target)) * UINT32_C(16777619);
+                        }
+                    }
+                }
+                hash  = (hash  ^ part)  * UINT32_C(16777619);
+                reach = (reach ^ range) * UINT32_C(16777619);
+                P_FreeThinkers();
+                P_InitThinkers();
+            }
+            if (hash != cases[s].hash[mode]) {
+                fprintf(stderr, "acquisition type %d mode %d digest %08x expected %08x\n", cases[s].type, mode, hash, cases[s].hash[mode]);
+            }
+            CHECK(hash == cases[s].hash[mode]);
+            if (!mode && s < sizeof(ordered) / sizeof(*ordered)) {
+                CHECK(reach == ordered[s]);
+            }
+        }
+    }
+    puts("PASS: 131072 CD acquisition checks and 24576 range checks for direct orders");
     return 0;
 }
 
@@ -426,6 +600,10 @@ int        main(void) {
     RTS_RUN(test_building_destroyed());
     RTS_RUN(test_neutral_and_cowards());
     RTS_RUN(test_reaction());
+    RTS_RUN(test_context_orders());
+    RTS_RUN(test_alarm_area());
+    RTS_RUN(test_defenders());
+    RTS_RUN(test_acquisition());
     RTS_RUN(test_orders_and_losses());
     RTS_RUN(test_cd_damage());
     P_FreeLevel(&level);

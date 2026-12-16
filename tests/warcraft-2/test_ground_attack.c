@@ -59,7 +59,7 @@ static void ground_order(const mobj_t *unit, fixed3_t point) {
     G_RunTiccmd(unit->owner, &cmd);
 }
 
-/* Attack Ground is for siege, ships and towers with a splash shot. */
+/* the CD command applies to siege units and capital ships */
 static int test_capability(void) {
     fixture();
     mobj_t *ballista = spawn(MT_BALLISTA, 3, 3, 0);
@@ -73,6 +73,8 @@ static int test_capability(void) {
     CHECK(!W2_CanAttackGround(archer));
     CHECK(!W2_CanAttackGround(farm));
     CHECK(!W2_CanAttackGround(NULL));
+    CHECK(!W2_CanAttackGround(spawn(MT_HUMAN_DESTROYER,    8,  8, 0)));
+    CHECK(!W2_CanAttackGround(spawn(MT_HUMAN_CANNON_TOWER, 8, 14, 0)));
     /* Attack Ground is an attack for the wargus buttons: a footman's order is refused. */
     ground_order(footman, cell_point(14, 9));
     CHECK(!footman->w2.ground.active);
@@ -81,9 +83,8 @@ static int test_capability(void) {
     return 0;
 }
 
-/* The shot lands on the point, not on a unit ordered by name. The ballista
- * walks into reach, fires once, and then idles with no target. */
-static int test_fires_at_point_then_idles(void) {
+/* a mobile siege unit closes to firing range and keeps its point order */
+static int test_approach(void) {
     fixture();
     mobj_t *ballista = spawn(MT_BALLISTA, 2, 4, 0);
     mobj_t *victim = spawn(MT_FOOTMAN, 12, 4, 1);
@@ -92,13 +93,11 @@ static int test_fires_at_point_then_idles(void) {
     CHECK(ballista->w2.ground.active);
     CHECK(ballista->w2.ground.position.x == point.x && ballista->w2.ground.position.y == point.y);
     int hp = victim->hp;
-    for (int t = 0; t < 2000 && ballista->w2.ground.active; ++t) tick(1);
-    CHECK(!ballista->w2.ground.active);
-    /* The shot is in the air the tic the order is spent, and the ballista
-     * stands still: it never walks onto the point. */
-    CHECK(ground_shots(ballista) >= 1);
-    CHECK(!P_HasMoveOrder(ballista));
-    tick(400);
+    for (int t = 0; t < 2000 && !ground_shots(ballista); ++t) {
+        tick(1);
+    }
+    CHECK(ground_shots(ballista) && ballista->w2.ground.active && !P_HasMoveOrder(ballista));
+    tick(80);
     CHECK(victim->hp < hp);
     return 0;
 }
@@ -112,13 +111,11 @@ static int test_no_unit_target_while_pending(void) {
     int farm_hp = farm->hp;
     ground_order(ballista, cell_point(16, 14));
     CHECK(ballista->w2.ground.active);
-    /* While pending, the farm in reach is neither a target nor a victim. Once
-     * the shot is away the idle ballista may acquire it, as any unit does. */
-    for (int t = 0; t < 3000 && ballista->w2.ground.active; ++t) {
+    for (int t = 0; t < 1200; ++t) {
         tick(1);
-        CHECK(!ballista->attack.target);
-        CHECK(farm->hp == farm_hp);
+        CHECK(!ballista->attack.target && ballista->w2.ground.active && farm->hp == farm_hp);
     }
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_MOVE, .count = 1, .units = {ballista->id}, .position = cell_point(20, 10)});
     CHECK(!ballista->w2.ground.active);
     return 0;
 }
@@ -141,12 +138,74 @@ static int test_stop_cancels(void) {
     return 0;
 }
 
-int main(void) {
+/* count releases over 799 world tics against the original 0x19aa4 and
+ * slot 4 in MAINDAT 278. A broken wall ends order 11 at the next check. */
+static int test_salvos(void) {
+    static const struct {
+        int type;
+        int first;
+        int period;
+    } cases[] = {
+        {MT_BALLISTA,          29, 200},
+        {MT_CATAPULT,           4, 200},
+        {MT_BATTLESHIP,         4, 230},
+        {MT_OGRE_JUGGERNAUGHT, 4, 230}
+    };
+    fixture();
+    CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        for (int wall = 0; wall <= 1; ++wall) {
+            ivec2_t  cell = {20, 16};
+            fixed3_t at   = i < 2 ? cell_point(16, 16) : fixed3_from_fixed2(FIXED2_LIT(17, 17), 0);
+            mobj_t  *unit = P_SpawnMobj(at, cases[i].type);
+            CHECK(unit && W2_CanAttackGround(unit));
+            if (wall) {
+                level.tile_ids[L_Index(&level, cell.x, cell.y)] = 0x090;
+                w2_walls_init(&level);
+            }
+            ticcmd_t cmd = {.order = wall ? TC_ORDER : TC_ATTACK_GROUND, .count = 1, .units = {unit->id}, .position = cell_point(cell.x, cell.y)};
+            G_RunTiccmd(unit->owner, &cmd);
+            CHECK(unit->w2.ground.active && unit->w2.ground.wall == wall);
+            int      hits = 0;
+            uint32_t last = 0;
+            for (int t = 1; t < 800; ++t) {
+                if (wall && t == 310) {
+                    W2_ClearTile(cell);
+                }
+                tick(1);
+                for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                    mobj_t *shot = (mobj_t *)th;
+                    if (th->function != P_MobjThinker || shot->type_id != MT_W2_EFFECT || shot->target != unit || shot->id <= last || shot->w2.fx.kind != mobjinfo[unit->type_id].w2.projectile) {
+                        continue;
+                    }
+                    int expected = cases[i].first + hits * cases[i].period;
+                    if (t != expected) {
+                        fprintf(stderr, "type %d wall %d shot %d tic %d expected %d\n", unit->type_id, wall, hits, t, expected);
+                    }
+                    CHECK(t == expected);
+                    /* keep the fixture wall intact until the scripted removal */
+                    if (wall) {
+                        P_RemoveMobj(shot);
+                    }
+                    last = shot->id;
+                    ++hits;
+                }
+            }
+            CHECK(hits == (wall ? 2 : 4) && unit->w2.ground.active == !wall);
+            P_FreeThinkers();
+            P_InitThinkers();
+        }
+    }
+    return 0;
+}
+
+int        main(void) {
     RTS_RUN(test_capability());
-    RTS_RUN(test_fires_at_point_then_idles());
+    RTS_RUN(test_approach());
+    RTS_RUN(test_salvos());
     RTS_RUN(test_no_unit_target_while_pending());
     RTS_RUN(test_stop_cancels());
     P_FreeLevel(&level);
-    puts("PASS: attack ground capability, point fire with splash, idle after the shot, no auto-target while pending, stop cancels");
+    puts("PASS: CD ground fire repeats, wall attacks end at the breach, stop and move cancel");
     return 0;
 }

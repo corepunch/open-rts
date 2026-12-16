@@ -105,7 +105,9 @@ static int test_melee_attack(void) {
     mobj_t *grunt = P_SpawnMobj(at(3, 4), MT_GRUNT);
     CHECK(grunt);
     grunt->owner = 1; grunt->team = 1;
-    CHECK(W2_GroundOrder(grunt, at(4, 4)));
+    ticcmd_t click = {.order = TC_ORDER, .count = 1, .units = {grunt->id}, .position = at(4, 4)};
+    G_RunTiccmd(1, &click);
+    CHECK(grunt->w2.ground.active);
     for (int i = 0; i < 2000 && W2_WallAt((ivec2_t){4, 4}); ++i) P_Ticker();
     CHECK(!W2_WallAt((ivec2_t){4, 4}));
     CHECK(!level.cell_solid[idx(4, 4)]);

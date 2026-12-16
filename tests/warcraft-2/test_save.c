@@ -173,6 +173,25 @@ int        main(void) {
         }
     }
 
+    /* follow and defend use the saved actor reference in separate
+     * orders. Restore the leader by ID after clearing the escort. */
+    mobj_t *escort = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0), MT_FOOTMAN);
+    mobj_t *leader = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(19.5, 16.5), 0), MT_KNIGHT);
+    CHECK(escort && leader);
+    uint32_t escort_id = escort->id;
+    uint32_t leader_id = leader->id;
+    ticcmd_t follow    = {.order = TC_ORDER, .count = 1, .units = {escort_id}, .target = leader_id, .position = leader->core.position};
+    G_RunTiccmd(escort->owner, &follow);
+    CHECK(escort->w2.march == W2_FOLLOW && escort->target == leader);
+    uint32_t escort_state = G_Consistency();
+    CHECK(G_SaveGame(path, "Escort", &app, &ai, &hud));
+    G_RunTiccmd(escort->owner, &(ticcmd_t){.order = TC_STOP, .count = 1, .units = {escort_id}});
+    CHECK(!escort->target && !escort->w2.march);
+    CHECK(G_LoadGame(path, &app, &ai, &hud) && G_Consistency() == escort_state);
+    escort = by_id(escort_id);
+    leader = by_id(leader_id);
+    CHECK(escort && leader && escort->target == leader && escort->w2.march == W2_FOLLOW);
+
     /* preserve the remaining fraction in an old half-complete queue.
      * A duration from neither timing model still fails validation. */
     mobj_t *barracks = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14, 14), 0), MT_HUMAN_BARRACKS);

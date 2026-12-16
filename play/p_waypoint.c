@@ -16,6 +16,14 @@ void P_TickWaypoints(mobj_t *actor) {
         P_ClearMove(actor);
         actor->movement.order_arrived = false;
     }
+#elif defined(RTS_MODULE_WARCRAFT_2)
+    if (P_CanTarget(actor, target) && P_VisibleTo(actor, target)) {
+        return;
+    }
+    if (target) {
+        P_ClearMove(actor);
+        actor->movement.order_arrived = false;
+    }
 #else
     const weapondef_t *weapon = P_MobjWeapon(actor, target);
     fixed_t range = weapon ? weapon->range : 0;

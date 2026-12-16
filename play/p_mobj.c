@@ -642,8 +642,8 @@ irect_t P_MobjCells(const mobj_t *unit) {
  * the centre distance that the other games tune their weapons by. */
 static bool within_attack_range(const mobj_t *attacker, const mobj_t *target, fixed_t range) {
 #ifdef RTS_MODULE_WARCRAFT_2
-    if (W2_Distance(attacker, target) < mobjinfo[attacker->type_id].w2.min_attack_range) return false;
-#endif
+    return W2_InAttackRange(attacker, target, fixed_floor_int(range));
+#else
     const weapondef_t *weapon = P_MobjWeapon(attacker, target);
     fixed_t least = weapon ? weapon->min_range : 0;
 #ifdef RTS_MODULE_STARCRAFT
@@ -667,6 +667,7 @@ static bool within_attack_range(const mobj_t *attacker, const mobj_t *target, fi
     int64_t d2 = fixed2_distance_squared64(fixed3_xy(target->core.position),
                                            fixed3_xy(attacker->core.position));
     return d2 <= fixed_sq64(range) && d2 >= fixed_sq64(least);
+#endif
 }
 
 bool P_InAttackRange(const mobj_t *attacker, const mobj_t *target) {
@@ -764,7 +765,7 @@ mobj_t *P_AttackTarget(const mobj_t *attacker) {
  * existing live enemy so repeated hits do not restart its pursuit. */
 void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
 #ifdef RTS_MODULE_WARCRAFT_2
-    if ((target->move_only && P_HasMoveOrder(target)) || target->harvest.phase != HARVEST_PHASE_NONE || target->w2.repair.target || target->w2.build_phase || target->w2.cast.spell || target->w2.ground.active || !P_CanTarget(target, source)) {
+    if ((target->move_only && target->w2.march != W2_ADVANCE && P_HasMoveOrder(target)) || target->harvest.phase != HARVEST_PHASE_NONE || target->w2.repair.target || target->w2.build_phase || target->w2.cast.spell || target->w2.ground.active || !P_CanTarget(target, source)) {
         return;
     }
 #endif
@@ -782,6 +783,7 @@ void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
 void P_DamageMobj(mobj_t *target, mobj_t *source, int damage) {
     if (!target || target->remove || target->hp <= 0 || damage <= 0) return;
 #ifdef RTS_MODULE_WARCRAFT_2
+    W2_AlertDefenders(target, source);
     if (target->w2.buffs[W2_BUFF_ARMOR] ||
         (mobjinfo[target->type_id].w2.attributes & W2_INDESTRUCTIBLE)) return;
 #endif
@@ -1157,9 +1159,12 @@ void A_Look(mobj_t *unit) {
 #endif
     if (gameinfo->attack_blocked && gameinfo->attack_blocked(unit, target)) return;
     unit->attack.target = target;
-    fixed2_t delta = fixed2_sub(fixed3_xy(target->core.position),
-                                fixed3_xy(unit->core.position));
-    angle_t desired = angle_from_map_vector_fixed(&level, delta.x, delta.y);
+#ifdef RTS_MODULE_WARCRAFT_2
+    angle_t desired = W2_AttackAngle(unit, target, true);
+#else
+    fixed2_t delta   = fixed2_sub(fixed3_xy(target->core.position), fixed3_xy(unit->core.position));
+    angle_t  desired = angle_from_map_vector_fixed(&level, delta.x, delta.y);
+#endif
     if (has_turret(unit)) {
         /* The ticker turns the turret; fire once it is on the target. */
         if (angle_distance(desired, turret_angle(unit)) >= ANG45 / 8u) return;
@@ -1726,13 +1731,14 @@ static void tick_actor(mobj_t *u) {
             mobj_t *target = P_AttackTarget(u);
             if (target) {
                 u->attack.target = target;
-                fixed2_t target_delta = fixed2_sub(
-                    fixed3_xy(target->core.position),
-                    fixed3_xy(u->core.position));
-                if (!has_turret(u))
-                    u->core.angle = angle_from_map_vector_fixed(map,
-                                                     target_delta.x,
-                                                     target_delta.y);
+                if (!has_turret(u)) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                    u->core.angle = W2_AttackAngle(u, target, true);
+#else
+                    fixed2_t delta = fixed2_sub(fixed3_xy(target->core.position), fixed3_xy(u->core.position));
+                    u->core.angle = angle_from_map_vector_fixed(map, delta.x, delta.y);
+#endif
+                }
                 P_ClearMove(u);
                 u->movement.order_id = 0;
                 u->movement.order_arrived = false;
