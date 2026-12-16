@@ -2530,13 +2530,13 @@ At 0x1a4ef the repeated check's return value is discarded before calling
 the second table (0x8134c). The unit handler 0x1a124 calls 0x44274 and
 refunds on failed placement (0x1a1c9). Some instructions are in the
 export's unassigned listing. Check the disassembly and relocated tables.
-The multi-order queue is an open-rts extension. It reserves food across
-all producers. The engine's existing 200-unit ceiling and placement search
-remain adaptations. A failed placement refunds at the next delivery check.
+The early open-rts queue reserved food across all producers. The later
+[reference rules](#production-and-campaign-reference-rules-2026-12-16)
+change this behavior. A failed placement refunds at the next delivery check.
 
 Run `test_research` and `test_match --full` with SDL_VIDEODRIVER=dummy
 from a working directory containing data/WAR2. The former covers unfinished
-farms, loss of a farm, reservation, cancellation and a sealed exit. The
+farms, loss of a farm, shared supply, cancellation and a sealed exit. The
 latter uses two UDP peers, real training durations and per-tic comparisons.
 
 ## Direction changes on straight segments (2026-12-15)
@@ -2934,8 +2934,8 @@ Open-rts retains assistance during construction and its own exit choice.
 three-tic delay and slot 5 adds ten before the first production callback.
 0x1a440 advances at five-tic intervals. One more callback after progress
 255 completes the order. The active duration is `13 + 10 * cost`.
-The open-rts queue begins this clock on acceptance. The possible wait
-of up to four tics for a preceding idle marker is not modeled.
+The former open-rts queue began this clock on acceptance and omitted
+the possible wait of up to four tics for a preceding idle marker.
 0x1a0c3 and 0x450c7 carry the amount of damage over to the upgraded type.
 
 | Order | Tics | Completed steps and progress digest |
@@ -2945,9 +2945,10 @@ of up to four tics for a preceding idle marker is not modeled.
 | Keep | 2013 | `72a73835` |
 | First sword upgrade | 2013 | `72a73835` |
 
-`test_research` compares the counters at +0x66 and +0x1e on each tic.
-`test_save` restores a two-item queue with the former 200 ms per cost
-unit, keeps the remaining fraction and rejects a different duration.
+The table records the CD counters at +0x66 and +0x1e. The current
+`test_research` follows the [Stratagus clock](#production-and-campaign-reference-rules-2026-12-16).
+`test_save` restores two-item queues from both previous clocks, keeps
+the remaining fraction and rejects an unknown duration.
 A building from a six-tic save migrates on its next construction step.
 These fixtures do not establish compatibility with every old save.
 
@@ -3543,3 +3544,30 @@ timing remain separate from the verified return-trip changes. The
 campaign checks in WAR2_PORTAL.md exercise complete fourth missions using normal
 player orders and the CD computer programs. They do not measure
 whole-game fidelity.
+
+## Production and campaign reference rules (2026-12-16)
+
+The [pinned Wargus and Stratagus sources](../REFERENCES.md#warcraft-ii-production-and-early-campaign-goals-2026-12-16)
+take precedence for the following rules. The CD measurements above
+remain useful when comparing older saves and replays.
+
+- A producer advances on its first tic and then every sixth tic. A unit,
+  upgrade or research costing N time units takes `1 + 6 * (N - 1)` tics.
+  At default prices this gives 265 for a worker, 355 for infantry and
+  1,195 for the keep. Worker-built foundations retain their CD clock.
+- Check current demand at admission and delivery. A paid order at full
+  progress can wait for food or a unit slot. Its remaining time stays
+  zero, so old save records need no new fields. The model retries on
+  each simulation tic, up to five tics sooner than Stratagus. A sealed
+  exit still uses the separate placement failure and refund path.
+  The AI includes the outstanding demand when planning farms.
+- The first and third Tides missions require the player's own faction's
+  buildings. The third mission checks that the shipyard still stands.
+  This deliberately differs from the platform count at CD 0x48d0c.
+
+In `test_match --supply`, both EARS.PUD players queue five workers with
+four spare places. The fifth waits while both players build a second
+farm. Each player finishes with six workers, two farms and exactly five
+training fees paid. The peers compare the consistency digest over all
+3,600 tics. `test_hud` compares the localized warning pixels after a
+new selection and checks that the warning clears on release.

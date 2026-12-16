@@ -200,7 +200,7 @@ void        w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t
         } else {
             if (think) {
                 w2_food_t food = w2_food(owner);
-                if (food.supply + food.planned <= food.used + 3 && food.units < 200) {
+                if (food.supply + food.planned <= food.used + food.queued + 3 && food.units < W2_MAX_UNITS && food.buildings < W2_MAX_BUILDINGS) {
                     buy(ctx, map, &town, RTS_PRODUCT_BUILDING, MT_FARM + race);
                 }
             }

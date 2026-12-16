@@ -77,10 +77,52 @@ static int     finish(RtsGameModel *model, int player, int read_fd, int write_fd
     return 0;
 }
 
-static int     peer(int player, int read_fd, int write_fd, bool full, bool start, bool computers) {
-    char address[64];
-    char map[512];
-    const char *selected = computers ? "ARENA.PUD" : start ? "HOURGLAS.PUD" : "EARS.PUD";
+/* spend five training fees with only four free places. Each peer builds
+ * a real farm only after both halls report a paid order at full progress. */
+static int     wait_for_supply(RtsGameModel *model, int player, uint32_t *digest) {
+    mobj_t  *hall     = owned(player, MT_TOWN_HALL + player);
+    mobj_t  *builder  = owned(player, MT_PEASANT   + player);
+    uint64_t deadline = SDL_GetTicks64() + 100000;
+    CHECK(hall && builder);
+    D_CheckNetGame(G_Consistency());
+    for (int i = 0; i < 5; ++i) {
+        CHECK(G_BuildOrder(hall, 3 + player));
+        CHECK(advance(model, digest, deadline));
+    }
+    while (gametic < 1380) {
+        CHECK(advance(model, digest, deadline));
+    }
+    for (int p = 0; p < 2; ++p) {
+        mobj_t *town = owned(p, MT_TOWN_HALL + p);
+        CHECK(town && town->production && town->production->queue_count == 1 && !town->production->time_left_ms && !town->production->blocked);
+        CHECK(w2_order_progress(town->production) == 255 && w2_production_limit(p, MT_PEASANT + p) == W2_NO_FOOD);
+        CHECK(w2_food(p).used == 5 && w2_food(p).queued == 1 && W2_Tally(p)->units == 4);
+        CHECK(level.player_resources[p][0] == 5000 - 5 * mobjinfo[MT_PEASANT + p].w2.costs.resources[0]);
+    }
+    /* EARS has narrow peninsulas. A player can use the strip beside the
+     * hall even when the AI would leave the entire mine approach free. */
+    const ivec2_t sites[] = {{72, 15}, {30, 14}};
+    CHECK(W2_CanPlace(MT_FARM + player, sites[player], builder));
+    CHECK(G_ConstructOrder(builder, MT_FARM + player, sites[player]));
+    while (gametic < 3600) {
+        CHECK(advance(model, digest, deadline));
+    }
+    for (int p = 0; p < 2; ++p) {
+        mobj_t *town = owned(p, MT_TOWN_HALL + p);
+        CHECK(town && !town->production && w2_food(p).supply == 9 && w2_food(p).used == 6 && W2_Tally(p)->units == 5);
+        CHECK(level.player_resources[p][0] == 5000 - 5 * mobjinfo[MT_PEASANT + p].w2.costs.resources[0] - mobjinfo[MT_FARM + p].w2.costs.resources[0]);
+    }
+    return 0;
+}
+
+static int     peer(int player, int read_fd, int write_fd, const char *mode) {
+    bool        full      = !strcmp(mode, "--full");
+    bool        start     = !strcmp(mode, "--opening");
+    bool        computers = !strcmp(mode, "--computers");
+    bool        supply    = !strcmp(mode, "--supply");
+    const char *selected  = computers ? "ARENA.PUD" : start ? "HOURGLAS.PUD" : "EARS.PUD";
+    char        address[64];
+    char        map[512];
     snprintf(map, sizeof(map), "%s", selected);
     snprintf(address, sizeof(address), "127.0.0.1:%s", getenv("OPEN_RTS_NET_PORT"));
     char *host[]  = {"test", "--host", "--port", getenv("OPEN_RTS_NET_PORT"), NULL};
@@ -95,7 +137,7 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
     CHECK(I_StartNetGame("warcraft-2", map, sizeof(map)));
     consoleplayer = doomcom->consoleplayer;
     CHECK(consoleplayer == player && !strcmp(map, selected));
-    if (start || computers) {
+    if (start || computers || supply) {
         W2_SetStartResources(2);
     }
 
@@ -103,6 +145,10 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
     RtsGameModelConfig  config = {.data_root = "data/WAR2", .map_path = map};
     CHECK(model && rts_game_model_load(model, &config));
     uint32_t digest = 0;
+    if (supply) {
+        RTS_RUN(wait_for_supply(model, player, &digest));
+        return finish(model, player, read_fd, write_fd, map, "two queues at the food limit, farm construction and automatic release", digest);
+    }
     if (computers) {
         const w2_mission_t *mission = level.mission;
         CHECK(mission && mission->scripts.signature);
@@ -232,19 +278,17 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
 int            main(int argc, char **argv) {
     int up[2], down[2];
     CHECK(rts_test_net_port() && !pipe(up) && !pipe(down));
-    bool  full      = argc == 2 && !strcmp(argv[1], "--full");
-    bool  start     = argc == 2 && !strcmp(argv[1], "--opening");
-    bool  computers = argc == 2 && !strcmp(argv[1], "--computers");
-    pid_t child = fork();
+    const char *mode  = argc == 2 ? argv[1] : "";
+    pid_t       child = fork();
     CHECK(child >= 0);
     if (!child) {
         close(up[0]);
         close(down[1]);
-        _exit(peer(1, down[0], up[1], full, start, computers));
+        _exit(peer(1, down[0], up[1], mode));
     }
     close(up[1]);
     close(down[0]);
-    int result = peer(0, up[0], down[1], full, start, computers);
+    int result = peer(0, up[0], down[1], mode);
     int status = 0;
     close(down[1]);
     CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));

@@ -58,6 +58,28 @@ static void     kill(mobj_t *unit) {
     unit->hp = 0;
 }
 
+static int      mission1(void) {
+    for (int race = 0; race < 2; ++race) {
+        fixture(1, race, 0);
+        spawn(MT_PEASANT + race,        FIXED2_LIT( 4.5,  3.5), 0);
+        spawn(MT_ORC_BARRACKS - race,   FIXED2_LIT( 4.5,  6.5), 0);
+        spawn(MT_PIG_FARM - race,       FIXED2_LIT( 8.5,  6.5), 0);
+        spawn(MT_FARM + race,           FIXED2_LIT(11.5,  6.5), 1);
+        for (int i = 0; i < 3; ++i) {
+            spawn(MT_FARM + race, FIXED2_LIT(4.5 + 3 * i, 12.5), 0);
+        }
+        check();
+        CHECK(level.outcome == OUTCOME_NONE);
+        spawn(MT_HUMAN_BARRACKS + race, FIXED2_LIT(15.5,  6.5), 0);
+        check();
+        CHECK(level.outcome == OUTCOME_NONE);
+        spawn(MT_FARM + race,           FIXED2_LIT(19.5,  6.5), 0);
+        check();
+        CHECK(level.outcome == OUTCOME_VICTORY);
+    }
+    return 0;
+}
+
 static int      mission2(void) {
     fixture(2, false, 0);
     spawn(MT_RANGER,          FIXED2_LIT(10.5, 10.5),  0);
@@ -99,8 +121,14 @@ static int      mission3(void) {
     }
     check();
     CHECK(level.outcome == OUTCOME_NONE);
-    /* 0x48d0c counts the four completed platforms after the yard is lost */
     spawn(MT_HUMAN_OIL_PLATFORM, FIXED2_LIT(8.5, 9.5), 0);
+    check();
+    CHECK(level.outcome == OUTCOME_NONE);
+    mobj_t *yard = spawn(MT_HUMAN_SHIPYARD, FIXED2_LIT(12.5, 9.5), 0);
+    yard->w2.build_left_tics = 1;
+    check();
+    CHECK(level.outcome == OUTCOME_NONE);
+    yard->w2.build_left_tics = 0;
     check();
     CHECK(level.outcome == OUTCOME_VICTORY);
     return 0;
@@ -272,7 +300,10 @@ static int      orc_and_defaults(void) {
         spawn(MT_HUMAN_OIL_PLATFORM, FIXED2_LIT(8.5 + 3 * i, 5.5), 0);
     }
     CHECK(check() == ELIMINATE_DEFEAT);
-    CHECK(level.outcome == OUTCOME_VICTORY);
+    CHECK(level.outcome == OUTCOME_NONE);
+    spawn(MT_ORC_SHIPYARD, FIXED2_LIT(5.5, 10.5), 0);
+    check();
+    CHECK(level.outcome == OUTCOME_NONE);
 
     fixture(2, false, 0);
     spawn(MT_FOOTMAN, FIXED2_LIT(5.5, 5.5), 0);
@@ -410,7 +441,17 @@ static int      campaigns(void) {
             level.player_resources[p][0] = 10000;
         }
         for (unsigned i = 0; i < sizeof(roster); ++i) {
-            units[i] = spawn(roster[i] + 1, FIXED2_LIT(10.5, 10.5), me);
+            int type = roster[i] + 1;
+            /* retain the CD last-opponent table with positive prerequisites
+             * supplied by the correct faction in the two Wargus build missions */
+            if (number == 1 && (type == MT_FARM || type == MT_HUMAN_BARRACKS)) {
+                type += race;
+            } else if (number == 3 && type == MT_ORC_SHIPYARD) {
+                type = MT_HUMAN_SHIPYARD + race;
+            } else if (number == 3 && type == MT_HUMAN_OIL_PLATFORM) {
+                type += race;
+            }
+            units[i] = spawn(type, FIXED2_LIT(10.5, 10.5), me);
             if (i < 4) {
                 mission->prisoners[i] = units[i]->id;
             }
@@ -473,6 +514,7 @@ int             main(void) {
     RTS_RUN(cadence());
     RTS_RUN(contacts());
     RTS_RUN(campaigns());
+    RTS_RUN(mission1());
     RTS_RUN(mission2()); RTS_RUN(mission2_needs_circle()); RTS_RUN(mission3());
     RTS_RUN(no_opponents()); RTS_RUN(mission7()); RTS_RUN(mission8()); RTS_RUN(mission9());
     RTS_RUN(mission10()); RTS_RUN(mission11()); RTS_RUN(mission12()); RTS_RUN(mission14());

@@ -22,6 +22,8 @@ bool     w2_landing_bay(const mobj_t *ship, ivec2_t node, const mobj_t *passenge
 
 /* CD 0x4340c, 0x44fc0 and MAINDAT 278 slots 2 and 5 */
 enum { W2_SITE_STEP = 12, W2_ORDER_STEP = 5, W2_ORDER_START = 3 + 10 };
+/* Stratagus executes at once, then waits five cycles between increments */
+enum { W2_PRODUCTION_INTERVAL = RTS_TICRATE / 6 + 1 };
 int  w2_order_progress(const production_t *queue);
 void w2_advance_build(mobj_t *site, int ticks);
 bool w2_site_reachable(const mobj_t *walker, ivec2_t cell, isize2_t foot);
@@ -93,15 +95,18 @@ typedef struct {
     int queued;
     int planned;
     int units;
+    int buildings;
 } w2_food_t;
 
-enum { W2_NO_FOOD = 0x1b6, W2_NO_GOLD, W2_NO_WOOD, W2_NO_OIL, W2_UNIT_LIMIT = -1, W2_NO_EXIT = -2, W2_QUEUE_FULL = -3 };
+enum { W2_MAX_UNITS = 200, W2_MAX_BUILDINGS = 200, W2_MAX_TOTAL = 400 };
+enum { W2_NO_FOOD = 0x1b6, W2_NO_GOLD, W2_NO_WOOD, W2_NO_OIL, W2_UNIT_LIMIT = -1, W2_NO_EXIT = -2, W2_QUEUE_FULL = -3, W2_BUILDING_LIMIT = -4 };
 enum { W2_SUBMIT_SURRENDER = 1 };
 
 /* request the next synchronised roll only when the hit can do damage */
 #define W2_ROLL_HIT UINT32_MAX
 int       w2_hit_damage(int basic, int piercing, int armor, uint32_t roll);
 w2_food_t w2_food(int owner);
+int       w2_production_limit(int owner, int type);
 void      w2_production_notice(int error);
 
 /* MAINDAT 277 has eight conditions and byte variables at offsets 9..34 */

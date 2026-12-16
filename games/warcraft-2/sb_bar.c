@@ -169,20 +169,26 @@ static void set_note(const char *text) {
     snprintf(note, sizeof(note), "%s", text ? text : "");
 }
 
-void        w2_production_notice(int error) {
+static void production_message(int error, char *text, size_t size) {
     static const char *const fallback[] = {
         "Not enough food. Build more farms.", "Not enough gold.", "Not enough lumber.", "Not enough oil."
     };
-    production_error = error;
     if (error == W2_NO_EXIT) {
-        snprintf(note, sizeof(note), "No free exit. Training refunded.");
+        snprintf(text, size, "No free exit. Training refunded.");
     } else if (error == W2_UNIT_LIMIT) {
-        snprintf(note, sizeof(note), "Unit limit reached.");
+        snprintf(text, size, "Unit limit reached.");
+    } else if (error == W2_BUILDING_LIMIT) {
+        snprintf(text, size, "Building limit reached.");
     } else if (error == W2_QUEUE_FULL) {
-        snprintf(note, sizeof(note), "Cannot queue this order.");
-    } else if (error >= W2_NO_FOOD && error <= W2_NO_OIL && !w2_label_copy(1, error - 1, note, sizeof(note))) {
-        snprintf(note, sizeof(note), "%s", fallback[error - W2_NO_FOOD]);
+        snprintf(text, size, "Cannot queue this order.");
+    } else if (error >= W2_NO_FOOD && error <= W2_NO_OIL && !w2_label_copy(1, error - 1, text, size)) {
+        snprintf(text, size, "%s", fallback[error - W2_NO_FOOD]);
     }
+}
+
+void        w2_production_notice(int error) {
+    production_error = error;
+    production_message(error, note, sizeof(note));
 }
 
 static void draw_ink(int x, int y, const char *text) {
@@ -551,9 +557,12 @@ static void refresh(menu_t *menu) {
         for (int s = 0; s < MS_STATES; ++s) slot->look[s].cell = frame;
     }
     const menuitem_t *hover = M_MenuHover(menu);
-    if (production_error == W2_NO_FOOD) {
-        w2_food_t food = w2_food(consoleplayer);
-        if (food.used + food.queued < food.supply) {
+    if (production_error == W2_NO_FOOD || production_error == W2_UNIT_LIMIT || production_error == W2_BUILDING_LIMIT) {
+        w2_food_t food      = w2_food(consoleplayer);
+        bool      can_train = production_error == W2_NO_FOOD && food.used < food.supply;
+        bool      unit_room = production_error == W2_UNIT_LIMIT && food.units < W2_MAX_UNITS && food.units + food.buildings < W2_MAX_TOTAL;
+        bool      site_room = production_error == W2_BUILDING_LIMIT && food.buildings < W2_MAX_BUILDINGS;
+        if (can_train || unit_room || site_room) {
             set_note("");
         }
     }
@@ -908,7 +917,7 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
         draw_ink(rect.x + 100 - V_TextWidth(&art.font, usage), rect.y + 71, usage);
         snprintf(hp, sizeof(hp), "%d", food.supply);
         draw_stat((ivec2_t){rect.x + 100, rect.y + 86}, 420, "Supply:", hp);
-        snprintf(hp, sizeof(hp), "%d", food.used + food.queued);
+        snprintf(hp, sizeof(hp), "%d", food.used);
         draw_stat((ivec2_t){rect.x + 100, rect.y + 102}, 421, "Demand:", hp);
     } else if (pud == 76 || pud == 77) {
         draw_ink(rect.x + 16, rect.y + 86, hud_label(427, "Production"));
@@ -939,7 +948,7 @@ static void draw_resources(const menu_t *menu, const menuitem_t *item, irect_t r
     draw_ink(rect.x + 93, rect.y + 1, text);
     snprintf(text, sizeof(text), "%d", res ? res[2] : 0);
     draw_ink(rect.x + 168, rect.y + 1, text);
-    snprintf(text, sizeof(text), "%d/%d", food.used + food.queued, food.supply);
+    snprintf(text, sizeof(text), "%d/%d", food.used, food.supply);
     draw_ink(width - 16 - 154 + 18, rect.y + 1, text);
 }
 
@@ -952,6 +961,17 @@ static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect
         bool ru = w2_label_copy(STR_RANKS, 39, caption, sizeof(caption)) && !strcmp(caption, "\x90\xa0\xa7\xa3\xe0\xae\xac");
         draw_ink(rect.x + 2, rect.y + 2, ru ? "\x82\xeb \xa2\xeb\xa1\xeb\xab\xa8. \x88\xa3\xe0\xa0 \xaf\xe0\xae\xa4\xae\xab\xa6\xa0\xa5\xe2\xe1\xef." : "You are out. The match is still in progress.");
         return;
+    }
+    /* derive a waiting order's reason from the world, even after reselect or load */
+    const production_t *queue = portrait_count == 1 && portrait && portrait->owner == consoleplayer ? portrait->production : NULL;
+    if (queue && queue->product_class == RTS_PRODUCT_UNIT && !queue->time_left_ms) {
+        int error = w2_production_limit(consoleplayer, queue->actor_id);
+        if (error) {
+            char reason[96];
+            production_message(error, reason, sizeof(reason));
+            draw_ink(rect.x + 2, rect.y + 2, reason);
+            return;
+        }
     }
     draw_ink(rect.x + 2, rect.y + 2, status_line);
     const menuitem_t *hover = M_MenuHover(menu);

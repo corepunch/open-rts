@@ -434,22 +434,21 @@ int  G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
     if (cost <= 0) {
         return 0;
     }
-    /* CD 0x19f4a and 0x19fee double the cost for production and research */
-    int ticks = w2_product_is_site(product) ? (cost + 1) * W2_SITE_STEP : W2_ORDER_START + 2 * cost * W2_ORDER_STEP;
+    int ticks = w2_product_is_site(product) ? (cost + 1) * W2_SITE_STEP : 1 + (cost - 1) * W2_PRODUCTION_INTERVAL;
     return ticks * RTS_TICK_MS;
 }
 
 int  w2_order_progress(const production_t *queue) {
-    int ticks = (queue->time_ms - queue->time_left_ms) / RTS_TICK_MS;
-    int total = (queue->time_ms / RTS_TICK_MS - W2_ORDER_START) / W2_ORDER_STEP;
-    if (ticks < W2_ORDER_START || total <= 0) {
-        return 1;
+    if (queue->time_left_ms <= 0 || queue->blocked) {
+        return 255;
     }
-    int done = 1 + (ticks - W2_ORDER_START) / W2_ORDER_STEP;
-    return done >= total ? 255 : 255 * done / total;
+    int ticks = (queue->time_ms - queue->time_left_ms) / RTS_TICK_MS;
+    int total = 1 + (queue->time_ms / RTS_TICK_MS - 1) / W2_PRODUCTION_INTERVAL;
+    int done  = ticks > 0 ? 1 + (ticks - 1) / W2_PRODUCTION_INTERVAL : 0;
+    return 255 * done / total;
 }
 
-/* only the exact old cost is convertible. The generic save loader still
+/* only the exact pre-CD and CD clocks are convertible. The generic save loader still
  * checks every result against the current map's prices and durations. */
 void W2_RestoreQueueClock(production_t *queue) {
     for (int i = 0; i < queue->queue_count; ++i) {
@@ -458,10 +457,12 @@ void W2_RestoreQueueClock(production_t *queue) {
         if (!product || item.time_ms <= 0) {
             continue;
         }
-        const w2_upgrade_t *upgrade  = product_upgrade(product);
-        int                 cost     = upgrade ? upgrade->time : mobjinfo[product->product_type].w2.costs.time;
-        int                 duration = G_ModelProductTrainingTimeMs(product);
-        if (item.time_ms != 200 * cost || duration == item.time_ms) {
+        const w2_upgrade_t *upgrade   = product_upgrade(product);
+        int                 cost      = upgrade ? upgrade->time : mobjinfo[product->product_type].w2.costs.time;
+        int                 duration  = G_ModelProductTrainingTimeMs(product);
+        int                 cd_time   = (W2_ORDER_START + 2 * cost * W2_ORDER_STEP) * RTS_TICK_MS;
+        bool                legacy_cd = !w2_product_is_site(product) && item.time_ms == cd_time;
+        if (duration == item.time_ms || (item.time_ms != 200 * cost && !legacy_cd)) {
             continue;
         }
         if (i) {
@@ -475,27 +476,35 @@ void W2_RestoreQueueClock(production_t *queue) {
     }
 }
 
-/* a paid unit keeps its place even if its farm is destroyed during training */
+/* keep paid orders at full progress until supply returns. Only placement
+ * failure sets blocked in the shared ticker, so it remains refundable. */
 bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id) {
     (void)model;
-    (void)actor_id;
     if (!producer || !product) {
         return false;
     }
     if (product->product_class == RTS_PRODUCT_UNIT) {
-        if (!producer->production || !producer->production->blocked) {
+        production_t *queue = producer->production;
+        if (!queue) {
             return false;
         }
-        /* the placement search already failed on the preceding delivery attempt */
-        if (producer->owner == consoleplayer) {
-            w2_production_notice(W2_NO_EXIT);
+        if (queue->blocked) {
+            if (producer->owner == consoleplayer) {
+                w2_production_notice(W2_NO_EXIT);
+            }
+            return W2_CancelProduction(producer);
         }
-        return W2_CancelProduction(producer);
+        if (w2_production_limit(producer->owner, actor_id)) {
+            queue->time_left_ms = 0;
+            return true;
+        }
+        return false;
     }
-    if (product->product_class == RTS_PRODUCT_UPGRADE)
+    if (product->product_class == RTS_PRODUCT_UPGRADE) {
         W2_ApplyUpgrade(producer->owner, product->product_type);
-    else
+    } else {
         W2_TransformUnit(producer, (uint16_t)product->product_type);
+    }
     S_Bark(&producer, 1, SE_RESEARCH_COMPLETE, false);
     G_RemoveProductionAt(producer,0);
     return true;
@@ -535,11 +544,11 @@ w2_food_t  w2_food(int owner) {
             continue;
         }
         const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
-        if (!(stats->flags & W2_STRUCTURE)) {
+        if (stats->flags & W2_STRUCTURE) {
+            ++food.buildings;
+        } else {
             ++food.units;
-            if (unit->type_id < MT_SKELETON) {
-                food.used += stats->food.demand;
-            }
+            food.used += stats->food.demand;
         }
         if (W2_UnderConstruction(unit)) {
             food.planned += stats->food.supply;
@@ -559,21 +568,23 @@ w2_food_t  w2_food(int owner) {
     return food;
 }
 
-static int training_limit(int owner, const StaticProductDefinition *product) {
-    if (product->product_class == RTS_PRODUCT_UNIT) {
-        w2_food_t food = w2_food(owner);
-        if (food.units + food.queued >= 200) {
-            return W2_UNIT_LIMIT;
-        }
-        if (food.used + food.queued + mobjinfo[product->product_type].w2.food.demand > food.supply) {
-            return W2_NO_FOOD;
-        }
+/* Stratagus counts demand on creation. Pending orders are useful to the
+ * planner, but must never compete with their own delivery for food. */
+int        w2_production_limit(int owner, int type) {
+    const w2_stats_t *stats = &mobjinfo[type].w2;
+    w2_food_t         food  = w2_food(owner);
+    bool              site  = (stats->flags & W2_STRUCTURE) != 0;
+    if (site && food.buildings >= W2_MAX_BUILDINGS) {
+        return W2_BUILDING_LIMIT;
     }
-    return 0;
+    if ((!site && food.units >= W2_MAX_UNITS) || food.units + food.buildings >= W2_MAX_TOTAL) {
+        return W2_UNIT_LIMIT;
+    }
+    return stats->food.demand && food.used + stats->food.demand > food.supply ? W2_NO_FOOD : 0;
 }
 
 static int training_error(int owner, const StaticProductDefinition *product) {
-    int limit = training_limit(owner, product);
+    int limit = product->product_class == RTS_PRODUCT_UNIT ? w2_production_limit(owner, product->product_type) : 0;
     if (limit) {
         return limit;
     }
@@ -638,7 +649,7 @@ bool G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinitio
     if (product->product_class == RTS_PRODUCT_UNIT) {
         for (int i = 0; i < product->maker_count; ++i) {
             if (product->makers[i] == producer->type_id) {
-                return producer->owner < 8 && !training_limit(producer->owner, product);
+                return producer->owner < 8 && !w2_production_limit(producer->owner, product->product_type);
             }
         }
         return false;
@@ -706,7 +717,7 @@ static bool w2_ai_supply(int owner, int *used, int *cap) {
     w2_food_t food = w2_food(owner);
     *used = food.used + food.queued;
     *cap  = food.supply + food.planned;
-    return food.units + food.queued < 200;
+    return food.units < W2_MAX_UNITS && food.buildings < W2_MAX_BUILDINGS;
 }
 
 static int builders_bound_for(int owner, uint16_t type) {

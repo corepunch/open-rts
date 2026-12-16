@@ -71,7 +71,7 @@ static int destroy_all(void) {
     return 0;
 }
 
-/* mission 3 counts four completed platforms after the yard falls */
+/* Wargus requires the shipyard and four completed platforms together */
 static int shipyard_platforms(void) {
     fixture(3);
     spawn(MT_PEON, 4, 4, 0);
@@ -85,6 +85,10 @@ static int shipyard_platforms(void) {
     CHECK(check_now() == OUTCOME_NONE);
     yard->hp                       = 0;
     foundation->w2.build_left_tics = 0;
+    CHECK(check_now() == OUTCOME_NONE);
+    spawn(MT_HUMAN_SHIPYARD, 14, 6, 0);
+    CHECK(check_now() == OUTCOME_NONE);
+    spawn(MT_ORC_SHIPYARD,   18, 6, 0);
     CHECK(check_now() == OUTCOME_VICTORY);
     return 0;
 }

@@ -456,6 +456,27 @@ The existing reference checkouts were inspected without changing their pins:
   remains the engine reference. Campaign/script equivalence and full gameplay
   cannot be inferred from passing loader, menu or opening-build tests.
 
+### Warcraft II production and early campaign goals (2026-12-16)
+
+- [Wargus setup](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/stratagus.lua)
+  enables the training queue and sets per-player limits of 200 units,
+  200 buildings and 400 combined. The [Human](https://github.com/Wargus/wargus/tree/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/human)
+  and [Orc](https://github.com/Wargus/wargus/tree/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/orc)
+  level 01 and 03 triggers count faction-specific buildings. Both third
+  missions require a shipyard alongside the four platforms.
+- [Stratagus orders](https://github.com/Wargus/stratagus/tree/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action)
+  in `command.cpp`, `action_train.cpp`, `action_research.cpp` and
+  `action_upgradeto.cpp` establish the charge, refund, completion checks
+  and delay between increments at normal speed.
+  [Player limits](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/stratagus/player.cpp#L1024-L1049)
+  and [unit creation](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/unit/unit.cpp#L702)
+  distinguish current demand from pending orders.
+
+These are behavioral references for independent C implementations.
+The [CD comparison](docs/WAR2_EXE_FINDINGS.md#production-and-campaign-reference-rules-2026-12-16)
+records timing and gameplay differences. No Wargus or Stratagus files
+are required to play.
+
 ### Warcraft II single-player campaign entry (2026-10-07)
 
 Blizzard's [Battle.net Edition manual, printed page 6](https://downloads.war2.ru/war2/Info%20%26%20Media%20content/Documents/War2BNE_Manual_EN.pdf)
