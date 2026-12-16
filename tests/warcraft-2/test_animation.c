@@ -97,6 +97,8 @@ static int     routes(void) {
         {MT_MAGE,             0, {140,  72, 48}},
         {MT_HUMAN_OIL_TANKER, 0, {126,  64, 64}},
         {MT_ORC_OIL_TANKER, 100, {126,  64, 64}},
+        {MT_HUMAN_TRANSPORT,  0, {126,  64, 64}},
+        {MT_ORC_TRANSPORT,    0, {126,  64, 64}},
         {MT_BATTLESHIP,       0, {210, 106, 64}},
         {MT_GNOMISH_SUBMARINE,0, {170,  86, 64}},
         {MT_DRAGON,           0, { 94,  48, 26}},
@@ -109,6 +111,7 @@ static int     routes(void) {
     memset(level.cell_solid,   0, cells);
     memset(level.blocked,      0, cells);
     level.speeds->terrain[2][0] = 100;
+    level.speeds->terrain[4][0] = 100;
     P_NavFree(&level);
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         for (int diagonal = 0; diagonal <= 1; ++diagonal) {
@@ -138,7 +141,7 @@ static int     routes(void) {
             }
         }
     }
-    puts("PASS: 90 CD travel times through the world ticker");
+    puts("PASS: 102 CD travel times through the world ticker");
     return 0;
 }
 
@@ -349,12 +352,17 @@ static int     spells(void) {
     paladin->w2.mana = 255;
     CHECK(W2_CastOrder(paladin, W2_SPELL_HEAL, knight, knight->core.position));
     A_W2_Cast(paladin);
-    CHECK(knight->hp == 41 && paladin->w2.mana == 15);
+    CHECK(knight->hp == 43 && paladin->w2.mana == 3);
     centre->hp       = 3;
     paladin->w2.mana = 33;
-    CHECK(W2_CastOrder(paladin, W2_SPELL_EXORCISM, NULL, centre->core.position));
+    CHECK(!W2_CastOrder(paladin, W2_SPELL_EXORCISM, NULL, centre->core.position));
+    CHECK(!W2_CastOrder(paladin, W2_SPELL_EXORCISM, knight, knight->core.position));
+    CHECK(W2_CastOrder(paladin, W2_SPELL_EXORCISM, centre, centre->core.position));
     A_W2_Cast(paladin);
-    CHECK(centre->hp == 0 && first->hp == first->max_hp - 5 && last->hp == last->max_hp);
+    CHECK(centre->hp == 0 && first->hp == first->max_hp && last->hp == last->max_hp && paladin->w2.mana == 21);
+    CHECK(W2_CastOrder(paladin, W2_SPELL_EXORCISM, first, first->core.position));
+    A_W2_Cast(paladin);
+    CHECK(first->hp == first->max_hp - 5 && last->hp == last->max_hp);
     CHECK(outside->hp == outside->max_hp && paladin->w2.mana == 1);
     mobj_t *mage = actor(MT_MAGE,         8, 6);
     mobj_t *dk   = actor(MT_DEATH_KNIGHT, 9, 6);
@@ -365,18 +373,22 @@ static int     spells(void) {
     dk->w2.mana = 255;
     CHECK(W2_CastOrder(dk, W2_SPELL_HASTE, knight, knight->core.position));
     A_W2_Cast(dk);
-    CHECK(knight->w2.buffs[W2_BUFF_HASTE] == 100 && !knight->w2.buffs[W2_BUFF_SLOW]);
+    CHECK(knight->w2.buffs[W2_BUFF_HASTE] == 1000 && !knight->w2.buffs[W2_BUFF_SLOW]);
     CHECK(W2_CastOrder(dk, W2_SPELL_UNHOLY_ARMOR, knight, knight->core.position));
     A_W2_Cast(dk);
-    CHECK(knight->hp == 20 && knight->w2.buffs[W2_BUFF_ARMOR] == 500);
+    CHECK(knight->hp == 22 && knight->w2.buffs[W2_BUFF_ARMOR] == 500);
     mage->w2.mana = 255;
     CHECK(W2_CastOrder(mage, W2_SPELL_FLAME_SHIELD, knight, knight->core.position));
     A_W2_Cast(mage);
-    CHECK(mage->w2.mana == 175 && w2_flame_shielded(knight));
-    CHECK(!W2_CastOrder(mage, W2_SPELL_FLAME_SHIELD, knight, knight->core.position));
-    for (int i = 0; i < 500; ++i) {
+    CHECK(mage->w2.mana == 205 && w2_flame_shielded(knight));
+    CHECK(W2_CastOrder(mage, W2_SPELL_FLAME_SHIELD, knight, knight->core.position));
+    A_W2_Cast(mage);
+    CHECK(mage->w2.mana == 155);
+    for (int i = 0; i < 627; ++i) {
         P_Ticker();
     }
+    CHECK(w2_flame_shielded(knight));
+    P_Ticker();
     CHECK(!w2_flame_shielded(knight));
     P_FreeThinkers();
     return 0;

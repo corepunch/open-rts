@@ -372,7 +372,15 @@ void        A_W2_Effect(mobj_t *effect) {
     }
     if (kind == W2_FX_FLAME_SHIELD) {
         mobj_t *unit = P_MobjById(effect->w2.fx.subject);
-        if (!unit) { P_RemoveMobj(effect); return; }
+        /* centre the shield on the container as in Stratagus. Keep the passenger
+         * as the subject so the shield follows it again on disembarkation. */
+        if (unit && unit->transport.boarded) {
+            unit = P_MobjById(unit->transport.carrier);
+        }
+        if (!unit) {
+            P_RemoveMobj(effect);
+            return;
+        }
         /* Authored 36-position circle in Stratagus MissileFlameShield. */
         static const ivec2_t orbit[] = {
             {0,32},{5,31},{10,30},{16,27},{20,24},{24,20},{27,15},{30,10},{31,5},
