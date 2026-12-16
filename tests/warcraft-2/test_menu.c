@@ -645,8 +645,8 @@ int main(void) {
         menumap = NULL;
     }
 
-    /* A network match skips the acknowledgement and returns to create/join.
-     * It stays open while two sides are alive, including after the local side is gone. */
+    /* ARENA seats two people and two computers. The local defeat leaves
+     * the match running while the other person still faces opponents. */
     {
         bool saved_net = netgame;
         int saved_players = doomcom->numplayers;
@@ -659,7 +659,7 @@ int main(void) {
         M_ClearMenus();
         P_InitThinkers();
         W2_SetCampaign(0, false);
-        CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level));
+        CHECK(G_DoLoadLevel("data/WAR2/ARENA.PUD", &level));
         CHECK(P_LoadThings(NULL) > 0);
         mobjlist_t all = P_ListMobjs();
         const w2_pud_t *map = level.native_data;
@@ -671,16 +671,28 @@ int main(void) {
             if (map->owners[unit->owner] != 4 && map->owners[unit->owner] != 5) continue;
             if (!seen[unit->owner]) { seen[unit->owner] = true; ++others; }
         }
-        CHECK(others >= 1);
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        CHECK(others == 3 && map->owners[1] == 5 && map->owners[2] == 4 && map->owners[3] == 4);
+        for (int tic = 0; tic < 40; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(!menuactive);
-        for (int i = 0; i < all.count; ++i)
-            if (all.items[i]->owner == consoleplayer) all.items[i]->remove = true;
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
-        if (others > 1) CHECK(!menuactive); /* other sides are still fighting */
-        for (int i = 0; i < all.count; ++i) all.items[i]->remove = true;
-        if (menuactive) { M_ClearMenus(); W2_VictoryReset(); }
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int i = 0; i < all.count; ++i) {
+            if (all.items[i]->owner == consoleplayer) {
+                all.items[i]->remove = true;
+            }
+        }
+        for (int tic = 0; tic < 40; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
+        CHECK(!menuactive && ((w2_mission_t *)level.mission)->waiting_for_result);
+        for (int i = 0; i < all.count; ++i) {
+            if (all.items[i]->owner == 1) {
+                all.items[i]->remove = true;
+            }
+        }
+        for (int tic = 0; tic < 40; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive && currentmenu->numitems >= 31 && currentmenu->background);
         CHECK(!find(S(21, 2))); /* no defeat acknowledgement */
         CHECK(!strcmp(M_MenuFind(currentmenu, 1)->text, S(STR_RANKS, 39)));

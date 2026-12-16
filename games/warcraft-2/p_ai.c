@@ -43,6 +43,63 @@ static bool enemy_of(const mobj_t *unit, const mobj_t *other) {
         !(other->traits & MF_NOBLOCKMAP) && !P_IsAlly(unit, other);
 }
 
+/* CD 0x31460 checks both map layers in a 9x9 square around the building's top left */
+static bool threatened(const mobj_t *site, ivec2_t origin, mobj_t *const *units, int count) {
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *other = units[i];
+        if (!(other->traits & MF_ATTACK) || !enemy_of(site, other)) {
+            continue;
+        }
+        irect_t at = P_MobjCells(other);
+        if (at.x <= origin.x + 5 && at.x + at.w > origin.x - 3 && at.y <= origin.y + 5 && at.y + at.h > origin.y - 3) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* CD 0x3157c and 0x31700. Workers already at a site finish their repair even
+ * after its health passes the threshold for assigning new workers. */
+void        w2_ai_repairs(int owner, mobj_t *const *units, int count) {
+    const int *stock     = level.player_resources[owner];
+    bool       hall_only = stock[0] < 200 && stock[1] < 100;
+    int        workers   = 0;
+    int        busy      = 0;
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *unit = units[i];
+        if (unit->owner == owner && alive(unit) && (unit->type_id == MT_PEASANT || unit->type_id == MT_PEON)) {
+            ++workers;
+            busy += unit->w2.repair.target != 0;
+        }
+    }
+    for (int i = 0; i < count && busy < (workers + 1) / 2; ++i) {
+        mobj_t *worker = units[i];
+        if (worker->owner != owner || !alive(worker) || (worker->type_id != MT_PEASANT && worker->type_id != MT_PEON) || worker->harvest.phase != HARVEST_PHASE_NONE || worker->harvest.cargo || G_AiInterface()->is_busy(worker)) {
+            continue;
+        }
+        mobj_t *best     = NULL;
+        int     priority = 0;
+        for (int j = 0; j < count; ++j) {
+            mobj_t *site = units[j];
+            if (site->owner != owner || !alive(site) || site->hp >= 3 * site->max_hp / 4 || W2_UnderConstruction(site) || site->type_id == MT_HUMAN_OIL_PLATFORM || site->type_id == MT_ORC_OIL_PLATFORM) {
+                continue;
+            }
+            const w2_stats_t *s = stats(site);
+            if (!(s->flags & (hall_only ? W2_HALL : W2_STRUCTURE)) || !s->repair.hp || s->annoyance <= priority || stock[0] < s->repair.costs[0] || stock[1] < s->repair.costs[1] || stock[2] < s->repair.costs[2]) {
+                continue;
+            }
+            ivec2_t origin = fixed2_foot_origin_cell(fixed3_xy(site->core.position), s->footprint);
+            if (w2_site_reachable(worker, origin, s->footprint) && !threatened(site, origin, units, count)) {
+                priority = s->annoyance;
+                best     = site;
+            }
+        }
+        if (best && W2_RepairOrder(worker, best)) {
+            ++busy;
+        }
+    }
+}
+
 static bool land_unit(const mobj_t *unit) {
     return (unit->traits & MF_MOBILE) && stats(unit)->domain == W2_DOMAIN_LAND;
 }
@@ -147,7 +204,9 @@ bool w2_ai_dispatch(level_t *map, int owner, mobj_t *const *wave, int count, mob
     ivec2_t at = cell_of(goal);
     for (int i = 0; i < count; ++i) {
         mobj_t *unit = wave[i];
-        if (stats(unit)->attributes & W2_HERO) continue;
+        if ((stats(unit)->attributes & W2_HERO) || w2_guarding(unit)) {
+            continue;
+        }
         if (stats(unit)->domain == W2_DOMAIN_SEA) send_ship(unit, goal);
         else if ((unit->traits & MF_FLY) || reach(unit, at, 3, NULL)) march[marching++] = unit;
         else ferry[ferried++] = unit;
@@ -224,7 +283,7 @@ static void run_ferry(mobj_t *ship, mobj_t *const *units, int count) {
         if (!alive(unit) || unit->owner != ship->owner || !land_unit(unit) || !(unit->traits & MF_ATTACK) ||
             (unit->traits & MF_NOAUTOTARGET) || unit->transport.carrier || unit->w2.build_phase ||
             P_HasMoveOrder(unit) || fighting(unit) || W2_Distance(unit, ship) > FERRY_REACH ||
-            (stats(unit)->attributes & W2_HERO) || reach(unit, ship->w2.ferry.to, 3, NULL)) continue;
+            (stats(unit)->attributes & W2_HERO) || w2_guarding(unit) || reach(unit, ship->w2.ferry.to, 3, NULL)) continue;
         if (W2_BoardOrder(unit, ship)) { boarding = true; --room; }
     }
     bool late = ship->w2.ferry.wait > FERRY_PATIENCE;
@@ -403,7 +462,7 @@ static void rally(level_t *map, int owner, mobj_t *const *units, int count) {
         mobj_t *unit = units[i];
         if (!alive(unit) || unit->owner != owner || !land_unit(unit) || !(unit->traits & MF_ATTACK) ||
             (unit->traits & MF_NOAUTOTARGET) || unit->transport.carrier || unit->w2.build_phase || unit->w2.cast.spell ||
-            P_HasMoveOrder(unit) || fighting(unit)) continue;
+            w2_guarding(unit) || P_HasMoveOrder(unit) || fighting(unit)) continue;
         fixed2_t at = fixed3_xy(unit->core.position);
         if (fixed2_distance_squared64(at, fixed2_cell_center(spot)) > fixed_sq64(FIXED_FROM_INT(RALLY_SPREAD)) &&
             fixed2_distance_squared64(at, home) < fixed_sq64(FIXED_FROM_INT(RALLY_HOME)) && reach(unit, spot, 1, NULL))
@@ -412,13 +471,24 @@ static void rally(level_t *map, int owner, mobj_t *const *units, int count) {
     if (n) P_MoveUnitsAt(map, idle, n, fixed2_cell_center(spot));
 }
 
-void w2_ai_tactics(level_t *map, int owner, mobj_t *const *units, int count) {
+void        w2_ai_tactics(level_t *map, int owner, mobj_t *const *units, int count) {
     rally(map, owner, units, count);
     for (int i = 0; i < count; ++i) {
         mobj_t *unit = units[i];
-        if (!alive(unit) || unit->owner != owner) continue;
-        if (unit->w2.ferry.phase) run_ferry(unit, units, count);
-        else if (stats(unit)->mana.max && !unit->w2.cast.spell && !unit->transport.boarded &&
-                 (unit->traits & MF_MOBILE)) cast_best(unit, units, count);
+        if (!alive(unit) || unit->owner != owner) {
+            continue;
+        }
+        if (unit->w2.ferry.phase) {
+            run_ferry(unit, units, count);
+        } else if (stats(unit)->mana.max && !unit->w2.cast.spell && !unit->transport.boarded && (unit->traits & MF_MOBILE)) {
+            cast_best(unit, units, count);
+        }
+        if (w2_guarding(unit) && !unit->w2.cast.spell && !P_HasMoveOrder(unit) && !fighting(unit) && !unit->transport.carrier && stats(unit)->domain != W2_DOMAIN_SEA) {
+            int     post = unit->w2.guard_post - 1;
+            ivec2_t home = {post % map->width, post / map->width};
+            if (!ivec2_equal(home, cell_of(unit))) {
+                P_MoveUnitTo(map, unit, fixed2_cell_center(home));
+            }
+        }
     }
 }

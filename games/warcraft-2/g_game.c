@@ -55,7 +55,6 @@ static void fill_actors(void) {
             .speed = (src->w2.flags & W2_MOBILE) ? src->w2.speed * FIXED_ONE / W2_SPEED_DIVISOR : 0,
             .max_hp = hp,
             .sight = { .day = sight, .night = sight, .airborne = (src->w2.flags & W2_AIR) != 0 },
-            .sight_from_footprint = (src->w2.flags & W2_STRUCTURE) != 0,
             .attack = { .range = src->w2.attack_range * FIXED_ONE, .damage = src->damage,
                         .targets = (uint8_t)(((src->w2.target_mask & (1 << W2_DOMAIN_AIR)) ? MOBJ_TARGET_AIR : 0) |
                             ((src->w2.target_mask & ((1 << W2_DOMAIN_LAND) | (1 << W2_DOMAIN_SEA))) ?

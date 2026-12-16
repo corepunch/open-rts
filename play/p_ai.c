@@ -209,6 +209,12 @@ static void ai_tick_defense(AiContext *ctx, AiTeamState *team, int owner,
         mobj_t *enemy = units[i];
         if (enemy->hp <= 0 || enemy->remove) continue;
         if (ctx->game && (enemy->owner >= AI_MAX_TEAMS || (enemy->traits & MF_NOBLOCKMAP))) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* prisoners waiting to change hands are not intruders */
+        if (enemy->allegiance == ALLEGIANCE_NEUTRAL || (map->native_data && !G_PlayerSide(enemy->owner))) {
+            continue;
+        }
+#endif
         if (P_AiIsAlly(map, team, owner, enemy)) continue;
 
         int64_t dist2 = fixed2_distance_squared64(fixed3_xy(enemy->core.position), team->base_position);
@@ -221,6 +227,11 @@ static void ai_tick_defense(AiContext *ctx, AiTeamState *team, int owner,
             if ((defender->traits & MF_ATTACK) == 0) continue;
             /* Cowards (Warcraft workers) and units on a game job never rally. */
             if ((defender->traits & MF_NOAUTOTARGET) || P_AiIsBusy(ctx, defender)) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+            if (defender->w2.stand_ground || !P_CanTarget(defender, enemy) || !P_VisibleTo(defender, enemy)) {
+                continue;
+            }
+#endif
             if (ctx->game && !(defender->traits & MF_MOBILE)) continue;
             if (defender->harvest.phase != HARVEST_PHASE_NONE) continue;
             /* Fresh spawns never "arrive"; in game mode idle means no order. */
@@ -543,7 +554,11 @@ static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
         team->level = level;
         if (level == AI_LEVEL_NONE) continue;
         /* Stagger owners so one tick never thinks for every player. */
-        if ((ctx->think_counter + t) % interval != 0) continue;
+        bool think    = (ctx->think_counter + t) % interval == 0;
+        bool scripted = game->script && game->script(ctx, map, t, units, unit_count, think);
+        if (!think) {
+            continue;
+        }
         int elapsed_ms = dt_ms * interval;
         team->stats.thinks++;
         ai_census(ctx, team, map, t, units, unit_count);
@@ -553,11 +568,12 @@ static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
         if (ctx->features & AI_FEATURE_ATTACK) P_AiSendScout(ctx, team, t, map, units, unit_count);
         if (ctx->features & AI_FEATURE_ECONOMY)
             ai_tick_harvesting(ctx, team, t, map, units, unit_count);
-        if (ctx->features & AI_FEATURE_PRODUCTION)
+        if (!scripted && (ctx->features & AI_FEATURE_PRODUCTION)) {
             ai_tick_production(ctx, team, t, map, elapsed_ms);
+        }
         if (ctx->features & AI_FEATURE_DEFENSE)
             ai_tick_defense(ctx, team, t, map, units, unit_count, game_info);
-        if (ctx->features & AI_FEATURE_ATTACK) {
+        if (!scripted && (ctx->features & AI_FEATURE_ATTACK)) {
             P_AiCheckRetreat(ctx, team, t, map, units, unit_count);
             ai_tick_attack_game(ctx, team, t, map, units, unit_count, elapsed_ms);
         }

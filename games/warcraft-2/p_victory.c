@@ -41,9 +41,10 @@ void G_ShowOutcome(outcome_t outcome) {
 void W2_VictoryReset(void) {
     w2_mission_t *mission = level.mission;
     if (mission) {
-        mission->done     = false;
-        mission->victory  = false;
-        mission->progress = (w2_progress_t){0};
+        mission->done               = false;
+        mission->victory            = false;
+        mission->waiting_for_result = false;
+        mission->progress           = (w2_progress_t){0};
     }
     level.outcome = OUTCOME_NONE;
 }
@@ -103,7 +104,25 @@ unsigned G_LevelObjectives(mobj_t *const *units, int count) {
     if (!mission || mission->done || --mission->progress.countdown > 0) return 0;
     mission->progress.countdown = 30;
     if (!level.native_data) return 0;
-    if (!mission->campaign.number) return ELIMINATE_ALL;
+    if (!mission->campaign.number) {
+        /* keep a defeated peer in lockstep while another person can play.
+         * once only computers remain, every client can leave together. */
+        if (netgame && doomcom && (unsigned)consoleplayer < MAXPLAYERS) {
+            unsigned people = 0;
+            for (int i = 0; i < count; ++i) {
+                const mobj_t *unit = units[i];
+                if (!unit->remove && unit->hp > 0 && D_PlayerIsHuman(unit->owner) && G_UnitHoldsSide(unit)) {
+                    people |= 1u << unit->owner;
+                }
+            }
+            mission->waiting_for_result = !(people & (1u << consoleplayer));
+            if (!people) {
+                G_EndLevel(OUTCOME_DEFEAT);
+                return 0;
+            }
+        }
+        return ELIMINATE_ALL;
+    }
     if (mission->campaign.number > W2_CAMPAIGN_LEVELS) {
         return w2_portal_objectives(mission, units, count);
     }

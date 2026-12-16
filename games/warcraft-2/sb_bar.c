@@ -893,9 +893,10 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
         snprintf(hp, sizeof(hp), "%d", W2_Armor(portrait));
         draw_stat((ivec2_t){rect.x + 100, rect.y + 71}, 412, "Armor:", hp);
         if (type->damage) {
-            int bonus = W2_PiercingDamage(portrait) - type->w2.piercing_damage;
-            if (bonus) snprintf(hp, sizeof(hp), "%d-%d +%d", type->w2.damage_min, type->damage, bonus);
-            else snprintf(hp, sizeof(hp), "%d-%d", type->w2.damage_min, type->damage);
+            int basic    = W2_BasicDamage(portrait);
+            int piercing = W2_PiercingDamage(portrait);
+            int maximum  = basic + piercing;
+            snprintf(hp, sizeof(hp), "%d-%d", (piercing + 1) / 2, maximum > 255 ? 255 : maximum);
             draw_stat((ivec2_t){rect.x + 100, rect.y + 86}, 413, "Damage:", hp);
         }
         snprintf(hp, sizeof(hp), "%d", fixed_floor_int(W2_AttackRange(portrait)));
@@ -954,6 +955,14 @@ static void draw_resources(const menu_t *menu, const menuitem_t *item, irect_t r
 
 static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     (void)item;
+    const w2_mission_t *mission = level.mission;
+    if (netgame && mission && mission->waiting_for_result && !level.outcome) {
+        /* the Russian CD uses CP866 for "Вы выбыли. Игра продолжается." */
+        char caption[32];
+        bool ru = w2_label_copy(STR_RANKS, 39, caption, sizeof(caption)) && !strcmp(caption, "\x90\xa0\xa7\xa3\xe0\xae\xac");
+        draw_ink(rect.x + 2, rect.y + 2, ru ? "\x82\xeb \xa2\xeb\xa1\xeb\xab\xa8. \x88\xa3\xe0\xa0 \xaf\xe0\xae\xa4\xae\xab\xa6\xa0\xa5\xe2\xe1\xef." : "You are out. The match is still in progress.");
+        return;
+    }
     draw_ink(rect.x + 2, rect.y + 2, status_line);
     const menuitem_t *hover = M_MenuHover(menu);
     if (production_error || !hover || hover < &items[IT_CMD] || hover >= &items[IT_CMD + 9]) {

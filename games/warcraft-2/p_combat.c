@@ -3,68 +3,124 @@
 #include "info.h"
 #include "w2_local.h"
 
-/* Melee and missile hits, Stratagus' damage roll, research bonuses, and
- * what happens to the ground when a building falls. */
-
+/* CD 0x59afc returns the upper 15 bits after advancing the shared seed */
 static uint32_t w2_rng = 0x9E3779B9u;
 
-/* The gameplay roll must match on every peer, so it is a plain xorshift
- * seeded with the level, never the presentation RNG. */
-void W2_SeedCombat(uint32_t seed) {
-    w2_rng = seed ? seed : 0x9E3779B9u;
+void            W2_SeedCombat(uint32_t seed) {
+    w2_rng = seed;
 }
 
-uint32_t W2_SyncRand(void) {
-    uint32_t x = w2_rng;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    w2_rng = x;
-    return x;
+uint32_t        W2_SyncRand(void) {
+    w2_rng = w2_rng * UINT32_C(0x015a4e35) + 1;
+    return (w2_rng >> 16) & 0x7fff;
 }
 
-static int research_level(const mobj_t *unit, bool armor) {
-    if (!unit || unit->owner >= 8 || unit->type_id == 0 || unit->type_id >= NUMMOBJTYPES) return 0;
-    return armor ? level.upgrades[unit->type_id][unit->owner].armor :
-                   level.upgrades[unit->type_id][unit->owner].weapon;
-}
-
-/* Sum of the bonuses of every researched tier that applies to the type. */
-static int research_bonus(const mobj_t *unit, bool armor) {
-    int tier = research_level(unit, armor), bonus = 0;
-    for (int id = 1; id < W2_UPGRADE_COUNT; ++id) {
-        const w2_upgrade_t *upgrade = W2_Upgrade(id);
-        if (!upgrade || upgrade->armor != armor || upgrade->tier > tier) continue;
-        for (size_t i = 0; i < sizeof(upgrade->units) / sizeof(*upgrade->units) && upgrade->units[i]; ++i)
-            if (upgrade->units[i] == unit->type_id) { bonus += upgrade->bonus; break; }
+static int      research_level(const mobj_t *unit, bool armor) {
+    if (unit->owner >= 8) {
+        return 0;
     }
-    return bonus;
+    return armor ? level.upgrades[unit->type_id][unit->owner].armor : level.upgrades[unit->type_id][unit->owner].weapon;
 }
 
-int W2_PiercingDamage(const mobj_t *unit) {
-    if (!unit || unit->type_id == 0 || unit->type_id >= NUMMOBJTYPES) return 0;
-    int bonus = (unit->type_id == MT_ARCHER || unit->type_id == MT_RANGER) &&
-                W2_HasResearch(unit->owner, W2_UPGRADE_MARKSMANSHIP) ? 3 : 0;
-    return mobjinfo[unit->type_id].w2.piercing_damage + research_bonus(unit, false) + bonus;
+static bool     bow(int type) {
+    return type == MT_ARCHER || type == MT_RANGER || type == MT_AXETHROWER || type == MT_BERSERKER;
 }
 
-int W2_Armor(const mobj_t *unit) {
-    if (!unit || unit->type_id == 0 || unit->type_id >= NUMMOBJTYPES) return 0;
-    return mobjinfo[unit->type_id].w2.armor + research_bonus(unit, true);
+/* CD 0x21050, 0x21134 and 0x211f8. Marksmanship moves a ranger's entire
+ * basic component past armor. Bloodlust doubles the two components before armor. */
+int             W2_BasicDamage(const mobj_t *unit) {
+    if (!unit || !unit->type_id || unit->type_id > W2_TYPE_COUNT || (unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_MARKSMANSHIP))) {
+        return 0;
+    }
+    const w2_stats_t *s      = &mobjinfo[unit->type_id].w2;
+    bool              siege  = unit->type_id == MT_BALLISTA || unit->type_id == MT_CATAPULT;
+    int               bonus  = (s->flags & W2_SEA) ? 5 : siege ? 15 : bow(unit->type_id) ? 0 : 2;
+    int               damage = s->basic_damage + bonus * research_level(unit, false);
+    return unit->w2.buffs[W2_BUFF_BLOODLUST] ? 2 * damage : damage;
 }
 
-/* Stratagus CalculateDamageStats: armor eats basic damage down to one,
- * piercing damage always lands, and the roll takes back up to half. */
-int W2_AttackDamage(const mobj_t *attacker, const mobj_t *target, uint32_t roll) {
-    if (!attacker || !target || attacker->type_id == 0 || attacker->type_id >= NUMMOBJTYPES) return 0;
-    int basic = mobjinfo[attacker->type_id].w2.basic_damage;
-    int piercing = W2_PiercingDamage(attacker);
-    if (attacker->w2.buffs[W2_BUFF_BLOODLUST]) { basic *= 2; piercing *= 2; }
-    int damage = basic - W2_Armor(target);
-    if (damage < 1) damage = 1;
-    damage += piercing;
-    damage -= (int)(roll % (uint32_t)((damage + 2) / 2));
-    return damage < 1 ? 1 : damage;
+int             W2_PiercingDamage(const mobj_t *unit) {
+    if (!unit || !unit->type_id || unit->type_id > W2_TYPE_COUNT) {
+        return 0;
+    }
+    const w2_stats_t *s      = &mobjinfo[unit->type_id].w2;
+    int               damage = s->piercing_damage;
+    if (bow(unit->type_id)) {
+        damage += research_level(unit, false);
+        if (unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_MARKSMANSHIP)) {
+            damage += s->basic_damage;
+        }
+    }
+    return unit->w2.buffs[W2_BUFF_BLOODLUST] ? 2 * damage : damage;
+}
+
+int             W2_Armor(const mobj_t *unit) {
+    if (!unit || !unit->type_id || unit->type_id > W2_TYPE_COUNT) {
+        return 0;
+    }
+    const w2_stats_t *s = &mobjinfo[unit->type_id].w2;
+    return s->armor + ((s->flags & W2_SEA) ? 5 : 2) * research_level(unit, true);
+}
+
+/* CD 0x21260 draws from [ceil(total/2), 2*ceil(total/2)] inclusive */
+int             w2_hit_damage(int basic, int piercing, int armor, uint32_t roll) {
+    int half = ((basic > armor ? basic - armor : 0) + piercing + 1) / 2;
+    if (half <= 0) {
+        return 0;
+    }
+    if (roll == W2_ROLL_HIT) {
+        roll = W2_SyncRand();
+    }
+    int damage = half + (int)(roll % (uint32_t)(half + 1));
+    return damage > 255 ? 255 : damage;
+}
+
+int             W2_AttackDamage(const mobj_t *attacker, const mobj_t *target, uint32_t roll) {
+    return w2_hit_damage(W2_BasicDamage(attacker), W2_PiercingDamage(attacker), W2_Armor(target), roll);
+}
+
+/* CD 0x18a50 chooses the search rectangle. 0x1889c scores eligible targets
+ * by threat, priority and a distance penalty. Ties keep the first candidate. */
+mobj_t *W2_AcquireTarget(const mobj_t *attacker, bool react) {
+    const w2_stats_t *stats = &mobjinfo[attacker->type_id].w2;
+    int               reach = fixed_floor_int(W2_AttackRange(attacker));
+    int               range = reach;
+    if (react && (attacker->traits & MF_MOBILE) && !attacker->w2.stand_ground) {
+        range = D_PlayerIsHuman(attacker->owner) ? stats->reaction_range.person : stats->reaction_range.computer;
+        if (range < reach) {
+            range = reach;
+        }
+    }
+    mobj_t *best = NULL;
+    int     high = 0;
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        mobj_t *candidate = (mobj_t *)th;
+        if (th->function != P_MobjThinker || candidate->type_id > W2_TYPE_COUNT || candidate->allegiance == ALLEGIANCE_NEUTRAL || !P_CanTarget(attacker, candidate)) {
+            continue;
+        }
+        int distance = W2_Distance(attacker, candidate);
+        if (distance > range || distance < stats->min_attack_range || !P_VisibleTo(attacker, candidate)) {
+            continue;
+        }
+        bool armed = (candidate->traits & MF_ATTACK) != 0;
+        bool air   = (candidate->traits & MF_FLY) != 0;
+        bool sub   = candidate->type_id == MT_GNOMISH_SUBMARINE || candidate->type_id == MT_GIANT_TURTLE;
+        if (!armed && air && (attacker->traits & MF_FLY)) {
+            continue;
+        }
+        int score = mobjinfo[candidate->type_id].w2.priority - distance * distance / 4;
+        if (armed) {
+            score += distance > reach ? 0x10000 : (air || sub) ? 0x30000 : 0x20000;
+        }
+        if (score < 1) {
+            score = 1;
+        }
+        if (score > high) {
+            high = score;
+            best = candidate;
+        }
+    }
+    return best;
 }
 
 /* Siege, ships and towers whose weapon splashes: Wargus lists them for
@@ -129,9 +185,9 @@ static void fire_ground(mobj_t *unit) {
      * with CalculateDamageStats at once. */
     if (!w2_fire_ground(unit, point) || !mobjinfo[unit->type_id].w2.projectile) {
         ivec2_t cell = fixed2_cell(fixed3_xy(point));
-        int basic = mobjinfo[unit->type_id].w2.basic_damage, piercing = W2_PiercingDamage(unit);
-        if (unit->w2.buffs[W2_BUFF_BLOODLUST]) { basic *= 2; piercing *= 2; }
-        if (W2_WallAt(cell)) W2_HitWall(cell, W2_WallDamage(unit, basic, piercing, W2_SyncRand()));
+        if (W2_WallAt(cell)) {
+            W2_HitWall(cell, W2_WallDamage(unit, W2_BasicDamage(unit), W2_PiercingDamage(unit), W2_ROLL_HIT));
+        }
     }
     /* A wall order lasts until the wall falls (Stratagus attack-tile order); only
      * a splash weapon's attack-ground is a single shot. */
@@ -185,7 +241,7 @@ void A_W2_Attack(mobj_t *unit) {
     S_ActorSound(unit, SE_ATTACK);
     unit->w2.buffs[W2_BUFF_INVISIBLE] = 0;
     if (w2_fire_projectile(unit, target)) return;
-    P_DamageMobj(target, unit, W2_AttackDamage(unit, target, W2_SyncRand()));
+    P_DamageMobj(target, unit, W2_AttackDamage(unit, target, W2_ROLL_HIT));
 }
 
 /* A destroyed building stops blocking its cells. */

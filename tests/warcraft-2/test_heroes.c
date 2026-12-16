@@ -182,11 +182,14 @@ static int spells_and_research(void) {
     CHECK(effect_count(W2_FX_TOUCH) > 0);
     for (int t = 0; t < 30; ++t) P_Ticker();
     CHECK(enemy->hp < 1000);
-    int sword = W2_PiercingDamage(lothar), axe = W2_PiercingDamage(chogall), thrown = W2_PiercingDamage(zuljin);
+    int sword  = W2_BasicDamage(uther);
+    int axe    = W2_BasicDamage(chogall);
+    int thrown = W2_BasicDamage(zuljin);
+    CHECK(W2_BasicDamage(lothar) == 2 * sword);
     W2_ApplyUpgrade(0, W2_UPGRADE_SWORD1); W2_ApplyUpgrade(0, W2_UPGRADE_AXE1);
     W2_ApplyUpgrade(0, W2_UPGRADE_THROWING_AXE1);
-    CHECK(W2_PiercingDamage(lothar) == sword + 2 && W2_PiercingDamage(uther) == sword + 2);
-    CHECK(W2_PiercingDamage(chogall) == axe + 2 && W2_PiercingDamage(zuljin) == thrown + 1);
+    CHECK(W2_BasicDamage(lothar) == 2 * (sword + 2) && W2_BasicDamage(uther) == sword + 2);
+    CHECK(W2_BasicDamage(chogall) == axe + 2 && W2_BasicDamage(zuljin) == thrown + 2);
     return 0;
 }
 

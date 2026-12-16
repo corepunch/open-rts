@@ -51,7 +51,7 @@ static int test_decode_and_apply(void) {
     CHECK(w2_decode_rules(udta, W2_UDTA_SIZE - 1, ugrd, W2_UGRD_SIZE - 1, &set) == 0);
     CHECK(w2_decode_rules(NULL, 0, NULL, 0, &set) == 0);
     int added = w2_decode_rules(udta, sizeof(udta), ugrd, sizeof(ugrd), &set);
-    CHECK(added == 110 * 11 + 48 * 4 && set.count == added);
+    CHECK(added == 110 * 16 + 48 * 4 && set.count == added);
 
     uint32_t clean = R_PatchHash(UINT32_C(2166136261)), vector[CONSISTENCY_COUNT], patched_vector[CONSISTENCY_COUNT];
     G_ConsistencyVector(vector);
@@ -101,6 +101,7 @@ static int test_pud_file(void) {
     }
     CHECK(udta_at);
     put16(copy + udta_at, 0);                 /* custom data, as authored: */
+    copy[udta_at + 3878] = 45;
     put16(copy + udta_at + 1678 + 0, 88);     /* footman hit points */
     char  path[] = "/tmp/open-rts-w2-patched-XXXXXX";
     int   fd     = mkstemp(path);
@@ -117,9 +118,15 @@ static int test_pud_file(void) {
     uint32_t clean = R_PatchHash(UINT32_C(2166136261));
     CHECK(G_DoLoadLevel(path, &level) && g_rulepatch.count > 0);
     CHECK(mobjinfo[MT_FOOTMAN].spawnhealth == 88 && R_PatchHash(UINT32_C(2166136261)) != clean);
+    CHECK(G_LoadLevelData(g_game_default_root, &level));
+    CHECK(mobjinfo[MT_FOOTMAN].spawnhealth == 88 && mobjinfo[MT_FOOTMAN].w2.priority == 45);
     /* Loading a stock map afterwards restores the stock stats and hash. */
     CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && g_rulepatch.count == 0);
     CHECK(mobjinfo[MT_FOOTMAN].spawnhealth == stock && R_PatchHash(UINT32_C(2166136261)) == clean);
+    CHECK(G_LoadLevelData(g_game_default_root, &level));
+    CHECK(mobjinfo[MT_FOOTMAN].w2.priority == 60);
+    CHECK(mobjinfo[MT_TOWN_HALL].w2.sight == 4 && mobjinfo[MT_CASTLE].w2.sight == 9);
+    CHECK(mobjinfo[MT_HUMAN_GUARD_TOWER].w2.priority == 40);
     remove(path);
     return 0;
 }

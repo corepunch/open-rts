@@ -205,6 +205,13 @@ bool W2_TickHarvest(mobj_t *unit) {
         unit->harvest.cargo = 0;
         W2_InterruptHarvest(unit);
         unit->harvest.base = NULL;
+        /* let the computer reconsider building, repairs and lumber quotas between trips */
+        const w2_mission_t *mission = level.mission;
+        if (mission && unit->owner < 8 && mission->scripts.player[unit->owner].pc && unit->harvest.resource_type != 2) {
+            unit->harvest.phase  = HARVEST_PHASE_NONE;
+            unit->harvest.target = -1;
+            return true;
+        }
         if (vent && P_VentOpenTo(&level, vent, unit)) {
             unit->harvest.resource_type = vent->resource_type;
             go_to_deposit(unit, vent);

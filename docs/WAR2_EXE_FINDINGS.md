@@ -2632,8 +2632,8 @@ five are present on the map. 0x48cf0 checks the neutral portal counter.
 
 **Adaptations and remaining uncertainty.** The engine uses footprint contact,
 stable IDs and saved escort bits in place of DOS object flags. Per-type
-restrictions apply to the campaign player. The computer still uses its
-own planner. The siege check considers surviving enemy slots, portal
+restrictions apply to the campaign player. The CD program comparison below
+describes the computer. The siege check considers surviving enemy slots, portal
 capture uses adjacent friendly units, and the final Human mission enforces
 the Khadgar-only objective given in STRDAT. Exact CD eligibility, timing,
 scripted alliances and campaign AI have not all been traced. Run
@@ -2668,3 +2668,164 @@ localized food warning. Run native test_match --full and test_match --opening
 for the UDP equivalents. The second uses HOURGLAS.PUD with medium stock,
 including hall, barracks and farm construction, rejected purchases, both
 training paths, movement, surrender and a digest over every simulation tic.
+
+## CD 2X 1.3 simulation comparisons (2026-12-16)
+
+The DOS image used here has SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The supplied English and Russian MAINDAT archives have different hashes
+([archive identification](WAR2_PORTAL.md)). Three decoded entries used
+here were byte-identical across the two installations.
+
+| Entry | Bytes | SHA-256 | Use |
+| --- | ---: | --- | --- |
+| 1 | 780 | `3bf231d1a79bf1347dfe9f3a7d8b90c664d87df7a6a7f9a0194f2d5722274667` | Upgrade defaults |
+| 277 | 22377 | `407811faadc7bc9093b74a37fa92dd574223e6ad68e0a6bf2823f307fccfe911` | AIPL programs |
+| 472 | 5948 | `4d301ad842d4cdb784de8ab1ac0d130eda49fa75f887618f33bf9c64bab718c1` | Unit defaults |
+
+The two differential tests use measurements from the original x86
+routines, executed under qemu-i386 with the relocated code at 0x10000,
+data at 0x80000, BSS through 0xac43f and a freestanding caller. Only the
+digests are checked in. The engine executes C code and reads the player's
+data archives. It needs no emulator, Wine or DOS executable.
+
+### Unit records, combat and sight
+
+**Confirmed.** 0x2c4b7 selects 1472 and 1001 independently when UDTA
+or UGRD requests defaults. Their records omit the PUD's leading u16.
+The descriptor pairs at 0x88980 give the destination and length for
+each unit array. Of particular interest are the two reaction ranges
+(0x992f0, 0x99214), target priority (0x99282), repair priority (0x99516),
+and target mask (0x994a8). A guard tower has target priority 40 and
+repair priority 50. 0x2be72 converts the low byte of a mine, oil patch
+or platform record to lots of 2,500 and substitutes 120 for zero.
+
+0x1889c scores candidates using priority minus the integer square of
+distance divided by four, with a minimum score of one. Armed opponents
+receive 0x10000 outside reach, 0x20000 in reach or 0x30000 in reach for
+flyers and submarines. 0x18a50 can search farther than attack range.
+Footmen have a reaction range of four for people and six for computers.
+Engine visibility and pathfinding still govern the resulting pursuit.
+
+0x21050, 0x21134 and 0x211f8 return basic damage, piercing damage and
+armor. The upgrade increments at 0x81f5c give +2 basic for melee, +15
+for siege and +5 for ships. Bows and thrown axes gain +1 piercing.
+Marksmanship transfers a ranger's basic damage to piercing. Bloodlust
+doubles both components before armor. 0x21260 uses
+`total = max(0, basic - armor) + piercing`. Zero consumes no roll.
+For positive totals let `half = (total + 1) / 2` with integer division.
+The result is `min(255, half + roll % (half + 1))`. The top of this
+interval can exceed an odd total by one. The 0x59afc generator advances
+`state = 0x015a4e35 * state + 1` modulo 2^32 and returns bits 16–30.
+The in-game seed, call order for other activities, projectile motion,
+splash and recovery timing still require separate comparison.
+
+**Differential check.** For each of nine attack/armor tier pairs, run
+Bloodlust off/on crossed with Marksmanship off/on. Set owner zero,
+seed 7 at 0xa82dc for each combination, attacker +0x40 to the Bloodlust
+flag, 0x80856 to the Marksmanship flag and all corresponding tier bytes
+at 0x80248, 0x80258, 0x80298, 0x80816 and 0x80278, 0x80288. Use type
+byte +0x1f in ascending PUD order 0–104 excluding the five unbound IDs
+34, 36, 37, 48, 54. Call the three stat routines with the attacker in
+EAX, then 0x21260 with the same attacker in EAX and each of the 100
+receivers in EDX. `test_combat` hashes three little-endian words then
+100 result bytes per attacker using FNV-1a. Nine digests match over
+360,000 arithmetic cases. This includes pairs that cannot acquire one
+another in play. The comparison measures the arithmetic only.
+
+**Sight.** 0x2340c resolves ten indices through 0x82004. Indices 0 and
+1 map to the same function. The nine functions 0x2c67c–0x2c93c select
+square word grids. 0x2c606 skips code 16 for visibility. For radius 1–9
+the visible cell counts are 9, 21, 45, 77, 109, 157, 213, 277 and 349.
+`test_sight` compares the full bitmaps at (16,16) on a 32 by 32 map.
+0x447cc uses the footprint centre, 0x44884 uses the mine centre for an
+inside worker, and 0x45200 selects 3 during construction or 9 for elite
+archers with scouting. 0x45264 independently adds one attack cell for
+Longbow or Light Axes. Holy Vision remains a radial engine effect.
+
+### Scenario programs
+
+**Confirmed.** 0x26858 opens 1277. An AIPL byte selects a little-endian
+word offset. The first two words there locate a 255-terminated order
+list and a table of building delays. Instructions follow at +4.
+The 52 campaign maps use 78 different indices across 110 computer slots,
+including 12 passive slots. Skirmish profiles 25 and 26 cover sea and air play.
+
+0x267fc decrements a nonzero countdown and returns. Otherwise it executes
+until a wait. The dispatch table at 0x833b0 has four entries.
+
+| Opcode | Handler | Action |
+| --- | --- | --- |
+| 0 | 0x265e0 | Assign a byte at record offset 9–34 |
+| 1 | 0x2660c | Jump to an absolute little-endian u16 offset |
+| 2 | 0x267e8 | Wait a little-endian u32 number of tics |
+| 3 | 0x267b8 | Test one condition, wait one tic, retry on false |
+
+The eight entries at 0x83390 test shipyard, keep, castle, worker quota,
+land, sea and air group quotas, then hostile workers. The three pairs at
+13–18 specify group size and count. Offsets 19–32 specify role quotas and
+34 limits the active prefix of the order list. 0x283ec selects the human
+with the largest mobile force. 0x2845c services requests every 50 tics.
+
+**Differential check.** Point 0x915e0 at entry 277, start with a zeroed
+48-byte slot at 0x912d0, +4 pointing to the first instruction and +34
+set to 255. Call 0x267fc with EAX zero on every tic. Run 200,000 tics per
+profile for each of three inputs. Use zero counts, then 30 workers with
+30/20/15 available land/sea/air units and all boolean conditions true,
+then alternate those states every 1,000 tics starting empty. The CD
+count inputs are at 0x90260, 0x90020, 0x90000 and 0x8ffe0, building
+flags at 0x903c0, 0x90340 and 0x90440. Set hostility at 0x804bb and
+switch player one's worker count at 0x90262 between 0 and 8.
+
+`test_programs` folds the countdown and relative instruction offset each
+tic, and the 26 variables every 256 tics including tic zero and at the
+last tic. Each value is one XOR and one multiplication by 16777619
+modulo 2^32, starting at 2166136261. Fold the 83 profile digests in
+index order the same way. All three comparisons match over 49.8 million
+tics. They verify the interpreter under controlled inputs. A full battle
+also depends on the units counted, their availability and order execution.
+
+**Applying orders.** 0x318f0 consults pending buildings and reopens lost
+slots. 0x2199c compares the previous production timer with a per-type
+word. 65535 disables that producer. 0x319a0 considers planned supply
+and a three-food buffer. 0x1c980 looks for a mine with at least 50 loads
+and 0x1c8e0 excludes nearby halls. 0x317e8 varies lumber work with the
+stock of gold and lumber. 0x3157c and 0x31700 send at most half the
+workers rounded up to accessible finished structures below three quarters
+HP. Oil platforms are excluded. Both gold below 200 and lumber below
+100 restrict repairs to halls. 0x31460 tests a nine-cell square for
+opposing attackers. 0x2be9c, 0x20798 and 0x28ee0 distinguish posted
+fighters from the forces available for recruitment and waves.
+
+**Engine adaptations.** Producers sharing a type can contend for the
+same decision. Workers reconsider jobs between trips. The engine reserves
+a price while a builder walks, then charges it on arrival. Site search,
+rally and return paths, transport boarding, spell choices and the
+availability of troops already fighting still use open-rts decisions.
+Generic plans remain the fallback for absent resources or custom factions.
+A program bank signature, the per-slot countdown, instruction pointer and
+variables participate in saves and network checks. The existing per-actor
+word for lumber progress holds a producer delay or a guard post for those
+mutually exclusive roles. A legacy save without script state starts the
+program at its entry point. Use matching module versions on every peer.
+
+### Scope of the checks
+
+- `test_ai` runs LAND_SEA, ISLANDS and DRAGON for 40, 30 and 25 simulated
+  minutes. It checks land research, ship movement, landing and air raids.
+  Profile 26 requests three roosts and no spell research.
+- `test_match --full`, `--opening` and `--computers` use two independent
+  UDP processes on EARS, HOURGLAS and ARENA. The peers compare a digest of
+  every simulation tic and reject a resync. On ARENA the first surrender
+  keeps both peers connected. The eliminated player sees a waiting message.
+  Once the last human side falls, both peers show defeat, even when two
+  computer players are still fighting. This is a lockstep UI decision.
+  Two local Linux mcview instances also trained workers and infantry of
+  both races on scenario 220 and moved the four newly trained units.
+- `test_campaign data/WAR2 --soak` runs 1,800 tics and round-trips the
+  save on each of 52 maps. Both languages gave identical digests.
+  Both first missions reach victory by normal orders. Later objective
+  checks stage the relevant conditions. In a separate unattended run
+  51 missions lasted 9,000 tics and Human 25 ended in defeat at tic 8,011
+  after Turalyon died. These observations cannot establish a full
+  campaign completion rate or a percentage of overall fidelity.

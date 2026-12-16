@@ -435,7 +435,10 @@ build/bin/warcraft-2 --map SOME.PUD
 
 Both races have objectives for the 14 original and 12 Beyond the Dark Portal
 missions. The CD build supplies per-mission restrictions, in-game messages
-and score labels. See [campaign checks and limits](docs/WAR2_PORTAL.md) and
+and score labels. The engine reads unit and research tables from MAINDAT
+unless a scenario overrides them. AIPL selects a program for each computer
+player. Save games retain the instruction pointers and counters.
+See [campaign checks and limits](docs/WAR2_PORTAL.md) and
 [executable findings](docs/WAR2_EXE_FINDINGS.md) for what has been verified.
 Run `test_campaign data/WAR2 --soak` for opening simulations and save checks.
 Run `test_match --opening` for a two-process UDP match from one worker to

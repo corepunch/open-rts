@@ -24,6 +24,21 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
         hash = G_HashValue(hash, (uint32_t)(level.w2_research[p] >> 32));
     }
     const w2_mission_t *mission = level.mission;
+    if (mission && mission->scripts.signature) {
+        hash = G_HashValue(hash, mission->scripts.signature);
+        for (int p = 0; p < AI_MAX_TEAMS; ++p) {
+            const w2_script_t *script = &mission->scripts.player[p];
+            if (!script->pc) {
+                continue;
+            }
+            hash = G_HashValue(hash, p);
+            hash = G_HashValue(hash, script->pc);
+            hash = G_HashValue(hash, script->wait);
+            for (int i = 0; i < W2_AI_VARIABLES; ++i) {
+                hash = G_HashValue(hash, script->vars[i]);
+            }
+        }
+    }
     if (mission && mission->campaign.number) {
         hash = G_HashValue(hash, mission->campaign.number);
         hash = G_HashValue(hash, mission->campaign.orc);
@@ -122,9 +137,11 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
     }
 }
 
-/* A unit aboard a ship sees nothing; the rest see by their stats. */
+/* hidden workers contribute sight only from inside a gold mine */
 bool G_SightRadius(const mobj_t *actor, int *radius) {
-    if (actor->transport.boarded) return false;
+    if (actor->transport.boarded || (P_MobjIsHidden(actor) && (actor->harvest.phase != HARVEST_PHASE_MINING || actor->harvest.resource_type != 0))) {
+        return false;
+    }
     *radius = W2_SightRange(actor);
     return true;
 }

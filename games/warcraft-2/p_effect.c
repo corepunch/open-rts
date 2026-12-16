@@ -89,13 +89,9 @@ static bool launch(mobj_t *source, fixed3_t end, uint32_t subject) {
     if (!shot) return true; /* An unavailable effect must not turn into a hitscan. */
     shot->w2.fx.subject = subject;
     shot->w2.fx.end = end;
-    shot->w2.fx.basic = stats->basic_damage;
+    shot->w2.fx.basic    = W2_BasicDamage(source);
     shot->w2.fx.piercing = W2_PiercingDamage(source);
-    if (source->w2.buffs[W2_BUFF_BLOODLUST]) {
-        shot->w2.fx.basic *= 2;
-        shot->w2.fx.piercing *= 2;
-    }
-    shot->w2.fx.mask = stats->target_mask;
+    shot->w2.fx.mask     = stats->target_mask;
     fixed2_t delta = fixed2_sub(fixed3_xy(end), fixed3_xy(source->core.position));
     shot->core.angle = P_PointToAngle(delta.x, delta.y);
     return true;
@@ -118,13 +114,8 @@ static void hit(mobj_t *shot, mobj_t *victim, int divisor) {
     if (shot->w2.cast.spell == W2_SPELL_BLIZZARD || shot->w2.cast.spell == W2_SPELL_DECAY)
         damage = W2_SyncRand() % 10;
     else if (shot->missile.damage) damage = shot->missile.damage;
-    else if (shot->target && !shot->target->remove && shot->target->hp > 0)
-        damage = W2_AttackDamage(shot->target, victim, W2_SyncRand());
     else {
-        damage = shot->w2.fx.basic - W2_Armor(victim);
-        if (damage < 1) damage = 1;
-        damage += shot->w2.fx.piercing;
-        damage -= W2_SyncRand() % ((damage + 2) / 2);
+        damage = w2_hit_damage(shot->w2.fx.basic, shot->w2.fx.piercing, W2_Armor(victim), W2_ROLL_HIT);
     }
     P_DamageMobj(victim, shot->target, damage / divisor);
 }
@@ -151,7 +142,7 @@ static void hit_walls(mobj_t *shot) {
             int damage;
             if (rolled) damage = (int)(W2_SyncRand() % 10);
             else if (shot->missile.damage) damage = shot->missile.damage;
-            else damage = W2_WallDamage(shot->target, shot->w2.fx.basic, shot->w2.fx.piercing, W2_SyncRand());
+            else damage = W2_WallDamage(shot->target, shot->w2.fx.basic, shot->w2.fx.piercing, W2_ROLL_HIT);
             W2_HitWall(cell, damage / d);
         }
 }

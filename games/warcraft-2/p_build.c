@@ -151,7 +151,7 @@ bool W2_BuildCellClear(uint16_t type, ivec2_t cell, const mobj_t *builder) {
  * takes the units, the structures the spacing rules name and the mining
  * lanes once instead of walking every object for every cell. */
 typedef struct {
-    uint8_t *units;          /* Cells a ground unit stands on. */
+    uint8_t *units;          /* ground units and the owner's pending sites with their margin */
     const mobj_t **spaced;   /* Structures a spacing rule measures from. */
     int spaced_count;
     irect_t *lanes;          /* Hall-to-gold-mine rectangles of the owner. */
@@ -479,6 +479,17 @@ static bool scan_init(sitescan_t *scan, int owner, uint16_t type, const mobj_t *
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
+        if (other->owner == owner && alive(other) && other->w2.build_phase == W2_BUILD_TO_SITE && other->w2.build_type <= W2_TYPE_COUNT) {
+            ivec2_t  cell = other->w2.build_cell;
+            isize2_t foot = mobjinfo[other->w2.build_type].w2.footprint;
+            for (int y = cell.y - 2; y < cell.y + foot.h + 2; ++y) {
+                for (int x = cell.x - 2; x < cell.x + foot.w + 2; ++x) {
+                    if (L_Contains(&level, x, y)) {
+                        scan->units[L_Index(&level, x, y)] = 1;
+                    }
+                }
+            }
+        }
         if (blocks_cell(other, NULL)) {
             ivec2_t at = fixed2_cell(fixed3_xy(other->core.position));
             if (L_Contains(&level, at.x, at.y)) scan->units[L_Index(&level, at.x, at.y)] = 1;
@@ -530,7 +541,7 @@ static bool site_with_margin(const sitescan_t *scan, uint16_t type, ivec2_t cell
 }
 
 /* The open oil patch nearest `from` that the tanker can sail to. */
-static bool oil_site(uint16_t type, fixed2_t from, const mobj_t *walker, ivec2_t *out) {
+static bool          oil_site(uint16_t type, fixed2_t from, const mobj_t *walker, ivec2_t *out) {
     int64_t best = 0;
     bool found = false;
     for (int i = 0; i < level.resource_vent_count; ++i) {
@@ -543,10 +554,48 @@ static bool oil_site(uint16_t type, fixed2_t from, const mobj_t *walker, ivec2_t
     return found;
 }
 
+/* CD 0x1c980 looks for a mine holding at least fifty loads. 0x1c8e0
+ * checks the 13 by 13 square around its footprint for an existing hall. */
+static const mobj_t *expansion_mine(const mobj_t *walker) {
+    const mobj_t *best    = NULL;
+    int64_t       nearest = INT64_MAX;
+    for (int i = 0; walker && i < level.resource_vent_count; ++i) {
+        const resourcevent_t *vent = &level.resource_vents[i];
+        if (vent->resource_type || !vent->active || vent->amount < 5000) {
+            continue;
+        }
+        int64_t distance = fixed2_distance_squared64(fixed3_xy(walker->core.position), vent->attachment);
+        if (distance >= nearest || !w2_site_reachable(walker, vent->cell, vent->footprint)) {
+            continue;
+        }
+        const mobj_t *mine = P_MobjById(vent->source_id);
+        if (!mine || mine->type_id != MT_GOLD_MINE) {
+            continue;
+        }
+        bool taken = false;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap && !taken; th = th->next) {
+            const mobj_t *other = (const mobj_t *)th;
+            if (th->function != P_MobjThinker || !alive(other) || other->type_id > W2_TYPE_COUNT) {
+                continue;
+            }
+            if (mobjinfo[other->type_id].w2.flags & W2_HALL) {
+                taken = W2_Distance(mine, other) <= 5;
+            } else if (other->owner == walker->owner && other->w2.build_phase == W2_BUILD_TO_SITE && (other->w2.build_type == MT_TOWN_HALL || other->w2.build_type == MT_GREAT_HALL)) {
+                taken = footprint_gap(vent->cell, vent->footprint, other->w2.build_cell, mobjinfo[other->w2.build_type].w2.footprint) <= 5;
+            }
+        }
+        if (!taken) {
+            best    = mine;
+            nearest = distance;
+        }
+    }
+    return best;
+}
+
 /* A footprint with a free ring of land around it, so the base stays
  * passable, nearest to the owner's hall (or any structure, or a worker);
  * a platform goes on the nearest open oil patch. */
-bool W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
+bool                 W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
     if (!out || !W2_Buildable(type)) return false;
     const mobj_t *anchor = NULL, *walker = NULL;
     int best = 0;
@@ -562,7 +611,14 @@ bool W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
         if (!walker && (unit->traits & MF_MOBILE) && worker(unit) && ((s->flags & W2_SEA) != 0) == platform)
             walker = unit;
     }
-    if (!anchor) return false;
+    const w2_mission_t *mission = level.mission;
+    bool                expand  = best == 3 && (type == MT_TOWN_HALL || type == MT_GREAT_HALL) && mission && (unsigned)owner < AI_MAX_TEAMS && mission->scripts.player[owner].pc;
+    if (expand) {
+        anchor = expansion_mine(walker);
+    }
+    if (!anchor) {
+        return false;
+    }
     fixed2_t centre_at = fixed3_xy(anchor->core.position);
     ivec2_t centre = fixed2_cell(centre_at);
     if (platform) return oil_site(type, centre_at, walker, out);
@@ -570,18 +626,25 @@ bool W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
     ivec2_t origin = { centre.x - foot.w / 2, centre.y - foot.h / 2 };
     /* The nearest site wins; past the town's edge a full town sprawls, and
      * the coast may lie well beyond it. */
-    int reach = 40;
+    int reach = expand ? 10 : 40;
     sitescan_t scan;
     if (!scan_init(&scan, owner, type, walker)) return false;
     uint8_t *crowd = P_IdleBlockers(&level, NULL, 0);
     bool found = false;
-    for (int radius = 1; radius <= reach && !found; ++radius)
-        for (int dy = -radius; dy <= radius && !found; ++dy)
+    for (int radius = 1; radius <= reach && !found; ++radius) {
+        for (int dy = -radius; dy <= radius && !found; ++dy) {
             for (int dx = -radius; dx <= radius && !found; ++dx) {
-                if (abs(dx) != radius && abs(dy) != radius) continue;
-                ivec2_t cell = { origin.x + dx, origin.y + dy };
-                if (site_with_margin(&scan, type, cell, walker, crowd)) { *out = cell; found = true; }
+                if (abs(dx) != radius && abs(dy) != radius) {
+                    continue;
+                }
+                ivec2_t cell = {origin.x + dx, origin.y + dy};
+                if (site_with_margin(&scan, type, cell, walker, crowd)) {
+                    *out  = cell;
+                    found = true;
+                }
             }
+        }
+    }
     free(crowd);
     scan_free(&scan);
     return found;

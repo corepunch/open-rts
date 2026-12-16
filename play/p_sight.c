@@ -63,6 +63,25 @@ static void reveal_sight(ivec2_t origin, int radius, uint32_t mask, bool airborn
      * footprint, including near-only cells, without scanning every object
      * from every visited tile. Current sight remains in bits 23..30. */
     if (detector) explored |= mask >> 23;
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* CD 0x82004 selects a square mask with zero, one or two corners
+     * clipped per axis. The larger temporary vision spell uses the radial path. */
+    if (radius <= 9) {
+        int clip = (radius >= 2) + (radius >= 5);
+        for (int dy = -radius; dy <= radius; ++dy) {
+            int cut  = abs(dy) + clip - radius;
+            int span = radius - (cut > 0 ? cut : 0);
+            for (int dx = -span; dx <= span; ++dx) {
+                int x = origin.x + dx;
+                int y = origin.y + dy;
+                if (L_Contains(&level, x, y)) {
+                    level.sight.cells[L_Index(&level, x, y)] |= explored | mask;
+                }
+            }
+        }
+        return;
+    }
+#endif
     if (R_Policy()->sight == SIGHT_RADIAL) {
         /* Stratagus ProceedSimpleRadial: a cell is inside when
          * dx^2 + dy^2 < (radius + 1)^2. The Dark Colony ray table stops at
@@ -143,13 +162,19 @@ void P_UpdateSight(void) {
         if (unfinished_foundation) radius = 4;
 #endif
         ivec2_t origin = {actor->core.position.x >> FIXED_FRAC_BITS, actor->core.position.y >> FIXED_FRAC_BITS};
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* 0x44884 reveals from the mine centre instead of the worker's entry tile */
+        if (actor->harvest.phase == HARVEST_PHASE_MINING && !actor->harvest.resource_type && (unsigned)actor->harvest.target < (unsigned)level.resource_vent_count) {
+            origin = fixed2_cell(level.resource_vents[actor->harvest.target].attachment);
+        }
+#endif
         uint32_t mask = UINT32_C(0x40000000) >> actor->team;
         if (gameinfo && gameinfo->sight_teams) mask |= gameinfo->sight_teams(actor);
         bool airborne = actor->info->sight.airborne || (actor->traits & MF_FLY);
         bool detector = !unfinished_foundation && (actor->traits & MF_DETECTOR);
         isize2_t foot = actor->info->footprint;
         if (actor->info->sight_from_footprint && foot.w > 0 && foot.h > 0) {
-            /* Warcraft measures sight from the building's edge. */
+            /* reveal from each cell for games that opt into footprint sight */
             fixed2_t centre = fixed3_xy(actor->core.position);
             ivec2_t corner = fixed2_footprint_corner(centre, foot);
             for (int y = 0; y < foot.h; ++y)

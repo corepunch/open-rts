@@ -3,6 +3,8 @@
 #include "info.h"
 #include "w2_local.h"
 
+#include <string.h>
+
 #define CHECK(c) RTS_CHECK(c, "Warcraft II combat", #c)
 
 /* An open 24x20 field of plain land, as the harvest tests use. */
@@ -118,36 +120,36 @@ static int test_attack_cycles(void) {
     return 0;
 }
 
-/* Stratagus CalculateDamageStats with research applied. */
+/* CD 0x21260 with controlled rolls */
 static int test_damage_roll(void) {
     fixture();
     mobj_t *footman = spawn(MT_FOOTMAN, 4, 4, 0);
     mobj_t *grunt = spawn(MT_GRUNT, 6, 4, 1);
     mobj_t *archer = spawn(MT_ARCHER, 4, 8, 0);
     CHECK(W2_PiercingDamage(footman) == 3 && W2_Armor(grunt) == 2);
-    static const int rolls[5] = {7, 6, 5, 4, 7};
-    for (int roll = 0; roll < 5; ++roll) CHECK(W2_AttackDamage(footman, grunt, (uint32_t)roll) == rolls[roll]);
+    for (unsigned roll = 0; roll < 5; ++roll) {
+        CHECK(W2_AttackDamage(footman, grunt, roll) == 4 + (int)roll);
+    }
     level.upgrades[MT_FOOTMAN][0].weapon = 1;
-    CHECK(W2_PiercingDamage(footman) == 5 && W2_AttackDamage(footman, grunt, 0) == 9 &&
-          W2_AttackDamage(footman, grunt, 4) == 5);
+    CHECK(W2_BasicDamage(footman) == 8 && W2_PiercingDamage(footman) == 3 && W2_AttackDamage(footman, grunt, 5) == 10);
     level.upgrades[MT_FOOTMAN][0].weapon = 2;
-    CHECK(W2_PiercingDamage(footman) == 7 && W2_AttackDamage(footman, grunt, 0) == 11 &&
-          W2_AttackDamage(footman, grunt, 5) == 6);
+    CHECK(W2_BasicDamage(footman) == 10 && W2_AttackDamage(footman, grunt, 0) == 6 && W2_AttackDamage(footman, grunt, 6) == 12);
     level.upgrades[MT_GRUNT][1].armor = 1;
-    CHECK(W2_Armor(grunt) == 4 && W2_AttackDamage(footman, grunt, 0) == 9);
+    CHECK(W2_Armor(grunt) == 4 && W2_AttackDamage(footman, grunt, 0) == 5);
     level.upgrades[MT_GRUNT][1].armor = 2;
-    CHECK(W2_Armor(grunt) == 6 && W2_AttackDamage(footman, grunt, 0) == 8 && W2_AttackDamage(footman, grunt, 4) == 4);
+    CHECK(W2_Armor(grunt) == 6 && W2_AttackDamage(footman, grunt, 0) == 4 && W2_AttackDamage(footman, grunt, 4) == 8);
     level.upgrades[MT_FOOTMAN][0].weapon = 0;
-    level.upgrades[MT_GRUNT][1].armor = 0;
-    /* Another player's research never leaks over. */
+    level.upgrades[MT_GRUNT][1].armor    = 0;
     level.upgrades[MT_FOOTMAN][1].weapon = 2;
-    CHECK(W2_PiercingDamage(footman) == 3);
-    int base = W2_AttackDamage(archer, grunt, 0);
+    CHECK(W2_BasicDamage(footman) == 6);
+    int base = W2_PiercingDamage(archer);
     level.upgrades[MT_ARCHER][0].weapon = 1;
-    CHECK(W2_AttackDamage(archer, grunt, 0) == base + 1);
-    /* Armor can only ever leave one point of basic damage. */
+    CHECK(W2_PiercingDamage(archer) == base + 1);
     mobj_t *farm = spawn(MT_FARM, 10, 10, 1);
-    CHECK(W2_AttackDamage(footman, farm, 0) == 4 && W2_AttackDamage(footman, farm, 2) == 2);
+    CHECK(W2_AttackDamage(footman, farm, 0) == 2 && W2_AttackDamage(footman, farm, 2) == 4);
+    uint32_t before = W2_CombatState();
+    CHECK(!w2_hit_damage(20, 0, 20, W2_ROLL_HIT) && W2_CombatState() == before);
+    CHECK(w2_hit_damage(300, 30, 0, 165) == 255);
     /* The synced roll replays from its seed. */
     W2_SeedCombat(7);
     uint32_t first[4];
@@ -213,6 +215,8 @@ static int test_range_and_orders(void) {
     fixture();
     mobj_t *footman = spawn(MT_FOOTMAN, 5, 5, 0);
     mobj_t *grunt = spawn(MT_GRUNT, 7, 5, 1);
+    footman->w2.stand_ground = true;
+    grunt->w2.stand_ground   = true;
     tick(60);
     CHECK(grunt->hp == grunt->max_hp && footman->hp == footman->max_hp);
     CHECK(!footman->attack.target && group_of(footman) == W2_GROUP_STAND);
@@ -227,6 +231,8 @@ static int test_range_and_orders(void) {
     fixture();
     mobj_t *archer = spawn(MT_ARCHER, 5, 5, 0);
     mobj_t *far = spawn(MT_GRUNT, 10, 5, 1);
+    archer->w2.stand_ground = true;
+    far->w2.stand_ground    = true;
     tick(120);
     CHECK(far->hp == far->max_hp && !archer->attack.target);
     far->core.position = fixed3_from_fixed2(FIXED2_LIT(9.5, 1.5), 0);
@@ -305,7 +311,36 @@ static int test_neutral_and_cowards(void) {
     return 0;
 }
 
-/* Losing the producer cancels its queue; a stop order drops the target. */
+/* idle fighters respond outside melee range, guards stay on their tile */
+static int test_reaction(void) {
+    fixture();
+    mobj_t *footman = spawn(MT_FOOTMAN, 5, 5, 0);
+    mobj_t *grunt   = spawn(MT_GRUNT,  11, 5, 1);
+    CHECK(!P_AttackTarget(footman) && !P_AttackTarget(grunt));
+    A_Look(footman);
+    A_Look(grunt);
+    CHECK(!footman->attack.target && grunt->attack.target == footman);
+    grunt->core.position = fixed3_from_fixed2(FIXED2_LIT(9.5, 5.5), 0);
+    A_Look(footman);
+    CHECK(footman->attack.target == grunt && !P_InAttackRange(footman, grunt));
+    tick(180);
+    CHECK(footman->hp < footman->max_hp && grunt->hp < grunt->max_hp);
+    fixture();
+    mobj_t *archer = spawn(MT_ARCHER, 6, 6, 0);
+    spawn(MT_PIG_FARM, 7, 6, 1);
+    spawn(MT_PEON,     6, 7, 1);
+    mobj_t *ogre   = spawn(MT_OGRE,   9, 6, 1);
+    CHECK(P_AttackTarget(archer) == ogre);
+    mobj_t *dragon = spawn(MT_DRAGON, 6, 9, 1);
+    CHECK(P_AttackTarget(archer) == dragon);
+    archer->attack.target = ogre;
+    CHECK(P_AttackTarget(archer) == ogre);
+    archer->w2.stand_ground = true;
+    ogre->core.position = fixed3_from_fixed2(FIXED2_LIT(20.5, 6.5), 0);
+    CHECK(P_AttackTarget(archer) == dragon);
+    return 0;
+}
+
 static int test_orders_and_losses(void) {
     fixture();
     spawn(MT_PIG_FARM, 20, 20, 1);
@@ -329,7 +364,60 @@ static int test_orders_and_losses(void) {
     return 0;
 }
 
-int main(void) {
+/* FNV-1a over the original x86 routines' three 16-bit return values and
+ * the byte returned by 0x21260 for each of the 100 named target types */
+static int test_cd_damage(void) {
+    static const uint32_t reference[3][3] = {
+        {0x390d27e1, 0xe2114c78, 0x89b656e4},
+        {0xd1374c27, 0x90344597, 0xb70ae079},
+        {0x29116c9d, 0xb50bdff2, 0x9f075009}
+    };
+    fixture();
+    CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));
+    for (int weapon = 0; weapon <= 2; ++weapon) {
+        for (int armor = 0; armor <= 2; ++armor) {
+            uint32_t hash = UINT32_C(2166136261);
+            for (int lust = 0; lust <= 1; ++lust) {
+                for (int aim = 0; aim <= 1; ++aim) {
+                    W2_SeedCombat(7);
+                    memset(level.upgrades, 0, sizeof(level.upgrades));
+                    level.w2_research[0] = 0;
+                    for (int id = 1; id < W2_UPGRADE_COUNT; ++id) {
+                        const w2_upgrade_t *up = W2_Upgrade(id);
+                        if ((up->bonus && up->tier <= (up->armor ? armor : weapon)) || (aim && id == W2_UPGRADE_MARKSMANSHIP)) {
+                            W2_ApplyUpgrade(0, id);
+                        }
+                    }
+                    mobj_t attacker = {0};
+                    mobj_t target   = {0};
+                    attacker.w2.buffs[W2_BUFF_BLOODLUST] = lust;
+                    for (int i = 1; i <= W2_TYPE_COUNT; ++i) {
+                        if (!mobjinfo[i].name) {
+                            continue;
+                        }
+                        attacker.type_id = i;
+                        int component[] = {W2_BasicDamage(&attacker), W2_PiercingDamage(&attacker), W2_Armor(&attacker)};
+                        for (int k = 0; k < 3; ++k) {
+                            hash = (hash ^ (component[k] & 255)) * UINT32_C(16777619);
+                            hash = (hash ^ (component[k] >> 8))  * UINT32_C(16777619);
+                        }
+                        for (int j = 1; j <= W2_TYPE_COUNT; ++j) {
+                            if (mobjinfo[j].name) {
+                                target.type_id = j;
+                                hash = (hash ^ W2_AttackDamage(&attacker, &target, W2_ROLL_HIT)) * UINT32_C(16777619);
+                            }
+                        }
+                    }
+                }
+            }
+            printf("CD damage, weapon %d, armor %d, digest %08x\n", weapon, armor, hash);
+            CHECK(hash == reference[weapon][armor]);
+        }
+    }
+    return 0;
+}
+
+int        main(void) {
     RTS_RUN(test_tables());
     RTS_RUN(test_attack_cycles());
     RTS_RUN(test_damage_roll());
@@ -337,8 +425,10 @@ int main(void) {
     RTS_RUN(test_range_and_orders());
     RTS_RUN(test_building_destroyed());
     RTS_RUN(test_neutral_and_cowards());
+    RTS_RUN(test_reaction());
     RTS_RUN(test_orders_and_losses());
+    RTS_RUN(test_cd_damage());
     P_FreeLevel(&level);
-    puts("PASS: attack rows, Stratagus damage with research, tile range, death and corpse removal, razing, neutrals and cowards");
+    puts("PASS: attack rows, CD damage with research, tile range, death and corpse removal, razing, neutrals and cowards");
     return 0;
 }

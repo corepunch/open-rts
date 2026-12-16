@@ -79,8 +79,24 @@ static int     save_opening(const char *root, const char *path) {
     RtsGameModel       *model  = rts_game_model_create();
     RtsGameModelConfig  config = {.data_root = root, .map_path = path};
     CHECK(model && rts_game_model_load(model, &config));
+    if (number == 2 && orc) {
+        int guards = 0;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            const mobj_t *unit = (const mobj_t *)th;
+            if (th->function == P_MobjThinker && unit->owner == 1 && w2_guarding(unit)) {
+                ++guards;
+            }
+        }
+        CHECK(guards == 11);
+    }
     for (int i = 0; i < RTS_TICRATE * 60; ++i) {
         CHECK(rts_game_model_tick(model, RTS_TICK_MS) && !level.outcome);
+    }
+    const w2_mission_t *mission = level.mission;
+    CHECK(mission);
+    for (int p = 0; p < AI_MAX_TEAMS; ++p) {
+        bool active = G_AiInterface()->player_level(&level, p) != AI_LEVEL_NONE;
+        CHECK((mission->scripts.player[p].pc != 0) == active);
     }
 
     app_t      app    = {.win = {640, 480}};
