@@ -275,9 +275,18 @@ static bool walk_to_site(mobj_t *unit) {
     return true;
 }
 
-bool W2_ConstructOrder(mobj_t *builder, uint16_t type, ivec2_t cell) {
-    if (!worker(builder) || builder->owner >= 8 || !W2_CanPlace(type, cell, builder) ||
-        !W2_SiteAllowed(builder->owner, builder->type_id, type)) return false;
+static bool within_limit(int owner, uint16_t type) {
+    int error = w2_production_limit(owner, type);
+    if (error && owner == consoleplayer) {
+        w2_production_notice(error);
+    }
+    return !error;
+}
+
+bool        W2_ConstructOrder(mobj_t *builder, uint16_t type, ivec2_t cell) {
+    if (!worker(builder) || builder->owner >= 8 || !W2_CanPlace(type, cell, builder) || !W2_SiteAllowed(builder->owner, builder->type_id, type) || !within_limit(builder->owner, type)) {
+        return false;
+    }
     const int *price = mobjinfo[type].w2.costs.resources, *stock = level.player_resources[builder->owner];
     for (int r = 0; r < 3; ++r) if (stock[r] < price[r]) return false;
     W2_InterruptRepair(builder);
@@ -305,7 +314,9 @@ bool W2_ConstructOrder(mobj_t *builder, uint16_t type, ivec2_t cell) {
 static bool start_site(mobj_t *unit) {
     uint16_t type = unit->w2.build_type;
     ivec2_t cell = unit->w2.build_cell;
-    if (!W2_CanPlace(type, cell, unit) || unit->owner >= 8) return false;
+    if (!W2_CanPlace(type, cell, unit) || unit->owner >= 8 || !within_limit(unit->owner, type)) {
+        return false;
+    }
     const int *price = mobjinfo[type].w2.costs.resources;
     int *stock = level.player_resources[unit->owner];
     for (int r = 0; r < 3; ++r) if (stock[r] < price[r]) return false;

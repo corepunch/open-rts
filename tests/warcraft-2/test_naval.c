@@ -166,7 +166,7 @@ static int fleet(int side) {
         int oil = level.player_resources[0][2];
         CHECK(product && G_PlayerBuildProduct(yard, product));
         CHECK(level.player_resources[0][2] == oil - mobjinfo[type].w2.costs.resources[2]);
-        const int ticks[] = {713, 913, 1413, 1013};
+        const int ticks[] = {415, 535, 835, 595};
         G_ProductionTicker((ticks[i] - 1) * RTS_TICK_MS);
         CHECK(yard->production && !find_type(type));
         G_ProductionTicker(RTS_TICK_MS);

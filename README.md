@@ -438,11 +438,17 @@ missions. The CD build supplies per-mission restrictions, in-game messages
 and score labels. The engine reads unit and research tables from MAINDAT
 unless a scenario overrides them. AIPL selects a program for each computer
 player. Save games retain the instruction pointers and counters.
+Training, research and building upgrades use the Stratagus action clock.
+Training charges for each queued unit immediately. Only units in play
+consume food. When a completed unit is waiting for food, select the
+building to see the warning. Finish a farm to release the unit, or
+cancel the order for a full refund.
 See [campaign checks and limits](docs/WAR2_PORTAL.md) and
 [executable findings](docs/WAR2_EXE_FINDINGS.md) for what has been verified.
 Run `test_campaign data/WAR2 --soak` for opening simulations and save checks.
 Run `test_match --opening` for a two-process UDP match from one worker to
-surrender. Allow several minutes and set `SDL_VIDEODRIVER=dummy` for tests.
+surrender and `test_match --supply` for a paid queue waiting on a farm.
+Allow several minutes and set `SDL_VIDEODRIVER=dummy` for tests.
 
 ### StarCraft
 

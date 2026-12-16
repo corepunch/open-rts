@@ -178,14 +178,14 @@ static int test_catalog(void) {
             const w2_upgrade_t *upgrade = W2_Upgrade(p->product_type);
             CHECK(upgrade && p->cost == upgrade->gold && W2_ProductLumber(p) == upgrade->lumber &&
                   W2_ProductOil(p) == upgrade->oil && p->icon_frame == upgrade->icon);
-            CHECK(G_ModelProductTrainingTimeMs(p) == (13 + upgrade->time * 10) * RTS_TICK_MS);
+            CHECK(G_ModelProductTrainingTimeMs(p) == (1 + (upgrade->time - 1) * 6) * RTS_TICK_MS);
             CHECK(p->maker_count == 1 && p->makers[0] == upgrade->maker);
             CHECK(G_ModelActorIdForProduct(p) == upgrade->units[0] && upgrade->units[0]);
             CHECK(upgrade->tier == 1 || W2_Upgrade(p->product_type - 1)->tier == upgrade->tier - 1);
             ++research;
         } else if (p->product_class == RTS_PRODUCT_BUILDING) {
             const w2_cost_t *cost = &mobjinfo[p->product_type].w2.costs;
-            int ticks = w2_product_is_site(p) ? (cost->time + 1) * 12 : 13 + cost->time * 10;
+            int ticks = w2_product_is_site(p) ? (cost->time + 1) * 12 : 1 + (cost->time - 1) * 6;
             CHECK(p->cost == cost->resources[0] && W2_ProductLumber(p) == cost->resources[1] && W2_ProductOil(p) == cost->resources[2] && G_ModelProductTrainingTimeMs(p) == ticks * RTS_TICK_MS);
             CHECK(G_ModelActorIdForProduct(p) == p->product_type && p->maker_count == 1);
             if (actor_types[p->makers[0] - 1].traits & MF_MOBILE) {
@@ -235,7 +235,7 @@ static int test_research(void) {
     CHECK(order(smith, W2_UI_SWORD1));
     CHECK(stock[0] == 9200 && stock[1] == 1000);
     CHECK(smith->production->product_class == RTS_PRODUCT_UPGRADE &&
-          smith->production->product_type == W2_UPGRADE_SWORD1 && smith->production->time_ms == 2013 * RTS_TICK_MS);
+          smith->production->product_type == W2_UPGRADE_SWORD1 && smith->production->time_ms == 1195 * RTS_TICK_MS);
     /* One research at a time, and the same one cannot be queued twice. */
     CHECK(!G_PlayerBuildProduct(smith, product(W2_UI_HUMAN_SHIELD1)) && stock[0] == 9200);
     CHECK(!G_PlayerBuildProduct(smith, product(W2_UI_SWORD1)) && smith->production->queue_count == 1);
@@ -301,13 +301,22 @@ static int test_hall_upgrades(void) {
     mobj_t *farm = spawn(MT_FARM, 26, 20, 0);
     CHECK(order(hall, 3) && stock[0] == 2000);
     CHECK(!G_PlayerBuildProduct(hall, product(W2_UI_KEEP)) && stock[0] == 2000);
-    /* losing supply does not trap an accepted order at completion */
+    /* losing supply holds the paid order. Finishing the farm releases it */
     P_RemoveMobj(farm);
     produce(50, idle, hall);
+    CHECK(hall->production && !hall->production->time_left_ms && !hall->production->blocked && w2_order_progress(hall->production) == 255);
+    CHECK(w2_production_limit(0, MT_PEASANT) == W2_NO_FOOD && stock[0] == 2000 && !W2_Tally(0)->units);
+    farm = spawn(MT_FARM, 26, 20, 0);
+    farm->w2.build_left_tics = 1;
+    G_ProductionTicker(RTS_TICK_MS);
+    CHECK(hall->production && !W2_Tally(0)->units);
+    farm->w2.build_left_tics = 0;
+    G_ProductionTicker(RTS_TICK_MS);
+    CHECK(W2_Tally(0)->units == 1);
     CHECK(!hall->production && stock[0] == 2000);
     hall->hp = 600;
     CHECK(order(hall, W2_UI_KEEP) && stock[0] == 0 && stock[1] == 0 && stock[2] == 0);
-    CHECK(hall->production->product_class == RTS_PRODUCT_BUILDING && hall->production->time_ms == 2013 * RTS_TICK_MS);
+    CHECK(hall->production->product_class == RTS_PRODUCT_BUILDING && hall->production->time_ms == 1195 * RTS_TICK_MS);
     stock[0] = 400;
     CHECK(!G_PlayerBuildProduct(hall, product(3)) && stock[0] == 400);
     produce(30, idle, hall);
@@ -354,19 +363,18 @@ static int test_hall_upgrades(void) {
     return 0;
 }
 
-/* the counters recorded by running the CD producer routine with unit,
- * hall and UGRD costs, including the final turn before release */
+/* Stratagus executes the first step immediately and idles for five
+ * cycles between steps. Compare every tick against the action loop. */
 static int order_clock(void) {
     static const struct {
-        int      product;
-        int      maker;
-        int      duration;
-        uint32_t hash;
+        int product;
+        int maker;
+        int cost;
     } orders[] = {
-        {3,            MT_TOWN_HALL,          463, 0x66fc8101},
-        {1,            MT_HUMAN_BARRACKS,     613, 0x22ed1880},
-        {W2_UI_KEEP,   MT_TOWN_HALL,         2013, 0x72a73835},
-        {W2_UI_SWORD1, MT_HUMAN_BLACKSMITH, 2013, 0x72a73835}
+        {3,            MT_TOWN_HALL,         45},
+        {1,            MT_HUMAN_BARRACKS,    60},
+        {W2_UI_KEEP,   MT_TOWN_HALL,        200},
+        {W2_UI_SWORD1, MT_HUMAN_BLACKSMITH, 200}
     };
     for (size_t i = 0; i < sizeof(orders) / sizeof(*orders); ++i) {
         fixture();
@@ -378,16 +386,18 @@ static int order_clock(void) {
             level.player_resources[0][r] = 10000;
         }
         CHECK(order(maker, orders[i].product));
-        uint32_t hash = UINT32_C(2166136261);
-        for (int t = 1; t < orders[i].duration; ++t) {
+        int wait = 0;
+        int done = 0;
+        while (done < orders[i].cost) {
+            CHECK(maker->production && w2_order_progress(maker->production) == 255 * done / orders[i].cost);
             G_ProductionTicker(RTS_TICK_MS);
-            CHECK(maker->production);
-            int done = t < 13 ? 0 : 1 + (t - 13) / 5;
-            hash = (hash ^ done)                                 * UINT32_C(16777619);
-            hash = (hash ^ w2_order_progress(maker->production)) * UINT32_C(16777619);
+            if (wait) {
+                --wait;
+            } else {
+                ++done;
+                wait = 5;
+            }
         }
-        CHECK(hash == orders[i].hash);
-        G_ProductionTicker(RTS_TICK_MS);
         CHECK(!maker->production);
         if (i == 2) {
             CHECK(hall->type_id == MT_KEEP);
@@ -421,13 +431,17 @@ static int test_supply(void) {
         for (int i = 0; i < 4; ++i) {
             CHECK(G_PlayerBuildProduct(hall, product(3 + race)));
         }
+        /* both producers may accept an order before the last free place
+         * is taken. Only four units can actually leave the buildings. */
+        CHECK(G_PlayerBuildProduct(barracks, product(1 + race)));
         int paid = stock[0];
-        CHECK(!G_PlayerBuildProduct(barracks, product(1 + race)) && stock[0] == paid);
-        CHECK(W2_CancelProduction(hall) && stock[0] == paid + product(3 + race)->cost);
-        CHECK(order(barracks, 1 + race));
+        CHECK(w2_food(race).used == 1 && w2_food(race).queued == 5);
+        produce(60, idle, hall);
+        CHECK(hall->production && !hall->production->time_left_ms && !barracks->production && W2_Tally(race)->units == 4);
+        CHECK(w2_food(race).used == 5 && w2_food(race).queued == 1 && stock[0] == paid);
         CHECK(!G_QueueProduct(hall, product(3 + race)));
-        produce(200, idle, hall);
-        CHECK(!hall->production && !barracks->production && W2_Tally(race)->units == 4);
+        CHECK(W2_CancelProduction(hall) && stock[0] == paid + product(3 + race)->cost);
+        CHECK(!hall->production && !w2_food(race).queued && !W2_CancelProduction(hall));
         spawn(MT_FARM + race, 12, 14, race);
         CHECK(order(hall, 3 + race));
         memset(level.cell_solid, 1, (size_t)level.width * level.height);
@@ -438,9 +452,50 @@ static int test_supply(void) {
     return 0;
 }
 
-int main(void) {
+static int player_limits(void) {
+    fixture();
+    int *stock = level.player_resources[0];
+    stock[0] = 10000;
+    stock[1] = 10000;
+    mobj_t *hall    = spawn(MT_TOWN_HALL,  4,  4, 0);
+    mobj_t *other   = spawn(MT_TOWN_HALL, 14,  4, 0);
+    mobj_t *builder = spawn(MT_PEASANT,  10, 10, 0);
+    for (int i = 0; i < 50; ++i) {
+        spawn(MT_FARM, 22, 4, 0);
+    }
+    for (int i = 0; i < 197; ++i) {
+        spawn(MT_FOOTMAN, 1, 1, 0);
+    }
+    mobj_t *summon = spawn(MT_SKELETON, 1, 2, 0);
+    CHECK(w2_food(0).used == 199 && w2_food(0).supply == 202);
+    CHECK(order(hall, 3) && order(other, 3));
+    G_ProductionTicker(265 * RTS_TICK_MS);
+    CHECK(w2_food(0).units == 200 && w2_food(0).queued == 1 && w2_production_limit(0, MT_PEASANT) == W2_UNIT_LIMIT);
+    CHECK(W2_Tally(0)->units == 1 && stock[0] == 9200);
+    P_RemoveMobj(summon);
+    G_ProductionTicker(RTS_TICK_MS);
+    CHECK(!hall->production && !other->production && W2_Tally(0)->units == 2 && stock[0] == 9200);
+
+    /* a second worker may have finished the last free foundation while
+     * the first was walking. The first must keep all three resources. */
+    for (int i = 0; i < 147; ++i) {
+        spawn(MT_FARM, 22, 4, 0);
+    }
+    CHECK(w2_food(0).buildings == 199 && W2_ConstructOrder(builder, MT_FARM, (ivec2_t){11, 10}));
+    spawn(MT_FARM, 22, 4, 0);
+    CHECK(w2_production_limit(0, MT_FARM) == W2_BUILDING_LIMIT);
+    for (int i = 0; i < 60 && builder->w2.build_phase == W2_BUILD_TO_SITE; ++i) {
+        P_Ticker();
+    }
+    CHECK(!builder->w2.build_phase && !builder->w2.site && !W2_ConstructOrder(builder, MT_FARM, (ivec2_t){12, 12}));
+    CHECK(w2_food(0).buildings == 200 && stock[0] == 9200 && stock[1] == 10000);
+    return 0;
+}
+
+int        main(void) {
     RTS_RUN(order_clock());
     RTS_RUN(test_supply());
+    RTS_RUN(player_limits());
     RTS_RUN(test_catalog());
     RTS_RUN(test_research());
     RTS_RUN(test_hall_upgrades());

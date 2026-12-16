@@ -122,17 +122,18 @@ uses a temporary directory for the extracted maps.
   victory. The test player knows the sea routes, pickup points and
   beaches and targets only visible opponents. It harvests, builds the
   port and foundry, researches ships, fights the opposing fleet and
-  lands eight infantry and four archers from two transports. The Human
-  landing occurs at 68,310 and the Orc landing at 52,110. All twelve
+  lands eight infantry and four archers from two transports. Both fleets
+  guard their shipyards against the first enemy landing.
+  The Human landing occurs at 73,980 and the Orc landing at 51,750. All twelve
   soldiers must disembark before the march inland. The model decides
   the result without position, health, resource or outcome overrides.
 
-| CD mission | Human victory tic | Orc victory tic |
+| CD map with the Stratagus production clock | Human victory tic | Orc victory tic |
 | --- | ---: | ---: |
 | 1. Four farms in total and a barracks | 16,685 | 16,082 |
 | 2. Rescue and escort | 5,027 | 7,439 |
-| 3. Shipyard and four platforms | 46,433 | 46,433 |
-| 4. Island crossing and elimination | 85,628 | 63,518 |
+| 3. Shipyard and four platforms | 46,433 | 45,428 |
+| 4. Island crossing and elimination | 86,633 | 67,940 |
 
 - Human 2 and 10 keep the initial prisoners' object IDs so a starting
   archer or a newly trained worker cannot stand in for the prisoner. The
@@ -146,7 +147,9 @@ uses a temporary directory for the extracted maps.
   network elimination counters, transfer order and escort timing.
   `test_campaign` checks the REGM predicate at 17,485 origins on Orc 9.
   The CD counts finished platforms in mission 3 even if the shipyard
-  was destroyed. The normal gameplay run builds and keeps the yard.
+  was destroyed. The Wargus triggers used here require the yard as well.
+  The fixtures supply the correct faction's buildings in missions 1
+  and 3 and separately check foreign and unfinished structures.
 
 There has been no end-to-end playthrough of missions 5–14 or the expansion.
 The objective tests manipulate positions and unit health. Full naval routes,

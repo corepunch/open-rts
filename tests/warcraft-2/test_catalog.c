@@ -321,7 +321,7 @@ static int test_roster(void) {
     CHECK(mobjinfo[MT_MAGE].w2.mana.max == 255 && mobjinfo[MT_MAGE].w2.mana.initial == 85);
     CHECK(mobjinfo[MT_HUMAN_TRANSPORT].w2.transport_capacity == 6);
     const StaticProductDefinition *footman = G_ModelProductByUIId(NULL, 1);
-    CHECK(footman && footman->cost == 600 && G_ModelProductTrainingTimeMs(footman) == 613 * RTS_TICK_MS);
+    CHECK(footman && footman->cost == 600 && G_ModelProductTrainingTimeMs(footman) == 355 * RTS_TICK_MS);
     CHECK(mobjinfo[MT_FOOTMAN].w2.basic_damage == 6 && mobjinfo[MT_FOOTMAN].w2.piercing_damage == 3);
     puts("PASS: 105 PUD slots, 100 named definitions, five reserved slots, 96 spawnable types and stat-backed production");
     return 0;

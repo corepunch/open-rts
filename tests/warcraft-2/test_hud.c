@@ -116,6 +116,34 @@ static int test_info_layouts(menu_t *menu, mobj_t *worker) {
         if (item->rect.x == 110 && item->rect.y == 241) training = item->visible && item->frame.outer;
     }
     CHECK(training);
+    /* compare the automatic reason after reselecting a waiting hall
+     * with the same localized warning on a rejected order */
+    CHECK(w2_strings_load("data/WAR2"));
+    uint8_t  warning[640 * 16];
+    uint8_t *status = screens[0].pixels + 464 * 640;
+    int      supply = mobjinfo[MT_FARM].w2.food.supply;
+    mobjinfo[MT_FARM].w2.food.supply = 0;
+    CHECK(w2_production_limit(consoleplayer, MT_PEASANT) == W2_NO_FOOD);
+    CHECK(!G_PlayerBuildProduct(hall, G_ModelProductByUIId(NULL, 3)));
+    M_MenuDrawer(menu);
+    memcpy(warning, status, sizeof(warning));
+    P_MobjSetSelected(hall, false);
+    M_MenuDrawer(menu);
+    P_MobjSetSelected(hall, true);
+    M_MenuDrawer(menu);
+    CHECK(memcmp(warning, status, sizeof(warning)));
+    G_ProductionTicker(hall->production->time_left_ms);
+    CHECK(hall->production && !hall->production->time_left_ms);
+    P_MobjSetSelected(hall, false);
+    M_MenuDrawer(menu);
+    P_MobjSetSelected(hall, true);
+    M_MenuDrawer(menu);
+    CHECK(!memcmp(warning, status, sizeof(warning)));
+    mobjinfo[MT_FARM].w2.food.supply = supply;
+    G_ProductionTicker(RTS_TICK_MS);
+    M_MenuDrawer(menu);
+    CHECK(!hall->production && memcmp(warning, status, sizeof(warning)));
+    w2_strings_free();
     P_MobjSetSelected(hall, false);
     P_MobjSetSelected(worker, true);
     M_MenuDrawer(menu);

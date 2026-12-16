@@ -197,7 +197,7 @@ static int     oil_fields(RtsGameModel *model) {
     };
     ivec2_t field   = orc ? (ivec2_t){59, 1} : (ivec2_t){57, 57};
     ivec2_t rally   = orc ? (ivec2_t){61, 10} : (ivec2_t){60, 50};
-    int     sail    = orc ? 37900 : 23500;
+    int     sail    = orc ? 36000 : 23500;
     size_t  next    = 0;
     size_t  count   = sizeof(orders) / sizeof(*orders);
     int     workers = 3 + orc;
@@ -441,7 +441,9 @@ static int     sail(expedition_t *party, int tic) {
     }
     if (tic < start) {
         if (tic >= 9500 && tic % 240 == 12) {
-            ivec2_t point = orc ? (ivec2_t){49, 57} : (ivec2_t){33, 16};
+            /* screen the harbours against the first enemy landing while
+             * the foundry researches and the transports are still docked */
+            ivec2_t point = orc ? (ivec2_t){52, 64} : (ivec2_t){16, 16};
             int     size  = destroyers(ships);
             int     n     = 0;
             for (int s = 0; s < size; ++s) {

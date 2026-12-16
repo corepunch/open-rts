@@ -96,14 +96,16 @@ outcome_t        w2_tides_objectives(w2_mission_t *mission, mobj_t *const *units
             captured |= mine;
         }
         if (mine) {
-            farms     += type == MT_FARM || type == MT_PIG_FARM;
-            barracks  |= type == MT_HUMAN_BARRACKS || type == MT_ORC_BARRACKS;
-            platforms += type == MT_HUMAN_OIL_PLATFORM || type == MT_ORC_OIL_PLATFORM;
+            /* Wargus level01 and level03 test the campaign faction's exact types */
+            farms     += type == MT_FARM + orc;
+            barracks  |= type == MT_HUMAN_BARRACKS + orc;
+            platforms += type == MT_HUMAN_OIL_PLATFORM + orc;
             if (orc && number == 9) {
                 shipyard |= type == MT_ORC_SHIPYARD && w2_in_region(unit);
                 castle   |= type == MT_FORTRESS && w2_in_region(unit);
             } else {
-                castle |= type == MT_CASTLE || type == MT_FORTRESS;
+                shipyard |= type == MT_HUMAN_SHIPYARD + orc;
+                castle   |= type == MT_CASTLE || type == MT_FORTRESS;
             }
         } else {
             enemy_hq  |= type == MT_CASTLE || type == MT_FORTRESS;
@@ -117,7 +119,7 @@ outcome_t        w2_tides_objectives(w2_mission_t *mission, mobj_t *const *units
         won = farms >= 4 && barracks;
         break;
     case 3:
-        won = platforms >= 4;
+        won = shipyard && platforms >= 4;
         break;
     case 7:
         won = !enemy_oil;
