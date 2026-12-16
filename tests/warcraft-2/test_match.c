@@ -63,10 +63,24 @@ static int     opening(RtsGameModel *model, int player, uint32_t *digest) {
     return 0;
 }
 
-static int     peer(int player, int read_fd, int write_fd, bool full, bool start) {
+static int     finish(RtsGameModel *model, int player, int read_fd, int write_fd, const char *map, const char *action, uint32_t digest) {
+    uint32_t remote = 0;
+    CHECK(write(write_fd, &digest, sizeof(digest)) == sizeof(digest));
+    CHECK(read(read_fd, &remote, sizeof(remote)) == sizeof(remote) && digest == remote);
+    if (!player) {
+        printf("PASS: %s, %s over UDP, %d tics, digest %08x\n", map, action, gametic, digest);
+    }
+    D_QuitNetGame();
+    rts_game_model_destroy(model);
+    I_ShutdownNetwork();
+    SDL_Quit();
+    return 0;
+}
+
+static int     peer(int player, int read_fd, int write_fd, bool full, bool start, bool computers) {
     char address[64];
     char map[512];
-    const char *selected = start ? "HOURGLAS.PUD" : "EARS.PUD";
+    const char *selected = computers ? "ARENA.PUD" : start ? "HOURGLAS.PUD" : "EARS.PUD";
     snprintf(map, sizeof(map), "%s", selected);
     snprintf(address, sizeof(address), "127.0.0.1:%s", getenv("OPEN_RTS_NET_PORT"));
     char *host[]  = {"test", "--host", "--port", getenv("OPEN_RTS_NET_PORT"), NULL};
@@ -81,17 +95,46 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
     CHECK(I_StartNetGame("warcraft-2", map, sizeof(map)));
     consoleplayer = doomcom->consoleplayer;
     CHECK(consoleplayer == player && !strcmp(map, selected));
-    if (start) {
+    if (start || computers) {
         W2_SetStartResources(2);
     }
 
     RtsGameModel       *model  = rts_game_model_create();
     RtsGameModelConfig  config = {.data_root = "data/WAR2", .map_path = map};
     CHECK(model && rts_game_model_load(model, &config));
+    uint32_t digest = 0;
+    if (computers) {
+        const w2_mission_t *mission = level.mission;
+        CHECK(mission && mission->scripts.signature);
+        D_CheckNetGame(G_Consistency());
+        uint64_t deadline = SDL_GetTicks64() + 90000;
+        while (gametic < 2400) {
+            CHECK(advance(model, &digest, deadline));
+        }
+        for (int p = 0; p < 4; ++p) {
+            const AiStats *stats = P_AiStats(rts_game_model_ai(model), p);
+            CHECK((mission->scripts.player[p].pc != 0) == (p >= 2));
+            CHECK((stats->purchases > 0) == (p >= 2));
+        }
+        if (player) {
+            CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_SUBMIT, .product = W2_SUBMIT_SURRENDER}));
+        }
+        while (gametic < 2460) {
+            CHECK(advance(model, &digest, deadline) && !level.outcome);
+        }
+        CHECK(mission->waiting_for_result == (player != 0));
+        if (!player) {
+            CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_SUBMIT, .product = W2_SUBMIT_SURRENDER}));
+        }
+        while (!level.outcome && gametic < 2520) {
+            CHECK(advance(model, &digest, deadline));
+        }
+        CHECK(level.outcome == OUTCOME_DEFEAT);
+        return finish(model, player, read_fd, write_fd, map, "two players, two CD programs and successive surrenders", digest);
+    }
     mobj_t *hall[2]    = {0};
     mobj_t *worker[2]  = {0};
     int     balance[2] = {0};
-    uint32_t digest = 0;
     if (start) {
         D_CheckNetGame(G_Consistency());
         RTS_RUN(opening(model, player, &digest));
@@ -157,34 +200,25 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
         CHECK(advance(model, &digest, deadline));
     }
     CHECK(level.outcome == (player ? OUTCOME_DEFEAT : OUTCOME_VICTORY));
-    uint32_t remote = 0;
-    CHECK(write(write_fd, &digest, sizeof(digest)) == sizeof(digest));
-    CHECK(read(read_fd, &remote, sizeof(remote)) == sizeof(remote) && digest == remote);
-    if (!player) {
-        printf("PASS: %s, training, movement and surrender over UDP, %d tics, digest %08x\n", map, gametic, digest);
-    }
-    D_QuitNetGame();
-    rts_game_model_destroy(model);
-    I_ShutdownNetwork();
-    SDL_Quit();
-    return 0;
+    return finish(model, player, read_fd, write_fd, map, "training, movement and surrender", digest);
 }
 
 int            main(int argc, char **argv) {
     int up[2], down[2];
     CHECK(rts_test_net_port() && !pipe(up) && !pipe(down));
-    bool  full  = argc == 2 && !strcmp(argv[1], "--full");
-    bool  start = argc == 2 && !strcmp(argv[1], "--opening");
+    bool  full      = argc == 2 && !strcmp(argv[1], "--full");
+    bool  start     = argc == 2 && !strcmp(argv[1], "--opening");
+    bool  computers = argc == 2 && !strcmp(argv[1], "--computers");
     pid_t child = fork();
     CHECK(child >= 0);
     if (!child) {
         close(up[0]);
         close(down[1]);
-        _exit(peer(1, down[0], up[1], full, start));
+        _exit(peer(1, down[0], up[1], full, start, computers));
     }
     close(up[1]);
     close(down[0]);
-    int result = peer(0, up[0], down[1], full, start);
+    int result = peer(0, up[0], down[1], full, start, computers);
     int status = 0;
     close(down[1]);
     CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));

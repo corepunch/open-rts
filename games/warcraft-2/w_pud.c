@@ -17,6 +17,7 @@ static const char *era_names[] = { "forest", "winter", "wasteland", "swamp" };
 static void destroy_pud(void *pointer) {
     w2_pud_t *pud = pointer;
     if (!pud) return;
+    w2_blob_free(&pud->programs);
     free(pud->units);
     free(pud);
 }
@@ -285,18 +286,19 @@ static const uint8_t pud_upgrades[52] = {
     W2_UPGRADE_HASTE, W2_UPGRADE_UNHOLY_ARMOR, W2_UPGRADE_RUNES, W2_UPGRADE_DEATH_AND_DECAY,
 };
 
-/* UDTA: u16 use-default, then the arrays of 110 units in PUD order. */
+/* offsets in the CD records, excluding the PUD's two-byte use-default marker */
 enum { UDTA_UNITS = 110, UGRD_UPGRADES = 52 };
-enum { UDTA_SIGHT = 1238, UDTA_HP = 1678, UDTA_BUILD_TIME = 2008, UDTA_GOLD = 2118,
-       UDTA_LUMBER = 2228, UDTA_OIL = 2338, UDTA_RANGE = 3328, UDTA_ARMOR = 3658,
-       UDTA_BASIC = 3988, UDTA_PIERCING = 4098, UDTA_POINTS = 4926 };
-/* UGRD: u16 use-default, 52 time bytes, then 52 u16 gold, lumber and oil. */
-enum { UGRD_TIME = 2, UGRD_GOLD = 54, UGRD_LUMBER = 158, UGRD_OIL = 262 };
+enum {
+    UDTA_SIGHT    = 1236, UDTA_HP          = 1676, UDTA_BUILD_TIME = 2006, UDTA_GOLD     = 2116,
+    UDTA_LUMBER   = 2226, UDTA_OIL         = 2336, UDTA_RANGE      = 3326, UDTA_AI_RANGE = 3436,
+    UDTA_PERSON   = 3546, UDTA_ARMOR       = 3656, UDTA_PRIORITY   = 3876, UDTA_BASIC    = 3986,
+    UDTA_PIERCING = 4096, UDTA_REPAIR      = 4756, UDTA_POINTS     = 4924, UDTA_TARGETS  = 5144
+};
+enum { UGRD_TIME = 0, UGRD_GOLD = 52, UGRD_LUMBER = 156, UGRD_OIL = 260 };
 
-int w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, size_t ugrd_size,
-                    rulepatchset_t *out) {
+static int decode_tables(const uint8_t *udta, const uint8_t *ugrd, rulepatchset_t *out) {
     int before = out->count;
-    if (udta && udta_size >= W2_UDTA_SIZE && read_u16_le(udta) == 0) {
+    if (udta) {
         for (int unit = 0; unit < UDTA_UNITS; ++unit) {
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_SIGHT, (int32_t)read_u32_le(udta + UDTA_SIGHT + unit * 4));
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_HP, read_u16_le(udta + UDTA_HP + unit * 2));
@@ -310,9 +312,14 @@ int w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, 
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_BASIC, udta[UDTA_BASIC + unit]);
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_PIERCING, udta[UDTA_PIERCING + unit]);
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_POINTS, read_u16_le(udta + UDTA_POINTS + unit * 2));
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_AI_RANGE,    udta[UDTA_AI_RANGE + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_HUMAN_RANGE, udta[UDTA_PERSON + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_PRIORITY,    udta[UDTA_PRIORITY + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_REPAIR,      udta[UDTA_REPAIR + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_TARGETS,     udta[UDTA_TARGETS + unit]);
         }
     }
-    if (ugrd && ugrd_size >= W2_UGRD_SIZE && read_u16_le(ugrd) == 0) {
+    if (ugrd) {
         for (int slot = 0; slot < UGRD_UPGRADES; ++slot) {
             int id = pud_upgrades[slot];
             if (!id) continue;
@@ -323,6 +330,51 @@ int w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, 
         }
     }
     return out->count - before;
+}
+
+int        w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, size_t ugrd_size, rulepatchset_t *out) {
+    const uint8_t *units    = udta && udta_size >= W2_UDTA_SIZE && !read_u16_le(udta) ? udta + 2 : NULL;
+    const uint8_t *upgrades = ugrd && ugrd_size >= W2_UGRD_SIZE && !read_u16_le(ugrd) ? ugrd + 2 : NULL;
+    return decode_tables(units, upgrades, out);
+}
+
+/* CD 0x2c4b7 reads resources 1472 and 1001 independently when a scenario
+ * requests defaults. Older discs carry only the base unit table at 1000. */
+bool       G_LoadLevelData(const char *root, level_t *map) {
+    if (!map || !map->native_data || !map->mission || !root) {
+        return false;
+    }
+    char         path[1100];
+    w2_archive_t archive = {0};
+    M_PathJoin(path, sizeof(path), root, "DATA/MAINDAT.WAR");
+    if (!w2_archive_open(&archive, path)) {
+        return true;
+    }
+    bool use_units    = true;
+    bool use_upgrades = true;
+    for (int i = 0; i < g_rulepatch.count; ++i) {
+        use_units    &= g_rulepatch.entries[i].table != W2_PATCH_UNIT;
+        use_upgrades &= g_rulepatch.entries[i].table != W2_PATCH_UPGRADE;
+    }
+    w2_blob_t units    = {0};
+    w2_blob_t upgrades = {0};
+    if (use_units && (!w2_archive_extract(&archive, 472, &units) || units.size != 5948)) {
+        w2_blob_free(&units);
+        if (!w2_archive_extract(&archive, 0, &units) || units.size != W2_UDTA_SIZE - 2) {
+            w2_blob_free(&units);
+        }
+    }
+    if (use_upgrades && (!w2_archive_extract(&archive, 1, &upgrades) || upgrades.size != W2_UGRD_SIZE - 2)) {
+        w2_blob_free(&upgrades);
+    }
+    if (decode_tables(units.data, upgrades.data, &g_rulepatch)) {
+        R_PatchApply(&g_rulepatch);
+    }
+    w2_blob_free(&units);
+    w2_blob_free(&upgrades);
+    w2_scripts_load(&archive, map);
+    w2_archive_close(&archive);
+    return true;
 }
 
 /* ALOW: four sets of 16 players, one little-endian 32-bit mask each. A unit
@@ -609,6 +661,10 @@ int w2_spawn_units(void) {
         unit->owner = rec->player;
         unit->team = rec->player < 8 ? rec->player : 8;
         unit->allegiance = allegiance_for(pud, rec->player);
+        /* CD 0x2be9c excludes preassigned fighters from the available forces */
+        if (mission && rec->player < 8 && mission->scripts.player[rec->player].pc && (uint8_t)rec->data && (unit->traits & (MF_MOBILE | MF_HARVESTER | MF_ATTACK)) == (MF_MOBILE | MF_ATTACK)) {
+            unit->w2.guard_post = 1 + L_Index(&level, rec->x, rec->y);
+        }
         if (rec->player < 8 && pud->owners[rec->player] == 6) {
             unit->traits |= MF_NOAUTOTARGET;
             /* also collect before G_LoadExtra restores the identity of an older campaign */
@@ -624,12 +680,15 @@ int w2_spawn_units(void) {
         unit->core.angle = ANG270;
         if (info->w2.flags & W2_STRUCTURE) w2_mark_footprint(rec->x, rec->y, foot);
         if ((rec->type == 92 || rec->type == 93 || rec->type == 86 || rec->type == 87) &&
-            L_Contains(&level, rec->x + foot.w - 1, rec->y + foot.h - 1))
+            L_Contains(&level, rec->x + foot.w - 1, rec->y + foot.h - 1)) {
+            /* CD 0x2be72 uses only the low byte, with zero meaning 120 lots */
+            int lots = (uint8_t)rec->data;
             level.resource_vents[level.resource_vent_count++] = (resourcevent_t){
                 .cell = {rec->x, rec->y}, .attachment = at, .footprint = foot,
-                .amount = rec->data * 2500, .rate = 100, .resource_type = rec->type == 92 ? 0 : 2,
-                .active = rec->data > 0, .source_id = unit->id,
+                .amount = (lots ? lots : 120) * 2500, .rate = 100, .resource_type = rec->type == 92 ? 0 : 2,
+                .active = true, .source_id = unit->id,
             };
+        }
         spawned++;
     }
     return spawned + spawn_start_units(pud, placed);

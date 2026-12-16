@@ -657,7 +657,7 @@ bool P_InAttackRange(const mobj_t *attacker, const mobj_t *target) {
  * is. A mobile attacker whose target only got out of reach keeps it, to
  * chase, rather than turning on whatever else comes into reach on the
  * way: then this is NULL and `chasing` is set. */
-static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
+static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool react) {
     *chasing = false;
 #ifdef RTS_MODULE_STARCRAFT
     const production_t *production = attacker ? attacker->production : NULL;
@@ -688,12 +688,20 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
         !(target->traits & (MF_NOBLOCKMAP | MF_MISSILE)) &&
         P_CanTarget(attacker, target)) {
         if (within_attack_range(attacker, target, mobj_attack_range(attacker, target))) return target;
-        if (attacker->traits & MF_MOBILE) {
+        if ((attacker->traits & MF_MOBILE)
+#ifdef RTS_MODULE_WARCRAFT_2
+            && !attacker->w2.stand_ground
+#endif
+        ) {
             *chasing = true;
             return NULL;
         }
     }
     if (attacker->traits & MF_NOAUTOTARGET) return NULL;
+#ifdef RTS_MODULE_WARCRAFT_2
+    return W2_AcquireTarget(attacker, react);
+#else
+    (void)react;
 #ifdef RTS_MODULE_STARCRAFT
     /* OpenBW unit_target_acquisition_range: cloaked Ghosts do not seek a
      * new target except on Hold. Explicit/provoked targets were checked above. */
@@ -723,16 +731,22 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
         if (!target || dist2 < best2) { best2 = dist2; target = candidate; }
     }
     return target;
+#endif
 }
 
 mobj_t *P_AttackTarget(const mobj_t *attacker) {
     bool chasing;
-    return find_attack_target(attacker, &chasing);
+    return find_attack_target(attacker, &chasing, false);
 }
 
 /* Doom's damage source wakes the victim and becomes its target. Keep an
  * existing live enemy so repeated hits do not restart its pursuit. */
 void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    if ((target->move_only && P_HasMoveOrder(target)) || target->harvest.phase != HARVEST_PHASE_NONE || target->w2.repair.target || target->w2.build_phase || target->w2.cast.spell || target->w2.ground.active || !P_CanTarget(target, source)) {
+        return;
+    }
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     if (target->sc.order.kind == SC_ORDER_REPAIR || target->sc.order.kind == SC_ORDER_FOLLOW ||
         (target->move_only && P_HasMoveOrder(target))) return;
@@ -1028,7 +1042,7 @@ bool P_Attack(mobj_t *attacker) {
     /* State actions must recheck range: the target can move during windup.
      * One that only got out of reach stays the target, to be chased. */
     bool chasing;
-    mobj_t *target = find_attack_target(attacker, &chasing);
+    mobj_t *target = find_attack_target(attacker, &chasing, false);
     if (!target) {
         if (!chasing) attacker->attack.target = NULL;
         return false;
@@ -1111,8 +1125,15 @@ void A_Look(mobj_t *unit) {
             P_SetMobjState(unit, state);
         return;
     }
-    mobj_t *target = P_AttackTarget(unit);
+    bool    chasing;
+    mobj_t *target = find_attack_target(unit, &chasing, true);
     if (!target) return;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (!P_InAttackRange(unit, target)) {
+        unit->attack.target = target;
+        return;
+    }
+#endif
     if (gameinfo->attack_blocked && gameinfo->attack_blocked(unit, target)) return;
     unit->attack.target = target;
     fixed2_t delta = fixed2_sub(fixed3_xy(target->core.position),

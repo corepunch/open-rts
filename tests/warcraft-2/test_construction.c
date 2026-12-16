@@ -286,6 +286,8 @@ static int test_computer_player(void) {
     CHECK(ai->purchase(&level, 1, W2_UI_FARM));
     CHECK(peasant->w2.build_phase == W2_BUILD_TO_SITE && ai->is_busy(peasant));
     CHECK(ai->owned(1, W2_UI_FARM) == 1); /* On the way counts. */
+    CHECK(W2_FindBuildSite(1, MT_FARM, &cell));
+    CHECK(abs(cell.x - peasant->w2.build_cell.x) >= 4 || abs(cell.y - peasant->w2.build_cell.y) >= 4);
     mobj_t *site = arrive(peasant);
     CHECK(site && ai->owned(1, W2_UI_FARM) == 1 && ai->is_busy(peasant));
     CHECK(level.player_resources[1][0] == 500);
@@ -299,11 +301,11 @@ static int test_computer_player(void) {
     CHECK(ai->owned(1, W2_UI_SWORD1) == 0);
     W2_ApplyUpgrade(1, W2_UPGRADE_SWORD1);
     CHECK(ai->owned(1, W2_UI_SWORD1) == 1 && ai->owned(1, W2_UI_SWORD2) == 0);
-    /* Workers go to gold first, then one in three to lumber. */
+    /* at low gold a group of fewer than five workers prioritises the mine */
     mobj_t *workers[3];
     for (int i = 0; i < 3; ++i) workers[i] = spawn(MT_PEASANT, 14 + i, 12, 1);
     for (int i = 0; i < 3; ++i) CHECK(ai->assign_harvester(&level, 1, workers[i]));
-    CHECK(workers[0]->harvest.resource_type == 0 && workers[1]->harvest.resource_type == 1 &&
+    CHECK(workers[0]->harvest.resource_type == 0 && workers[1]->harvest.resource_type == 0 &&
           workers[2]->harvest.resource_type == 0);
     for (int i = 0; i < 3; ++i) CHECK(workers[i]->harvest.phase == HARVEST_PHASE_TO_MINE);
     AiPlan plan = {0};
@@ -336,13 +338,108 @@ static int test_computer_player(void) {
     return 0;
 }
 
-int main(void) {
+static int expansion(void) {
+    fixture();
+    CHECK(w2_init_mission(&level));
+    w2_mission_t *mission = level.mission;
+    mission->scripts.player[1].pc = 1;
+    spawn(MT_TOWN_HALL, 2, 2, 1);
+    spawn(MT_PEASANT, 7, 5, 1);
+    mine(2, 9);
+    mine(18, 12);
+    ivec2_t site;
+    level.resource_vents[1].amount = 4900;
+    CHECK(!W2_FindBuildSite(1, MT_TOWN_HALL, &site));
+    level.resource_vents[1].amount = 5000;
+    CHECK(W2_FindBuildSite(1, MT_TOWN_HALL, &site) && W2_CanPlace(MT_TOWN_HALL, site, NULL));
+    CHECK(abs(site.x - 18) <= 10 && abs(site.y - 12) <= 10);
+    spawn(MT_GREAT_HALL, 12, 12, 0);
+    CHECK(!W2_FindBuildSite(1, MT_TOWN_HALL, &site));
+    return 0;
+}
+
+static int quotas(void) {
+    static const struct {
+        int gold;
+        int wood;
+        int workers;
+        int lumber;
+    } cases[] = {
+        { 499,    0, 4, 0}, { 499,    0, 5, 2}, { 500,    0, 4, 2},
+        { 999,  499, 5, 2}, { 999,  500, 5, 0}, {1000,  499, 5, 4},
+        {1000,  500, 5, 2}, {1000, 1999, 5, 2}, {1000, 2000, 5, 0}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        fixture();
+        level.player_resources[1][0] = cases[i].gold;
+        level.player_resources[1][1] = cases[i].wood;
+        mine(2, 2);
+        tree(18, 12);
+        spawn(MT_TOWN_HALL, 9, 7, 1);
+        spawn(MT_HUMAN_OIL_TANKER, 3, 15, 1);
+        mobj_t *workers[5];
+        for (int j = 0; j < cases[i].workers; ++j) {
+            workers[j] = spawn(MT_PEASANT, 8 + j, 13, 1);
+        }
+        for (int j = 0; j < cases[i].workers; ++j) {
+            CHECK(G_AiInterface()->assign_harvester(&level, 1, workers[j]));
+            CHECK(workers[j]->harvest.resource_type == (j < cases[i].lumber));
+        }
+    }
+    return 0;
+}
+
+static int repairs(void) {
+    fixture();
+    int    *stock = level.player_resources[1];
+    mobj_t *hall  = spawn(MT_TOWN_HALL,          3, 3, 1);
+    mobj_t *tower = spawn(MT_HUMAN_WATCH_TOWER, 15, 8, 1);
+    mobj_t *one   = spawn(MT_PEASANT,           14, 8, 1);
+    mobj_t *two   = spawn(MT_PEASANT,           14, 9, 1);
+    mobj_t *three = spawn(MT_PEASANT,           13, 8, 1);
+    mobj_t *enemy = spawn(MT_GRUNT,             20, 8, 0);
+    mobj_t *units[] = {one, two, three, hall, tower, enemy};
+    tower->hp = 3 * tower->max_hp / 4;
+    w2_ai_repairs(1, units, 5);
+    CHECK(!one->w2.repair.target);
+    --tower->hp;
+    w2_ai_repairs(1, units, 6);
+    CHECK(!one->w2.repair.target);
+    P_RemoveMobj(enemy);
+    stock[0] = 199;
+    stock[1] = 99;
+    w2_ai_repairs(1, units, 5);
+    CHECK(!one->w2.repair.target);
+    hall->hp = hall->max_hp / 2;
+    w2_ai_repairs(1, units, 5);
+    CHECK(one->w2.repair.target == hall->id && two->w2.repair.target == hall->id && !three->w2.repair.target);
+    W2_InterruptRepair(one);
+    W2_InterruptRepair(two);
+    stock[0] = 200;
+    w2_ai_repairs(1, units, 5);
+    CHECK(one->w2.repair.target == tower->id && two->w2.repair.target == tower->id && !three->w2.repair.target);
+    CHECK(G_AiInterface()->is_busy(one));
+    int hp = tower->hp;
+    tick(10 * RTS_TICRATE);
+    CHECK(tower->hp > hp && stock[0] < 200 && stock[1] < 99);
+    stock[0] = 0;
+    tick(5 * RTS_TICRATE);
+    CHECK(!G_AiInterface()->is_busy(one) && !G_AiInterface()->is_busy(two));
+    w2_ai_repairs(1, units, 5);
+    CHECK(!one->w2.repair.target && !two->w2.repair.target && !three->w2.repair.target);
+    return 0;
+}
+
+int        main(void) {
     RTS_RUN(test_catalog());
     RTS_RUN(test_placement());
     RTS_RUN(test_build_cycle());
     RTS_RUN(test_cancel_and_orders());
     RTS_RUN(test_site_destroyed());
     RTS_RUN(test_computer_player());
+    RTS_RUN(expansion());
+    RTS_RUN(quotas());
+    RTS_RUN(repairs());
     P_FreeLevel(&level);
     puts("PASS: worker-built structures, placement rules, timed construction stages, cancel refunds, razed sites and the computer player's build orders");
     return 0;

@@ -1,16 +1,21 @@
-#ifndef __MOBJ_DATA__
-#define __MOBJ_DATA__
+#ifndef OPEN_RTS_GAMES_WARCRAFT_2_MOBJ_DATA_H
+#define OPEN_RTS_GAMES_WARCRAFT_2_MOBJ_DATA_H
 
 typedef struct { uint32_t target; int tics; } w2_repair_t;
 
-/* Lumber progress belongs to the worker, not the tree (Blizzard: 51 chops).
+/* the first saved word is shared by three mutually exclusive tasks
+ * for a lumber worker, a computer producer and a posted fighter.
  * A worker's building job is its own: the type and top-left cell it was
  * sent to build, the site it works inside, and how often it re-approached.
  * A structure under construction carries the time left, the whole build
  * time and the builder inside it. A computer's transport carries its
  * ferry job: gathering, sailing, then landing troops at `to`. */
 #define MOBJ_GAME_FIELDS struct { \
-    int chops; \
+    union {                \
+        int chops;         \
+        int ai_delay;      \
+        int guard_post;    \
+    };                     \
     int build_phase; uint16_t build_type; ivec2_t build_cell; uint32_t site; int build_tries; \
     int build_left_tics, build_tics; uint32_t builder; \
     w2_repair_t repair; bool stand_ground; \
@@ -34,7 +39,9 @@ typedef struct { uint32_t target; int tics; } w2_repair_t;
     HASH((mo)->w2.fx.subject); HASH((mo)->w2.fx.end.x); HASH((mo)->w2.fx.end.y); \
     HASH((mo)->w2.fx.end.z); \
     HASH((mo)->w2.mana); HASH((mo)->w2.ttl); \
-    for (int b = 0; b < 5; ++b) HASH((mo)->w2.buffs[b]); \
+    for (int b = 0; b < 5; ++b) { \
+        HASH((mo)->w2.buffs[b]); \
+    } \
     HASH((mo)->w2.cast.spell); HASH((mo)->w2.cast.target); \
     HASH((mo)->w2.cast.position.x); HASH((mo)->w2.cast.position.y); \
     HASH((mo)->w2.cast.position.z); \
@@ -42,4 +49,4 @@ typedef struct { uint32_t target; int tics; } w2_repair_t;
     HASH((mo)->w2.ground.position.y); HASH((mo)->w2.ground.position.z); \
 } while (0)
 
-#endif
+#endif /* OPEN_RTS_GAMES_WARCRAFT_2_MOBJ_DATA_H */

@@ -117,6 +117,9 @@ uses a temporary directory for the extracted maps.
 There has been no end-to-end playthrough of missions 2–14 or the expansion.
 The objective tests manipulate positions and unit health. The shipyard
 regions, rescue proximity, spell timing, AI behaviour and script-specific
-events still require comparison during longer games. The computer uses
-open-rts plans and selected AIPL variants. It does not interpret the complete
-CD AI scripts. See [the CD dispatch analysis](WAR2_EXE_FINDINGS.md).
+events still require comparison during longer games. The CD interpreter
+now executes MAINDAT 277 for active computer slots.
+`test_campaign data/WAR2 --soak` checks that each active
+slot has an instruction pointer and that Orc 2 starts with eleven guards.
+[The CD dispatch analysis](WAR2_EXE_FINDINGS.md) describes the difference
+between matching the interpreter and matching an entire battle.

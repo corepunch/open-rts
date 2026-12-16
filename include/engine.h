@@ -2894,6 +2894,8 @@ typedef struct AiGameInterface {
     /* Optional. The map's start locations, where enemy bases may stand;
      * fills up to cap and returns the count. Enables the doctrine's scout. */
     int  (*starts)(const level_t *map, fixed2_t *out, int cap);
+    /* optional per-tic scenario program. True owns production and waves for this seat. */
+    bool (*script)(struct AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 } AiGameInterface;
 
 typedef enum {
@@ -3031,8 +3033,9 @@ int  P_AiCanPurchase(const AiContext *ctx, level_t *map, int owner, int product)
  * adjusted by g_ruleset.actors. */
 void P_AiUnitInfo(const AiContext *ctx, uint16_t type_id, AiUnitInfo *out);
 
-/* Pops the oldest retained AI event. Returns false when the log is empty. */
-bool P_AiPollEvent(AiContext *ctx, AiEvent *out);
+void           P_AiEmit(AiContext *ctx, AiEventType type, int owner, int value);
+/* pops the oldest retained AI event. Returns false when the log is empty. */
+bool           P_AiPollEvent(AiContext *ctx, AiEvent *out);
 const AiStats *P_AiStats(const AiContext *ctx, int owner);
 
 

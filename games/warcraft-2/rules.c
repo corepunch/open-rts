@@ -224,7 +224,12 @@ static bool patch_unit(const rulepatch_t *e) {
     case W2_UNIT_PIERCING:
         return R_PatchSet(&unit->damage, unit->damage + v - unit->w2.piercing_damage) &&
                R_PatchSet(&unit->w2.piercing_damage, v);
-    case W2_UNIT_POINTS: return R_PatchSet(&unit->w2.points, v);
+    case W2_UNIT_POINTS:      return R_PatchSet(&unit->w2.points, v);
+    case W2_UNIT_AI_RANGE:    return R_PatchSet(&unit->w2.reaction_range.computer, v);
+    case W2_UNIT_HUMAN_RANGE: return R_PatchSet(&unit->w2.reaction_range.person, v);
+    case W2_UNIT_PRIORITY:    return R_PatchSet(&unit->w2.priority, v);
+    case W2_UNIT_REPAIR:      return R_PatchSet(&unit->w2.annoyance, v);
+    case W2_UNIT_TARGETS:     return R_PatchSet(&unit->w2.target_mask, v);
     }
     return false;
 }

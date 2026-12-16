@@ -248,7 +248,7 @@ static int test_research(void) {
           level.upgrades[MT_PALADIN][0].weapon == 1);
     CHECK(level.upgrades[MT_FOOTMAN][1].weapon == 0 && level.upgrades[MT_ARCHER][0].weapon == 0);
     CHECK(level.upgrades[MT_FOOTMAN][0].armor == 0);
-    CHECK(W2_PiercingDamage(footman) == 5 && W2_PiercingDamage(enemy) == 3);
+    CHECK(W2_BasicDamage(footman) == 8 && W2_BasicDamage(enemy) == 6);
     CHECK(W2_UpgradeLevel(0, W2_Upgrade(W2_UPGRADE_SWORD1)) == 1);
     CHECK(!available(0, W2_UI_SWORD1) && available(0, W2_UI_SWORD2));
     CHECK(!G_PlayerBuildProduct(smith, product(W2_UI_SWORD1)) && stock[0] == 9200);
@@ -257,7 +257,7 @@ static int test_research(void) {
     CHECK(level.upgrades[MT_FOOTMAN][0].armor == 1 && W2_Armor(footman) == 4 && W2_Armor(enemy) == 2);
     CHECK(order(smith, W2_UI_SWORD2) && stock[0] == 6500);
     produce(300, idle, smith);
-    CHECK(level.upgrades[MT_FOOTMAN][0].weapon == 2 && W2_PiercingDamage(footman) == 7);
+    CHECK(level.upgrades[MT_FOOTMAN][0].weapon == 2 && W2_BasicDamage(footman) == 10);
     CHECK(!available(0, W2_UI_SWORD1) && !available(0, W2_UI_SWORD2));
     /* The orc line is separate and priced in lumber too. */
     mobj_t *orc_smith = spawn(MT_ORC_BLACKSMITH, 20, 6, 1);
@@ -269,7 +269,7 @@ static int test_research(void) {
     level.player_resources[1][1] = 100;
     CHECK(order(orc_smith, W2_UI_AXE1) && level.player_resources[1][0] == 0 && level.player_resources[1][1] == 0);
     produce(210, idle, orc_smith);
-    CHECK(level.upgrades[MT_GRUNT][1].weapon == 1 && W2_PiercingDamage(grunt) == 5);
+    CHECK(level.upgrades[MT_GRUNT][1].weapon == 1 && W2_BasicDamage(grunt) == 8);
     CHECK(level.upgrades[MT_GRUNT][0].weapon == 0 && level.upgrades[MT_FOOTMAN][1].weapon == 0);
     /* Arrows need the lumber mill, and a destroyed researcher loses the order. */
     mobj_t *mill = spawn(MT_ELVEN_LUMBER_MILL, 12, 12, 0);

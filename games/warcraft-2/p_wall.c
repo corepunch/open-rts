@@ -169,14 +169,9 @@ void W2_ClearTile(ivec2_t cell) {
     else if (terrain == 2) w2_remove_tree(cell);
 }
 
-/* CalculateDamageStats against the wall's own stats (armor 20). */
 int W2_WallDamage(const mobj_t *attacker, int basic, int piercing, uint32_t roll) {
     (void)attacker;
-    int damage = basic - mobjinfo[MT_HUMAN_WALL].w2.armor;
-    if (damage < 1) damage = 1;
-    damage += piercing;
-    damage -= (int)(roll % (uint32_t)((damage + 2) / 2));
-    return damage < 1 ? 1 : damage;
+    return w2_hit_damage(basic, piercing, mobjinfo[MT_HUMAN_WALL].w2.armor, roll);
 }
 
 void w2_demolish_terrain(ivec2_t centre, int range) {

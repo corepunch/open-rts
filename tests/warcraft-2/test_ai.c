@@ -260,10 +260,15 @@ static int heroes(void) {
     mobj_t *footman = spawn(MT_FOOTMAN, 5, 4, 1);
     mobj_t *hall = spawn(MT_GREAT_HALL, 24, 24, 0);
     CHECK(mobjinfo[MT_LOTHAR].w2.attributes & W2_HERO);
-    mobj_t *wave[] = {hero, footman};
-    CHECK(G_AiInterface()->dispatch(&level, 1, wave, 2, hall));
+    mobj_t *guard = spawn(MT_ARCHER, 14, 14, 1);
+    guard->w2.guard_post = 1 + L_Index(&level, 12, 14);
+    mobj_t *wave[] = {hero, footman, guard};
+    CHECK(G_AiInterface()->dispatch(&level, 1, wave, 3, hall));
     CHECK(P_HasMoveOrder(footman) && footman->attack.target == hall);
     CHECK(!P_HasMoveOrder(hero) && !hero->attack.target);
+    CHECK(!P_HasMoveOrder(guard) && !guard->attack.target && G_AiInterface()->is_busy(guard));
+    tactics(1);
+    CHECK(P_HasMoveOrder(guard) && fixed2_equal(guard->movement.goal, FIXED2_LIT(12.5, 14.5)));
     return 0;
 }
 
@@ -391,11 +396,9 @@ static int air(void) {
     census(2, stats);
     if (getenv("AI_TRACE")) printf("  flyers out %d\n", sortie.flyers_out);
     CHECK(count_type(2, MT_DRAGON) >= 3 && sortie.flyers_out >= 3);
-    /* A caster's research comes with the ladder: the death knights' spells, or
-     * the ogre mages the tech path unlocks first (which one the doctrine fields
-     * most depends on which building the tech path raises first). */
-    CHECK(W2_HasResearch(2, W2_UPGRADE_DEATH_AND_DECAY) || W2_HasResearch(2, W2_UPGRADE_HASTE) ||
-          W2_HasResearch(2, W2_UPGRADE_OGRE_MAGE));
+    /* CD profile 26 orders three roosts and no research tokens */
+    CHECK(W2_AiScript(&level, 2) == W2_AI_AIR && count_type(2, MT_DRAGON_ROOST) == 3);
+    CHECK(stats->waves && stats->upgrades == 0 && !W2_HasResearch(2, W2_UPGRADE_OGRE_MAGE));
     rts_game_model_destroy(model);
     return 0;
 }

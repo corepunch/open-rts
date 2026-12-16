@@ -66,6 +66,13 @@ static int test_alamo(void) {
     }
     RTS_CHECK(grass && trees && memcmp(grass, trees, 32u * 32u) != 0, "alamo", "tile art");
 
+    w2_pud_t *map = level.native_data;
+    int       probe = 0;
+    while (probe < map->unit_count && map->units[probe].type != 92) {
+        ++probe;
+    }
+    RTS_CHECK(probe < map->unit_count, "alamo", "mine record");
+    map->units[probe].data = 256;
     int spawned = P_LoadThings(NULL);
     fprintf(stderr, "alamo spawned=%d thinkers=%d\n", spawned, count_units());
     RTS_CHECK(spawned == 64 && count_units() == 64, "alamo", "spawn count");
@@ -78,7 +85,7 @@ static int test_alamo(void) {
         for (int v = 0; v < level.resource_vent_count; ++v) {
             const resourcevent_t *vent = &level.resource_vents[v];
             if (!vent->source_id || !ivec2_equal(vent->cell, (ivec2_t){rec->x, rec->y})) continue;
-            RTS_CHECK(vent->amount == rec->data * 2500, "alamo", "PUD mine reserves");
+            RTS_CHECK(vent->active && vent->amount == (i == probe ? 300000 : rec->data * 2500), "alamo", "PUD mine reserves");
             found = true;
         }
         RTS_CHECK(found, "alamo", "mine source");

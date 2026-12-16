@@ -78,6 +78,8 @@ static int test_requirements(void) {
 /* A map's patch is part of the consistency hash, and applying none clears it.
  * The entries name no game table, so every game's apply hook must ignore them. */
 static int test_patch_set(void) {
+    /* the model may have loaded a game's default rules from its data archive */
+    R_PatchApply(NULL);
     uint32_t clean = R_PatchHash(UINT32_C(2166136261));
     rulepatchset_t set;
     memset(&set, 0, sizeof(set));

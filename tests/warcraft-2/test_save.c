@@ -13,13 +13,44 @@ static mobj_t *by_id(uint32_t id) {
     return NULL;
 }
 
-int main(void) {
+static int programs(void) {
+    w2_mission_t *mission = level.mission;
+    CHECK(mission && mission->scripts.signature && mission->scripts.player[2].pc && !mission->scripts.player[consoleplayer].pc);
+    w2_scripts_t initial = mission->scripts;
+    uint32_t     clean   = G_Consistency();
+    size_t       size    = G_SaveExtraSize();
+    uint8_t     *data    = malloc(size);
+    CHECK(data && size > sizeof(initial));
+    mission->scripts.player[2].vars[W2_AI_WORKERS] = 9;
+    CHECK(G_Consistency() != clean);
+    mission->scripts.player[2].wait = 4321;
+    G_SaveExtra(data);
+    size_t tail = size - sizeof(initial);
+    CHECK(G_LoadExtra(data, tail) && G_Consistency() == clean);
+    CHECK(!memcmp(&mission->scripts, &initial, sizeof(initial)));
+    data[tail] ^= 1;
+    CHECK(!G_LoadExtra(data, size) && G_Consistency() == clean);
+    data[tail] ^= 1;
+    CHECK(G_LoadExtra(data, size) && mission->scripts.player[2].wait == 4321);
+    w2_scripts_t bad = mission->scripts;
+    bad.player[2].pc = 0;
+    CHECK(!w2_scripts_restore(&bad));
+    bad.player[2].pc = UINT16_MAX;
+    CHECK(!w2_scripts_restore(&bad));
+    CHECK(G_LoadExtra(data, tail) && !memcmp(&mission->scripts, &initial, sizeof(initial)));
+    free(data);
+    return 0;
+}
+
+int        main(void) {
     mkdir("build/test-user", 0777);
     G_InitGame();
     P_InitThinkers();
     CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level));
+    CHECK(G_LoadLevelData(g_game_default_root, &level));
     CHECK(P_LoadThings(NULL) == 64);
     CHECK(P_InitSight());
+    RTS_RUN(programs());
     mobjlist_t list = P_ListMobjs();
     CHECK(list.count == 64);
     mobj_t *first = list.items[0], *other = list.items[1];

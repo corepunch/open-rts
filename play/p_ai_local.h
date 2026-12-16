@@ -1,5 +1,5 @@
-#ifndef __P_AI_LOCAL__
-#define __P_AI_LOCAL__
+#ifndef OPEN_RTS_PLAY_P_AI_LOCAL_H
+#define OPEN_RTS_PLAY_P_AI_LOCAL_H
 
 /* Shared between the computer player's scheduler (p_ai.c) and its doctrine
  * layer (p_ai_doctrine.c). Not part of the engine API. */
@@ -16,7 +16,6 @@ typedef enum {
  * beside the hall feeds the same workers, an expansion does not. */
 #define AI_TOWN_RADIUS FIXED_LIT(12.0)
 
-void P_AiEmit(AiContext *ctx, AiEventType type, int owner, int value);
 /* Units a game job or the scout occupies: economy, defense and waves leave them be. */
 bool P_AiIsBusy(const AiContext *ctx, const mobj_t *unit);
 bool P_AiIsAlly(const level_t *map, const AiTeamState *team, int owner, const mobj_t *other);
@@ -45,4 +44,4 @@ void P_AiTrackWave(AiTeamState *team, mobj_t *const *sent, int sent_count);
 void P_AiCheckRetreat(AiContext *ctx, AiTeamState *team, int owner, level_t *map,
                       mobj_t *const *units, int unit_count);
 
-#endif
+#endif /* OPEN_RTS_PLAY_P_AI_LOCAL_H */

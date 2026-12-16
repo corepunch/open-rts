@@ -49,14 +49,15 @@ typedef struct {
 } w2_pud_unit_t;
 
 typedef struct {
-    int era;
-    int ver;
-    uint8_t owners[16];
-    uint8_t sides[16];
-    uint8_t ai[16];     /* AIPL: 0 land attack, 1 passive, 25 sea attack, 26 air attack, others campaign scripts */
+    int            era;
+    int            ver;
+    uint8_t        owners[16];
+    uint8_t        sides[16];
+    uint8_t        ai[16];
     w2_pud_unit_t *units;
-    int unit_count;
-    int view_player;
+    int            unit_count;
+    int            view_player;
+    w2_blob_t      programs;
 } w2_pud_t;
 void w2_build_info(void);
 extern const soundinfo_t w2_soundinfo;
@@ -75,15 +76,53 @@ typedef struct {
 enum { W2_NO_FOOD = 0x1b6, W2_NO_GOLD, W2_NO_WOOD, W2_NO_OIL, W2_UNIT_LIMIT = -1, W2_NO_EXIT = -2, W2_QUEUE_FULL = -3 };
 enum { W2_SUBMIT_SURRENDER = 1 };
 
+/* request the next synchronised roll only when the hit can do damage */
+#define W2_ROLL_HIT UINT32_MAX
+int       w2_hit_damage(int basic, int piercing, int armor, uint32_t roll);
 w2_food_t w2_food(int owner);
 void      w2_production_notice(int error);
 
-/* The computer player's battle orders (p_ai.c): waves split by what can
- * reach the goal, ships, transports and spells. */
-/* PUD AIPL scripts that change the opening (rules.c variant_of). */
+/* MAINDAT 277 has eight conditions and byte variables at offsets 9..34 */
+enum { W2_SCRIPT_COUNT = 83, W2_AI_VARIABLES = 26, W2_AI_DOMAINS = 3, W2_AI_ORDERS = 64 };
+enum { W2_AI_GROUP_SIZE = 4, W2_AI_GROUP_COUNT = 5, W2_AI_WORKERS = 10, W2_AI_BUILD_LIMIT = 25 };
+typedef struct {
+    uint32_t wait;
+    uint16_t pc;
+    uint8_t  vars[W2_AI_VARIABLES];
+} w2_script_t;
+
+typedef struct {
+    uint32_t    signature;
+    w2_script_t player[AI_MAX_TEAMS];
+} w2_scripts_t;
+
+typedef struct {
+    int  workers;
+    int  forces[W2_AI_DOMAINS];
+    bool yard;
+    bool keep;
+    bool castle;
+    bool enemy_workers;
+} w2_census_t;
+
+void w2_scripts_load(w2_archive_t *archive, level_t *map);
+bool w2_script_start(const w2_blob_t *bank, int id, w2_script_t *script);
+bool w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_census_t *census);
+bool w2_script_tick(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
+void w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
+bool w2_scripts_restore(const w2_scripts_t *saved);
+bool w2_product_is_site(const StaticProductDefinition *product);
+void w2_ai_repairs(int owner, mobj_t *const *units, int count);
+
+/* only fighters use this word as a one-based PUD cell index */
+static inline bool w2_guarding(const mobj_t *unit) {
+    return (unit->traits & (MF_MOBILE | MF_HARVESTER | MF_ATTACK)) == (MF_MOBILE | MF_ATTACK) && unit->w2.guard_post > 0;
+}
+
+/* fallback plans for data without the CD programs */
 enum { W2_AI_LAND = 0, W2_AI_PASSIVE = 1, W2_AI_SEA = 25, W2_AI_AIR = 26 };
 enum { W2_VARIANT_SEA, W2_VARIANT_AIR };
-int W2_AiScript(const level_t *map, int owner);
+int  W2_AiScript(const level_t *map, int owner);
 bool W2_EnemyByLand(const level_t *map, int owner);
 bool w2_ai_dispatch(level_t *map, int owner, mobj_t *const *wave, int count, mobj_t *goal);
 void w2_ai_tactics(level_t *map, int owner, mobj_t *const *units, int count);
@@ -125,7 +164,8 @@ bool W2_Banned(int owner, const StaticProductDefinition *product);
 void w2_rebuild_product_costs(void);
 int w2_decode_allow(const uint8_t *alow, size_t size, rulepatchset_t *out);
 enum { W2_UNIT_SIGHT, W2_UNIT_HP, W2_UNIT_BUILD_TIME, W2_UNIT_GOLD, W2_UNIT_LUMBER, W2_UNIT_OIL,
-       W2_UNIT_RANGE, W2_UNIT_ARMOR, W2_UNIT_BASIC, W2_UNIT_PIERCING, W2_UNIT_POINTS };
+       W2_UNIT_RANGE, W2_UNIT_ARMOR, W2_UNIT_BASIC, W2_UNIT_PIERCING, W2_UNIT_POINTS,
+       W2_UNIT_AI_RANGE, W2_UNIT_HUMAN_RANGE, W2_UNIT_PRIORITY, W2_UNIT_REPAIR, W2_UNIT_TARGETS };
 enum { W2_UPGRADE_FIELD_TIME, W2_UPGRADE_FIELD_GOLD, W2_UPGRADE_FIELD_LUMBER, W2_UPGRADE_FIELD_OIL };
 enum { W2_UDTA_SIZE = 5696, W2_UGRD_SIZE = 782 };
 /* Either section may be NULL or short. A section that says "use default data"
@@ -166,9 +206,11 @@ typedef struct {
 typedef struct {
     w2_campaign_t campaign;
     w2_progress_t progress;
+    w2_scripts_t  scripts;
     uint32_t      prisoners[8]; /* stable spawn IDs from the original UNIT records */
     bool          done;
     bool          victory;
+    bool          waiting_for_result; /* local HUD only, recomputed at the elimination check */
 } w2_mission_t;
 
 unsigned w2_portal_objectives(w2_mission_t *mission, mobj_t *const *units, int count);

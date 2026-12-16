@@ -147,9 +147,10 @@ checks a tree felled after the save; `test_walls.c` checks walls and rocks.
 spawned actor id is `type + 1` because `P_InitMobj` rejects type 0. Starts
 (types 94 and 95) and walls (103 and 104) are not spawned as units. `ALAMO` therefore
 spawns 64 of 71 records. Placement is the footprint center. Structures mark
-that footprint solid. Gold-mine reserves use `data * 2500`, checked against
-the PUD records and Wargus's PUD reader. Oil patches retain their PUD data;
-oil extraction is not implemented.
+that footprint solid. Gold mines, oil patches and platforms use the low
+byte of `data` in lots of 2,500. Zero selects 120 lots (CD 0x2be72).
+On computer-controlled fighters a nonzero byte reserves the unit for
+local defence (0x2be9c).
 
 `ALAMO` resources for the first two slots: gold 3000/3000, lumber 1000/1400,
 oil 1000/2000. Single player shows the `OWNR` 5 slot. On `ALAMO` that is
@@ -323,46 +324,43 @@ Mega index 0 is a real tile (the fog tile), not a missing graphic.
 
 ## Presentation
 
-These are engine choices, not traced `WAR2.EXE` behavior.
+See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and tests.
 
 - Construction follows Wargus `constructions.lua` and the Stratagus build
   order: the worker walks to a free cell beside the footprint, pays the
   `mobjinfo[]` price on arrival, and steps inside (hidden, unselectable,
   not a target). The site shows MAINDAT entry 252 (land construction site,
   64x64) frame 0 to 25%, frame 1 to 50%, then the type's own second GRP
-  frame. Hit points rise from one to full over `costs.time` seconds, with
+  frame. Hit points rise over six tics per unit of build time, with
   the retail `% Complete` panel and a Cancel button that refunds the whole
   price and lets the builder out. The cursor cell is the footprint's
   top-left. Footprints need plain land with nothing standing on them; shore
   buildings need water beside them; halls keep three clear cells from a
   gold mine (Wargus `BuildingRules` distance). Walls show their icon and are
-  not built. Oil platforms, hall upgrades and map furniture are not placed.
+  unavailable for construction. Tankers place oil platforms on oil
+  patches. Hall and tower upgrades transform the existing building.
 - A destroyed structure leaves the era's destroyed-site sheet (MAINDAT 121
   forest, 163 winter, 191 wasteland; 189/190/188 for one-cell footprints;
   frames 2 and 3 over water) for two frames of 200 tics, as Wargus
   `animations-destroyed-place`, while the ground clears at once.
-- The computer player is the shared engine AI with a Warcraft interface:
-  computer and player PUD slots other than the console player's, a goal
-  ladder after Wargus `ai/land_attack.lua` (workers, farms, barracks,
-  soldiers, mill, smithy, first research, tower, keep, stables, knights),
-  sites found by spiral search around the hall with a free ring of cells,
-  and workers sent gold-first with every third on lumber to the deposit
-  nearest their depot. Workers never join defense rallies or attack waves.
-- Patrol, stand ground, and repair set a status line and do not issue an
-  order. Save, load, and options are not stored.
+- AIPL selects a computer program from MAINDAT 277. Its timers, worker
+  and army quotas, build order and calls for waves drive the shared engine.
+  Sites require an open ring of cells. Builders reserve room on the way.
+  The computer adjusts lumber assignments between trips and assigns
+  repairs below three quarters of maximum HP. The Wargus-derived plans
+  remain available for missing programs or custom factions.
+- Stand ground limits acquisition to attack range. Repair uses a worker
+  order. Save data includes campaign progress and computer program state.
 - The advanced build page is shown only when the player owns a lumber mill
   (PUD 76 or 77) or a keep, stronghold, castle, or fortress (PUD 88–91).
 - Training spends gold and lumber atomically when its tic command executes.
   Building placement and cancellation are tic commands too (`TC_CONSTRUCT`),
-  so they replay in lock step. Costs follow the authored `mobjinfo[]` catalog.
-- Sight uses the Stratagus simple-radial circle: a cell at `(dx, dy)` is
-  seen when `dx² + dy² < (radius + 1)²` (`ProceedSimpleRadial` in
-  `reference/stratagus/src/map/fov.cpp`). The Dark Colony ray table stops
-  at `radius²` and keeps only `(0, ±radius)` and `(±radius, 0)` on the
-  axes. Each of those cells has every shroud corner hidden, so
-  `TiledFogTable[15]` selects megatile 0, the empty mask, and the cell
-  stays fully lit: a square in the black or in the explored stipple, and
-  a one-cell cap on the circle. Forests still do not block sight.
+  so they replay in lock step. A custom UDTA or UGRD takes precedence over
+  the corresponding default table in MAINDAT.
+- Units and buildings reveal a mask centred on their position. For radii
+  1 through 9 the CD uses squares with clipped corners. An unfinished
+  structure uses radius 3. Scouting selects radius 9. Longbow and Light
+  Axes extend attack range only. Holy Vision retains the larger radial mask.
 - Harvest uses ordinary mobj thinkers, native axe/carrier graphics, finite
   deposits, owned reachable depots, repeated trips and a Return Goods command.
   Lumber progress is private to each worker and finishes on chop 51, as
@@ -377,14 +375,11 @@ These are engine choices, not traced `WAR2.EXE` behavior.
 - Whether retail draws a damage frame. Frame 0 is the intact picture and
   frame 1 the half-built one (Wargus `main` frame 1 at 50%); every
   buildable structure's GRP holds exactly those two.
-- Retail attack recovery and sight blocking. This slice sets no `MF_ATTACK`.
-  Sight of 0 becomes 1, then sight is clamped to 10, so the oil patch and
-  circle of power are visible. On `ALAMO` the camera starts on the human.
+- Retail attack recovery, fog rendering and terrain occlusion.
 - Retail oil extraction and exact bonus/depletion accounting.
 - Exact minimap rendering, command visual states and complete HUD pixel fidelity.
-- Retail patrol, stand ground, repair, and wall placement. Retail
-  construction timing is taken from the Wargus `time` cost in seconds; the
-  builder's entry and exit positions are engine choices.
+- Exact patrol transitions, repair speed, time scaling and wall placement.
+  The builder's entry and exit positions remain engine choices.
 - Whether expansion swamp entries 438–441 differ from wasteland. This file
   does not contain them.
 
