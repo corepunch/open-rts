@@ -139,6 +139,46 @@ static int narrow_turn(void) {
     return 0;
 }
 
+/* mirrors of the approach to the Human 4 foundry and the Orc 4 farm.
+ * An idle neighbour and a wall leave a single cell of lateral clearance. */
+static int wall_lane(void) {
+    static const ivec2_t headings[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+    ivec2_t              origin     = {15, 15};
+    int                  arrived    = 0;
+    for (int dir = 0; dir < 4; ++dir) {
+        ivec2_t along = headings[dir];
+        for (int sign = -1; sign <= 1; sign += 2) {
+            ivec2_t side = {-along.y * sign, along.x * sign};
+            for (int start = 1; start <= 5; ++start) {
+                for (int depth = 1; depth <= 3; ++depth) {
+                    for (int ahead = 1; ahead <= 4; ++ahead) {
+                        for (int offset = 0; offset < 4; ++offset) {
+                            open_field();
+                            for (int d = start; d < start + depth; ++d) {
+                                w2_mark_footprint(origin.x + side.x + d * along.x, origin.y + side.y + d * along.y, (isize2_t){1, 1});
+                            }
+                            fixed2_t here = fixed2_cell_center(origin);
+                            fixed2_t goal = fixed2_cell_center((ivec2_t){origin.x + 10 * along.x, origin.y + 10 * along.y});
+                            fixed_t  gap  = FIXED_ONE - offset * (FIXED_ONE / 16);
+                            fixed2_t next = {here.x + along.x * ahead * FIXED_ONE - side.x * gap, here.y + along.y * ahead * FIXED_ONE - side.y * gap};
+                            mobj_t  *unit = P_SpawnMobj(fixed3_from_fixed2(here, 0), MT_PEASANT + (dir & 1));
+                            mobj_t  *idle = P_SpawnMobj(fixed3_from_fixed2(next, 0), MT_ARCHER + (dir & 1));
+                            CHECK(unit && idle && P_MoveUnitTo(&level, unit, goal));
+                            for (int tick = 0; tick < 750 && P_HasMoveOrder(unit); ++tick) {
+                                P_Ticker();
+                            }
+                            CHECK(unit->movement.order_arrived && fixed2_equal(fixed3_xy(unit->core.position), goal));
+                            ++arrived;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    printf("PASS: %d routes between idle units and one-sided walls\n", arrived);
+    return 0;
+}
+
 /* compare the raw destinations before open-rts finds free cells for
  * overlapping orders. CD 0x3653c, 0x3668c with a 32x32 map. */
 static int formation(void) {
@@ -325,6 +365,7 @@ int        main(void) {
     RTS_RUN(check_oblique());
     RTS_RUN(blocked_turn());
     RTS_RUN(narrow_turn());
+    RTS_RUN(wall_lane());
     RTS_RUN(formation());
     RTS_RUN(facings());
     RTS_RUN(move_orders());

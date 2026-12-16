@@ -201,6 +201,55 @@ static int test_save_restore(void) {
     return 0;
 }
 
+/* 0x40ec8 on 512 combinations of adjoining clear land, rock,
+ * water and coast. The same labels recur outside the neighbourhood. */
+static int test_regions(void) {
+    static const uint32_t expected[] = {0x141ac931, 0x9cfe199e, 0x8dd80ed4};
+    P_FreeLevel(&level);
+    uint16_t regions[64 * 64] = {0};
+    w2_pud_t pud              = {.regions = regions};
+    level.width = level.height = 64;
+    level.native_data = &pud;
+    for (int mode = 0; mode < 3; ++mode) {
+        uint32_t hash = UINT32_C(2166136261);
+        for (int n = 0; n < 512; ++n) {
+            int x = n % 3 == 0 ? 0 : n % 3 == 1 ? 32 : 63;
+            int y = n % 5 == 0 ? 63 : n % 5 == 1 ? 0 : 32;
+            memset(regions, 0, sizeof(regions));
+            for (int dy = -3; dy <= 3; ++dy) {
+                for (int dx = -3; dx <= 3; ++dx) {
+                    if (!L_Contains(&level, x + dx, y + dy)) {
+                        continue;
+                    }
+                    int i = idx(x + dx, y + dy);
+                    int j = dx + 1 + (dy + 1) * 3;
+                    if (abs(dx) > 1 || abs(dy) > 1) {
+                        regions[i] = mode == 2 ? 0xfffa : 0;
+                    } else if (!dx && !dy) {
+                        regions[i] = 0xfffe;
+                    } else if (n & (1 << j)) {
+                        regions[i] = 0x4001 + j;
+                    } else {
+                        regions[i] = mode == 1 ? 0xfffd : mode == 2 ? 0xfffa : 0;
+                    }
+                }
+            }
+            for (int j = 0; j < 9; ++j) {
+                regions[idx(10 + j, 10)] = 0x4001 + j;
+            }
+            w2_open_region((ivec2_t){x, y}, 0);
+            for (int i = 0; i < 64 * 64; ++i) {
+                hash = (hash ^ regions[i]) * UINT32_C(16777619);
+            }
+        }
+        printf("CD regions %d, digest %08x\n", mode, hash);
+        CHECK(hash == expected[mode]);
+    }
+    level.native_data = NULL;
+    P_FreeLevel(&level);
+    return 0;
+}
+
 int main(void) {
     int failed = 0;
     failed += test_classify();
@@ -212,6 +261,7 @@ int main(void) {
     failed += test_rock_borders();
     failed += test_catapult_shot();
     failed += test_save_restore();
+    failed += test_regions();
     if (!failed) printf("PASS: warcraft-2 tile walls and rocks\n");
     return failed;
 }

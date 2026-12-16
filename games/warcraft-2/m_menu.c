@@ -1409,12 +1409,20 @@ static void open_load(menu_t *menu, menuitem_t *item, menuaction_t action) {
 typedef struct { uint32_t dice; int campaign_orc, campaign_level, launch_resources; uint64_t research[8]; w2_tally_t tally[8]; } extra_t;
 
 /* The changed map planes follow the fixed record. */
-size_t G_SaveExtraSize(void) {
-    const w2_mission_t *mission = level.mission;
-    return sizeof(extra_t) + W2_MapStateSize() + (mission ? sizeof(w2_progress_t) : 0) + (mission && mission->scripts.signature ? sizeof(w2_scripts_t) : 0);
+/* a tagged REGM block precedes the optional progress and AI data.
+ * The former layout starts directly with one of those records. */
+static size_t region_bytes(void) {
+    const w2_pud_t *pud = level.native_data;
+    return pud && pud->regions ? (size_t)level.width * level.height * sizeof(*pud->regions) : 0;
 }
 
-void   G_SaveExtra(void *out) {
+size_t        G_SaveExtraSize(void) {
+    const w2_mission_t *mission = level.mission;
+    size_t               bytes   = region_bytes();
+    return sizeof(extra_t) + W2_MapStateSize() + (bytes ? 4 + bytes : 0) + (mission ? sizeof(w2_progress_t) : 0) + (mission && mission->scripts.signature ? sizeof(w2_scripts_t) : 0);
+}
+
+void          G_SaveExtra(void *out) {
     const w2_mission_t *mission = level.mission;
     extra_t extra = {W2_CombatState(), mission && mission->campaign.orc,
                     mission ? mission->campaign.number : 0, launch_resources, {0}, {{0}}};
@@ -1423,7 +1431,14 @@ void   G_SaveExtra(void *out) {
     memcpy(out, &extra, sizeof(extra));
     uint8_t *map = (uint8_t *)out + sizeof(extra);
     W2_MapStateSave(map);
-    uint8_t *tail = map + W2_MapStateSize();
+    uint8_t *tail  = map + W2_MapStateSize();
+    size_t   bytes = region_bytes();
+    if (bytes) {
+        const w2_pud_t *pud = level.native_data;
+        memcpy(tail, "REGM", 4);
+        memcpy(tail + 4, pud->regions, bytes);
+        tail += 4 + bytes;
+    }
     if (mission) {
         memcpy(tail, &mission->progress, sizeof(mission->progress));
         tail += sizeof(mission->progress);
@@ -1433,7 +1448,7 @@ void   G_SaveExtra(void *out) {
     }
 }
 
-bool   G_LoadExtra(const void *data, size_t size) {
+bool          G_LoadExtra(const void *data, size_t size) {
     extra_t extra;
     if (size < sizeof(extra)) return false;
     memcpy(&extra, data, sizeof(extra));
@@ -1444,8 +1459,18 @@ bool   G_LoadExtra(const void *data, size_t size) {
     if (size - sizeof(extra) < map_size || !W2_MapStateValid(map, map_size) || !level.mission) {
         return false;
     }
-    size_t        tail     = size - sizeof(extra) - map_size;
-    w2_progress_t progress = {.countdown = 2};
+    size_t         tail     = size - sizeof(extra) - map_size;
+    const uint8_t *regions  = NULL;
+    w2_progress_t  progress = {.countdown = 2};
+    if (tail >= 4 && !memcmp(map + map_size, "REGM", 4)) {
+        size_t bytes = region_bytes();
+        if (!bytes || tail < 4 + bytes) {
+            return false;
+        }
+        regions   = map + map_size + 4;
+        map_size += 4 + bytes;
+        tail     -= 4 + bytes;
+    }
     /* old skirmishes have no progress block. Preserve the same objective
      * tic on both peers when a running UDP match restores a snapshot. */
     if (tail == sizeof(progress) || tail == sizeof(progress) + sizeof(w2_scripts_t)) {
@@ -1478,6 +1503,7 @@ bool   G_LoadExtra(const void *data, size_t size) {
     mission->progress = progress;
     launch_resources  = extra.launch_resources;
     W2_MapStateLoad(map);
+    w2_restore_regions(regions);
     return true;
 }
 

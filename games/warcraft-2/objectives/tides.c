@@ -7,18 +7,7 @@ bool             w2_in_region(const mobj_t *unit) {
     if (!pud || !pud->regions || pud->circle_cell < 0 || W2_UnderConstruction(unit)) {
         return false;
     }
-    irect_t footprint = P_MobjCells(unit);
-    for (int y = footprint.y; y < footprint.y + footprint.h; ++y) {
-        for (int x = footprint.x; x < footprint.x + footprint.w; ++x) {
-            if (L_Contains(&level, x, y)) {
-                int cell = L_Index(&level, x, y);
-                if (pud->regions[cell] == pud->regions[pud->circle_cell]) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
+    return w2_region_touches(pud->regions, pud->regions[pud->circle_cell], P_MobjCells(unit));
 }
 
 /* 0x218e2 consumes an eligibility flag, leaving the actor in play.

@@ -298,7 +298,132 @@ static int test_context(void) {
     return 0;
 }
 
+/* 0x30e64 chooses an eligible drop-off using tile distance, the class of
+ * the cargo and the native region. The closest site is still unfinished. */
+static int test_depots(void) {
+    static const uint32_t expected[] = {0xdd1dbcf9, 0x48f1a219, 0x88f289e2, 0x150d94c5, 0x3fa9f0d2, 0x4ccd3a3d};
+    static const ivec2_t  sites[]    = {{9, 13}, {37, 42}, {43, 9}, {25, 24}};
+    for (int k = 0; k < 6; ++k) {
+        P_FreeLevel(&level);
+        P_InitThinkers();
+        G_InitGame();
+        level.width = level.height = 64;
+        uint16_t regions[64 * 64] = {0};
+        w2_pud_t pud              = {.regions = regions};
+        bool     oil              = k % 3 == 2;
+        int      types[]          = {oil ? MT_HUMAN_SHIPYARD : MT_TOWN_HALL, oil ? MT_HUMAN_REFINERY : MT_ELVEN_LUMBER_MILL, oil ? MT_HUMAN_SHIPYARD : MT_KEEP, oil ? MT_HUMAN_REFINERY : MT_TOWN_HALL};
+        mobj_t  *stores[4]        = {0};
+        level.native_data = &pud;
+        for (int i = 0; i < 4; ++i) {
+            stores[i] = P_SpawnMobj(fixed3_from_fixed2(P_BuildingPosition(types[i], sites[i]), 0), types[i]);
+            CHECK(stores[i]);
+        }
+        stores[3]->w2.build_left_tics = 1;
+        mobj_t *unit = P_SpawnMobj(fixed3_zero(), oil ? MT_HUMAN_OIL_TANKER : MT_PEASANT);
+        CHECK(unit);
+        unit->harvest.resource_type = k % 3;
+        for (int i = 0; i < 64 * 64; ++i) {
+            regions[i] = k < 3 ? 0 : (i % 64 >= 24) + 2 * (i / 64 >= 43);
+        }
+        uint32_t digest = UINT32_C(2166136261);
+        for (int i = 0; i < 64 * 64; ++i) {
+            irect_t       origin = {i % 64, i / 64, 1, 1};
+            const mobj_t *store  = w2_depot(unit, NULL, origin, NULL);
+            int           id     = 0;
+            for (int j = 0; j < 4; ++j) {
+                if (store == stores[j]) {
+                    id = j + 1;
+                }
+            }
+            digest = (digest ^ id) * UINT32_C(16777619);
+        }
+        printf("CD depot case %d, digest %08x\n", k, digest);
+        CHECK(digest == expected[k]);
+        level.native_data = NULL;
+    }
+    return 0;
+}
+
+/* 0x2fde0, orders 23 and 24. Disturb the final position by a fraction
+ * of a tile to exercise the continuous movement used by open-rts. */
+static int test_work_range(void) {
+    static const int      actors[]   = {MT_PEASANT, MT_PEON, MT_PEASANT, MT_PEON, MT_HUMAN_OIL_TANKER, MT_ORC_OIL_TANKER, MT_HUMAN_OIL_TANKER, MT_ORC_OIL_TANKER};
+    static const int      targets[]  = {MT_GOLD_MINE, MT_GOLD_MINE, MT_TOWN_HALL, MT_TROLL_LUMBER_MILL, MT_HUMAN_OIL_PLATFORM, MT_ORC_OIL_PLATFORM, MT_HUMAN_SHIPYARD, MT_ORC_REFINERY};
+    static const uint32_t expected[] = {0x013bbd1e, 0x013bbd1e, 0x50ca16c1, 0x013bbd1e, 0xd6b98af2, 0xd6b98af2, 0xd6b98af2, 0xd6b98af2};
+    fixture(false);
+    level.speeds->class_count  = 3;
+    level.speeds->footprint[2] = 2;
+    for (int k = 0; k < 8; ++k) {
+        isize2_t foot   = mobjinfo[targets[k]].w2.footprint;
+        irect_t  area   = {16, 16, foot.w, foot.h};
+        mobj_t  *unit   = P_SpawnMobj(fixed3_zero(), actors[k]);
+        uint32_t digest = UINT32_C(2166136261);
+        CHECK(unit);
+        for (int y = 10; y < 28; ++y) {
+            for (int x = 10; x < 28; ++x) {
+                fixed2_t at = P_BuildingPosition(actors[k], (ivec2_t){x, y});
+                unit->core.position = fixed3_from_fixed2(fixed2_add(at, FIXED2_LIT(0.16, 0.12)), 0);
+                digest = (digest ^ w2_work_range(unit, area)) * UINT32_C(16777619);
+            }
+        }
+        printf("CD harvest reach %d, digest %08x\n", k, digest);
+        CHECK(digest == expected[k]);
+    }
+    return 0;
+}
+
+/* 0x441f8 reads the next destination when selecting the first side
+ * and direction of the exit search. Block successive choices in order. */
+static int test_exit_order(void) {
+    static const int      sites[]         = {MT_GOLD_MINE, MT_TOWN_HALL, MT_HUMAN_SHIPYARD};
+    static const int      sizes[]         = {161, 129, 32};
+    static const int      targets[]       = {20, 29, 40};
+    static const uint32_t expected[][9]   = {
+        {0xc07e5629, 0x6b25b7e6, 0x77ea9143, 0xc07e5629, 0x6b25b7e6, 0x77ea9143, 0x2d4a5629, 0x6c93b7e6, 0x415e9143},
+        {0xa1afc49a, 0x7f725413, 0xaa36718f, 0xa1afc49a, 0x7f725413, 0xaa36718f, 0x9822c49a, 0x71995413, 0xc3c1718f},
+        {0x0815b615, 0x00397b45, 0x03441735, 0x0815b615, 0x00397b45, 0x03441735, 0xe73db615, 0x6fcd7b45, 0x27d81735}
+    };
+    for (int k = 0; k < 3; ++k) {
+        P_FreeLevel(&level);
+        P_InitThinkers();
+        G_InitGame();
+        level.width  = level.height = 64;
+        level.cell_solid   = calloc(64 * 64, 1);
+        level.cell_terrain = calloc(64 * 64, 1);
+        level.speeds       = calloc(1, sizeof(*level.speeds));
+        CHECK(level.cell_solid && level.cell_terrain && level.speeds);
+        level.speeds->class_count   = 3;
+        level.speeds->terrain[1][0] = 100;
+        level.speeds->terrain[2][1] = 100;
+        memset(level.cell_terrain, k == 2, 64 * 64);
+        fixed2_t here = P_BuildingPosition(sites[k], (ivec2_t){28, 28});
+        mobj_t  *site = P_SpawnMobj(fixed3_from_fixed2(here, 0), sites[k]);
+        mobj_t  *unit = P_SpawnMobj(fixed3_zero(), k == 2 ? MT_HUMAN_OIL_TANKER : MT_PEASANT);
+        CHECK(site && unit);
+        for (int d = 0; d < 9; ++d) {
+            ivec2_t  toward = {targets[d % 3], targets[d / 3]};
+            fixed2_t at     = {0};
+            int      count  = 0;
+            uint32_t digest = UINT32_C(2166136261);
+            memset(level.cell_solid, 0, 64 * 64);
+            while (w2_exit_toward(unit, site, toward, &at)) {
+                int x = fixed_floor_int(at.x) - (k == 2);
+                int y = fixed_floor_int(at.y) - (k == 2);
+                CHECK(++count <= sizes[k] && L_Contains(&level, x, y));
+                digest = (digest ^ (x | y << 16)) * UINT32_C(16777619);
+                level.cell_solid[L_Index(&level, x, y)] = 1;
+            }
+            CHECK(digest == expected[k][d] && count == sizes[k]);
+        }
+    }
+    puts("PASS: CD work exits, 27 directional sequences");
+    return 0;
+}
+
 int        main(void) {
+    RTS_RUN(test_exit_order());
+    RTS_RUN(test_depots());
+    RTS_RUN(test_work_range());
     RTS_RUN(test_gold(false));
     RTS_RUN(test_gold(true));
     RTS_RUN(test_lumber());

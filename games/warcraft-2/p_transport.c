@@ -53,21 +53,27 @@ static bool open_exit(const mobj_t *unit, const mobj_t *source, ivec2_t cell) {
     return true;
 }
 
-/* 0x1163c starts just west of the top-left corner and walks south,
- * east, north and west. The last leg includes the next ring's first cell.
- * 0x1f918 requests a coast tile, 0x43b50 requests a free actor anchor. */
-static bool search(const mobj_t *source, const mobj_t *unit, irect_t area, int limit, const uint16_t *regions, ivec2_t *out) {
-    static const ivec2_t step[] = {{0, 1}, {1, 0}, {0, -1}, {-1, 0}};
+/* 0x1163c starts on the side facing the next destination. New units
+ * and passengers use the source origin, so their first step is south.
+ * The last leg includes the next ring's first cell. */
+static bool search(const mobj_t *source, const mobj_t *unit, irect_t area, ivec2_t toward, int limit, const uint16_t *regions, ivec2_t *out) {
+    static const ivec2_t step[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
     if (!L_Contains(&level, area.x, area.y)) {
         return false;
     }
-    int region = regions ? regions[L_Index(&level, area.x, area.y)] : 0;
+    int  region = regions ? regions[L_Index(&level, area.x, area.y)] : 0;
+    bool right  = toward.x >= area.x + area.w;
+    bool bottom = toward.y >= area.y + area.h;
+    bool middle = toward.x > area.x && !right;
+    int  first  = middle ? 0 : bottom ? 3 : 1;
+    int  turn   = (middle || right) != bottom ? 1 : -1;
     for (int r = 1; area.w + 2 * (r - 1) < limit; ++r) {
-        ivec2_t at = {area.x - r, area.y - r};
-        for (int side = 0; side < 4; ++side) {
-            int length = (side & 1 ? area.w : area.h) + 2 * r - 1 + (side == 3);
+        ivec2_t at = {right ? area.x + area.w + r - 1 : area.x - r, bottom ? area.y + area.h + r - 1 : area.y - r};
+        int     dir = first;
+        for (int side = 0; side < 4; ++side, dir = (dir + turn + 4) % 4) {
+            int length = (dir & 1 ? area.h : area.w) + 2 * r - 1 + (side == 3);
             for (int i = 0; i < length; ++i) {
-                at = ivec2_add(at, step[side]);
+                at = ivec2_add(at, step[dir]);
                 if (!L_Contains(&level, at.x, at.y)) {
                     continue;
                 }
@@ -91,10 +97,10 @@ bool        w2_landing_bay(const mobj_t *ship, ivec2_t node, const mobj_t *passe
     isize2_t        size   = ship->info->footprint;
     irect_t         hull   = {node.x - size.w / 2, node.y - size.h / 2, size.w, size.h};
     ivec2_t         anchor = {0};
-    return coast(hull, &anchor) && search(ship, passenger, (irect_t){anchor.x, anchor.y, 1, 1}, 6, pud ? pud->regions : NULL, cell);
+    return coast(hull, &anchor) && search(ship, passenger, (irect_t){anchor.x, anchor.y, 1, 1}, anchor, 6, pud ? pud->regions : NULL, cell);
 }
 
-bool        W2_ExitPoint(const mobj_t *unit, const mobj_t *source, fixed2_t *out) {
+bool        w2_exit_toward(const mobj_t *unit, const mobj_t *source, ivec2_t toward, fixed2_t *out) {
     if (!unit || !source || !out || !unit->type_id || unit->type_id > W2_TYPE_COUNT) {
         return false;
     }
@@ -104,12 +110,16 @@ bool        W2_ExitPoint(const mobj_t *unit, const mobj_t *source, fixed2_t *out
         if (!w2_landing_bay(source, node, unit, &cell)) {
             return false;
         }
-    } else if (!search(source, unit, P_MobjCells(source), 12, NULL, &cell)) {
+    } else if (!search(source, unit, P_MobjCells(source), toward, 12, NULL, &cell)) {
         return false;
     }
     fixed_t half = mobjinfo[unit->type_id].w2.domain == W2_DOMAIN_LAND ? FIXED_ONE / 2 : FIXED_ONE;
     *out = (fixed2_t){FIXED_FROM_INT(cell.x) + half, FIXED_FROM_INT(cell.y) + half};
     return true;
+}
+
+bool        W2_ExitPoint(const mobj_t *unit, const mobj_t *source, fixed2_t *out) {
+    return w2_exit_toward(unit, source, (ivec2_t){0}, out);
 }
 
 /* 0x3085c traces from the inland click back towards the transport.
@@ -146,7 +156,7 @@ ivec2_t     w2_landing_cell(const mobj_t *ship, ivec2_t goal) {
             }
         }
     }
-    search(ship, NULL, (irect_t){goal.x, goal.y, 1, 1}, 8, regions, &at);
+    search(ship, NULL, (irect_t){goal.x, goal.y, 1, 1}, goal, 8, regions, &at);
     return at;
 }
 

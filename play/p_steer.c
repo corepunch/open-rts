@@ -20,11 +20,10 @@ static bool ground_mover(const mobj_t *unit) {
 }
 
 #ifdef RTS_MODULE_WARCRAFT_2
-/* a one-tile walker fits between two blocked tiles only on their
- * centre line. Keep crowd separation and lateral avoidance from pushing
- * it off that line at the entrance. The next waypoint may still be the
- * centre of the entrance tile when neighbours have already pushed past. */
-static fixed2_t lane_step(const level_t *map, const mobj_t *unit, fixed2_t candidate) {
+/* a one-tile walker needs the full width of a cell next to a wall.
+ * Preserve the centre line on the side where a lateral shift would cut
+ * a corner. Include the outgoing leg when two units share a turn. */
+static fixed2_t lane_step(const level_t *map, const mobj_t *unit, fixed2_t candidate, bool queued) {
     const navpath_t *path = &unit->movement.path;
     if (path->current >= path->count || P_MobjMoveClass(unit) != 1 || P_MobjRadius(unit) < FIXED_ONE / 2) {
         return candidate;
@@ -33,18 +32,32 @@ static fixed2_t lane_step(const level_t *map, const mobj_t *unit, fixed2_t candi
     ivec2_t  cell     = fixed2_cell(position);
     fixed2_t centre   = fixed2_cell_center(cell);
     fixed2_t goal     = path->points[path->current];
-    if (fixed2_equal(goal, centre) && path->current + 1 < path->count) {
+    bool     bend     = fixed2_equal(goal, centre) && path->current + 1 < path->count;
+    if (bend) {
         goal = path->points[path->current + 1];
     }
-    if (goal.x == centre.x && goal.y != centre.y) {
-        int y = cell.y + (goal.y > centre.y ? 1 : -1);
-        if (!L_MoveSpeed(map, 1, cell.x - 1, y) && !L_MoveSpeed(map, 1, cell.x + 1, y)) {
-            candidate.x = position.x;
+    bool vertical = goal.x == centre.x;
+    if ((vertical && goal.y == centre.y) || (!vertical && goal.y != centre.y)) {
+        return candidate;
+    }
+    fixed_t  axis = vertical ? centre.x : centre.y;
+    fixed_t  here = vertical ? position.x : position.y;
+    fixed_t *next = vertical ? &candidate.x : &candidate.y;
+    int      side = *next < axis ? -1 : 1;
+    if ((*next - here) * side <= 0) {
+        return candidate;
+    }
+    int start = vertical ? cell.y : cell.x;
+    int end   = fixed_floor_int(vertical ? goal.y : goal.x);
+    int step  = end > start ? 1 : -1;
+    for (int i = start; i != end;) {
+        i += step;
+        if (!L_MoveSpeed(map, 1, vertical ? cell.x + side : i, vertical ? i : cell.y + side)) {
+            *next = side * (here - axis) > 0 ? here : axis;
+            break;
         }
-    } else if (goal.y == centre.y && goal.x != centre.x) {
-        int x = cell.x + (goal.x > centre.x ? 1 : -1);
-        if (!L_MoveSpeed(map, 1, x, cell.y - 1) && !L_MoveSpeed(map, 1, x, cell.y + 1)) {
-            candidate.y = position.y;
+        if (!bend || !queued) {
+            break;
         }
     }
     return candidate;
@@ -184,7 +197,7 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
     /* a one-cell lane has no lateral clearance. A sidestep that fits this tic
      * can still force the next plan back to the same cell centre forever. */
     const navpath_t *path = &unit->movement.path;
-    if (tight && !fixed2_equal(fixed3_xy(candidate), lane_step(&level, unit, fixed3_xy(candidate)))) {
+    if (tight && !fixed2_equal(fixed3_xy(candidate), lane_step(&level, unit, fixed3_xy(candidate), false))) {
         return direction;
     }
     if (tight && path->current < path->count) {
@@ -272,11 +285,12 @@ void P_SeparateUnits(const level_t *map) {
                 fixed2_t separated_a = fixed2_sub(a_position, fixed2_scale(unit_push, weight_a));
                 fixed2_t separated_b = fixed2_add(b_position, fixed2_scale(unit_push, weight_b));
 #ifdef RTS_MODULE_WARCRAFT_2
+                bool queued = moving_a && moving_b && fixed2_equal(a->movement.goal, b->movement.goal);
                 if (moving_a) {
-                    separated_a = lane_step(map, a, separated_a);
+                    separated_a = lane_step(map, a, separated_a, queued);
                 }
                 if (moving_b) {
-                    separated_b = lane_step(map, b, separated_b);
+                    separated_b = lane_step(map, b, separated_b, queued);
                 }
 #endif
                 if (weight_a > 0 && P_CheckPosition(map, a, separated_a)) {

@@ -148,6 +148,7 @@ static void remove_wall(ivec2_t cell) {
     fix_wall(cell);
     if (level.cell_solid) level.cell_solid[i] = 0;
     level.blocked[i] = level.cell_terrain[i] != 0;
+    w2_open_region(cell, 0);
     fix_neighbors(cell);
 }
 

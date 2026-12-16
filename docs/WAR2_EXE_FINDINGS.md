@@ -3448,3 +3448,98 @@ starting with six soldiers on land. It lands all six after 301 tics on
 a free beach and 997 tics when 27 units block the beach after departure.
 The third CD missions now finish on tic 46,232 on both sides through
 ordinary orders. The Russian, English and sanitizer soak logs matched.
+
+## CD 2X 1.3 workers, regions and island missions (2026-12-16)
+
+The English and Russian LE binaries have SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The isolated qemu-i386 runs use the same relocated objects, actor
+stride and MAINDAT 472 initialization as the transport checks. Each
+digest starts at 2166136261. XOR the next word, then multiply by
+16777619 modulo 2^32.
+
+**Confirmed.** 0x263e7 puts a worker inside a resource building at
+its anchor. 0x262b1 starts with this anchor as its destination. On a
+loaded trip 0x2630c looks for a store. On return 0x2636c can dispatch
+the previous resource order. The 25-tic outside delay at 0x26382
+follows the 150-tic inside wait. 0x26386 and 0x4362d both call
+0x441f8, which uses the next destination at +0x7c when calling 0x43b50.
+A tanker completing a platform goes to the resource order at 0x43608.
+The original can also eject a builder from a lost site at 0x441b4.
+
+In 0x1163c, the initial edge depends on the destination relative to
+the footprint. A destination strictly inside the horizontal span starts
+the search along the top or bottom. A destination on the left boundary
+or farther left starts it down or up the west side. The right edge is
+the mirror image. A destination below the building reverses the vertical
+direction. Reproduce `test_harvest` with origin (28,28), a 64 by 64 map
+and all combinations of destination x and y in {20,29,40}. Pass the
+actor in EAX and the footprint pointer at 0x98920 + 4 times PUD type
+in EDX. Keep 0x20098 enabled so it registers each exit, and stub the
+failure callback 0x43eec. Fold x | (y << 16) until exhaustion. All
+27 sequences match for mine, hall and shipyard, with 161, 129 and 32
+distinct positions per direction respectively.
+
+**Confirmed.** For orders 23 and 24, 0x2fde0 starts with one cell from
+0x8473c and adds one for a tanker. 0x2fda0 and 0x1cda4 clamp the target
+to the building footprint. Place the destination at (16,16) in +0x80
+and vary the actor's anchor over 10 through 27 on each axis. The eight
+`test_work_range` cases match all 2,592 sampled decisions by digest.
+There are 25 accepted positions for the mine and lumber mill, 36 for a
+hall, and 49 for an oil platform, shipyard or refinery. In open-rts the
+closest navigation node supplies the anchor for a fractional position.
+The old exact-point arrival test could strand a loaded tanker touching
+its shipyard after another ship pushed it aside.
+
+**Confirmed.** 0x30e64 chooses the receiving store. Workers use
+0x30d94 and require matching REGM words at the two origins. Tankers
+use 0x30cf4 and accept the water region at any cell of the depot.
+0x30aac compares 0x1f990 tile distances and replaces on equality.
+0x16a67 puts a new actor at the head of the owner list. The equivalent
+forward traversal keeps the first store when distances tie.
+
+For `test_depots`, link four stores in reverse creation order at
+0x8fd70 through +0x60. The anchors are (9,13), (37,42), (43,9) and
+(25,24). Mark the last one unfinished. Set the cargo flags at +0x6d
+to 0x80, 0x40 or 0x20 for gold, lumber or oil. Compare the chosen
+store index, zero for none, at all 4,096 positions, first in a single
+region and then with boundaries at x = 24 and y = 43. All six digests
+agreed over 24,576 decisions. Explicit drop-off orders still select the
+requested depot when reachable.
+
+**Confirmed.** 0x41194 stores the lumberjack's current region at
+0x9686e. A felled tree at 0x41065 or a removed rock at 0x414bb adopts
+that region. 0x40ec8 can also select the first adjacent land label in
+row order, falling back to 0x4000. 0x40dd0 merges other neighbouring
+land labels across the map. A 0xfffa cell invokes the 3 by 3 patch
+at 0x40d50. In `test_walls` the three 512-case sweeps of 0x40ec8
+produce 141ac931, 9cfe199e and 8dd80ed4 for water, rock and special
+coast neighbours. The probes include map edges and remote cells with
+the same label. The earlier immutable REGM assumption could leave
+workers standing in 0xfffe after cutting through a forest.
+
+**Engine behaviour.** An optional tagged REGM block preserves the
+changed regions alongside the map planes. Older saves rebuild cleared
+forest and rock cells from the saved terrain and the original PUD.
+The running region digest participates in lockstep. The larger navigation
+footprint of ships remains an adaptation. The CD's failure path for an
+entirely sealed exit is not reproduced for workers already in play.
+Open-rts keeps the worker at its previous position in that case.
+
+In entry 198 a builder approaching the foundry could oscillate at
+(13,25) beside an archer and a farm. In entry 199 a farm order
+exhibited the same problem on the approach past the hall. The new
+one-sided clearance check retained all 1,920 orders in the wall-lane
+test. The previous build lost 720. A second case involved two archers
+queued at (13,22). Protecting the next straight segment through the
+turn let both board the second transport.
+
+**Scope.** The worker and tanker AI call the same store routines at
+0x31c89 and 0x31d81. The CD gold and oil selectors at 0x30f74 and
+0x31388 also score a source by distance from the depot plus half of
+the source-to-worker distance. 0x310e0 calls the worker-centred tree
+search at 0x41354. The exact initial AI source assignment and task
+timing remain separate from the verified return-trip changes. The
+campaign checks in WAR2_PORTAL.md exercise complete fourth missions using normal
+player orders and the CD computer programs. They do not measure
+whole-game fidelity.

@@ -243,7 +243,10 @@ static int     oil_fields(RtsGameModel *model) {
                 }
             }
         }
-        if (t >= sail && t <= sail + 10000 && (t - sail) % 125 == 0) {
+        /* after taking the eastern patch, cover the moving tanker on its
+         * west-to-east crossing past the remaining Orc patrol */
+        bool cover = !orc && t >= 30000;
+        if (cover ? t < 51000 && t % 120 == 0 : t >= sail && t <= sail + 10000 && (t - sail) % 125 == 0) {
             mobj_t *ships[3] = {0};
             int     size     = 0;
             while (size < 3) {
@@ -258,7 +261,7 @@ static int     oil_fields(RtsGameModel *model) {
             mobj_t *target = NULL;
             for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
                 mobj_t *enemy = (mobj_t *)th;
-                if (enemy->owner == consoleplayer || enemy->remove || enemy->hp <= 0 || (!orc && fixed_floor_int(enemy->core.position.x) < 40)) {
+                if (enemy->owner == consoleplayer || enemy->remove || enemy->hp <= 0 || (!orc && !cover && fixed_floor_int(enemy->core.position.x) < 40)) {
                     continue;
                 }
                 bool seen = false;
@@ -269,17 +272,22 @@ static int     oil_fields(RtsGameModel *model) {
                     continue;
                 }
                 if (enemy->type_id == MT_HUMAN_DESTROYER + !orc) {
-                    target = enemy;
-                    break;
+                    if (!cover || !target || enemy->core.position.x > target->core.position.x) {
+                        target = enemy;
+                    }
+                    if (!cover) {
+                        break;
+                    }
                 }
-                if (enemy->type_id == MT_HUMAN_OIL_PLATFORM + !orc && fixed_floor_int(enemy->core.position.x) > 40) {
+                if (!cover && enemy->type_id == MT_HUMAN_OIL_PLATFORM + !orc && fixed_floor_int(enemy->core.position.x) > 40) {
                     target = enemy;
                 }
             }
             if (target && t > sail) {
                 CHECK(G_SelectedTiccmd(TC_ATTACK, ships, size, fixed3_xy(target->core.position), target->id));
-            } else if (t < sail + 6000) {
-                CHECK(G_SelectedTiccmd(TC_ORDER, ships, size, fixed2_cell_center(rally), 0));
+            } else if (cover ? t < 33500 : t < sail + 6000) {
+                ivec2_t point = cover ? (ivec2_t){34, 52} : rally;
+                CHECK(G_SelectedTiccmd(TC_ORDER, ships, size, fixed2_cell_center(point), 0));
             }
         }
         CHECK(rts_game_model_tick(model, RTS_TICK_MS));
@@ -287,6 +295,395 @@ static int     oil_fields(RtsGameModel *model) {
     CHECK(next == count && completed(MT_HUMAN_SHIPYARD, 0) && completed(MT_HUMAN_OIL_PLATFORM, 3));
     CHECK(level.outcome == OUTCOME_VICTORY);
     printf("PASS: %s mission 3 won with a shipyard and four platforms in %d ticks, digest %08x\n", orc ? "Orc" : "Human", leveltime, G_Consistency());
+    return 0;
+}
+
+/* mission 4 on entries 198 and 199. The player knows the route and
+ * the oil fields. Only visible actors may be given as attack targets. */
+typedef struct {
+    int      plan;
+    int      ordered;
+    int      fleet;
+    int      sea_order;
+    int      pickup;
+    int      sailing;
+    int      landed;
+    int      march;
+    int      land_order;
+    uint32_t troops[2 * W2_SEATS];
+    uint32_t guards[3];
+    int      guard_count;
+} expedition_t;
+
+static int     distance_to(const mobj_t *unit, ivec2_t cell) {
+    ivec2_t delta = ivec2_sub(fixed2_cell(fixed3_xy(unit->core.position)), cell);
+    return abs(delta.x) > abs(delta.y) ? abs(delta.x) : abs(delta.y);
+}
+
+static int     command(mobj_t **units, int count, ticorder_t order, ivec2_t cell, mobj_t *target) {
+    fixed2_t point = target ? fixed3_xy(target->core.position) : fixed2_cell_center(cell);
+    for (int i = 0; i < count; ++i) {
+        P_MobjSetSelected(units[i], true);
+    }
+    for (int i = 0; i < count; i += 9) {
+        CHECK(G_SelectedTiccmd(order, units + i, count - i > 9 ? 9 : count - i, point, target ? target->id : 0));
+    }
+    return 0;
+}
+
+static bool    afford(const StaticProductDefinition *product) {
+    const int *stock = level.player_resources[consoleplayer];
+    return product && stock[0] >= product->cost && stock[1] >= product->extra_costs[0] && stock[2] >= product->extra_costs[1] && G_ModelProductAvailable(NULL, consoleplayer, product);
+}
+
+static int     recruit(int type) {
+    const StaticProductDefinition *product = G_ModelProductByClassType(NULL, RTS_PRODUCT_UNIT, type + orc);
+    int                            maker   = type == MT_PEASANT ? MT_TOWN_HALL : type == MT_FOOTMAN || type == MT_ARCHER ? MT_HUMAN_BARRACKS : MT_HUMAN_SHIPYARD;
+    mobj_t                        *unit    = completed(maker, 0);
+    if (unit && !unit->production && afford(product)) {
+        w2_food_t food = w2_food(consoleplayer);
+        if (food.used + food.queued + mobjinfo[type + orc].w2.food.demand <= food.supply) {
+            CHECK(G_BuildOrder(unit, product->ui_id));
+        }
+    }
+    return 0;
+}
+
+static int     equip(expedition_t *party, int tic) {
+    /* total quantities include the starting units and structures */
+    static const struct {
+        uint8_t type;
+        uint8_t human;
+        uint8_t horde;
+    } plan[] = {
+        {MT_FARM,               3, 2}, {MT_PEASANT,            4, 4}, {MT_ELVEN_LUMBER_MILL,  1, 1},
+        {MT_FARM,               3, 3}, {MT_PEASANT,            6, 6}, {MT_HUMAN_SHIPYARD,     1, 1},
+        {MT_HUMAN_OIL_TANKER,   1, 1}, {MT_HUMAN_OIL_PLATFORM, 1, 1}, {MT_FARM,               4, 3},
+        {MT_HUMAN_DESTROYER,    3, 2}, {MT_HUMAN_FOUNDRY,      1, 1}, {MT_FARM,               4, 4},
+        {MT_HUMAN_BARRACKS,     1, 1}, {MT_HUMAN_DESTROYER,    4, 3}, {MT_HUMAN_TRANSPORT,    1, 1},
+        {MT_FARM,               5, 5}, {MT_FOOTMAN,            4, 4}, {MT_FARM,               6, 6},
+        {MT_HUMAN_DESTROYER,    5, 5}, {MT_FOOTMAN,            8, 8}, {MT_FARM,               7, 7},
+        {MT_HUMAN_TRANSPORT,    2, 2}, {MT_ARCHER,             4, 4}, {MT_FARM,               8, 8},
+        {MT_HUMAN_DESTROYER,    7, 6}, {0,                     0, 0}
+    };
+    int me = consoleplayer;
+    if (tic % 30 == 9) {
+        mobj_t *foundry = completed(MT_HUMAN_FOUNDRY, 0);
+        int     id      = orc ? W2_UPGRADE_ORC_SHIP_ARMOR1 : W2_UPGRADE_HUMAN_SHIP_ARMOR1;
+        if (W2_HasResearch(me, id)) {
+            id = orc ? W2_UPGRADE_ORC_CANNON1 : W2_UPGRADE_HUMAN_CANNON1;
+        }
+        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, RTS_PRODUCT_UPGRADE, id);
+        if (foundry && !foundry->production && !W2_HasResearch(me, id) && afford(product)) {
+            CHECK(G_BuildOrder(foundry, product->ui_id));
+        }
+    }
+    if (tic % 30 != 5) {
+        return 0;
+    }
+    int step = party->plan;
+    while (plan[step].type && completed(plan[step].type, (orc ? plan[step].horde : plan[step].human) - 1)) {
+        ++step;
+        party->ordered = 0;
+    }
+    party->plan = step;
+    int     type    = plan[step].type;
+    mobj_t *builder = NULL;
+    if (type && !(mobjinfo[type + orc].w2.flags & W2_STRUCTURE)) {
+        RTS_RUN(recruit(type));
+    } else if (type && (!party->ordered || tic - party->ordered > 5000) && afford(G_ModelProductByClassType(NULL, RTS_PRODUCT_BUILDING, type + orc))) {
+        bool platform = type == MT_HUMAN_OIL_PLATFORM;
+        for (int w = 0; w < (platform ? 1 : 6); ++w) {
+            mobj_t *unit = completed(platform ? MT_HUMAN_OIL_TANKER : MT_PEASANT, w);
+            if (!unit || !(unit->traits & MF_SELECTABLE) || unit->w2.build_phase) {
+                continue;
+            }
+            ivec2_t site = {25, 1};
+            if ((!platform || orc) && !W2_FindBuildSite(me, type + orc, &site)) {
+                break;
+            }
+            CHECK(G_ConstructOrder(unit, type + orc, site));
+            builder        = unit;
+            party->ordered = tic;
+            break;
+        }
+    }
+    for (int w = 0; w < 6; ++w) {
+        mobj_t *unit = completed(MT_PEASANT, w);
+        if (unit && unit != builder && (unit->traits & MF_SELECTABLE) && !unit->w2.build_phase && !unit->harvest.phase) {
+            CHECK(gather(unit, w >= 3));
+        }
+    }
+    return 0;
+}
+
+static int     destroyers(mobj_t **ships) {
+    int n = 0;
+    while (n < 9 && (ships[n] = completed(MT_HUMAN_DESTROYER, n))) {
+        ++n;
+    }
+    return n;
+}
+
+/* follow the two sea routes, concentrating fire on visible ships before
+ * moving on to the enemy yard and platforms */
+static int     sail(expedition_t *party, int tic) {
+    static const ivec2_t route[2][10] = {
+        {{85,  5}, {79, 43}, {25, 55}, {46, 66}, {43, 91}, {54, 88}, {63, 90}, {71, 92}, {79, 93}, {82, 94}},
+        {{57, 29}, {83,  5}, {84,  4}, {57, 29}, {28, 39}, {13, 38}, {10, 37}, { 5, 33}, {14, 37}, {19, 37}}
+    };
+    int     start    = orc ? 43000 : 54000;
+    mobj_t *ships[9] = {0};
+    if (tic == 1 && !orc) {
+        ships[0] = completed(MT_HUMAN_DESTROYER, 0);
+        CHECK(ships[0]);
+        return command(ships, 1, TC_MOVE, (ivec2_t){26, 6}, NULL);
+    }
+    if (tic < start) {
+        if (tic >= 9500 && tic % 240 == 12) {
+            ivec2_t point = orc ? (ivec2_t){49, 57} : (ivec2_t){33, 16};
+            int     size  = destroyers(ships);
+            int     n     = 0;
+            for (int s = 0; s < size; ++s) {
+                mobj_t *ship = ships[s];
+                if (!ship->attack.target && !P_HasMoveOrder(ship) && distance_to(ship, point) > 4) {
+                    ships[n++] = ship;
+                }
+            }
+            return command(ships, n, TC_ATTACK, point, NULL);
+        }
+        return 0;
+    }
+    if (party->fleet >= 10 || (tic - start) % 120) {
+        return 0;
+    }
+    int     n      = destroyers(ships);
+    int     close  = 0;
+    int     best   = INT32_MAX;
+    mobj_t *target = NULL;
+    ivec2_t goal   = route[orc][party->fleet];
+    CHECK(n);
+    if (!party->sea_order) {
+        party->sea_order = tic;
+    }
+    for (int i = 0; i < n; ++i) {
+        close += distance_to(ships[i], goal) <= 6;
+    }
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *enemy = (mobj_t *)th;
+        if (enemy->owner >= 8 || enemy->owner == consoleplayer || !P_CanTarget(ships[0], enemy) || !P_VisibleTo(ships[0], enemy)) {
+            continue;
+        }
+        int type = enemy->type_id - !orc;
+        int rank = type == MT_HUMAN_DESTROYER ? 1 : type == MT_HUMAN_TRANSPORT ? 2 : type == MT_HUMAN_SHIPYARD ? 3 : type == MT_HUMAN_OIL_PLATFORM ? 4 : type == MT_HUMAN_OIL_TANKER ? 5 : type == MT_HUMAN_FOUNDRY || type == MT_HUMAN_REFINERY ? 6 : 0;
+        if (!rank) {
+            continue;
+        }
+        for (int i = 0; i < n; ++i) {
+            int d = distance_to(ships[i], fixed2_cell(fixed3_xy(enemy->core.position)));
+            if (d <= 10 && rank * 100 + d < best) {
+                best   = rank * 100 + d;
+                target = enemy;
+            }
+        }
+    }
+    if (!target && (close * 2 >= n || tic - party->sea_order >= 5000)) {
+        party->sea_order = tic;
+        if (++party->fleet == 10) {
+            return 0;
+        }
+        goal = route[orc][party->fleet];
+    }
+    return command(ships, n, TC_ATTACK, goal, target);
+}
+
+/* send eight infantry and four archers as two full transports. A single
+ * boarding order per group checks that followers can share the last bend. */
+static int     crossing(expedition_t *party, int tic) {
+    static const ivec2_t pickup[2][2] = {{{11, 14}, {21, 19}}, {{60, 62}, {66, 58}}};
+    static const ivec2_t beach[2][2]  = {{{59, 84}, {64, 87}}, {{14, 34}, {18, 35}}};
+    if (tic % 90 || party->landed) {
+        return 0;
+    }
+    mobj_t *ships[2] = {completed(MT_HUMAN_TRANSPORT, 0), completed(MT_HUMAN_TRANSPORT, 1)};
+    CHECK(ships[0] && ships[1]);
+    if (!party->pickup) {
+        party->pickup = tic;
+        for (int i = 0; i < 2; ++i) {
+            RTS_RUN(command(&ships[i], 1, TC_MOVE, pickup[orc][i], NULL));
+        }
+    } else if (tic == party->pickup + 360) {
+        for (int i = 0; i < 2; ++i) {
+            mobj_t *group[W2_SEATS] = {0};
+            for (int j = 0; j < W2_SEATS; ++j) {
+                int k = i * W2_SEATS + j;
+                group[j] = k < 8 ? completed(MT_FOOTMAN, k) : completed(MT_ARCHER, k - 8);
+                CHECK(group[j]);
+                party->troops[k] = group[j]->id;
+            }
+            RTS_RUN(command(group, W2_SEATS, TC_BOARD, (ivec2_t){0}, ships[i]));
+        }
+    } else if (!party->sailing && P_PassengerCount(ships[0]) == W2_SEATS && P_PassengerCount(ships[1]) == W2_SEATS) {
+        party->sailing = tic;
+        for (int i = 0; i < 2; ++i) {
+            RTS_RUN(command(&ships[i], 1, TC_UNLOAD, beach[orc][i], NULL));
+        }
+    } else if (party->sailing && !ships[0]->transport.unloading && !ships[1]->transport.unloading) {
+        CHECK(!P_PassengerCount(ships[0]) && !P_PassengerCount(ships[1]));
+        for (int i = 0; i < 2 * W2_SEATS; ++i) {
+            const mobj_t *unit = P_MobjById(party->troops[i]);
+            CHECK(unit && !unit->transport.boarded && (orc ? fixed_floor_int(unit->core.position.x) < 50 : fixed_floor_int(unit->core.position.x) > 50));
+        }
+        party->landed = tic;
+        printf("CD %s mission 4 embarked 12 at %d, landed 12 at %d\n", orc ? "Orc" : "Human", party->sailing, tic);
+    }
+    return 0;
+}
+
+static int     protect_home(expedition_t *party, int tic) {
+    if (orc && tic >= 43000 && tic % 120 == 0) {
+        mobj_t *guards[9] = {0};
+        mobj_t *target    = NULL;
+        int     n         = 0;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *unit = (mobj_t *)th;
+            if (unit->remove || unit->hp <= 0 || unit->transport.carrier || !(unit->traits & MF_MOBILE) || (unit->traits & MF_NOBLOCKMAP) || fixed_floor_int(unit->core.position.x) < 52 || fixed_floor_int(unit->core.position.y) < 58) {
+                continue;
+            }
+            if (unit->owner == consoleplayer && (unit->type_id == MT_GRUNT || unit->type_id == MT_AXETHROWER) && n < 9) {
+                guards[n++] = unit;
+            }
+            if (unit->owner == 1 && (unit->type_id == MT_FOOTMAN || unit->type_id == MT_ARCHER) && P_VisibleToPlayer(unit)) {
+                target = unit;
+            }
+        }
+        if (target) {
+            RTS_RUN(command(guards, n, TC_ATTACK, (ivec2_t){0}, target));
+        }
+    }
+    if (!party->sailing || tic % 60) {
+        return 0;
+    }
+    if (!completed(MT_FOOTMAN, 13) || !completed(MT_ARCHER, 8)) {
+        RTS_RUN(recruit(!completed(MT_FOOTMAN, 10) || completed(MT_ARCHER, 7) ? MT_FOOTMAN : MT_ARCHER));
+    }
+    for (int i = 0; orc && party->guard_count < 3; ++i) {
+        mobj_t *guard = completed(MT_FOOTMAN, i);
+        if (!guard) {
+            break;
+        }
+        if (guard->transport.carrier || fixed_floor_int(guard->core.position.x) < 45) {
+            continue;
+        }
+        bool posted = false;
+        for (int j = 0; j < party->guard_count; ++j) {
+            posted |= party->guards[j] == guard->id;
+        }
+        if (!posted) {
+            party->guards[party->guard_count++] = guard->id;
+            RTS_RUN(command(&guard, 1, TC_ATTACK, (ivec2_t){59, 68}, NULL));
+        }
+    }
+    return 0;
+}
+
+static int     cover_beach(int elapsed) {
+    mobj_t *ships[9] = {0};
+    int     n        = destroyers(ships);
+    if (!n || elapsed % 180) {
+        return 0;
+    }
+    if (!orc) {
+        if (elapsed == 0 || elapsed == 2520 || elapsed == 5580 || elapsed == 9000) {
+            ivec2_t point = elapsed == 2520 ? (ivec2_t){61, 87} : elapsed == 9000 ? (ivec2_t){80, 92} : (ivec2_t){72, 87};
+            return command(ships, n, TC_ATTACK, point, NULL);
+        }
+    } else if (!elapsed || elapsed == 7200) {
+        return command(ships, n, TC_ATTACK, elapsed ? (ivec2_t){18, 33} : (ivec2_t){21, 59}, NULL);
+    } else if (elapsed < 6500) {
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *well = (mobj_t *)th;
+            if (well->type_id == MT_HUMAN_OIL_PLATFORM && well->owner == 1 && well->hp > 0 && P_VisibleTo(ships[0], well)) {
+                return command(ships, n, TC_ATTACK, (ivec2_t){0}, well);
+            }
+        }
+        if (elapsed > 4500) {
+            return command(ships, n, TC_ATTACK, (ivec2_t){9, 33}, NULL);
+        }
+    }
+    return 0;
+}
+
+static int     advance_inland(expedition_t *party, int tic) {
+    static const ivec2_t patrol[2][8] = {
+        {{61, 83}, {69, 84}, {77, 84}, {83, 83}, {88, 90}, {92, 86}, {83, 77}, {79, 82}},
+        {{26, 21}, {21, 19}, {13, 19}, { 8, 24}, { 7, 11}, {12,  8}, {18,  6}, {14, 24}}
+    };
+    if (!party->landed || tic % 90) {
+        return 0;
+    }
+    int elapsed = tic - party->landed;
+    RTS_RUN(cover_beach(elapsed));
+    bool    sweep                 = !orc && elapsed > 16000;
+    ivec2_t goal                  = sweep ? (ivec2_t){62, 75} : patrol[orc][party->march % 8];
+    mobj_t *group[2 * W2_SEATS]   = {0};
+    int     n                     = 0;
+    int     close                 = 0;
+    for (int k = 0; k < 2 * W2_SEATS; ++k) {
+        mobj_t *unit = P_MobjById(party->troops[k]);
+        if (unit && unit->hp > 0) {
+            group[n++] = unit;
+            close     += distance_to(unit, goal) < 4;
+        }
+    }
+    CHECK(n);
+    mobj_t *target = NULL;
+    int     best   = INT32_MAX;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *enemy = (mobj_t *)th;
+        if (enemy->owner >= 8 || enemy->owner == consoleplayer || enemy->type_id > W2_TYPE_COUNT || (mobjinfo[enemy->type_id].w2.flags & W2_SEA) || !P_CanTarget(group[0], enemy) || !P_VisibleTo(group[0], enemy)) {
+            continue;
+        }
+        int rank = enemy->traits & MF_ATTACK ? 1 : enemy->traits & MF_MOBILE ? 2 : 3;
+        for (int j = 0; j < n; ++j) {
+            int d     = distance_to(group[j], fixed2_cell(fixed3_xy(enemy->core.position)));
+            int score = rank * 10000 + d * 100 + enemy->hp / 4;
+            if (d <= (rank == 3 ? 6 : 8) && score < best) {
+                best   = score;
+                target = enemy;
+            }
+        }
+    }
+    if (!target && party->land_order && (close * 2 >= n || tic - party->land_order > 4000)) {
+        ++party->march;
+        party->land_order = 0;
+        if (!sweep) {
+            goal = patrol[orc][party->march % 8];
+        }
+    }
+    if (!party->land_order) {
+        party->land_order = tic;
+    }
+    if (target || tic == party->land_order || elapsed % 360 == 0) {
+        return command(group, n, TC_ATTACK, goal, target);
+    }
+    return 0;
+}
+
+static int     islands(RtsGameModel *model) {
+    expedition_t party = {0};
+    for (int tic = 0; tic < 105000 && !level.outcome; ++tic) {
+        RTS_RUN(equip(&party, tic));
+        RTS_RUN(sail(&party, tic));
+        if (party.fleet == 10) {
+            RTS_RUN(crossing(&party, tic));
+        }
+        RTS_RUN(protect_home(&party, tic));
+        RTS_RUN(advance_inland(&party, tic));
+        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+    }
+    CHECK(party.landed && level.outcome == OUTCOME_VICTORY);
+    printf("PASS: %s mission 4 won through production, naval combat and a landing in %d ticks, digest %08x\n", orc ? "Orc" : "Human", leveltime, G_Consistency());
     return 0;
 }
 
@@ -441,12 +838,12 @@ static int     scenario(const char *root) {
     char path[1200];
     CHECK(w2_extract_campaign_level(root, number, orc, path, sizeof(path)));
     W2_SetCampaign(number, orc);
-    /* the escort and naval routes use the 2X CD maps */
-    if (number == 1 || (w2_expansion_strings() && (number == 2 || (number == 3 && soak)))) {
+    /* the escort and naval routes use the 2X CD maps, with missions 3 and 4 in the full run */
+    if (number == 1 || (w2_expansion_strings() && (number == 2 || (number <= 4 && soak)))) {
         RtsGameModel       *model  = rts_game_model_create();
         RtsGameModelConfig  config = {.data_root = root, .map_path = path};
         CHECK(model && rts_game_model_load(model, &config));
-        RTS_RUN(number == 1 ? tutorial(model) : number == 2 ? escort(model) : oil_fields(model));
+        RTS_RUN(number == 1 ? tutorial(model) : number == 2 ? escort(model) : number == 3 ? oil_fields(model) : islands(model));
         M_ClearMenus();
         rts_game_model_destroy(model);
         W2_SetCampaign(number, orc);
