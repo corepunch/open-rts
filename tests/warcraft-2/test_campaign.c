@@ -175,27 +175,28 @@ static int     escort(RtsGameModel *model) {
 /* mission 3 has only three free oil patches. The fourth platform must
  * replace one of the opposing player's two starting platforms. */
 static int     oil_fields(RtsGameModel *model) {
-    static const struct {
+    /* issue the next order after the previous product exists and the
+     * stock is sufficient. Worker paths depend on the hall exit tile. */
+    const struct {
         int type;
-        int human;
-        int horde;
+        int index;
     } orders[] = {
-        {MT_FARM,                  65,    65},
-        {MT_PEASANT,             1445,  1475},
-        {MT_PEASANT,             2375,  1955},
-        {MT_ELVEN_LUMBER_MILL,   4055, 27935},
-        {MT_FARM,                6365, 30065},
-        {MT_HUMAN_SHIPYARD,      9095, 31685},
-        {MT_HUMAN_DESTROYER,    13235, 34535},
-        {MT_HUMAN_DESTROYER,    18065, 35465},
-        {MT_HUMAN_OIL_TANKER,   19715, 36395},
-        {MT_HUMAN_OIL_PLATFORM, 26345, 36935},
-        {MT_HUMAN_OIL_PLATFORM, 30935, 39545},
-        {MT_HUMAN_OIL_PLATFORM, 37595, 42425},
-        {MT_HUMAN_OIL_PLATFORM, 44735, 45695}
+        {MT_FARM,               1},
+        {MT_PEASANT,            1 + orc},
+        {MT_PEASANT,            2 + orc},
+        {MT_ELVEN_LUMBER_MILL,  0},
+        {MT_FARM,               2},
+        {MT_HUMAN_SHIPYARD,     0},
+        {MT_HUMAN_DESTROYER,    1},
+        {MT_HUMAN_DESTROYER,    2},
+        {MT_HUMAN_OIL_TANKER,   0},
+        {MT_HUMAN_OIL_PLATFORM, 0},
+        {MT_HUMAN_OIL_PLATFORM, 1},
+        {MT_HUMAN_OIL_PLATFORM, 2},
+        {MT_HUMAN_OIL_PLATFORM, 3}
     };
     ivec2_t field   = orc ? (ivec2_t){59, 1} : (ivec2_t){57, 57};
-    ivec2_t rally   = orc ? (ivec2_t){57, 13} : (ivec2_t){60, 50};
+    ivec2_t rally   = orc ? (ivec2_t){61, 10} : (ivec2_t){60, 50};
     int     sail    = orc ? 37900 : 23500;
     size_t  next    = 0;
     size_t  count   = sizeof(orders) / sizeof(*orders);
@@ -213,19 +214,26 @@ static int     oil_fields(RtsGameModel *model) {
     for (int t = 0; t < 52000 && !level.outcome; ++t) {
         if (t % 30 == 5) {
             mobj_t *builder = NULL;
-            if (next < count && t == (orc ? orders[next].horde : orders[next].human)) {
-                int type = orders[next++].type;
-                if (type == MT_PEASANT || type == MT_HUMAN_DESTROYER || type == MT_HUMAN_OIL_TANKER) {
-                    const StaticProductDefinition *product = G_ModelProductByClassType(model, RTS_PRODUCT_UNIT, type + orc);
-                    mobj_t                        *maker   = completed(type == MT_PEASANT ? MT_TOWN_HALL : MT_HUMAN_SHIPYARD, 0);
-                    CHECK(product && maker && G_BuildOrder(maker, product->ui_id));
-                } else {
-                    ivec2_t site = {0};
-                    builder = completed(type == MT_HUMAN_OIL_PLATFORM ? MT_HUMAN_OIL_TANKER : MT_PEASANT, 0);
-                    CHECK(builder && (builder->traits & MF_SELECTABLE));
-                    CHECK(W2_FindBuildSite(consoleplayer, type + orc, &site));
-                    CHECK(next != count || ivec2_equal(site, field));
-                    CHECK(G_ConstructOrder(builder, type + orc, site));
+            if (next < count && (!next || completed(orders[next - 1].type, orders[next - 1].index))) {
+                int        type  = orders[next].type;
+                const int *price = mobjinfo[type + orc].w2.costs.resources;
+                const int *stock = level.player_resources[consoleplayer];
+                if (stock[0] >= price[0] && stock[1] >= price[1] && stock[2] >= price[2]) {
+                    if (type == MT_PEASANT || type == MT_HUMAN_DESTROYER || type == MT_HUMAN_OIL_TANKER) {
+                        const StaticProductDefinition *product = G_ModelProductByClassType(model, RTS_PRODUCT_UNIT, type + orc);
+                        mobj_t                        *maker   = completed(type == MT_PEASANT ? MT_TOWN_HALL : MT_HUMAN_SHIPYARD, 0);
+                        CHECK(product && maker && G_BuildOrder(maker, product->ui_id));
+                        ++next;
+                    } else {
+                        ivec2_t site = {0};
+                        mobj_t *unit = completed(type == MT_HUMAN_OIL_PLATFORM ? MT_HUMAN_OIL_TANKER : MT_PEASANT, 0);
+                        if (unit && (unit->traits & MF_SELECTABLE) && !unit->w2.build_phase && W2_FindBuildSite(consoleplayer, type + orc, &site)) {
+                            CHECK(next + 1 != count || ivec2_equal(site, field));
+                            CHECK(G_ConstructOrder(unit, type + orc, site));
+                            builder = unit;
+                            ++next;
+                        }
+                    }
                 }
             }
             for (int w = 0; w < workers; ++w) {
@@ -235,7 +243,7 @@ static int     oil_fields(RtsGameModel *model) {
                 }
             }
         }
-        if (t >= sail && t <= sail + 10000 && (t - sail) % 250 == 0) {
+        if (t >= sail && t <= sail + 10000 && (t - sail) % 125 == 0) {
             mobj_t *ships[3] = {0};
             int     size     = 0;
             while (size < 3) {
@@ -250,7 +258,7 @@ static int     oil_fields(RtsGameModel *model) {
             mobj_t *target = NULL;
             for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
                 mobj_t *enemy = (mobj_t *)th;
-                if (enemy->owner == consoleplayer || enemy->remove || enemy->hp <= 0 || fixed_floor_int(enemy->core.position.x) < 40) {
+                if (enemy->owner == consoleplayer || enemy->remove || enemy->hp <= 0 || (!orc && fixed_floor_int(enemy->core.position.x) < 40)) {
                     continue;
                 }
                 bool seen = false;
@@ -264,13 +272,13 @@ static int     oil_fields(RtsGameModel *model) {
                     target = enemy;
                     break;
                 }
-                if (enemy->type_id == MT_HUMAN_OIL_PLATFORM + !orc) {
+                if (enemy->type_id == MT_HUMAN_OIL_PLATFORM + !orc && fixed_floor_int(enemy->core.position.x) > 40) {
                     target = enemy;
                 }
             }
             if (target && t > sail) {
                 CHECK(G_SelectedTiccmd(TC_ATTACK, ships, size, fixed3_xy(target->core.position), target->id));
-            } else if (t < sail + 3000) {
+            } else if (t < sail + 6000) {
                 CHECK(G_SelectedTiccmd(TC_ORDER, ships, size, fixed2_cell_center(rally), 0));
             }
         }
@@ -568,7 +576,7 @@ static int     scenario(const char *root) {
     } else if (!orc && (number == 8 || number == 18)) {
         add(MT_CASTLE, 8, 8);
     } else if (orc && number == 9) {
-        CHECK(circle && pud->circle_region);
+        CHECK(circle && pud->regions && pud->circle_cell == L_Index(&level, 65, 21) && pud->regions[pud->circle_cell] == 0x4001);
         RTS_RUN(region());
         add(MT_FORTRESS, 55, 20);
         add(MT_ORC_SHIPYARD, 50, 30);

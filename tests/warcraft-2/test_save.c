@@ -200,6 +200,27 @@ int        main(void) {
     leader = by_id(leader_id);
     CHECK(escort && leader && escort->target == leader && escort->w2.march == W2_FOLLOW);
 
+    /* boarding order differs from allocation order. Restore the selected
+     * passenger, its slot, and a pending unload with its carrier. */
+    mobj_t *ship = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(20, 17), 0), MT_HUMAN_TRANSPORT);
+    CHECK(ship);
+    escort->core.position = leader->core.position;
+    CHECK(W2_BoardOrder(leader, ship) && P_TickTransport(leader));
+    CHECK(W2_BoardOrder(escort, ship) && P_TickTransport(escort));
+    CHECK(!escort->w2.march && !escort->target);
+    ship->transport.unloading  = true;
+    ship->transport.unload_one = leader_id;
+    uint32_t ship_id    = ship->id;
+    uint32_t ship_state = G_Consistency();
+    uint32_t seats[2]   = {0};
+    CHECK(G_SaveGame(path, "Passengers", &app, &ai, &hud));
+    leader->w2.seat = 0;
+    CHECK(ship_state != G_Consistency());
+    CHECK(G_LoadGame(path, &app, &ai, &hud) && G_Consistency() == ship_state);
+    ship = by_id(ship_id);
+    CHECK(ship && ship->transport.unloading && ship->transport.unload_one == leader_id);
+    CHECK(W2_PassengerIds(ship, seats, 2) == 2 && seats[0] == leader_id && seats[1] == escort_id);
+
     /* preserve the remaining fraction in an old half-complete queue.
      * A duration from neither timing model still fails validation. */
     mobj_t *barracks = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14, 14), 0), MT_HUMAN_BARRACKS);

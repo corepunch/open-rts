@@ -265,18 +265,24 @@ static int naval(void) {
     P_RemoveMobj(passengers[6]);
     CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
     tick(2);
-    int unloaded = 0;
-    for (int i = 0; i < 6; ++i) unloaded += !passengers[i]->transport.boarded;
-    CHECK(unloaded > 0);
-    mobj_t *inside = NULL;
+    /* 0x21cd8 requires a beach even when open water touches dry land */
+    CHECK(P_PassengerCount(ship) == 6);
+    level.speeds->terrain[4][3] = 100;
+    for (int y = 0; y < 32; ++y) {
+        level.cell_terrain[L_Index(&level, 10, y)] = 3;
+    }
+    P_NavFree(&level);
+    CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
+    tick(2);
+    CHECK(!P_PassengerCount(ship));
     for (int i = 0; i < 6; ++i) {
-        if (!passengers[i]->transport.boarded) P_RemoveMobj(passengers[i]);
-        else inside = passengers[i];
+        CHECK(!passengers[i]->transport.boarded);
+        P_RemoveMobj(passengers[i]);
     }
-    if (!inside) {
-        inside = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 5.5), 0);
-        CHECK(W2_BoardOrder(inside, ship)); tick(1);
-    }
+    mobj_t *inside = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 5.5), 0);
+    CHECK(W2_BoardOrder(inside, ship));
+    tick(1);
+    CHECK(inside->transport.boarded);
     uint32_t inside_id = inside->id;
     P_DamageMobj(ship, NULL, ship->hp); tick(1);
     CHECK(!P_MobjById(inside_id));

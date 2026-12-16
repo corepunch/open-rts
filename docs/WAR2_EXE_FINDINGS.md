@@ -3368,3 +3368,83 @@ escorts. Ground contact during continuous movement, the first phase of
 the circle's wait and exact transition time to the CD result scene still
 need live comparisons. The tests do not establish end-to-end equivalence
 for all 52 missions.
+
+## CD 2X 1.3 transport orders and production exits (2026-12-16)
+
+The same English and Russian LE binaries have SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+Use the relocated code and data at 0x10000 and 0x80000, the MAINDAT
+472 descriptors and the four map planes described above. For the
+following isolated qemu-i386 runs use a 64 by 64 map and fold packed
+coordinates x | (y << 16) with the word digest from the objective tests.
+
+**Confirmed.** When a transport receives a land destination, 0x43dac
+checks its transport flag and terrain, then calls 0x3085c. From open
+water, 0x30734 walks from the click back toward the ship using 0x2aa50
+and 0x2aaf0, the same integer line step used for projectiles. It keeps
+the last tile before entering water in the ship's region. If necessary
+0x1f918 searches around the click with mask 2, movement class 3, limit
+8 and the destination's REGM constraint. The engine now keeps the map's
+16-bit REGM plane instead of the earlier Orc 9 bit mask, so the mission,
+ship orders and landing checks share the original region numbers.
+
+For `test_transport` place PUD 28 at (32,32) with movement class 2
+and word 10 at +0x14. Set 0x8ffa0 cells to 1 for land, 2 for coast,
+64 for water, and give the land and coast region 0x4000, water zero.
+For an edge at 18, also test the stepped edge 18 + ((y / 4) & 3),
+each reflected and transposed. Write each land destination at +0x7c
+and read it back after 0x3085c. All eight digests agreed over 9,600
+inland clicks.
+
+**Confirmed.** The function at 0x43b50 wraps 0x1163c with predicate
+0x43a78. The search starts immediately west of the top-left cell and
+moves south, east, north and west, including an extra step on the last
+side. The limit applies to the width before each expansion. Air and
+sea anchors use even coordinates. 0x1a17d passes the producer's origin
+and footprint to 0x44274, which supplies limit 12 without a region
+constraint. 0x43c50 uses a 1 by 1 anchor at the ship, limit 6 and
+matching REGM. 0x21cd8 only unloads on terrain with bit 2 set.
+This supersedes the earlier description of the generic eight-direction
+production search and the adjacent-only unload ring.
+
+Start at (28,28) with EAX pointing at the packed origin, EDX the
+movement class, EBX the packed size and ECX the original position.
+Supply the two stack arguments above. After each successful search
+mark the anchor occupied (0x100 for surface, 0x200 for air) and repeat.
+Each complete sequence below matched the C test, including exhaustion.
+
+| Source | Class | Distinct anchors | Digest |
+| --- | ---: | ---: | --- |
+| Beached transport | 0 | 49 | da354f47 |
+| 4 by 4 hall | 0 | 129 | a1afc49a |
+| 3 by 3 barracks | 0 | 161 | c07e5629 |
+| 3 by 3 aviary | 1 | 32 | 0815b615 |
+| 3 by 3 shipyard | 2 | 32 | 0815b615 |
+
+**Confirmed.** 0x21a30 accepts offsets through two cells on both axes
+from the ship's anchor. Across a 9 by 9 square, 25 were accepted
+(digest c841b2c4). 0x43d54 accepts a ship with order 32 and fills the
+first free word in six slots at +0x68. Empty is 0xffff. 0x21cd8 visits
+them in reverse order. In the isolated run, leave occupancy registration
+at 0x20098 active and stub order changes and redraw at 0x44ff0, 0x4508c
+and 0x3ef00. Board actor numbers 4, 2, 6, 1, 3 and 5, unload 2 at
+(27,28) using 0x43c50, then board 7. The slots become 4, 7, 6, 1, 3,
+5. With land west of x = 28, order 29 places those actors at (26,30),
+(26,29), (26,28), (26,27), (27,27) and (27,29) respectively.
+The engine stores one-based passenger slots in the previous padding
+beside the escort byte. Zero falls back to list order for earlier saves.
+
+**Adaptations.** The embedded and SDL versions keep the larger hull
+clearance of open-rts. A beach cell under the hull anchors a landing.
+New ships need a clear block of water. Open-rts retains allied boarding
+and individual passenger orders. The AI previews the same exit as a
+player, releases partial groups and retries a blocked landing within its
+existing ferry deadline. These retries are an engine decision. Their
+timing has not been measured in a CD match.
+
+In the old ferry loop four units landed and two stayed aboard for
+4,000 simulation tics. The new `test_transport` exercises the full trip
+starting with six soldiers on land. It lands all six after 301 tics on
+a free beach and 997 tics when 27 units block the beach after departure.
+The third CD missions now finish on tic 46,232 on both sides through
+ordinary orders. The Russian, English and sanitizer soak logs matched.

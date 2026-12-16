@@ -141,8 +141,19 @@ bool        w2_fire_ground(mobj_t *source, fixed3_t point) {
     return launch(source, point, NULL, 0);
 }
 
-/* 0x2aaf0 advances the major axis each turn. The two order markers
- * surrounding flight each take a tic, even for an arrow with no hit pose. */
+/* 0x2aaf0 steps both projectile paths and backwards traces to the shore */
+ivec2_t     w2_line_step(ivec2_t delta, int *error) {
+    int x = abs(delta.x);
+    int y = abs(delta.y);
+    *error -= x >= y ? y : x;
+    bool diagonal = *error <= 0;
+    if (diagonal) {
+        *error += x >= y ? x : y;
+    }
+    return (ivec2_t){x >= y || diagonal ? (delta.x < 0 ? -1 : 1) : 0, x < y || diagonal ? (delta.y < 0 ? -1 : 1) : 0};
+}
+
+/* the two order markers surrounding flight each take a tic, even for an arrow with no hit pose */
 static bool advance(mobj_t *shot, const w2_effect_t *def) {
     int kind = shot->w2.fx.kind;
     if (shot->w2.fx.age == 1) {
@@ -159,22 +170,11 @@ static bool advance(mobj_t *shot, const w2_effect_t *def) {
         return true;
     }
 
-    ivec2_t delta = shot->w2.fx.flight;
-    int     x     = abs(delta.x);
-    int     y     = abs(delta.y);
-    int     step  = def->speed;
-    shot->missile.clock -= x >= y ? y : x;
-    bool diagonal = shot->missile.clock <= 0;
-    if (diagonal) {
-        shot->missile.clock += x >= y ? x : y;
-    }
-    if (x >= y || diagonal) {
-        shot->core.position.x += (delta.x < 0 ? -step : step) * (FIXED_ONE / TILE_W);
-    }
-    if (x < y || diagonal) {
-        shot->core.position.y += (delta.y < 0 ? -step : step) * (FIXED_ONE / TILE_H);
-    }
-    shot->missile.age += step;
+    ivec2_t direction = w2_line_step(shot->w2.fx.flight, &shot->missile.clock);
+    int     step      = def->speed;
+    shot->core.position.x += direction.x * step * (FIXED_ONE / TILE_W);
+    shot->core.position.y += direction.y * step * (FIXED_ONE / TILE_H);
+    shot->missile.age     += step;
     /* 0x1d64c and 0x1d6cc consume rolls even when no damage is applied */
     (void)W2_SyncRand();
     if (kind == W2_FX_ROCK || kind == W2_FX_CANNON) {

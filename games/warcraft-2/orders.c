@@ -74,6 +74,10 @@ void        w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, 
         if (unit == target || (!(unit->traits & MF_MOBILE) && !unit->harvest.phase)) {
             continue;
         }
+        if (target && target->owner == unit->owner && P_IsTransport(target) && mobjinfo[unit->type_id].w2.domain == W2_DOMAIN_LAND) {
+            W2_BoardOrder(unit, target);
+            continue;
+        }
         G_InterruptOrders(cmd, &unit, 1, cmd->order == TC_ORDER);
         unit->attack.target = NULL;
         unit->harvest.phase = HARVEST_PHASE_NONE;
@@ -89,10 +93,6 @@ void        w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, 
             }
         }
         if (target && target->owner == unit->owner && (target->traits & MF_MOBILE)) {
-            if (P_IsTransport(target) && mobjinfo[unit->type_id].w2.domain == W2_DOMAIN_LAND) {
-                W2_BoardOrder(unit, target);
-                continue;
-            }
             P_ClearMove(unit);
             unit->movement.order_id      = 0;
             unit->movement.order_arrived = false;
@@ -111,9 +111,10 @@ void        w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, 
                 unit->w2.march = W2_ADVANCE;
             }
         }
-        int cls = P_MobjMoveClass(unit);
+        int      cls = P_MobjMoveClass(unit);
+        fixed2_t at  = fixed2_cell_center(slots[i]);
         moving[size]       = unit;
-        destinations[size] = P_NavNodePoint(&level, cls, P_NavNodeAt(&level, cls, fixed2_cell_center(slots[i])));
+        destinations[size] = P_IsTransport(unit) ? w2_transport_goal(unit, at) : P_NavNodePoint(&level, cls, P_NavNodeAt(&level, cls, at));
         ++size;
     }
     if (size) {

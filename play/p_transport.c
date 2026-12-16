@@ -1,5 +1,8 @@
 #include "engine.h"
 #include "info.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 bool P_IsTransport(const mobj_t *unit) {
     return unit && unit->info && unit->info->transport_capacity > 0;
@@ -52,6 +55,9 @@ bool P_BoardOrder(mobj_t *passenger, mobj_t *carrier) {
 }
 
 bool P_FindUnloadBay(mobj_t *passenger, const mobj_t *carrier, fixed2_t *bay) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    return W2_ExitPoint(passenger, carrier, bay);
+#else
     isize2_t foot = carrier->info ? carrier->info->footprint : (isize2_t){0, 0};
     if (foot.w <= 0) foot.w = 1;
     if (foot.h <= 0) foot.h = 1;
@@ -74,6 +80,7 @@ bool P_FindUnloadBay(mobj_t *passenger, const mobj_t *carrier, fixed2_t *bay) {
         if (!occupied) { *bay = at; return true; }
     }
     return false;
+#endif
 }
 
 static bool start_unload(mobj_t *carrier, fixed2_t goal, uint32_t passenger) {
@@ -98,6 +105,17 @@ bool P_UnloadPassengerOrder(mobj_t *carrier, uint32_t passenger, fixed2_t goal) 
 }
 
 static void embark(mobj_t *passenger, const mobj_t *carrier) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* 0x43d54 fills the first vacant slot, including gaps left by selective unloading */
+    mobj_t *slots[W2_SEATS];
+    W2_Seats(carrier, slots);
+    for (int i = 0; i < W2_SEATS; ++i) {
+        if (!slots[i]) {
+            passenger->w2.seat = i + 1;
+            break;
+        }
+    }
+#endif
     P_ClearMove(passenger);
     passenger->transport.boarded = true;
     P_MobjSetSelected(passenger, false);
@@ -108,6 +126,9 @@ static void embark(mobj_t *passenger, const mobj_t *carrier) {
 }
 
 static void disembark(mobj_t *passenger, fixed2_t at) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    passenger->w2.seat = 0;
+#endif
     passenger->transport.carrier = 0;
     passenger->transport.boarded = false;
     passenger->core.position = fixed3_from_fixed2(at, 0);
@@ -142,7 +163,20 @@ bool P_TickTransport(mobj_t *unit) {
             P_ClearMove(unit);
             return false;
         }
-        if (P_CellDistance(unit, carrier) <= 1) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* 0x21a30 measures each axis from the carrier's anchor. The
+         * slot handoff at 0x43d54 waits until the ship is stationary. */
+        irect_t from = P_MobjCells(unit);
+        irect_t ship = P_MobjCells(carrier);
+        bool    near = abs(from.x - ship.x) <= 2 && abs(from.y - ship.y) <= 2;
+        if (near && (carrier->transport.unloading || P_HasMoveOrder(carrier))) {
+            P_ClearMove(unit);
+            return false;
+        }
+#else
+        bool near = P_CellDistance(unit, carrier) <= 1;
+#endif
+        if (near) {
             embark(unit, carrier);
             return true;
         }
@@ -158,11 +192,22 @@ bool P_TickTransport(mobj_t *unit) {
         }
     }
     if (unit->transport.unloading && !P_HasMoveOrder(unit)) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* 0x21cd8 visits the six slots from the last to the first */
+        mobj_t *slots[W2_SEATS];
+        W2_Seats(unit, slots);
+        for (int i = W2_SEATS - 1; i >= 0; --i) {
+            mobj_t *passenger = slots[i];
+            if (!passenger) {
+                continue;
+            }
+#else
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
             mobj_t *passenger = (mobj_t *)th;
             if (th->function != P_MobjThinker || passenger->remove || passenger->hp <= 0 ||
                 !passenger->transport.boarded || passenger->transport.carrier != unit->id)
                 continue;
+#endif
             if (unit->transport.unload_one && passenger->id != unit->transport.unload_one)
                 continue;
             fixed2_t bay;

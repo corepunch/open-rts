@@ -112,13 +112,17 @@ uses a temporary directory for the extracted maps.
   across both runs. On the 2X maps this mode plays both third missions
   through the normal economy, naval combat and construction. Both maps
   have three neutral deposits. The last platform requires recovering a
-  fourth patch by destroying an opposing platform.
+  fourth patch by destroying an opposing platform. Since the CD exit
+  search moved the first worker's route, the test now orders construction
+  once the previous product exists, resources cover the cost, the builder
+  is selectable and a site is available. The final patch must be the one
+  previously occupied by the enemy.
 
 | CD mission | Human victory tic | Orc victory tic |
 | --- | ---: | ---: |
 | 1. Four farms in total and a barracks | 16,283 | 15,680 |
 | 2. Rescue and escort | 5,027 | 7,439 |
-| 3. Shipyard and four platforms | 48,041 | 48,644 |
+| 3. Shipyard and four platforms | 46,232 | 46,232 |
 
 - Human 2 and 10 keep the initial prisoners' object IDs so a starting
   archer or a newly trained worker cannot stand in for the prisoner. The

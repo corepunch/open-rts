@@ -9,10 +9,15 @@
 #include <stdint.h>
 
 /* contextual orders from the CD selection dispatcher */
-void w2_order_slots(mobj_t *const *units, int count, ivec2_t goal, bool wall, ivec2_t *slots);
-void w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target);
-void w2_tick_follow(mobj_t *unit);
-bool w2_return_to(mobj_t *unit, mobj_t *depot);
+void     w2_order_slots(mobj_t *const *units, int count, ivec2_t goal, bool wall, ivec2_t *slots);
+void     w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target);
+void     w2_end_march(mobj_t *unit, ticorder_t next);
+void     w2_tick_follow(mobj_t *unit);
+bool     w2_return_to(mobj_t *unit, mobj_t *depot);
+ivec2_t  w2_line_step(ivec2_t delta, int *error);
+ivec2_t  w2_landing_cell(const mobj_t *ship, ivec2_t goal);
+fixed2_t w2_transport_goal(const mobj_t *ship, fixed2_t goal);
+bool     w2_landing_bay(const mobj_t *ship, ivec2_t node, const mobj_t *passenger, ivec2_t *cell);
 
 /* CD 0x4340c, 0x44fc0 and MAINDAT 278 slots 2 and 5 */
 enum { W2_SITE_STEP = 12, W2_ORDER_STEP = 5, W2_ORDER_START = 3 + 10 };
@@ -67,7 +72,8 @@ typedef struct {
     w2_blob_t      programs;
     w2_step_t     *steps;
     uint32_t       animation_hash;
-    uint8_t       *circle_region;
+    uint16_t      *regions;
+    int            circle_cell;
 } w2_pud_t;
 
 bool w2_load_animations(w2_pud_t *pud, const w2_blob_t *bank);

@@ -112,7 +112,7 @@ static bool reach(const mobj_t *unit, ivec2_t goal, int radius, ivec2_t *out) {
 
 /* Water by open land: the node nearest `near` that `ship` can sail to and
  * whose block has a dry neighbour from which soldiers can walk to `inland`. */
-static bool shore(const mobj_t *ship, ivec2_t near, ivec2_t inland, ivec2_t *out) {
+static bool shore(const mobj_t *ship, ivec2_t near, ivec2_t inland, const mobj_t *passenger, ivec2_t *out) {
     int best = INT32_MAX;
     for (int dy = -FERRY_SEARCH; dy <= FERRY_SEARCH; ++dy)
         for (int dx = -FERRY_SEARCH; dx <= FERRY_SEARCH; ++dx) {
@@ -120,7 +120,15 @@ static bool shore(const mobj_t *ship, ivec2_t near, ivec2_t inland, ivec2_t *out
             int d = dx * dx + dy * dy;
             if (d >= best || !L_Contains(&level, c.x, c.y) ||
                 !P_NavReachable(&level, P_MobjMoveClass(ship), node_of(ship), c)) continue;
-            /* The block's cells and the ring around them. */
+            if (passenger) {
+                ivec2_t bay = {0};
+                if (w2_landing_bay(ship, c, passenger, &bay) && P_NavNearestReachable(&level, 1, bay, inland, 3, &spot)) {
+                    best = d;
+                    *out = c;
+                }
+                continue;
+            }
+            /* the block's cells and the ring around them */
             int size = P_NavFootprint(&level, P_MobjMoveClass(ship)), side = size + 2;
             ivec2_t corner = {c.x - size / 2 - 1, c.y - size / 2 - 1};
             bool dry = false;
@@ -187,7 +195,7 @@ static void call_transport(mobj_t *const *troops, int count, ivec2_t goal) {
         if (!ship || d < best) { ship = unit; best = d; }
     }
     ivec2_t pickup, home = fixed2_cell(centre);
-    if (!ship || !shore(ship, home, cell_of(troops[0]), &pickup)) return;
+    if (!ship || !shore(ship, home, cell_of(troops[0]), NULL, &pickup)) return;
     P_MoveUnitTo(&level, ship, node_point(ship, pickup));
     ship->w2.ferry.phase = FERRY_GATHER;
     ship->w2.ferry.wait = 0;
@@ -223,18 +231,6 @@ bool w2_ai_dispatch(level_t *map, int owner, mobj_t *const *wave, int count, mob
 
 /* ── ferries ──────────────────────────────────────────────────────────── */
 
-static int aboard(const mobj_t *ship, bool *boarding) {
-    int count = 0;
-    *boarding = false;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        const mobj_t *unit = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || !alive(unit) || unit->transport.carrier != ship->id) continue;
-        if (unit->transport.boarded) ++count;
-        else *boarding = true;
-    }
-    return count;
-}
-
 /* The enemy nearest the landing, for the troops to fight. */
 static mobj_t *nearest_enemy(const mobj_t *unit, ivec2_t to) {
     mobj_t *best = NULL;
@@ -248,60 +244,96 @@ static mobj_t *nearest_enemy(const mobj_t *unit, ivec2_t to) {
     return best;
 }
 
-/* Gather: idle soldiers by the shore who cannot walk to the goal board;
- * sail once full, or once nobody else is coming. Sail: unload on the
- * coast nearest the goal and send the landed troops at it. */
+/* reserve room for each soldier walking to the ship. Sail after everyone
+ * boards or the gathering deadline expires. Recheck the coast on arrival. */
 static void run_ferry(mobj_t *ship, mobj_t *const *units, int count) {
-    bool boarding;
-    int loaded = aboard(ship, &boarding);
-    int room = stats(ship)->transport_capacity - loaded;
+    if (ship->transport.unloading) {
+        return;
+    }
+    const mobj_t *passenger = NULL;
+    int           room      = stats(ship)->transport_capacity;
+    bool          boarding  = false;
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *unit = units[i];
+        if (alive(unit) && unit->transport.carrier == ship->id) {
+            --room;
+            if (unit->transport.boarded) {
+                passenger = unit;
+            } else {
+                boarding = true;
+            }
+        }
+    }
     if (ship->w2.ferry.phase == FERRY_SAIL) {
-        if (ship->transport.unloading || loaded) return;
+        /* move each landed group off the beach even if more remain aboard */
         mobj_t *landed[count > 0 ? count : 1];
-        int n = 0;
-        for (int i = 0; i < count; ++i)
-            if (alive(units[i]) && units[i]->owner == ship->owner && land_unit(units[i]) &&
-                (units[i]->traits & MF_ATTACK) && !P_HasMoveOrder(units[i]) && W2_Distance(units[i], ship) <= 2)
-                landed[n++] = units[i];
+        int     n = 0;
+        for (int i = 0; i < count; ++i) {
+            mobj_t *unit = units[i];
+            if (alive(unit) && unit->owner == ship->owner && land_unit(unit) && (unit->traits & (MF_ATTACK | MF_NOAUTOTARGET)) == MF_ATTACK && !w2_guarding(unit) && !unit->transport.carrier && !P_HasMoveOrder(unit) && !fighting(unit) && W2_Distance(unit, ship) <= 3) {
+                landed[n++] = unit;
+            }
+        }
         mobj_t *target = n ? nearest_enemy(landed[0], ship->w2.ferry.to) : NULL;
         if (target) {
-            for (int i = 0; i < n; ++i) landed[i]->attack.target = target;
             P_MoveUnitsAt(&level, landed, n, fixed3_xy(target->core.position));
-            for (int i = 0; i < n; ++i) landed[i]->attack.target = target;
+            for (int i = 0; i < n; ++i) {
+                landed[i]->attack.target = target;
+            }
         }
-        ship->w2.ferry.phase = FERRY_NONE;
-        return;
-    }
-    /* A transport jammed on its way to the shore boards from where it is. */
-    ++ship->w2.ferry.wait;
-    if (P_HasMoveOrder(ship)) {
-        if (ship->w2.ferry.wait < FERRY_SHORE) return;
-        P_ClearMove(ship);
-    }
-    for (int i = 0; i < count && room > 0; ++i) {
-        mobj_t *unit = units[i];
-        if (!alive(unit) || unit->owner != ship->owner || !land_unit(unit) || !(unit->traits & MF_ATTACK) ||
-            (unit->traits & MF_NOAUTOTARGET) || unit->transport.carrier || unit->w2.build_phase ||
-            P_HasMoveOrder(unit) || fighting(unit) || W2_Distance(unit, ship) > FERRY_REACH ||
-            (stats(unit)->attributes & W2_HERO) || w2_guarding(unit) || reach(unit, ship->w2.ferry.to, 3, NULL)) continue;
-        if (W2_BoardOrder(unit, ship)) { boarding = true; --room; }
-    }
-    bool late = ship->w2.ferry.wait > FERRY_PATIENCE;
-    if (boarding && room > 0 && !late) return;
-    /* Out of patience: sail with whoever is aboard and let the rest go. */
-    for (int i = 0; i < count && late; ++i)
-        if (units[i]->transport.carrier == ship->id && !units[i]->transport.boarded) {
-            units[i]->transport.carrier = 0;
-            P_ClearMove(units[i]);
+        if (!passenger || ++ship->w2.ferry.wait > FERRY_PATIENCE) {
+            ship->w2.ferry.phase = FERRY_NONE;
+            return;
         }
-    if (!loaded) {
-        if (late) ship->w2.ferry.phase = FERRY_NONE;
-        return;
+        /* a full beach can change while the carrier is sailing */
+        if (ship->w2.ferry.wait != 1 && ship->w2.ferry.wait % FERRY_SHORE) {
+            return;
+        }
+    } else {
+        /* a transport jammed on its way to the shore boards from where it is */
+        ++ship->w2.ferry.wait;
+        if (P_HasMoveOrder(ship)) {
+            if (ship->w2.ferry.wait < FERRY_SHORE) {
+                return;
+            }
+            P_ClearMove(ship);
+        }
+        for (int i = 0; i < count && room > 0; ++i) {
+            mobj_t *unit = units[i];
+            if (!alive(unit) || unit->owner != ship->owner || !land_unit(unit) || !(unit->traits & MF_ATTACK) || (unit->traits & MF_NOAUTOTARGET) || unit->transport.carrier || unit->w2.build_phase || P_HasMoveOrder(unit) || fighting(unit) || W2_Distance(unit, ship) > FERRY_REACH) {
+                continue;
+            }
+            if ((stats(unit)->attributes & W2_HERO) || w2_guarding(unit) || reach(unit, ship->w2.ferry.to, 3, NULL)) {
+                continue;
+            }
+            if (W2_BoardOrder(unit, ship)) {
+                boarding = true;
+                --room;
+            }
+        }
+        bool late = ship->w2.ferry.wait > FERRY_PATIENCE;
+        if (boarding && !late) {
+            return;
+        }
+        for (int i = 0; i < count && late; ++i) {
+            if (units[i]->transport.carrier == ship->id && !units[i]->transport.boarded) {
+                units[i]->transport.carrier = 0;
+                P_ClearMove(units[i]);
+            }
+        }
+        if (!passenger) {
+            if (late) {
+                ship->w2.ferry.phase = FERRY_NONE;
+            }
+            return;
+        }
+        ship->w2.ferry.phase = FERRY_SAIL;
+        ship->w2.ferry.wait  = 0;
     }
-    ivec2_t landing;
-    if (!shore(ship, ship->w2.ferry.to, ship->w2.ferry.to, &landing) ||
-        !W2_UnloadOrder(ship, node_point(ship, landing))) return;
-    ship->w2.ferry.phase = FERRY_SAIL;
+    ivec2_t landing = {0};
+    if (shore(ship, ship->w2.ferry.to, ship->w2.ferry.to, passenger, &landing)) {
+        W2_UnloadOrder(ship, node_point(ship, landing));
+    }
 }
 
 /* ── spells ───────────────────────────────────────────────────────────── */
