@@ -8,8 +8,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Stratagus advances a time-cost unit every six 30 Hz cycles. */
-static inline int w2_cost_ms(int cost) { return cost * 6 * 1000 / RTS_TICRATE; }
+/* CD 0x4340c, 0x44fc0 and MAINDAT 278 slots 2 and 5 */
+enum { W2_SITE_STEP = 12, W2_ORDER_STEP = 5, W2_ORDER_START = 3 + 10 };
+int  w2_order_progress(const production_t *queue);
 void w2_advance_build(mobj_t *site, int ticks);
 bool w2_site_reachable(const mobj_t *walker, ivec2_t cell, isize2_t foot);
 /* Whether a footprint stands on the way between one of the owner's halls and its gold mine. */
@@ -58,7 +59,12 @@ typedef struct {
     int            unit_count;
     int            view_player;
     w2_blob_t      programs;
+    w2_step_t     *steps;
+    uint32_t       animation_hash;
 } w2_pud_t;
+
+bool w2_load_animations(w2_pud_t *pud, const w2_blob_t *bank);
+void w2_free_animations(w2_pud_t *pud);
 void w2_build_info(void);
 extern const soundinfo_t w2_soundinfo;
 void A_W2_Chop(mobj_t *actor);
@@ -113,6 +119,7 @@ void w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t *const
 bool w2_scripts_restore(const w2_scripts_t *saved);
 bool w2_product_is_site(const StaticProductDefinition *product);
 void w2_ai_repairs(int owner, mobj_t *const *units, int count);
+bool w2_flame_shielded(const mobj_t *unit);
 
 /* only fighters use this word as a one-based PUD cell index */
 static inline bool w2_guarding(const mobj_t *unit) {
@@ -134,7 +141,7 @@ typedef struct {
 extern const w2_effect_t w2_effects[W2_FX_COUNT];
 void A_W2_Effect(mobj_t *effect);
 mobj_t *w2_spawn_effect(mobj_t *source, int kind, fixed3_t position);
-bool w2_fire_projectile(mobj_t *source, mobj_t *target);
+bool w2_fire_projectile(mobj_t *source, mobj_t *target, int drain);
 bool w2_fire_ground(mobj_t *source, fixed3_t point);
 extern const int w2_spell_sounds[W2_SPELL_COUNT];
 void w2_build_states(int pud, int phases);
@@ -262,7 +269,7 @@ void W2_MapStateSave(uint8_t *out);
 bool W2_MapStateValid(const uint8_t *in, size_t size);
 void W2_MapStateLoad(const uint8_t *in);
 void W2_ClearTile(ivec2_t cell);          /* CMap::ClearTile: wall, rock or tree. */
-int W2_WallDamage(const mobj_t *attacker, int basic, int piercing, uint32_t roll);
+void w2_strike_wall(ivec2_t cell, int damage);
 /* Stratagus Spell_Demolish terrain effect: wall, rock and forest inside `range`. */
 void w2_demolish_terrain(ivec2_t centre, int range);
 bool w2_load_shared_sprites(const w2_archive_t *arc, const uint32_t palette[256], int era,

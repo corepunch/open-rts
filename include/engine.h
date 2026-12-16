@@ -749,6 +749,10 @@ typedef struct state_s {
     int nextstate;
     int group; /* Gameplay animation group, independent of sprite presentation. */
     const int16_t *frame_tics; /* Optional per-frame durations, `count` entries. */
+#ifdef RTS_MODULE_WARCRAFT_2
+    const w2_step_t *steps;  /* CD programs can revisit a pose or move without changing it */
+    int              repeat; /* first step after a one-time introduction */
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     /* IScript's own per-state values, compiled by w_assets.c. Every other game
      * builds without them, so its positional state tables stay eight wide. */
@@ -766,6 +770,11 @@ static inline int P_StateFrames(const state_t *state) {
 }
 
 static inline int P_StateTics(const state_t *state, int frame) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (state->steps) {
+        return state->steps[frame].wait;
+    }
+#endif
     return state->frame_tics ? state->frame_tics[frame] : state->tics;
 }
 

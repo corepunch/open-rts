@@ -58,13 +58,17 @@ static int repair_and_fire(void) {
     int gold = level.player_resources[0][0], wood = level.player_resources[0][1], hp = farm->hp;
     tick(24); CHECK(farm->hp == hp);
     tick(1); CHECK(farm->hp == hp + 4);
+    CHECK(level.player_resources[0][0] == gold && level.player_resources[0][1] == wood);
+    CHECK(farm->w2.repair.strokes == 1);
+    tick(25);
+    CHECK(farm->hp == hp + 8 && farm->w2.repair.strokes == 0);
     CHECK(level.player_resources[0][0] == gold - 1 && level.player_resources[0][1] == wood - 1);
     tick(1400); CHECK(farm->hp == farm->max_hp && !worker->w2.repair.target && !P_MobjById(fire_id));
     farm->hp -= 3;
     level.player_resources[0][1] = 0;
     command(worker, TC_REPAIR, farm); tick(30);
     CHECK(farm->hp == farm->max_hp - 3 && !worker->w2.repair.target);
-    CHECK(level.player_resources[0][0] == gold - 51); /* 201 HP repaired in 51 paid cycles. */
+    CHECK(level.player_resources[0][0] == gold - 25); /* 51 strokes, charged on every second one */
     level.player_resources[0][1] = 5;
     CHECK(W2_RepairOrder(worker, farm)); command(worker, TC_STOP, NULL);
     CHECK(!worker->w2.repair.target);
@@ -90,8 +94,14 @@ static int projectiles(void) {
     A_W2_Attack(archer);
     CHECK(enemy->hp == hp && effect(W2_FX_ARROW));
     archer->attack.target = NULL;
-    tick(3); CHECK(enemy->hp == hp);
-    tick(1); CHECK(enemy->hp < hp && !effect(W2_FX_ARROW));
+    int damage = effect(W2_FX_ARROW)->missile.damage;
+    CHECK(damage > 0);
+    enemy->core.position.y += FIXED_FROM_INT(2);
+    level.upgrades[MT_GRUNT][1].armor = 2;
+    tick(12);
+    CHECK(enemy->hp == hp && effect(W2_FX_ARROW));
+    tick(1);
+    CHECK(enemy->hp == hp - damage && !effect(W2_FX_ARROW));
     mobj_t *ballista = spawn(MT_BALLISTA, FIXED2_LIT(4.5, 12.5), 0);
     mobj_t *farm = spawn(MT_FARM, FIXED2_LIT(10, 12), 1);
     ballista->attack.target = farm;
@@ -102,9 +112,9 @@ static int projectiles(void) {
     P_RemoveMobj(ballista); /* Shooter's removal cannot erase the in-flight shot. */
     tick(30); CHECK(farm->hp < farm->max_hp);
     mobj_t *foot = spawn(MT_FOOTMAN, FIXED2_LIT(5, 5), 0);
-    CHECK(!w2_fire_projectile(foot, enemy));
+    CHECK(!w2_fire_projectile(foot, enemy, 0));
     mobj_t *mage = spawn(MT_MAGE, FIXED2_LIT(4, 8), 0);
-    CHECK(w2_fire_projectile(mage, enemy) && effect(W2_FX_LIGHTNING)); /* Effect zero is a real projectile. */
+    CHECK(w2_fire_projectile(mage, enemy, 0) && effect(W2_FX_LIGHTNING)); /* Effect zero is a real projectile. */
     mobj_t *flyer = spawn(MT_DRAGON, FIXED2_LIT(6, 5), 1);
     CHECK(!P_CanTarget(foot, flyer) && P_CanTarget(archer, flyer));
     mobj_t *sub = spawn(MT_GNOMISH_SUBMARINE, FIXED2_LIT(15, 15), 1);
@@ -120,13 +130,13 @@ static int assist_construction(void) {
     CHECK(W2_ConstructOrder(builder, MT_FARM, (ivec2_t){7, 5}));
     for (int i = 0; i < 300 && !builder->w2.site; ++i) tick(1);
     mobj_t *site = P_MobjById(builder->w2.site);
-    CHECK(site && site->w2.build_tics == 600);
+    CHECK(site && site->w2.build_tics == 1212);
     mobj_t *helper = spawn(MT_PEASANT, FIXED2_LIT(6.5, 6.5), 0);
     CHECK(W2_RepairOrder(helper, site));
     int gold = level.player_resources[0][0], wood = level.player_resources[0][1];
     tick(100);
-    CHECK(W2_BuildProgress(site) > 25 && W2_BuildProgress(site) < 40);
-    tick(225);
+    CHECK(W2_BuildProgress(site) > 20 && W2_BuildProgress(site) < 30);
+    tick(525);
     CHECK(!W2_UnderConstruction(site) && site->hp == site->max_hp);
     CHECK(!builder->w2.site && !helper->w2.repair.target && (builder->traits & MF_SELECTABLE));
     CHECK(level.player_resources[0][0] == gold && level.player_resources[0][1] == wood);
@@ -345,17 +355,29 @@ static int spell_effects(void) {
         if (th->function == P_MobjThinker && u->type_id == MT_EYE_OF_KILROGG && !u->remove) eye = u;
     }
     CHECK(eye && eye->owner == 0 && eye->w2.ttl > 700);
-    eye->w2.ttl = 1; eye->w2.buffs[W2_BUFF_ARMOR] = 100;
-    uint32_t eye_id = eye->id; tick(1); CHECK(!P_MobjById(eye_id));
+    eye->w2.ttl                  = 1;
+    eye->w2.buffs[W2_BUFF_ARMOR] = 100;
+    uint32_t eye_id = eye->id;
+    tick(3);
+    CHECK(eye->hp == 100);
+    tick(1);
+    CHECK(eye->hp == 95 && eye->w2.buffs[W2_BUFF_ARMOR]);
+    tick(57);
+    CHECK(!P_MobjById(eye_id));
 
     fixture();
     dk = spawn(MT_DEATH_KNIGHT, FIXED2_LIT(5.5, 5.5), 0);
     dk->hp = 10; dk->w2.mana = 255;
-    mobj_t *first = spawn(MT_GRUNT, FIXED2_LIT(7.5, 5.5), 1); first->hp = 10;
-    mobj_t *second = spawn(MT_GRUNT, FIXED2_LIT(8.5, 5.5), 1);
+    mobj_t *first  = spawn(MT_GRUNT, FIXED2_LIT(8.5, 5.5), 1);
+    mobj_t *second = spawn(MT_GRUNT, FIXED2_LIT(7.5, 5.5), 1);
+    first->hp = 10;
     CHECK(W2_CastOrder(dk, W2_SPELL_DEATH_COIL, NULL, first->core.position)); A_W2_Cast(dk);
     CHECK(first->hp == 10 && second->hp == 60 && dk->w2.mana == 155);
-    tick(12); CHECK(first->hp == 0 && second->hp == 20 && dk->hp == 60);
+    CHECK(dk->hp == 60);
+    tick(22);
+    CHECK(first->hp == 10 && second->hp == 60);
+    tick(4);
+    CHECK(first->hp == 0 && second->hp == 20 && dk->hp == 60);
     W2_ApplyUpgrade(0, W2_UPGRADE_RAISE_DEAD); dk->w2.mana = 50;
     CHECK(W2_CastOrder(dk, W2_SPELL_RAISE_DEAD, NULL, first->core.position)); A_W2_Cast(dk);
     CHECK(first->remove && dk->w2.mana == 0);
@@ -364,7 +386,7 @@ static int spell_effects(void) {
         mobj_t *u = (mobj_t *)th;
         if (th->function == P_MobjThinker && u->type_id == MT_SKELETON && !u->remove) skeleton = u;
     }
-    CHECK(skeleton && skeleton->w2.ttl == 3600);
+    CHECK(skeleton && skeleton->w2.ttl == 25500);
     paladin = spawn(MT_PALADIN, FIXED2_LIT(7.5, 7.5), 0);
     W2_ApplyUpgrade(0, W2_UPGRADE_EXORCISM); paladin->w2.mana = 255;
     CHECK(W2_CastOrder(paladin, W2_SPELL_EXORCISM, skeleton, skeleton->core.position)); A_W2_Cast(paladin);

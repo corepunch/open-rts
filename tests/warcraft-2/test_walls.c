@@ -86,9 +86,15 @@ static int test_orc_and_damage(void) {
     w2_walls_init(&level);
     CHECK(W2_WallRace((ivec2_t){4, 4}) == 2);
     CHECK(mobjinfo[MT_HUMAN_WALL].spawnhealth == 40 && mobjinfo[MT_ORC_WALL].w2.armor == 20);
-    /* the fallback wall can absorb all of a non-piercing hit */
-    CHECK(W2_WallDamage(NULL, 8, 0, 0) == 0);
-    CHECK(W2_WallDamage(NULL, 50, 3, 0) == 17 && W2_WallDamage(NULL, 50, 3, 17) == 34);
+    ivec2_t cell = {4, 4};
+    w2_strike_wall(cell, 0);
+    CHECK(W2_WallHp(cell) == 38);
+    w2_strike_wall(cell, 7);
+    CHECK(W2_WallHp(cell) == 36);
+    w2_strike_wall(cell, 71);
+    CHECK(W2_WallHp(cell) == 2);
+    w2_strike_wall(cell, 1);
+    CHECK(!W2_WallAt(cell));
     return 0;
 }
 

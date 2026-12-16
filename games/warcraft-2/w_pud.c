@@ -18,6 +18,7 @@ static void destroy_pud(void *pointer) {
     w2_pud_t *pud = pointer;
     if (!pud) return;
     w2_blob_free(&pud->programs);
+    w2_free_animations(pud);
     free(pud->units);
     free(pud);
 }
@@ -372,6 +373,13 @@ bool       G_LoadLevelData(const char *root, level_t *map) {
     }
     w2_blob_free(&units);
     w2_blob_free(&upgrades);
+    w2_blob_t animations = {0};
+    if (w2_archive_extract(&archive, 278, &animations)) {
+        if (!w2_load_animations(map->native_data, &animations)) {
+            fprintf(stderr, "warcraft-2: invalid MAINDAT 278, using fallback timings\n");
+        }
+        w2_blob_free(&animations);
+    }
     w2_scripts_load(&archive, map);
     w2_archive_close(&archive);
     return true;
@@ -851,18 +859,18 @@ bool w2_load_shared_sprites(const w2_archive_t *arc, const uint32_t palette[256]
         "construction-site", "destroyed-site", "small-destroyed-site",
         "human-tanker-full", "orc-tanker-full", "human-shipyard-site", "orc-shipyard-site",
         "human-oil-well-site", "orc-oil-well-site", "human-refinery-site", "orc-refinery-site",
-        "human-foundry-site", "orc-foundry-site"};
+        "human-foundry-site", "orc-foundry-site", "corpse"};
     static const int rubble[4] = { 121, 163, 191, 191 }, small[4] = { 189, 190, 188, 188 };
     if (era < 0 || era > 3) era = 0;
     int shore = era == 1 ? 263 : 253, well = era == 1 ? 265 : era >= 2 ? 271 : 255;
     int refinery = era == 1 ? 267 : 257, foundry = era == 1 ? 269 : 259;
     const int entries[] = {124, 122, 125, 123, 252, rubble[era], small[era], 126, 127,
-        shore, shore + 1, well, well + 1, refinery, refinery + 1, foundry, foundry + 1};
+        shore, shore + 1, well, well + 1, refinery, refinery + 1, foundry, foundry + 1, 120};
     int shared = sizeof(entries) / sizeof(*entries);
     for (int i = 0; i < shared + W2_FX_COUNT; ++i) {
         const char *name = i < shared ? names[i] : w2_effects[i - shared].name;
         int entry = i < shared ? entries[i] : 324 + i - shared;
-        bool directional = i < shared ? i < 4 || i == 7 || i == 8 : w2_effects[i - shared].directional;
+        bool directional = i < shared ? i < 4 || i == 7 || i == 8 || entry == 120 : w2_effects[i - shared].directional;
         if (R_CacheFind(cache, name)) continue;
         if (cache->count >= MAX_DECORATION_SPRITES) return false;
         cachedsprite_t *slot = &cache->entries[cache->count];

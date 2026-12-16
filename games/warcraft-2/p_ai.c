@@ -85,7 +85,7 @@ void        w2_ai_repairs(int owner, mobj_t *const *units, int count) {
                 continue;
             }
             const w2_stats_t *s = stats(site);
-            if (!(s->flags & (hall_only ? W2_HALL : W2_STRUCTURE)) || !s->repair.hp || s->annoyance <= priority || stock[0] < s->repair.costs[0] || stock[1] < s->repair.costs[1] || stock[2] < s->repair.costs[2]) {
+            if (!(s->flags & (hall_only ? W2_HALL : W2_STRUCTURE)) || !s->repair.hp || s->annoyance <= priority || stock[0] < 1 || stock[1] < 1) {
                 continue;
             }
             ivec2_t origin = fixed2_foot_origin_cell(fixed3_xy(site->core.position), s->footprint);
@@ -322,15 +322,6 @@ static int clump(const mobj_t *caster, mobj_t *const *units, int count, ivec2_t 
     return score;
 }
 
-static bool flame_shielded(const mobj_t *unit) {
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        const mobj_t *fx = (const mobj_t *)th;
-        if (th->function == P_MobjThinker && !fx->remove && fx->type_id == MT_W2_EFFECT &&
-            fx->w2.cast.spell == W2_SPELL_FLAME_SHIELD && fx->w2.fx.subject == unit->id) return true;
-    }
-    return false;
-}
-
 /* How much `spell` is worth cast on `target` (or at its cell), 0 when it
  * is not: wounded organic allies to heal, attacking allies to lust or
  * haste, melee frontliners to shield, the strongest organic enemy to
@@ -354,7 +345,7 @@ static int worth(const mobj_t *caster, int spell, const mobj_t *target, mobj_t *
             target->info->attack.damage : 0;
     case W2_SPELL_FLAME_SHIELD:
         return ally && warrior && fighting(target) && !(s->flags & W2_AIR) && s->attack_range <= 1 &&
-            !flame_shielded(target) ? target->hp : 0;
+            !w2_flame_shielded(target) ? target->hp : 0;
     case W2_SPELL_POLYMORPH:
         return enemy && organic && warrior && !(s->attributes & W2_HERO) &&
             target->hp * 2 >= target->max_hp ? target->hp : 0;

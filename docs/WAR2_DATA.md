@@ -170,14 +170,13 @@ points/priority/annoyance, level, decay, transport capacity, movement domain,
 target/storage/resource-provider masks, income, gathering, capabilities,
 projectiles and spells. Native GRP numbers remain in this same definition.
 
-Values follow the pinned Wargus unit definitions with the documented
-Blizzard overrides. No Lua is loaded at runtime. Actor projections, HUD,
-production, depot selection, gathering capacity/waits and income read this
-table. Training time uses reference `Costs.time` in seconds, replacing the
-previous gold-dependent duration. The engine's current speed/sight/zero-HP
-projections do not alter the authored values. This imports base definitions,
-not a complete simulation of combat, spells, repair, transport or oil.
-See the full catalog audit in [the findings](WAR2_EXE_FINDINGS.md).
+The Wargus definitions provide fallbacks. MAINDAT 472 and 1 supply the
+CD unit and upgrade defaults. Map overrides take precedence. No Lua is
+loaded at runtime. MAINDAT 278 supplies the actor programs. Their pixel
+steps determine movement, including load and speed effects. Training,
+upgrades and research take `13 + 10 * cost` simulation tics from acceptance.
+The [timing comparisons](WAR2_EXE_FINDINGS.md#cd-2x-13-clocks-actor-programs-and-missiles-2026-12-16)
+cover the executable, archive fingerprints and remaining differences.
 
 **GRP.** Header is `u16` count, max width, max height, then per frame at
 `6 + i * 8`: `u8` x offset, y offset, width, height, and `u32` offset. The
@@ -326,13 +325,12 @@ Mega index 0 is a real tile (the fog tile), not a missing graphic.
 
 See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and tests.
 
-- Construction follows Wargus `constructions.lua` and the Stratagus build
-  order: the worker walks to a free cell beside the footprint, pays the
-  `mobjinfo[]` price on arrival, and steps inside (hidden, unselectable,
-  not a target). The site shows MAINDAT entry 252 (land construction site,
-  64x64) frame 0 to 25%, frame 1 to 50%, then the type's own second GRP
-  frame. Hit points rise over six tics per unit of build time, with
-  the retail `% Complete` panel and a Cancel button that refunds the whole
+- The worker walks to a free cell beside the footprint, pays the price
+  on arrival and steps inside. The site starts at a tenth of full HP
+  capped at 40 and gains HP every twelve tics. The larger of time and
+  health progress selects frame 0 or 1 of MAINDAT 252 and then the
+  building's own second GRP frame at thresholds 64 and 128 of 255.
+  The `% Complete` panel shows the progress. Cancel refunds the whole
   price and lets the builder out. The cursor cell is the footprint's
   top-left. Footprints need plain land with nothing standing on them; shore
   buildings need water beside them; halls keep three clear cells from a
@@ -350,10 +348,12 @@ See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and test
   repairs below three quarters of maximum HP. The Wargus-derived plans
   remain available for missing programs or custom factions.
 - Stand ground limits acquisition to attack range. Repair uses a worker
-  order. Save data includes campaign progress and computer program state.
+  order. Ordinary repairs cost one gold and one lumber every second
+  stroke on the target. Save data includes campaign progress, cooldowns,
+  active projectile steps and computer program state.
 - The advanced build page is shown only when the player owns a lumber mill
   (PUD 76 or 77) or a keep, stronghold, castle, or fortress (PUD 88–91).
-- Training spends gold and lumber atomically when its tic command executes.
+- Training pays for all three resources together after reserving food.
   Building placement and cancellation are tic commands too (`TC_CONSTRUCT`),
   so they replay in lock step. A custom UDTA or UGRD takes precedence over
   the corresponding default table in MAINDAT.
@@ -363,22 +363,20 @@ See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and test
   Axes extend attack range only. Holy Vision retains the larger radial mask.
 - Harvest uses ordinary mobj thinkers, native axe/carrier graphics, finite
   deposits, owned reachable depots, repeated trips and a Return Goods command.
-  Lumber progress is private to each worker and finishes on chop 51, as
-  documented by Blizzard. Delay values are reference-derived, not EXE-traced.
+  Lumber progress is private to each worker and finishes on chop 51.
+  Deposits and player stocks change on entry. Workers and tankers wait
+  150 tics inside and 25 outside before resuming the route.
 
 ## Unknown
 
-- How `WAR2.EXE` converts a unit's speed byte into movement per tick. The
-  engine divides the Wargus speed by 8 (`W2_SPEED_DIVISOR`), so a footman
-  (speed 10) walks at 1.25 cells per second. Walk states last 4 tics
-  (`W2_WALK_TICS`). Both are presentation choices.
+- Exact group movement, turns around moving blockers and naval routing.
 - Whether retail draws a damage frame. Frame 0 is the intact picture and
   frame 1 the half-built one (Wargus `main` frame 1 at 50%); every
   buildable structure's GRP holds exactly those two.
-- Retail attack recovery, fog rendering and terrain occlusion.
-- Retail oil extraction and exact bonus/depletion accounting.
+- Bouncing projectiles, persistent spell areas, fog rendering and terrain occlusion.
+- Exact bonus and depletion behaviour with multiple simultaneous arrivals.
 - Exact minimap rendering, command visual states and complete HUD pixel fidelity.
-- Exact patrol transitions, repair speed, time scaling and wall placement.
+- Exact patrol transitions, construction assistance and wall placement.
   The builder's entry and exit positions remain engine choices.
 - Whether expansion swamp entries 438–441 differ from wasteland. This file
   does not contain them.

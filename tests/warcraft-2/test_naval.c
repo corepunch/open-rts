@@ -56,7 +56,7 @@ static int launch(int side) {
     w2_mark_footprint(10, 4, (isize2_t){3, 3});
     const StaticProductDefinition *product = G_ModelProductByClassType(NULL, RTS_PRODUCT_UNIT, MT_HUMAN_OIL_TANKER + side);
     CHECK(product && G_PlayerBuildProduct(yard, product));
-    G_ProductionTicker(20000);
+    G_ProductionTicker(513 * RTS_TICK_MS);
     mobj_t *tanker = find_type(MT_HUMAN_OIL_TANKER + side);
     CHECK(tanker);
     fixed2_t at = fixed3_xy(tanker->core.position);
@@ -83,7 +83,9 @@ static int launch(int side) {
     CHECK(platform && W2_UnderConstruction(platform));
     CHECK(states[platform->core.state_id].sprite == W2_NAVAL_SITE_SPRITE + 2 + side);
     CHECK(!P_VentOpenTo(&level, vent, tanker));
-    for (int i = 0; i < 2000 && W2_UnderConstruction(platform); ++i) P_Ticker();
+    for (int i = 0; i < 2412 && W2_UnderConstruction(platform); ++i) {
+        P_Ticker();
+    }
     CHECK(!W2_UnderConstruction(platform) && tanker->harvest.phase != HARVEST_PHASE_NONE);
     level.player_resources[0][2] = 0;
     bool pumping = false, loaded = false;
@@ -164,7 +166,10 @@ static int fleet(int side) {
         int oil = level.player_resources[0][2];
         CHECK(product && G_PlayerBuildProduct(yard, product));
         CHECK(level.player_resources[0][2] == oil - mobjinfo[type].w2.costs.resources[2]);
-        G_ProductionTicker(30000);
+        const int ticks[] = {713, 913, 1413, 1013};
+        G_ProductionTicker((ticks[i] - 1) * RTS_TICK_MS);
+        CHECK(yard->production && !find_type(type));
+        G_ProductionTicker(RTS_TICK_MS);
         mobj_t *ship = find_type(type);
         CHECK(ship);
         fixed2_t at = fixed3_xy(ship->core.position);
@@ -251,7 +256,7 @@ static int corners(void) {
     w2_mark_footprint(10, 4, (isize2_t){3, 3});
     const StaticProductDefinition *product = G_ModelProductByClassType(NULL, RTS_PRODUCT_UNIT, MT_HUMAN_DESTROYER);
     CHECK(product && G_PlayerBuildProduct(yard, product));
-    G_ProductionTicker(30000);
+    G_ProductionTicker(913 * RTS_TICK_MS);
     mobj_t *built = find_type(MT_HUMAN_DESTROYER);
     CHECK(built && on_corner(fixed3_xy(built->core.position)));
     CHECK(P_CheckPosition(&level, built, fixed3_xy(built->core.position)));

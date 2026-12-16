@@ -71,6 +71,20 @@ static int test_gold(bool orc) {
     fixture(orc);
     mine(125);
     CHECK(W2_HarvestOrder(worker_unit, FIXED2_LIT(13.5, 6.5)));
+    for (int i = 0; i < 300 && worker_unit->harvest.phase != HARVEST_PHASE_MINING; ++i) {
+        tick(1);
+    }
+    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_MINING && worker_unit->harvest.cargo == 100);
+    CHECK(level.resource_vents[0].amount == 25 && worker_unit->core.tics == 150);
+    tick(149);
+    mobj_t *source = P_MobjById(level.resource_vents[0].source_id);
+    CHECK(source && source->core.frame == 1 && P_MobjIsHidden(worker_unit));
+    tick(1);
+    CHECK(!P_MobjIsHidden(worker_unit) && worker_unit->harvest.phase == HARVEST_PHASE_TURNING);
+    tick(24);
+    CHECK(!P_HasMoveOrder(worker_unit) && source->core.frame == 0);
+    tick(1);
+    CHECK(P_HasMoveOrder(worker_unit) && worker_unit->harvest.phase == HARVEST_PHASE_TO_BASE);
     bool carried = false, hidden = false;
     for (int i = 0; i < 2000 && level.player_resources[0][0] < 125; ++i) {
         tick(1);
@@ -82,6 +96,8 @@ static int test_gold(bool orc) {
     CHECK(!level.resource_vents[0].active && level.resource_vents[0].amount == 0);
     CHECK(worker_unit->harvest.cargo == 0);
     CHECK(!level.cell_solid[L_Index(&level, 12, 5)]);
+    CHECK(P_MobjIsHidden(worker_unit) && worker_unit->core.tics == 150);
+    tick(175);
     CHECK(worker_unit->traits & MF_RENDERABLE);
     CHECK(worker_unit->harvest.phase == HARVEST_PHASE_NONE);
     return 0;
@@ -122,17 +138,22 @@ static int test_orders(void) {
     ticcmd_t stop = {.order = TC_STOP, .count = 1, .units = {worker_unit->id}};
     G_RunTiccmd(0, &stop);
     CHECK(worker_unit->traits & MF_RENDERABLE);
-    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_NONE);
+    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_NONE && worker_unit->harvest.cargo == 100);
     CHECK(W2_HarvestOrder(worker_unit, FIXED2_LIT(12.5, 10.5)));
-    tick(200);
+    for (int i = 0; i < 1000 && !worker_unit->w2.chops; ++i) {
+        tick(1);
+    }
+    CHECK(level.player_resources[0][0] == 100 && worker_unit->w2.chops == 1);
     G_RunTiccmd(0, &stop);
     CHECK(worker_unit->w2.chops == 0);
     worker_unit->harvest.cargo = 20;
     worker_unit->harvest.resource_type = 0;
     ticcmd_t goods = {.order = TC_RETURN_GOODS, .count = 1, .units = {worker_unit->id}};
     G_RunTiccmd(0, &goods);
-    for (int i = 0; i < 1500 && !level.player_resources[0][0]; ++i) tick(1);
-    CHECK(level.player_resources[0][0] == 20);
+    for (int i = 0; i < 1500 && level.player_resources[0][0] < 120; ++i) {
+        tick(1);
+    }
+    CHECK(level.player_resources[0][0] == 120);
     return 0;
 }
 
@@ -149,12 +170,11 @@ static int test_recovery(void) {
     hall->owner = 0;
     for (int i = 0; i < 1500 && !level.player_resources[0][0]; ++i) tick(1);
     CHECK(level.player_resources[0][0] == 100);
-    /* Losing the depot during its entry wait preserves cargo and unhides us. */
-    for (int i = 0; i < 1500 && worker_unit->harvest.phase != HARVEST_PHASE_UNLOADING; ++i) tick(1);
-    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_UNLOADING);
+    /* a depot lost after accepting the cargo must not credit it a second time */
+    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_UNLOADING && worker_unit->harvest.cargo == 0);
     P_RemoveMobj(hall);
     tick(200);
-    CHECK(worker_unit->harvest.cargo == 100 && worker_unit->harvest.base == NULL);
+    CHECK(level.player_resources[0][0] == 100 && worker_unit->harvest.base == NULL);
     CHECK(worker_unit->traits & MF_RENDERABLE);
     hall = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(5, 5), 0), 75);
     hall->owner = 0;
@@ -193,6 +213,7 @@ static int test_mining_group(void) {
     CHECK(P_HarvestUnitsAt(&level, units, 3, FIXED2_LIT(13.5, 6.5), false));
     for (int i = 0; i < 6000 && level.player_resources[0][0] < 1000; ++i) tick(1);
     CHECK(level.player_resources[0][0] == 1000);
+    tick(175);
     for (int i = 0; i < 3; ++i)
         CHECK(units[i]->harvest.cargo == 0 && (units[i]->traits & MF_RENDERABLE));
     fixture(false);

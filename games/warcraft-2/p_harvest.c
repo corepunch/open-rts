@@ -66,7 +66,8 @@ void W2_InterruptHarvest(mobj_t *unit) {
     unit->traits |= MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE;
     unit->traits &= ~MF_NOBLOCKMAP;
     P_MobjSetHidden(unit, false);
-    unit->w2.chops = 0;
+    unit->w2.chops         = 0;
+    unit->harvest.timer_ms = 0;
     P_SetMobjState(unit, gameinfo->mobjinfo[unit->type_id].spawnstate);
 }
 
@@ -167,17 +168,39 @@ static void exhaust(resourcevent_t *vent) {
     }
 }
 
+static void collect(mobj_t *unit, resourcevent_t *vent) {
+    int capacity = mobjinfo[unit->type_id].w2.gather[vent->resource_type].capacity;
+    int take     = vent->amount < capacity ? vent->amount : capacity;
+    unit->harvest.cargo         = take;
+    unit->harvest.resource_type = vent->resource_type;
+    vent->amount               -= take;
+    if (!vent->amount) {
+        exhaust(vent);
+    }
+}
+
+static void deliver(mobj_t *unit) {
+    if (unit->owner < 8 && unit->harvest.cargo) {
+        int resource = unit->harvest.resource_type;
+        int banked   = unit->harvest.cargo * W2_ResourceIncome(unit->owner, resource) / 100;
+        level.player_resources[unit->owner][resource] += banked;
+        W2_TallyResource(unit->owner, resource, banked);
+    }
+    unit->harvest.cargo = 0;
+}
+
 static void wait_inside(mobj_t *unit, int phase) {
     P_ClearMove(unit);
     unit->harvest.phase = phase;
     unit->traits &= ~(MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE);
     unit->traits |= MF_NOBLOCKMAP;
     P_MobjSetHidden(unit, true);
-    P_SetMobjState(unit, unit->harvest.resource_type == 2 ?
-        W2_TANK_WAIT_STATE(unit->type_id - 1) : W2_WAIT_STATE(unit->type_id - 1));
+    P_SetMobjState(unit, unit->harvest.resource_type == 2 ? W2_TANK_WAIT_STATE(unit->type_id - 1) : W2_WAIT_STATE(unit->type_id - 1));
+    /* CD 0x2643a sets the same unmodified counter for peasants and tankers */
+    unit->core.tics = 150;
 }
 
-bool W2_TickHarvest(mobj_t *unit) {
+bool        W2_TickHarvest(mobj_t *unit) {
     if (!worker(unit) || unit->harvest.phase == HARVEST_PHASE_NONE) return false;
     resourcevent_t *vent = deposit(unit);
     int group = gameinfo->states[unit->core.state_id].group;
@@ -190,21 +213,35 @@ bool W2_TickHarvest(mobj_t *unit) {
             W2_ReturnGoods(unit);
             return false;
         }
+        /* 0x2653b deposits the cargo on entry, before the hidden wait */
+        deliver(unit);
         wait_inside(unit, HARVEST_PHASE_UNLOADING);
         return true;
     }
-    if (unit->harvest.phase == HARVEST_PHASE_UNLOADING) {
-        if (group == 5) return true;
-        mobj_t *base = unit->harvest.base;
-        if (!base || base->remove || base->hp <= 0) { W2_ReturnGoods(unit); return true; }
-        if (unit->owner < 8) {
-            int banked = unit->harvest.cargo * W2_ResourceIncome(unit->owner, unit->harvest.resource_type) / 100;
-            level.player_resources[unit->owner][unit->harvest.resource_type] += banked;
-            W2_TallyResource(unit->owner, unit->harvest.resource_type, banked);
+    bool unloading = unit->harvest.phase == HARVEST_PHASE_UNLOADING;
+    if (unloading || (unit->harvest.phase == HARVEST_PHASE_MINING && unit->harvest.cargo)) {
+        if (group == W2_GROUP_WORK) {
+            return true;
         }
-        unit->harvest.cargo = 0;
+        if (unloading && unit->harvest.cargo) {
+            /* a pre-CD-timing save may still have the pending delivery */
+            deliver(unit);
+        }
         W2_InterruptHarvest(unit);
-        unit->harvest.base = NULL;
+        unit->harvest.base     = NULL;
+        unit->harvest.phase    = unloading ? HARVEST_PHASE_UNLOAD_TURNING : HARVEST_PHASE_TURNING;
+        unit->harvest.timer_ms = 25 * RTS_TICK_MS; /* 0x26382, visible exit wait */
+        return true;
+    }
+    if (unit->harvest.phase == HARVEST_PHASE_TURNING || unit->harvest.phase == HARVEST_PHASE_UNLOAD_TURNING) {
+        unit->harvest.timer_ms -= RTS_TICK_MS;
+        if (unit->harvest.timer_ms > 0) {
+            return true;
+        }
+        if (unit->harvest.cargo) {
+            W2_ReturnGoods(unit);
+            return true;
+        }
         /* let the computer reconsider building, repairs and lumber quotas between trips */
         const w2_mission_t *mission = level.mission;
         if (mission && unit->owner < 8 && mission->scripts.player[unit->owner].pc && unit->harvest.resource_type != 2) {
@@ -212,11 +249,13 @@ bool W2_TickHarvest(mobj_t *unit) {
             unit->harvest.target = -1;
             return true;
         }
+        unit->harvest.phase = HARVEST_PHASE_NONE;
         if (vent && P_VentOpenTo(&level, vent, unit)) {
             unit->harvest.resource_type = vent->resource_type;
             go_to_deposit(unit, vent);
-        } else if (vent && vent->resource_type == 1) next_tree(unit, vent->attachment);
-        else unit->harvest.phase = HARVEST_PHASE_NONE;
+        } else if (vent && vent->resource_type == 1) {
+            next_tree(unit, vent->attachment);
+        }
         return true;
     }
     if (!vent || !P_VentOpenTo(&level, vent, unit)) {
@@ -233,8 +272,11 @@ bool W2_TickHarvest(mobj_t *unit) {
             go_to_deposit(unit, vent);
             return false;
         }
-        if (vent->resource_type != 1) wait_inside(unit, HARVEST_PHASE_MINING);
-        else {
+        if (vent->resource_type != 1) {
+            /* 0x2657b claims the load immediately, including the last one */
+            collect(unit, vent);
+            wait_inside(unit, HARVEST_PHASE_MINING);
+        } else {
             fixed2_t delta = fixed2_sub(vent->attachment, fixed3_xy(unit->core.position));
             unit->core.angle = angle_from_screen_vector_fixed(delta.x, delta.y);
             unit->harvest.phase = HARVEST_PHASE_MINING;
@@ -242,22 +284,19 @@ bool W2_TickHarvest(mobj_t *unit) {
         }
         return true;
     }
-    if (group == 5) return true;
+    if (group == W2_GROUP_WORK) {
+        return true;
+    }
     if (vent->resource_type == 1 && ++unit->w2.chops < 51) {
         P_SetMobjState(unit, W2_WORK_STATE(unit->type_id - 1));
         return true;
     }
-    int capacity = mobjinfo[unit->type_id].w2.gather[vent->resource_type].capacity;
-    int take = vent->amount < capacity ? vent->amount : capacity;
-    unit->harvest.cargo = take;
-    unit->harvest.resource_type = vent->resource_type;
-    vent->amount -= take;
-    if (!vent->amount) exhaust(vent);
+    collect(unit, vent);
     W2_ReturnGoods(unit);
     return true;
 }
 
-void W2_WorkerPose(mobj_t *unit) {
+void        W2_WorkerPose(mobj_t *unit) {
     if (!worker(unit)) return;
     int group = gameinfo->states[unit->core.state_id].group;
     if (group != 0 && group != 2) return;
@@ -272,8 +311,8 @@ void W2_WorkerPose(mobj_t *unit) {
     if (state != unit->core.state_id) P_SetMobjState(unit, state);
 }
 
-/* Wargus ResourceActive selects platform frame 2 while a tanker is inside. */
-void A_W2_Platform(mobj_t *actor) {
+/* 0x26559 and 0x2629b switch the occupied pose on first entry and last exit */
+void        A_W2_Platform(mobj_t *actor) {
     bool active = false;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *unit = (const mobj_t *)th;
@@ -282,7 +321,9 @@ void A_W2_Platform(mobj_t *actor) {
         resourcevent_t *vent = deposit(unit);
         if (vent && vent->source_id == actor->id) { active = true; break; }
     }
-    int state = active ? W2_PLATFORM_ACTIVE_STATE(actor->type_id - MT_HUMAN_OIL_PLATFORM) :
-                        mobjinfo[actor->type_id].spawnstate;
+    int state = mobjinfo[actor->type_id].spawnstate;
+    if (active) {
+        state = actor->type_id == MT_GOLD_MINE ? state + 1 : W2_PLATFORM_ACTIVE_STATE(actor->type_id - MT_HUMAN_OIL_PLATFORM);
+    }
     if (actor->core.state_id != state) P_SetMobjState(actor, state);
 }

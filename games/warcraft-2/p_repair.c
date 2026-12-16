@@ -3,8 +3,7 @@
 #include "info.h"
 #include "w2_local.h"
 
-/* Wargus repairs once per complete worker animation, using the TARGET's
- * RepairHp/RepairCosts. The worker pays, including when helping an ally. */
+/* the worker pays for repairs, including when helping an ally */
 int W2_Distance(const mobj_t *a, const mobj_t *b) { return P_CellDistance(a, b); }
 
 static bool repairable(const mobj_t *worker, const mobj_t *target) {
@@ -62,13 +61,22 @@ void A_W2_Repair(mobj_t *worker) {
         return;
     }
     worker->w2.repair.tics = 0;
-    const w2_stats_t *stats = &mobjinfo[target->type_id].w2;
+    /* CD 0x21fdc checks both resources on every stroke but charges only
+     * when the counter on the target reaches two. Oil is never charged. */
     int *stock = level.player_resources[worker->owner];
-    for (int r = 0; r < 3; ++r)
-        if (stock[r] < stats->repair.costs[r]) { W2_InterruptRepair(worker); return; }
-    for (int r = 0; r < 3; ++r) stock[r] -= stats->repair.costs[r];
-    target->hp += stats->repair.hp;
-    if (target->hp > target->max_hp) target->hp = target->max_hp;
+    if (stock[0] < 1 || stock[1] < 1) {
+        W2_InterruptRepair(worker);
+        return;
+    }
+    if (target->w2.repair.strokes) {
+        --stock[0];
+        --stock[1];
+    }
+    target->w2.repair.strokes = !target->w2.repair.strokes;
+    target->hp += mobjinfo[target->type_id].w2.repair.hp;
+    if (target->hp > target->max_hp) {
+        target->hp = target->max_hp;
+    }
     S_ActorSound(worker, SE_ATTACK);
 }
 

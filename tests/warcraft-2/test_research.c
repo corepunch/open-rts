@@ -178,15 +178,15 @@ static int test_catalog(void) {
             const w2_upgrade_t *upgrade = W2_Upgrade(p->product_type);
             CHECK(upgrade && p->cost == upgrade->gold && W2_ProductLumber(p) == upgrade->lumber &&
                   W2_ProductOil(p) == upgrade->oil && p->icon_frame == upgrade->icon);
-            CHECK(G_ModelProductTrainingTimeMs(p) == upgrade->time * 200);
+            CHECK(G_ModelProductTrainingTimeMs(p) == (13 + upgrade->time * 10) * RTS_TICK_MS);
             CHECK(p->maker_count == 1 && p->makers[0] == upgrade->maker);
             CHECK(G_ModelActorIdForProduct(p) == upgrade->units[0] && upgrade->units[0]);
             CHECK(upgrade->tier == 1 || W2_Upgrade(p->product_type - 1)->tier == upgrade->tier - 1);
             ++research;
         } else if (p->product_class == RTS_PRODUCT_BUILDING) {
             const w2_cost_t *cost = &mobjinfo[p->product_type].w2.costs;
-            CHECK(p->cost == cost->resources[0] && W2_ProductLumber(p) == cost->resources[1] &&
-                  W2_ProductOil(p) == cost->resources[2] && G_ModelProductTrainingTimeMs(p) == cost->time * 200);
+            int ticks = w2_product_is_site(p) ? (cost->time + 1) * 12 : 13 + cost->time * 10;
+            CHECK(p->cost == cost->resources[0] && W2_ProductLumber(p) == cost->resources[1] && W2_ProductOil(p) == cost->resources[2] && G_ModelProductTrainingTimeMs(p) == ticks * RTS_TICK_MS);
             CHECK(G_ModelActorIdForProduct(p) == p->product_type && p->maker_count == 1);
             if (actor_types[p->makers[0] - 1].traits & MF_MOBILE) {
                 /* A worker's structure: the orc twin follows its human one. */
@@ -235,14 +235,14 @@ static int test_research(void) {
     CHECK(order(smith, W2_UI_SWORD1));
     CHECK(stock[0] == 9200 && stock[1] == 1000);
     CHECK(smith->production->product_class == RTS_PRODUCT_UPGRADE &&
-          smith->production->product_type == W2_UPGRADE_SWORD1 && smith->production->time_ms == 40000);
+          smith->production->product_type == W2_UPGRADE_SWORD1 && smith->production->time_ms == 2013 * RTS_TICK_MS);
     /* One research at a time, and the same one cannot be queued twice. */
     CHECK(!G_PlayerBuildProduct(smith, product(W2_UI_HUMAN_SHIELD1)) && stock[0] == 9200);
     CHECK(!G_PlayerBuildProduct(smith, product(W2_UI_SWORD1)) && smith->production->queue_count == 1);
     CHECK(!available(0, W2_UI_SWORD2));
     produce(30, idle, smith);
     CHECK(smith->production && level.upgrades[MT_FOOTMAN][0].weapon == 0);
-    produce(12, idle, smith);
+    produce(38, idle, smith);
     CHECK(!smith->production);
     CHECK(level.upgrades[MT_FOOTMAN][0].weapon == 1 && level.upgrades[MT_KNIGHT][0].weapon == 1 &&
           level.upgrades[MT_PALADIN][0].weapon == 1);
@@ -307,15 +307,15 @@ static int test_hall_upgrades(void) {
     CHECK(!hall->production && stock[0] == 2000);
     hall->hp = 600;
     CHECK(order(hall, W2_UI_KEEP) && stock[0] == 0 && stock[1] == 0 && stock[2] == 0);
-    CHECK(hall->production->product_class == RTS_PRODUCT_BUILDING && hall->production->time_ms == 40000);
+    CHECK(hall->production->product_class == RTS_PRODUCT_BUILDING && hall->production->time_ms == 2013 * RTS_TICK_MS);
     stock[0] = 400;
     CHECK(!G_PlayerBuildProduct(hall, product(3)) && stock[0] == 400);
     produce(30, idle, hall);
     CHECK(hall->type_id == MT_TOWN_HALL && hall->production);
-    produce(12, idle, hall);
+    produce(38, idle, hall);
     CHECK(P_MobjById(hall_id) == hall && !hall->production);
     CHECK(hall->type_id == MT_KEEP && hall->info == &actor_types[MT_KEEP - 1]);
-    CHECK(hall->max_hp == 1400 && hall->hp == 700);
+    CHECK(hall->max_hp == 1400 && hall->hp == 800);
     CHECK(!strcmp(hall->core.sprite_name, "keep") && hall->core.state_id == mobjinfo[MT_KEEP].spawnstate);
     CHECK(hall->core.position.x == fixed3_from_fixed2(FIXED2_LIT(6, 6), 0).x);
     CHECK((hall->traits & (MF_SELECTABLE | MF_RESOURCE_BASE)) == (MF_SELECTABLE | MF_RESOURCE_BASE));
@@ -339,7 +339,7 @@ static int test_hall_upgrades(void) {
     stock[0] = 2500; stock[1] = 1200; stock[2] = 500;
     CHECK(order(hall, W2_UI_CASTLE) && stock[0] == 0 && stock[1] == 0 && stock[2] == 0);
     produce(210, idle, hall);
-    CHECK(hall->type_id == MT_CASTLE && hall->max_hp == 1600 && hall->hp == 800);
+    CHECK(hall->type_id == MT_CASTLE && hall->max_hp == 1600 && hall->hp == 1000);
     CHECK(W2_ResourceIncome(0, 0) == 120 && !available(0, W2_UI_CASTLE));
     (void)barracks;
     /* The orc line mirrors it. */
@@ -351,6 +351,52 @@ static int test_hall_upgrades(void) {
     produce(210, idle, great_hall);
     CHECK(great_hall->type_id == MT_STRONGHOLD && W2_ResourceIncome(1, 0) == 110);
     CHECK(!available(1, W2_UI_FORTRESS));
+    return 0;
+}
+
+/* the counters recorded by running the CD producer routine with unit,
+ * hall and UGRD costs, including the final turn before release */
+static int order_clock(void) {
+    static const struct {
+        int      product;
+        int      maker;
+        int      duration;
+        uint32_t hash;
+    } orders[] = {
+        {3,            MT_TOWN_HALL,          463, 0x66fc8101},
+        {1,            MT_HUMAN_BARRACKS,     613, 0x22ed1880},
+        {W2_UI_KEEP,   MT_TOWN_HALL,         2013, 0x72a73835},
+        {W2_UI_SWORD1, MT_HUMAN_BLACKSMITH, 2013, 0x72a73835}
+    };
+    for (size_t i = 0; i < sizeof(orders) / sizeof(*orders); ++i) {
+        fixture();
+        mobj_t *hall  = spawn(MT_TOWN_HALL,         3,  3, 0);
+        mobj_t *army  = spawn(MT_HUMAN_BARRACKS,   18,  4, 0);
+        mobj_t *smith = spawn(MT_HUMAN_BLACKSMITH, 11, 12, 0);
+        mobj_t *maker = orders[i].maker == MT_TOWN_HALL ? hall : orders[i].maker == MT_HUMAN_BARRACKS ? army : smith;
+        for (int r = 0; r < 3; ++r) {
+            level.player_resources[0][r] = 10000;
+        }
+        CHECK(order(maker, orders[i].product));
+        uint32_t hash = UINT32_C(2166136261);
+        for (int t = 1; t < orders[i].duration; ++t) {
+            G_ProductionTicker(RTS_TICK_MS);
+            CHECK(maker->production);
+            int done = t < 13 ? 0 : 1 + (t - 13) / 5;
+            hash = (hash ^ done)                                 * UINT32_C(16777619);
+            hash = (hash ^ w2_order_progress(maker->production)) * UINT32_C(16777619);
+        }
+        CHECK(hash == orders[i].hash);
+        G_ProductionTicker(RTS_TICK_MS);
+        CHECK(!maker->production);
+        if (i == 2) {
+            CHECK(hall->type_id == MT_KEEP);
+        } else if (i == 3) {
+            CHECK(W2_HasResearch(0, W2_UPGRADE_SWORD1));
+        } else {
+            CHECK(W2_Tally(0)->units == 1);
+        }
+    }
     return 0;
 }
 
@@ -393,6 +439,7 @@ static int test_supply(void) {
 }
 
 int main(void) {
+    RTS_RUN(order_clock());
     RTS_RUN(test_supply());
     RTS_RUN(test_catalog());
     RTS_RUN(test_research());

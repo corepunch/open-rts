@@ -169,9 +169,11 @@ void W2_ClearTile(ivec2_t cell) {
     else if (terrain == 2) w2_remove_tree(cell);
 }
 
-int W2_WallDamage(const mobj_t *attacker, int basic, int piercing, uint32_t roll) {
-    (void)attacker;
-    return w2_hit_damage(basic, piercing, mobjinfo[MT_HUMAN_WALL].w2.armor, roll);
+/* 0x212f8 stores accumulated damage in the upper five tile bits.
+ * Twenty increments destroy a wall. Save files track the same wall in HP. */
+void w2_strike_wall(ivec2_t cell, int damage) {
+    int steps = damage >= 4 ? damage / 4 : 1;
+    W2_HitWall(cell, (steps * wall_max_hp() + 19) / 20);
 }
 
 void w2_demolish_terrain(ivec2_t centre, int range) {
