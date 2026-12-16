@@ -50,6 +50,55 @@ static int programs(void) {
     return 0;
 }
 
+/* restore both sides of a felled tree. A save without the REGM block
+ * must reconstruct changes from the original map and saved tile plane. */
+static int regions(void) {
+    w2_pud_t *pud = level.native_data;
+    CHECK(pud && pud->regions && pud->initial_regions);
+    app_t      app    = {.win = {640, 480}};
+    AiContext  ai     = {0};
+    hudtext_t  hud    = {0};
+    void      *backup = NULL;
+    size_t     length = 0;
+    P_AiInit(&ai);
+    P_AiAttachGame(&ai, G_AiInterface());
+    CHECK(G_SaveGameBlob(&backup, &length, "Original terrain", &app, &ai, &hud));
+    size_t   count    = (size_t)level.width * level.height;
+    size_t   bytes    = 4 + count * sizeof(*pud->regions);
+    size_t   size     = G_SaveExtraSize();
+    size_t   offset   = size - sizeof(w2_progress_t) - sizeof(w2_scripts_t) - bytes;
+    uint8_t *before   = malloc(size);
+    uint8_t *after    = malloc(size);
+    uint32_t original = G_ConsistencyExtra(0);
+    CHECK(before && after && offset < size);
+    G_SaveExtra(before);
+    CHECK(!memcmp(before + offset, "REGM", 4));
+    int tree = -1;
+    for (int i = 1; i < (int)count; ++i) {
+        if (i % level.width && pud->regions[i] == 0xfffe && level.cell_terrain[i] == 2 && pud->regions[i - 1] == 0x4000) {
+            tree = i;
+            break;
+        }
+    }
+    CHECK(tree >= 0);
+    w2_remove_tree(L_Cell(&level, tree));
+    CHECK(pud->regions[tree] == 0x4000 && pud->initial_regions[tree] == 0xfffe);
+    G_SaveExtra(after);
+    uint32_t cleared = G_ConsistencyExtra(0);
+    CHECK(cleared != original);
+    CHECK(!G_LoadExtra(after, offset + bytes - 1) && G_ConsistencyExtra(0) == cleared);
+    CHECK(G_LoadExtra(before, size) && pud->regions[tree] == 0xfffe && G_ConsistencyExtra(0) == original);
+    CHECK(G_LoadExtra(after, size) && pud->regions[tree] == 0x4000 && G_ConsistencyExtra(0) == cleared);
+    CHECK(G_LoadExtra(before, size));
+    memmove(after + offset, after + offset + bytes, size - offset - bytes);
+    CHECK(G_LoadExtra(after, size - bytes) && pud->regions[tree] == 0x4000);
+    CHECK(G_LoadGameBlob(backup, length, &app, &ai, &hud) && G_ConsistencyExtra(0) == original);
+    free(backup);
+    free(after);
+    free(before);
+    return 0;
+}
+
 int        main(void) {
     mkdir("build/test-user", 0777);
     G_InitGame();
@@ -59,6 +108,7 @@ int        main(void) {
     CHECK(P_LoadThings(NULL) == 64);
     CHECK(P_InitSight());
     RTS_RUN(programs());
+    RTS_RUN(regions());
     mobjlist_t list = P_ListMobjs();
     CHECK(list.count == 64);
     mobj_t *first = list.items[0], *other = list.items[1];

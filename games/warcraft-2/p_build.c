@@ -237,13 +237,22 @@ static void show(mobj_t *unit, bool visible) {
     P_MobjSetHidden(unit, !visible);
 }
 
-/* The builder is free again, standing where it entered. */
+/* a builder leaves the site on completion or cancellation */
 static void release(mobj_t *unit) {
+    mobj_t *site = P_MobjById(unit->w2.site);
     unit->w2.build_phase = W2_BUILD_NONE;
-    unit->w2.build_type = 0;
-    unit->w2.site = 0;
+    unit->w2.build_type  = 0;
+    unit->w2.site        = 0;
     unit->w2.build_tries = 0;
-    if (!alive(unit)) return;
+    if (!alive(unit)) {
+        return;
+    }
+    /* 0x4362d releases a builder by the completed footprint. A tanker
+     * stays at its platform to begin the first oil trip. */
+    fixed2_t point = {0};
+    if (site && !(mobjinfo[unit->type_id].w2.flags & W2_SEA) && W2_ExitPoint(unit, site, &point)) {
+        unit->core.position = fixed3_with_xy(unit->core.position, point);
+    }
     show(unit, true);
     P_ClearMove(unit);
     unit->movement.goal = fixed3_xy(unit->core.position);

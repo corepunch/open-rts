@@ -28,6 +28,18 @@ static bool tag_is(const uint8_t *p, const char *tag) {
     return memcmp(p, tag, 4) == 0;
 }
 
+/* 0x1f7d4 tests the whole footprint for coast buildings and objectives */
+bool           w2_region_touches(const uint16_t *regions, uint16_t wanted, irect_t area) {
+    for (int y = area.y; y < area.y + area.h; ++y) {
+        for (int x = area.x; x < area.x + area.w; ++x) {
+            if (L_Contains(&level, x, y) && regions[L_Index(&level, x, y)] == wanted) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static uint8_t terrain_of(uint16_t sqm) {
     if ((sqm & 0x00ffu) == 0x0002u || (sqm & 0x00ffu) == 0x0082u) return 3;
     if (sqm & 0x0080u) return 2;
@@ -584,15 +596,18 @@ bool w2_load_pud(const char *path, level_t *out) {
         /* both the Orc 9 objective and disembarkation use the original
          * REGM words, independent of obstacles added during play */
         if (regm && regm_len >= cells * 2) {
-            pud->regions = malloc(cells * sizeof(*pud->regions));
+            pud->regions = malloc(2 * cells * sizeof(*pud->regions));
             if (!pud->regions) {
                 destroy_pud(pud);
                 W_FreeFile(&file);
                 P_FreeLevel(out);
                 return false;
             }
+            pud->initial_regions = pud->regions + cells;
             for (size_t i = 0; i < cells; ++i) {
-                pud->regions[i] = read_u16_le(regm + 2 * i);
+                pud->regions[i]          = read_u16_le(regm + 2 * i);
+                pud->initial_regions[i]  = pud->regions[i];
+                pud->region_digest      += (uint32_t)pud->regions[i] * (uint32_t)(i + 1);
             }
         }
     }

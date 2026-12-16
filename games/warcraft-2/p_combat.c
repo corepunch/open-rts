@@ -122,7 +122,7 @@ irect_t         w2_target_area(const mobj_t *unit) {
 
 /* 0x1f990 measures the distance from an attacker's anchor, bounding
  * each coordinate separately against the target building. */
-static int      target_distance(irect_t from, irect_t to) {
+int             w2_target_distance(irect_t from, irect_t to) {
     int dx = from.x - to.x;
     int dy = from.y - to.y;
     dx = dx <= 0 ? -dx : dx >= (to.w & ~1) ? dx - to.w + 1 : abs(dx - to.w / 2);
@@ -142,7 +142,7 @@ bool            W2_InAttackRange(const mobj_t *unit, const mobj_t *target, int r
     if (mobjinfo[unit->type_id].w2.flags & W2_STRUCTURE) {
         return in_box(from, to, reach);
     }
-    return target_distance(from, to) <= reach;
+    return w2_target_distance(from, to) <= reach;
 }
 
 /* 0x1931c records the first hostile source. 0x18e88 calls idle fighters
@@ -181,7 +181,7 @@ void            W2_AlertDefenders(mobj_t *victim, mobj_t *source) {
             continue;
         }
         /* posted defenders have the stricter four-tile limit at 0x190bd */
-        if (computer && w2_guarding(guard) && target_distance(cell, area) > 4) {
+        if (computer && w2_guarding(guard) && w2_target_distance(cell, area) > 4) {
             continue;
         }
         guard->attack.target = source;
@@ -215,7 +215,7 @@ mobj_t         *W2_AcquireTarget(const mobj_t *attacker, bool react) {
         if (!in_box(from, to, range)) {
             continue;
         }
-        int distance = target_distance(from, to);
+        int distance = w2_target_distance(from, to);
         if (distance < minimum || !P_VisibleTo(attacker, candidate)) {
             continue;
         }

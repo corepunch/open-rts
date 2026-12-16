@@ -17,6 +17,7 @@ bool     w2_return_to(mobj_t *unit, mobj_t *depot);
 ivec2_t  w2_line_step(ivec2_t delta, int *error);
 ivec2_t  w2_landing_cell(const mobj_t *ship, ivec2_t goal);
 fixed2_t w2_transport_goal(const mobj_t *ship, fixed2_t goal);
+bool     w2_exit_toward(const mobj_t *unit, const mobj_t *source, ivec2_t toward, fixed2_t *out);
 bool     w2_landing_bay(const mobj_t *ship, ivec2_t node, const mobj_t *passenger, ivec2_t *cell);
 
 /* CD 0x4340c, 0x44fc0 and MAINDAT 278 slots 2 and 5 */
@@ -73,6 +74,8 @@ typedef struct {
     w2_step_t     *steps;
     uint32_t       animation_hash;
     uint16_t      *regions;
+    uint16_t      *initial_regions;
+    uint32_t       region_digest;
     int            circle_cell;
 } w2_pud_t;
 
@@ -235,6 +238,10 @@ typedef struct {
 } w2_mission_t;
 
 irect_t   w2_target_area(const mobj_t *unit);
+int       w2_target_distance(irect_t from, irect_t to);
+bool      w2_work_range(const mobj_t *unit, irect_t area);
+bool      w2_region_touches(const uint16_t *regions, uint16_t wanted, irect_t area);
+mobj_t   *w2_depot(mobj_t *unit, mobj_t *chosen, irect_t origin, fixed2_t *bay);
 bool      w2_prisoner(const w2_mission_t *mission, const mobj_t *unit);
 bool      w2_in_circle(const mobj_t *unit, const mobj_t *circle);
 bool      w2_in_region(const mobj_t *unit);
@@ -263,6 +270,9 @@ void W2_SetStartResources(int mode);
 void W2_ShowResult(bool victory);
 int w2_spawn_units(void);
 bool w2_init_resources(level_t *map);
+void w2_open_region(ivec2_t cell, uint16_t region);
+void w2_restore_regions(const uint8_t *saved);
+void w2_fell_tree(ivec2_t cell, const mobj_t *worker);
 void w2_remove_tree(ivec2_t cell);
 void w2_remove_rock(ivec2_t cell);
 /* cell_terrain value of a rock cell: impassable like forest, but no lumber. */

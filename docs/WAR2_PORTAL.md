@@ -116,13 +116,23 @@ uses a temporary directory for the extracted maps.
   search moved the first worker's route, the test now orders construction
   once the previous product exists, resources cover the cost, the builder
   is selectable and a site is available. The final patch must be the one
-  previously occupied by the enemy.
+  previously occupied by the enemy. The Human fleet covers the tanker
+  passing the remaining Orc patrol.
+- On entries 198 and 199 the same run plays the fourth missions to
+  victory. The test player knows the sea routes, pickup points and
+  beaches and targets only visible opponents. It harvests, builds the
+  port and foundry, researches ships, fights the opposing fleet and
+  lands eight infantry and four archers from two transports. The Human
+  landing occurs at 68,310 and the Orc landing at 52,110. All twelve
+  soldiers must disembark before the march inland. The model decides
+  the result without position, health, resource or outcome overrides.
 
 | CD mission | Human victory tic | Orc victory tic |
 | --- | ---: | ---: |
-| 1. Four farms in total and a barracks | 16,283 | 15,680 |
+| 1. Four farms in total and a barracks | 16,685 | 16,082 |
 | 2. Rescue and escort | 5,027 | 7,439 |
-| 3. Shipyard and four platforms | 46,232 | 46,232 |
+| 3. Shipyard and four platforms | 46,433 | 46,433 |
+| 4. Island crossing and elimination | 85,628 | 63,518 |
 
 - Human 2 and 10 keep the initial prisoners' object IDs so a starting
   archer or a newly trained worker cannot stand in for the prisoner. The
@@ -138,7 +148,7 @@ uses a temporary directory for the extracted maps.
   The CD counts finished platforms in mission 3 even if the shipyard
   was destroyed. The normal gameplay run builds and keeps the yard.
 
-There has been no end-to-end playthrough of missions 4–14 or the expansion.
+There has been no end-to-end playthrough of missions 5–14 or the expansion.
 The objective tests manipulate positions and unit health. Full naval routes,
 spell timing, AI behaviour and script-specific events still require
 comparison during longer games. The CD interpreter
