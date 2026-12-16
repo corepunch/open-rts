@@ -71,16 +71,20 @@ void W2_InterruptHarvest(mobj_t *unit) {
     P_SetMobjState(unit, gameinfo->mobjinfo[unit->type_id].spawnstate);
 }
 
-bool W2_ReturnGoods(mobj_t *unit) {
-    if (!worker(unit) || !unit->harvest.cargo) return false;
-    mobj_t *best = NULL;
-    fixed2_t bay = {0};
-    int64_t distance = 0;
-    fixed2_t from = fixed3_xy(unit->core.position);
+bool w2_return_to(mobj_t *unit, mobj_t *depot) {
+    if (!worker(unit) || !unit->harvest.cargo || (unsigned)unit->harvest.resource_type >= 3) {
+        return false;
+    }
+    mobj_t  *best     = NULL;
+    fixed2_t bay      = {0};
+    int64_t  distance = 0;
+    fixed2_t from     = fixed3_xy(unit->core.position);
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *base = (mobj_t *)th;
-        if (base->remove || base->hp <= 0 || base->owner != unit->owner || W2_UnderConstruction(base)) continue;
+        if ((depot && base != depot) || base->remove || base->hp <= 0 || base->owner != unit->owner || W2_UnderConstruction(base)) {
+            continue;
+        }
         int pud = base->type_id - 1;
         if (pud < 0 || pud >= W2_TYPE_COUNT) continue;
         const w2_stats_t *type = &mobjinfo[base->type_id].w2;
@@ -95,6 +99,9 @@ bool W2_ReturnGoods(mobj_t *unit) {
         bay = at;
         distance = d;
     }
+    if (depot && !best) {
+        return false;
+    }
     W2_InterruptHarvest(unit);
     W2_InterruptRepair(unit); W2_InterruptBuild(unit);
     unit->transport.carrier = 0;
@@ -107,6 +114,10 @@ bool W2_ReturnGoods(mobj_t *unit) {
     unit->movement.order_id = 0;
     unit->harvest.return_position = bay;
     return true;
+}
+
+bool W2_ReturnGoods(mobj_t *unit) {
+    return w2_return_to(unit, NULL);
 }
 
 bool W2_HarvestOrder(mobj_t *unit, fixed2_t goal) {

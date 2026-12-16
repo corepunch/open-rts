@@ -19,6 +19,38 @@ static bool ground_mover(const mobj_t *unit) {
            (unit->traits & (MF_MOBILE | MF_FLY)) == MF_MOBILE;
 }
 
+#ifdef RTS_MODULE_WARCRAFT_2
+/* a one-tile walker fits between two blocked tiles only on their
+ * centre line. Keep crowd separation and lateral avoidance from pushing
+ * it off that line at the entrance. The next waypoint may still be the
+ * centre of the entrance tile when neighbours have already pushed past. */
+static fixed2_t lane_step(const level_t *map, const mobj_t *unit, fixed2_t candidate) {
+    const navpath_t *path = &unit->movement.path;
+    if (path->current >= path->count || P_MobjMoveClass(unit) != 1 || P_MobjRadius(unit) < FIXED_ONE / 2) {
+        return candidate;
+    }
+    fixed2_t position = fixed3_xy(unit->core.position);
+    ivec2_t  cell     = fixed2_cell(position);
+    fixed2_t centre   = fixed2_cell_center(cell);
+    fixed2_t goal     = path->points[path->current];
+    if (fixed2_equal(goal, centre) && path->current + 1 < path->count) {
+        goal = path->points[path->current + 1];
+    }
+    if (goal.x == centre.x && goal.y != centre.y) {
+        int y = cell.y + (goal.y > centre.y ? 1 : -1);
+        if (!L_MoveSpeed(map, 1, cell.x - 1, y) && !L_MoveSpeed(map, 1, cell.x + 1, y)) {
+            candidate.x = position.x;
+        }
+    } else if (goal.y == centre.y && goal.x != centre.x) {
+        int x = cell.x + (goal.x > centre.x ? 1 : -1);
+        if (!L_MoveSpeed(map, 1, x, cell.y - 1) && !L_MoveSpeed(map, 1, x, cell.y + 1)) {
+            candidate.y = position.y;
+        }
+    }
+    return candidate;
+}
+#endif
+
 bool P_ReplanUnit(const level_t *map, mobj_t *unit) {
     navpath_t path;
     fixed2_t position = fixed3_xy(unit->core.position);
@@ -106,6 +138,11 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
         const mobj_t *other = (const mobj_t *)th;
         if (other == unit || !ground_mover(other) || P_HarvesterDocked(other) ||
             P_HarvesterSharingVent(other)) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (unit->w2.march == W2_FOLLOW && unit->target == other) {
+            continue;
+        }
+#endif
         fixed2_t rel = fixed2_sub(mobj_xy(other), position);
         fixed_t need = radius + P_MobjRadius(other) + FIXED_LIT(0.1);
         fixed_t look = need + FIXED_LIT(1.2);
@@ -147,6 +184,9 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
     /* a one-cell lane has no lateral clearance. A sidestep that fits this tic
      * can still force the next plan back to the same cell centre forever. */
     const navpath_t *path = &unit->movement.path;
+    if (tight && !fixed2_equal(fixed3_xy(candidate), lane_step(&level, unit, fixed3_xy(candidate)))) {
+        return direction;
+    }
     if (tight && path->current < path->count) {
         fixed2_t next = path->points[path->current];
         if (fixed2_distance_squared64(from, next) <= FIXED_LIT_64(4.0) && !P_NavLineClear(&level, P_MobjMoveClass(unit), fixed3_xy(candidate), next, radius)) {
@@ -231,6 +271,14 @@ void P_SeparateUnits(const level_t *map) {
                 fixed_t weight_b = docked_b ? 0 : (docked_a ? FIXED_ONE : FIXED_ONE - share_a);
                 fixed2_t separated_a = fixed2_sub(a_position, fixed2_scale(unit_push, weight_a));
                 fixed2_t separated_b = fixed2_add(b_position, fixed2_scale(unit_push, weight_b));
+#ifdef RTS_MODULE_WARCRAFT_2
+                if (moving_a) {
+                    separated_a = lane_step(map, a, separated_a);
+                }
+                if (moving_b) {
+                    separated_b = lane_step(map, b, separated_b);
+                }
+#endif
                 if (weight_a > 0 && P_CheckPosition(map, a, separated_a)) {
                     fixed3_t before = a->core.position;
                     a->core.position = (fixed3_t){ separated_a.x, separated_a.y, before.z };

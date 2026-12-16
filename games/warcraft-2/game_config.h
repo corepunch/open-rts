@@ -10,6 +10,9 @@
 #define RTS_LOCAL_ALLEGIANCE 1
 #define RTS_MAX_PRODUCTION_QUEUE 9
 
+/* persistent movement orders from the CD dispatcher at 0x8436c */
+enum { W2_FOLLOW = 6, W2_ADVANCE = 10 };
+
 /* a frame of MAINDAT 278, up to and including the wait instruction */
 typedef struct {
     uint8_t row;

@@ -5,19 +5,19 @@
 /* Warcraft II's share of the engine's game hooks: orders only it has, the
  * state it adds to the lockstep checksum, and how it interrupts a unit. */
 
-bool w2_can_board(const mobj_t *passenger, const mobj_t *carrier) {
+bool        w2_can_board(const mobj_t *passenger, const mobj_t *carrier) {
     (void)carrier;
     return mobjinfo[passenger->type_id].w2.domain == W2_DOMAIN_LAND;
 }
 
-void w2_on_carrier_lost(mobj_t *passenger, mobj_t *carrier) {
+void        w2_on_carrier_lost(mobj_t *passenger, mobj_t *carrier) {
     (void)carrier;
     passenger->w2.buffs[W2_BUFF_ARMOR] = 0;
     P_DamageMobj(passenger, NULL, passenger->hp);
     P_RemoveMobj(passenger);
 }
 
-uint32_t G_ConsistencyExtra(uint32_t hash) {
+uint32_t    G_ConsistencyExtra(uint32_t hash) {
     hash = G_HashValue(hash, W2_CombatState());
     const w2_pud_t *pud = level.native_data;
     if (pud && pud->animation_hash) {
@@ -55,7 +55,7 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
 }
 
 /* a surrender command always applies to the issuing seat */
-bool     G_GameCommand(int player, const ticcmd_t *cmd) {
+bool        G_GameCommand(int player, const ticcmd_t *cmd) {
     if (cmd->order != TC_SUBMIT || cmd->product != W2_SUBMIT_SURRENDER || cmd->count || !netgame || !D_PlayerIsHuman(player) || level.outcome) {
         return false;
     }
@@ -74,75 +74,103 @@ bool     G_GameCommand(int player, const ticcmd_t *cmd) {
     return true;
 }
 
-bool     G_UnitCommandable(const mobj_t *unit) { return !unit->transport.boarded; }
+bool        G_UnitCommandable(const mobj_t *unit) {
+    return !unit->transport.boarded;
+}
 
-bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units,
-                       int count, mobj_t *target) {
-    switch (cmd->order) {
-    case TC_CANCEL_PRODUCTION:
-        for (int i = 0; i < count; ++i) W2_CancelProduction(units[i]);
-        return true;
-    case TC_BOARD:
-    case TC_UNLOAD:
-        for (int i = 0; i < count; ++i) {
-            if (cmd->order == TC_BOARD) W2_BoardOrder(units[i], target);
-            else if (cmd->target) W2_UnloadPassengerOrder(units[i], cmd->target, fixed3_xy(cmd->position));
-            else W2_UnloadOrder(units[i], fixed3_xy(cmd->position));
-        }
-        return true;
-    case TC_SPELL:
-        for (int i = 0; i < count; ++i) W2_CastOrder(units[i], cmd->product, target, cmd->position);
-        return true;
-    case TC_REPAIR:
-        for (int i = 0; i < count; ++i) W2_RepairOrder(units[i], target);
-        return true;
-    case TC_STAND_GROUND: {
-        ticcmd_t stop = *cmd;
-        stop.order = TC_STOP;
-        G_RunTiccmd(player, &stop);
-        for (int i = 0; i < count; ++i) units[i]->w2.stand_ground = true;
-        return true;
+/* special orders replace an escort or patrol only after acceptance */
+static void end_march(mobj_t *unit, ticorder_t next) {
+    unit->target    = NULL;
+    unit->w2.march  = 0;
+    unit->move_only = false;
+    if (next != TC_ATTACK_GROUND) {
+        unit->w2.ground.active = false;
     }
-    case TC_RETURN_GOODS:
-        for (int i = 0; i < count; ++i) W2_ReturnGoods(units[i]);
-        return true;
-    case TC_ATTACK_GROUND:
-        if (!L_Contains(&level, cmd->position.x >> FIXED_FRAC_BITS, cmd->position.y >> FIXED_FRAC_BITS))
-            return true;
-        for (int i = 0; i < count; ++i) W2_GroundOrder(units[i], cmd->position);
-        return true;
-    case TC_CONSTRUCT: {
-        if (cmd->product == 0) {
-            for (int i = 0; i < count; ++i) W2_CancelConstruction(units[i]);
-            return true;
-        }
-        ivec2_t cell = {cmd->position.x >> FIXED_FRAC_BITS, cmd->position.y >> FIXED_FRAC_BITS};
-        if (cmd->product > 0 && cmd->product <= UINT16_MAX)
-            W2_ConstructOrder(units[0], (uint16_t)cmd->product, cell);
-        return true;
-    }
-    default:
-        return false;
+    if (next != TC_WAYPOINT) {
+        unit->waypoints = (waypoints_t){0};
     }
 }
 
-void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, bool late) {
-    bool interrupts = late ? cmd->order == TC_ORDER :
-        cmd->order == TC_STOP || cmd->order == TC_MOVE || cmd->order == TC_ATTACK ||
-        cmd->order == TC_PATH || cmd->order == TC_WAYPOINT;
-    if (!interrupts) return;
+bool        G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target) {
+    if (cmd->order == TC_ORDER || cmd->order == TC_MOVE || (cmd->order == TC_ATTACK && !cmd->target) || (cmd->order == TC_PATH && cmd->path.mode == WP_BACKTRACK && cmd->path.count == 1)) {
+        w2_move_order(cmd, units, count, target);
+        return true;
+    }
+    if (cmd->order == TC_STAND_GROUND) {
+        ticcmd_t stop = *cmd;
+        stop.order = TC_STOP;
+        G_RunTiccmd(player, &stop);
+        for (int i = 0; i < count; ++i) {
+            units[i]->w2.stand_ground = true;
+        }
+        return true;
+    }
+    if (cmd->order == TC_CONSTRUCT && cmd->product) {
+        if (cmd->product > 0 && cmd->product <= UINT16_MAX && W2_ConstructOrder(units[0], (uint16_t)cmd->product, fixed2_cell(fixed3_xy(cmd->position)))) {
+            end_march(units[0], cmd->order);
+        }
+        return true;
+    }
+    if (cmd->order == TC_ATTACK_GROUND && !L_Contains(&level, fixed_floor_int(cmd->position.x), fixed_floor_int(cmd->position.y))) {
+        return true;
+    }
     for (int i = 0; i < count; ++i) {
-        W2_InterruptRepair(units[i]); W2_InterruptHarvest(units[i]); W2_InterruptBuild(units[i]);
-        units[i]->w2.stand_ground = false;
-        units[i]->w2.ground.active = false;
-        units[i]->w2.cast.spell = 0;
+        mobj_t *unit     = units[i];
+        bool    accepted = false;
+        switch (cmd->order) {
+        case TC_CANCEL_PRODUCTION:
+            W2_CancelProduction(unit);
+            break;
+        case TC_CONSTRUCT:
+            W2_CancelConstruction(unit);
+            break;
+        case TC_BOARD:
+            accepted = W2_BoardOrder(unit, target);
+            break;
+        case TC_UNLOAD:
+            accepted = cmd->target ? W2_UnloadPassengerOrder(unit, cmd->target, fixed3_xy(cmd->position)) : W2_UnloadOrder(unit, fixed3_xy(cmd->position));
+            break;
+        case TC_SPELL:
+            accepted = W2_CastOrder(unit, cmd->product, target, cmd->position);
+            break;
+        case TC_REPAIR:
+            accepted = W2_RepairOrder(unit, target);
+            break;
+        case TC_RETURN_GOODS:
+            accepted = W2_ReturnGoods(unit);
+            break;
+        case TC_ATTACK_GROUND:
+            accepted = W2_GroundOrder(unit, cmd->position);
+            break;
+        default:
+            return false;
+        }
+        if (accepted) {
+            end_march(unit, cmd->order);
+        }
+    }
+    return true;
+}
+
+void        G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, bool late) {
+    bool interrupts = late ? cmd->order == TC_ORDER : cmd->order == TC_STOP || cmd->order == TC_MOVE || cmd->order == TC_ATTACK || cmd->order == TC_PATH || cmd->order == TC_WAYPOINT;
+    if (!interrupts) {
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        W2_InterruptRepair(units[i]);
+        W2_InterruptHarvest(units[i]);
+        W2_InterruptBuild(units[i]);
         P_InterruptBoarding(units[i]);
+        end_march(units[i], cmd->order);
+        units[i]->w2.stand_ground     = false;
+        units[i]->w2.cast.spell       = 0;
         units[i]->transport.unloading = false;
     }
 }
 
 /* hidden workers contribute sight only from inside a gold mine */
-bool G_SightRadius(const mobj_t *actor, int *radius) {
+bool        G_SightRadius(const mobj_t *actor, int *radius) {
     if (actor->transport.boarded || (P_MobjIsHidden(actor) && (actor->harvest.phase != HARVEST_PHASE_MINING || actor->harvest.resource_type != 0))) {
         return false;
     }
@@ -150,23 +178,28 @@ bool G_SightRadius(const mobj_t *actor, int *radius) {
     return true;
 }
 
-bool G_ViewerSees(const mobj_t *target, int owner, int team) {
+bool        G_ViewerSees(const mobj_t *target, int owner, int team) {
     (void)team;
     return owner >= 0 && W2_VisibleTo(target, owner);
 }
 
-bool G_GameHarvestAt(mobj_t *const *units, int count, fixed2_t position, bool *issued) {
+bool        G_GameHarvestAt(mobj_t *const *units, int count, fixed2_t position, bool *issued) {
     *issued = false;
-    for (int i = 0; i < count; ++i) *issued = W2_HarvestOrder(units[i], position) || *issued;
+    for (int i = 0; i < count; ++i) {
+        if (W2_HarvestOrder(units[i], position)) {
+            end_march(units[i], TC_HARVEST);
+            *issued = true;
+        }
+    }
     return true;
 }
 
 /* Archers, axethrowers, knights and ogres trained after their elite research
  * leave the barracks as rangers, berserkers, paladins and ogre-magi. */
-void G_UnitProduced(mobj_t *unit, const mobj_t *producer) {
+void        G_UnitProduced(mobj_t *unit, const mobj_t *producer) {
     (void)producer;
     W2_UpgradeUnit(unit);
     W2_TallyProduced(unit);
 }
 
-void G_UnitKilled(mobj_t *victim, mobj_t *killer) { W2_TallyKill(victim, killer); }
+void        G_UnitKilled(mobj_t *victim, mobj_t *killer) { W2_TallyKill(victim, killer); }

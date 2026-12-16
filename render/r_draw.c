@@ -1497,6 +1497,11 @@ static void order_selected_at(app_t *app, const level_t *map,
     screen_to_map_grid_point(app, map, mouse.x, mouse.y, &goal.x, &goal.y);
     int target = R_PickUnit(app, map, units, unit_count, fallback_sprite, cache,
                               game_info, mouse.x, mouse.y, -1);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* each selected worker, fighter or transport resolves the same click
+     * independently on the simulation tic */
+    G_SelectedTiccmd(TC_ORDER, units, unit_count, fixed2_from_fvec2(goal), target >= 0 ? units[target]->id : 0);
+#else
     bool attack = target >= 0 && units[target]->owner != consoleplayer && units[target]->hp > 0;
     ticorder_t order = TC_ORDER;
     if (attack) {
@@ -1524,6 +1529,7 @@ static void order_selected_at(app_t *app, const level_t *map,
     /* An own target goes along too: StarCraft infantry board a Bunker. */
     G_SelectedTiccmd(attack ? TC_ATTACK : order, units, unit_count, fixed2_from_fvec2(goal),
                      attack || (target >= 0 && units[target]->owner == consoleplayer) ? units[target]->id : 0);
+#endif
 }
 
 void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_count,

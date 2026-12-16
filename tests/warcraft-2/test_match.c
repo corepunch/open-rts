@@ -193,6 +193,32 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
         }
         CHECK(worker[p]->movement.order_arrived || P_HasMoveOrder(worker[p]));
     }
+    if (start) {
+        /* let both newly trained fighters escort their workers and then
+         * start a two-unit patrol through the actual network command path */
+        mobj_t *troops[] = {worker[player], owned(player, MT_FOOTMAN + player)};
+        P_MobjSetSelected(troops[1], true);
+        CHECK(G_SelectedTiccmd(TC_ORDER, &troops[1], 1, fixed3_xy(troops[0]->core.position), troops[0]->id));
+        end += 45;
+        while (gametic < end) {
+            CHECK(advance(model, &digest, deadline));
+        }
+        for (int p = 0; p < 2; ++p) {
+            mobj_t *fighter = owned(p, MT_FOOTMAN + p);
+            CHECK(fighter && fighter->w2.march == W2_FOLLOW && fighter->target == worker[p]);
+        }
+        waypoints_t route = {.count = 1, .mode = WP_BACKTRACK, .points = {{40, player ? 52 : 29}}};
+        P_MobjSetSelected(troops[0], true);
+        CHECK(G_PathOrder(troops, 2, &route));
+        end += 90;
+        while (gametic < end) {
+            CHECK(advance(model, &digest, deadline));
+        }
+        for (int p = 0; p < 2; ++p) {
+            mobj_t *fighter = owned(p, MT_FOOTMAN + p);
+            CHECK(fighter && !fighter->target && !fighter->w2.march && fighter->waypoints.count == 2 && worker[p]->waypoints.count == 2);
+        }
+    }
     if (player) {
         CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_SUBMIT, .product = W2_SUBMIT_SURRENDER}));
     }
@@ -200,7 +226,7 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
         CHECK(advance(model, &digest, deadline));
     }
     CHECK(level.outcome == (player ? OUTCOME_DEFEAT : OUTCOME_VICTORY));
-    return finish(model, player, read_fd, write_fd, map, "training, movement and surrender", digest);
+    return finish(model, player, read_fd, write_fd, map, start ? "construction, training, escort, patrol and surrender" : "training, movement and surrender", digest);
 }
 
 int            main(int argc, char **argv) {

@@ -292,8 +292,11 @@ static bool share_route(const level_t *map, const mobj_t *leader, mobj_t *unit, 
     return true;
 }
 
-void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
-                   fixed2_t goal_position) {
+void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count, fixed2_t goal_position) {
+    P_MoveUnitsToSlots(map, units, unit_count, goal_position, NULL);
+}
+
+void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int unit_count, fixed2_t goal_position, const fixed2_t *destinations) {
     int selected_count = 0;
     for (int i = 0; i < unit_count; ++i) {
         if (units[i]->hp <= 0 || (units[i]->traits & MF_MOBILE) == 0) continue;
@@ -301,7 +304,7 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
             units[i]->harvest.target = -1;
             units[i]->harvest.timer_ms = 0;
             units[i]->harvest.phase = 0;
-            P_MoveUnitTo(map, units[i], goal_position);
+            P_MoveUnitTo(map, units[i], destinations ? destinations[i] : goal_position);
             continue;
         }
         selected_count++;
@@ -315,7 +318,9 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
             lead_class = P_MobjMoveClass(units[i]);
             break;
         }
-    if (!find_nearest_walkable_cell(map, lead_class, goal, 8, &goal)) return;
+    if (!destinations && !find_nearest_walkable_cell(map, lead_class, goal, 8, &goal)) {
+        return;
+    }
 
     int formation_columns = selected_count < 3 ? selected_count : 3;
     int formation_rows = (selected_count + formation_columns - 1) / formation_columns;
@@ -333,22 +338,29 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
         unit->harvest.target = -1;
         unit->harvest.timer_ms = 0;
         unit->harvest.phase = 0;
-        int cls = P_MobjMoveClass(unit);
-        int row = selected_index / formation_columns;
-        int row_start = row * formation_columns;
-        int row_count = selected_count - row_start;
-        if (row_count > formation_columns) row_count = formation_columns;
-        int col = selected_index - row_start;
-        fixed_t spacing = fixed_mul32(P_MobjRadius(unit), FIXED_LIT(2.1));
-        fixed_t offset_x = fixed_mul32((2 * col - (row_count - 1)) * (FIXED_ONE / 2), spacing);
-        fixed_t offset_y = fixed_mul32((2 * row - (formation_rows - 1)) * (FIXED_ONE / 2), spacing);
-        fixed2_t slot = fixed2_add(goal_position, (fixed2_t){ offset_x, offset_y });
+        int      cls  = P_MobjMoveClass(unit);
+        fixed2_t slot = goal_position;
+        if (destinations) {
+            slot = destinations[i];
+        } else {
+            int row       = selected_index / formation_columns;
+            int row_start = row * formation_columns;
+            int row_count = selected_count - row_start;
+            if (row_count > formation_columns) {
+                row_count = formation_columns;
+            }
+            int     col      = selected_index - row_start;
+            fixed_t spacing  = fixed_mul32(P_MobjRadius(unit), FIXED_LIT(2.1));
+            fixed_t offset_x = fixed_mul32((2 * col - (row_count - 1)) * (FIXED_ONE / 2), spacing);
+            fixed_t offset_y = fixed_mul32((2 * row - (formation_rows - 1)) * (FIXED_ONE / 2), spacing);
+            slot = fixed2_add(goal_position, (fixed2_t){offset_x, offset_y});
+        }
         if (!P_CheckPosition(map, unit, slot) ||
             position_overlaps_reserved_goal(units, unit_count, i, slot, P_MobjRadius(unit), order_id)) {
-            fixed2_t adjusted = P_NavNodePoint(map, cls, P_NavNodeAt(map, cls, fixed2_cell_center(goal)));
-            if (!find_nearest_position(map, cls, units, unit_count, i, order_id, adjusted,
-                                       P_MobjRadius(unit), 8, &adjusted))
+            fixed2_t adjusted = P_NavNodePoint(map, cls, P_NavNodeAt(map, cls, destinations ? slot : fixed2_cell_center(goal)));
+            if (!find_nearest_position(map, cls, units, unit_count, i, order_id, adjusted, P_MobjRadius(unit), 8, &adjusted)) {
                 find_nearest_position(map, cls, NULL, 0, -1, 0, adjusted, P_MobjRadius(unit), 8, &adjusted);
+            }
             slot = adjusted;
         }
         slots[i] = slot;
@@ -378,9 +390,9 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
                 continue;
             }
             bool done = false;
-            if (pass == 1 && leader_planned && selected_count >= SHARE_MIN_GROUP &&
-                !units[leader]->movement.plan_pending)
+            if (!destinations && pass == 1 && leader_planned && selected_count >= SHARE_MIN_GROUP && !units[leader]->movement.plan_pending) {
                 done = share_route(map, units[leader], unit, slots[i]);
+            }
             if (!done) done = assign_route(map, unit, slots[i], soft);
             if (!done) { P_ClearMove(unit); unit->movement.order_id = 0; }
             else if (pass == 0) leader_planned = unit->movement.path.count > 0;

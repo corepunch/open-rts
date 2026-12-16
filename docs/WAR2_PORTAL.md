@@ -117,8 +117,8 @@ uses a temporary directory for the extracted maps.
 | CD mission | Human victory tic | Orc victory tic |
 | --- | ---: | ---: |
 | 1. Three farms and a barracks | 16,171 | 15,631 |
-| 2. Rescue and escort | 4,681 | 6,391 |
-| 3. Shipyard and four platforms | 48,001 | 48,541 |
+| 2. Rescue and escort | 4,981 | 7,291 |
+| 3. Shipyard and four platforms | 48,031 | 48,541 |
 
 - Human 2 and 10 keep the initial prisoners' object IDs so a starting
   archer or a newly trained worker cannot stand in for the prisoner. The

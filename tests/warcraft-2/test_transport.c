@@ -171,6 +171,11 @@ static int allies(void) {
     uint32_t ids[9];
     CHECK(ally->transport.boarded && ally->transport.carrier == ship->id && !enemy->transport.boarded);
     CHECK(aboard(ship, ids) == 1 && ids[0] == ally->id);
+    mobj_t  *footman = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 12.5), 0, ALLEGIANCE_PLAYER);
+    ticcmd_t click   = {.order = TC_ORDER, .count = 1, .units = {footman->id}, .target = ship->id, .position = ship->core.position};
+    G_RunTiccmd(0, &click);
+    P_Ticker();
+    CHECK(footman->transport.boarded && footman->transport.carrier == ship->id && aboard(ship, ids) == 2);
     P_FreeLevel(&level);
     return 0;
 }

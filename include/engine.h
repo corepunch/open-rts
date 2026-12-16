@@ -3134,6 +3134,7 @@ bool P_SteerProgress(const level_t *map, mobj_t *unit, bool moved);
 bool P_ReplanUnit(const level_t *map, mobj_t *unit);
 void P_SeparateUnits(const level_t *map);
 void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int count, fixed2_t goal);
+void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int count, fixed2_t goal, const fixed2_t *destinations);
 bool P_HarvestUnitsAt(const level_t *map, mobj_t *const *units, int count,
                       fixed2_t goal, bool queued_execution);
 /* Return cargo to destination, or the nearest usable depot when NULL. */

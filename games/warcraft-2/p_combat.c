@@ -79,27 +79,144 @@ int             W2_AttackDamage(const mobj_t *attacker, const mobj_t *target, ui
     return w2_hit_damage(W2_BasicDamage(attacker), W2_PiercingDamage(attacker), W2_Armor(target), roll);
 }
 
+/* 0x2a920 compares the smaller tile offset to half the larger one,
+ * rounded down. 0x2a9b0 aims a tile into buildings. 0x2aa08 presents
+ * the appropriate side of a surface ship without turning its shot. */
+angle_t         W2_AttackAngle(const mobj_t *unit, const mobj_t *target, bool hull) {
+    irect_t source = P_MobjCells(unit);
+    ivec2_t point  = fixed2_cell(fixed3_xy(unit->w2.ground.position));
+    if (target) {
+        irect_t cells  = P_MobjCells(target);
+        int     offset = (mobjinfo[target->type_id].w2.flags & W2_STRUCTURE) && !(mobjinfo[unit->type_id].w2.flags & W2_STRUCTURE);
+        point = (ivec2_t){cells.x + offset, cells.y + offset};
+    }
+    int dx     = point.x - source.x;
+    int dy     = point.y - source.y;
+    int x      = abs(dx);
+    int y      = abs(dy);
+    int facing = dx < 0 ? 6 : 2;
+    if (x < y && (!x || x < y / 2)) {
+        facing = dy < 0 ? 0 : 4;
+    } else if (y && y >= x / 2) {
+        facing += (dx < 0) == (dy < 0) ? 1 : -1;
+    }
+    if (hull && (mobjinfo[unit->type_id].w2.attributes & W2_SIDE_ATTACK)) {
+        /* one bit per previous direction in each row of 0x834d9 */
+        static const uint8_t clockwise[] = {0x1e, 0x3c, 0x3c, 0xf0, 0xe0, 0xc3, 0xc3, 0x0f};
+        int previous = angle_to_direction(unit->core.angle, 8, ANG90, true);
+        facing = (facing + ((clockwise[facing] & (1 << previous)) ? 2 : 6)) & 7;
+    }
+    return direction_to_angle(facing, 8, ANG90, true);
+}
+
+/* UDTA 0x98920 uses one occupied cell for mobile combat targets.
+ * The two-cell clearance used by ships for navigation is independent. */
+static irect_t  target_area(const mobj_t *unit) {
+    irect_t area = P_MobjCells(unit);
+    if (mobjinfo[unit->type_id].w2.flags & W2_MOBILE) {
+        area.w = 1;
+        area.h = 1;
+    }
+    return area;
+}
+
+/* 0x1f990 measures the distance from an attacker's anchor, bounding
+ * each coordinate separately against the target building. */
+static int      target_distance(irect_t from, irect_t to) {
+    int dx = from.x - to.x;
+    int dy = from.y - to.y;
+    dx = dx <= 0 ? -dx : dx >= (to.w & ~1) ? dx - to.w + 1 : abs(dx - to.w / 2);
+    dy = dy <= 0 ? -dy : dy >= (to.h & ~1) ? dy - to.h + 1 : abs(dy - to.h / 2);
+    return dx > dy ? dx : dy;
+}
+
+/* 0x18a50 includes the far row and column of a tower in the search.
+ * 0x189dc admits any building overlapping that rectangle. */
+static bool     in_box(irect_t from, irect_t to, int range) {
+    return to.x + to.w > from.x - range && to.y + to.h > from.y - range && to.x < from.x + from.w + range && to.y < from.y + from.h + range;
+}
+
+bool            W2_InAttackRange(const mobj_t *unit, const mobj_t *target, int reach) {
+    irect_t from = target_area(unit);
+    irect_t to   = target_area(target);
+    if (mobjinfo[unit->type_id].w2.flags & W2_STRUCTURE) {
+        return in_box(from, to, reach);
+    }
+    return target_distance(from, to) <= reach;
+}
+
+/* 0x1931c records the first hostile source. 0x18e88 calls idle fighters
+ * of the same owner, including when a worker or a building was hit. The
+ * row search in 0x18650 starts three rows above the expanded footprint. */
+void            W2_AlertDefenders(mobj_t *victim, mobj_t *source) {
+    if (!source || source->remove || source->hp <= 0 || victim->owner >= 8 || source->owner >= 8 || victim->type_id > W2_TYPE_COUNT || source->type_id > W2_TYPE_COUNT || victim->owner == source->owner || P_IsAlly(victim, source) || !P_VisibleTo(victim, source)) {
+        return;
+    }
+    bool computer = !D_PlayerIsHuman(victim->owner);
+    if (!computer && (mobjinfo[source->type_id].w2.flags & W2_STRUCTURE)) {
+        return;
+    }
+    /* the saved general target is otherwise used for a follower's leader */
+    if (victim->w2.march != W2_FOLLOW) {
+        if (victim->target && !victim->target->remove && victim->target->hp > 0) {
+            return;
+        }
+        victim->target = source;
+    }
+    irect_t area  = target_area(victim);
+    int     reach = computer ? 13 : (mobjinfo[victim->type_id].w2.flags & W2_SEA) ? 4 : 2;
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        mobj_t *guard = (mobj_t *)th;
+        if (th->function != P_MobjThinker || guard == victim || guard->owner != victim->owner || guard->remove || guard->hp <= 0 || (guard->traits & (MF_MOBILE | MF_ATTACK | MF_NOAUTOTARGET | MF_NOBLOCKMAP)) != (MF_MOBILE | MF_ATTACK)) {
+            continue;
+        }
+        if (guard->w2.stand_ground || guard->w2.cast.spell || guard->w2.ground.active || guard->waypoints.count || guard->transport.carrier || P_HasMoveOrder(guard) || (guard->attack.target && guard->attack.target->hp > 0)) {
+            continue;
+        }
+        if ((mobjinfo[guard->type_id].w2.attributes & (W2_COWARD | W2_VOLATILE)) || !P_CanTarget(guard, source)) {
+            continue;
+        }
+        irect_t cell = P_MobjCells(guard);
+        if (cell.x < area.x - reach || cell.x >= area.x + area.w + reach || cell.y < area.y - reach - 3 || cell.y >= area.y + area.h + reach) {
+            continue;
+        }
+        /* posted defenders have the stricter four-tile limit at 0x190bd */
+        if (computer && w2_guarding(guard) && target_distance(cell, area) > 4) {
+            continue;
+        }
+        guard->attack.target = source;
+    }
+}
+
 /* CD 0x18a50 chooses the search rectangle. 0x1889c scores eligible targets
  * by threat, priority and a distance penalty. Ties keep the first candidate. */
-mobj_t *W2_AcquireTarget(const mobj_t *attacker, bool react) {
+mobj_t         *W2_AcquireTarget(const mobj_t *attacker, bool react) {
     const w2_stats_t *stats = &mobjinfo[attacker->type_id].w2;
     int               reach = fixed_floor_int(W2_AttackRange(attacker));
     int               range = reach;
     if (react && (attacker->traits & MF_MOBILE) && !attacker->w2.stand_ground) {
-        range = D_PlayerIsHuman(attacker->owner) ? stats->reaction_range.person : stats->reaction_range.computer;
-        if (range < reach) {
-            range = reach;
+        if (!D_PlayerIsHuman(attacker->owner)) {
+            range = stats->reaction_range.computer;
+        } else if (attacker->waypoints.count || P_HasMoveOrder(attacker)) {
+            range = stats->reaction_range.person;
         }
     }
-    mobj_t *best = NULL;
-    int     high = 0;
+    irect_t from    = target_area(attacker);
+    int     kind    = stats->projectile;
+    int     minimum = kind == W2_FX_ROCK || kind == W2_FX_BOLT ? 2 : kind == W2_FX_CANNON || kind == W2_FX_BIG_CANNON ? 1 : 0;
+    mobj_t *best    = NULL;
+    int     high    = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *candidate = (mobj_t *)th;
         if (th->function != P_MobjThinker || candidate->type_id > W2_TYPE_COUNT || candidate->allegiance == ALLEGIANCE_NEUTRAL || !P_CanTarget(attacker, candidate)) {
             continue;
         }
-        int distance = W2_Distance(attacker, candidate);
-        if (distance > range || distance < stats->min_attack_range || !P_VisibleTo(attacker, candidate)) {
+        irect_t to = target_area(candidate);
+        if (!in_box(from, to, range)) {
+            continue;
+        }
+        int distance = target_distance(from, to);
+        if (distance < minimum || !P_VisibleTo(attacker, candidate)) {
             continue;
         }
         bool armed = (candidate->traits & MF_ATTACK) != 0;
@@ -123,62 +240,53 @@ mobj_t *W2_AcquireTarget(const mobj_t *attacker, bool react) {
     return best;
 }
 
-/* Siege, ships and towers whose weapon splashes: Wargus lists them for
- * attack-ground. A melee blow or an arrow has no point to land on. */
-bool W2_CanAttackGround(const mobj_t *unit) {
-    if (!unit || unit->remove || unit->hp <= 0 || !(unit->traits & MF_ATTACK) ||
-        unit->type_id == 0 || unit->type_id >= NUMMOBJTYPES || W2_UnderConstruction(unit)) return false;
-    int shot = mobjinfo[unit->type_id].w2.projectile;
-    return shot > W2_FX_NONE && shot < W2_FX_COUNT && w2_effects[shot].range > 0;
+/* 0x367a7 admits only types with bit 0x4000 for orders 17 and 18 */
+bool            W2_CanAttackGround(const mobj_t *unit) {
+    return unit && !unit->remove && unit->hp > 0 && (unit->traits & MF_ATTACK) && unit->type_id > 0 && unit->type_id < NUMMOBJTYPES && (mobjinfo[unit->type_id].w2.attributes & W2_GROUND_ATTACK);
 }
 
-/* A wall tile is attackable by any fighter (Stratagus DoRightButton_Attack). */
-static bool can_ground(const mobj_t *unit, fixed3_t point) {
-    if (W2_CanAttackGround(unit)) return true;
-    return unit && !unit->remove && unit->hp > 0 && (unit->traits & MF_ATTACK) &&
-           unit->type_id > 0 && unit->type_id < NUMMOBJTYPES && !W2_UnderConstruction(unit) &&
-           W2_WallAt(fixed2_cell(fixed3_xy(point)));
+static bool     ground_in_reach(const mobj_t *unit, fixed3_t point) {
+    irect_t from  = target_area(unit);
+    ivec2_t to    = fixed2_cell(fixed3_xy(point));
+    int     reach = fixed_floor_int(W2_AttackRange(unit));
+    return abs(from.x - to.x) <= reach && abs(from.y - to.y) <= reach;
 }
 
-/* Reach is whole tiles, as the unit's attack range and minimum are. */
-static bool ground_in_reach(const mobj_t *unit, fixed3_t point) {
-    ivec2_t from = fixed2_cell(fixed3_xy(unit->core.position));
-    ivec2_t to = fixed2_cell(fixed3_xy(point));
-    int dx = abs(from.x - to.x), dy = abs(from.y - to.y);
-    int distance = dx > dy ? dx : dy;
-    return distance <= fixed_floor_int(W2_AttackRange(unit)) &&
-           distance >= mobjinfo[unit->type_id].w2.min_attack_range;
-}
-
-/* A new order drops whatever the unit was doing, as TC_ATTACK does, and
- * stops it chasing or picking up units: it fires at the point only. */
-bool W2_GroundOrder(mobj_t *unit, fixed3_t point) {
-    if (!can_ground(unit, point)) return false;
+bool            W2_GroundOrder(mobj_t *unit, fixed3_t point) {
+    ivec2_t cell = fixed2_cell(fixed3_xy(point));
+    bool    wall = !W2_CanAttackGround(unit);
+    if (!L_Contains(&level, cell.x, cell.y) || (wall && (!unit || unit->remove || unit->hp <= 0 || !(unit->traits & MF_ATTACK) || W2_UnderConstruction(unit) || !W2_WallAt(cell)))) {
+        return false;
+    }
     W2_InterruptRepair(unit);
     W2_InterruptHarvest(unit);
     W2_InterruptBuild(unit);
-    unit->transport.carrier = 0;
+    unit->transport.carrier   = 0;
     unit->transport.unloading = false;
-    unit->w2.stand_ground = false;
-    unit->w2.cast.spell = 0;
-    unit->waypoints = (waypoints_t){0};
-    unit->attack.target = NULL;
-    unit->harvest.target = -1;
-    unit->harvest.base = NULL;
-    unit->harvest.phase = 0;
-    unit->harvest.timer_ms = 0;
+    unit->w2.stand_ground     = false;
+    unit->w2.cast.spell       = 0;
+    unit->waypoints           = (waypoints_t){0};
+    unit->attack.target       = NULL;
+    unit->harvest.target      = -1;
+    unit->harvest.base        = NULL;
+    unit->harvest.phase       = 0;
+    unit->harvest.timer_ms    = 0;
     P_ClearMove(unit);
-    unit->w2.ground.active = true;
-    unit->w2.ground.position = point;
+    unit->movement.order_id      = 0;
+    unit->movement.order_arrived = false;
+    unit->w2.ground.active       = true;
+    unit->w2.ground.wall         = wall;
+    unit->w2.ground.delay        = 3;
+    unit->w2.ground.position     = fixed3_from_fixed2(fixed2_cell_center(cell), 0);
     return true;
 }
 
-/* The shot itself: the release frame of the attack row, once, then idle. */
-static void fire_ground(mobj_t *unit) {
+/* 0x10ed8 releases a shot. The callback at 0x19aa4 repeats order 17. */
+static void     fire_ground(mobj_t *unit) {
     fixed3_t point = unit->w2.ground.position;
-    bool reached = ground_in_reach(unit, point);
-    unit->w2.ground.active = false;
-    if (!reached) return;
+    if (unit->w2.ground.delay || !ground_in_reach(unit, point)) {
+        return;
+    }
     S_ActorSound(unit, SE_ATTACK);
     unit->w2.buffs[W2_BUFF_INVISIBLE] = 0;
     /* 0x10ed8 rolls against no defender for a direct wall order */
@@ -188,49 +296,73 @@ static void fire_ground(mobj_t *unit) {
             w2_strike_wall(cell, W2_AttackDamage(unit, NULL, W2_ROLL_HIT));
         }
     }
-    /* A wall order lasts until the wall falls (Stratagus attack-tile order); only
-     * a splash weapon's attack-ground is a single shot. */
-    if (!W2_CanAttackGround(unit)) unit->w2.ground.active = W2_WallAt(fixed2_cell(fixed3_xy(point)));
 }
 
-/* Walk until the point is in reach, then enter the attack row. A unit that
- * cannot move to it, or a point it cannot see, gives the order up. */
-void W2_TickGroundAttack(mobj_t *unit) {
-    if (!unit->w2.ground.active) return;
-    if (!can_ground(unit, unit->w2.ground.position)) { unit->w2.ground.active = false; return; }
-    if (states[unit->core.state_id].group == W2_GROUP_ATTACK) return;
+void            W2_TickGroundAttack(mobj_t *unit) {
+    if (!unit->w2.ground.active) {
+        return;
+    }
     fixed3_t point = unit->w2.ground.position;
+    if (unit->w2.ground.wall && !W2_WallAt(fixed2_cell(fixed3_xy(point)))) {
+        unit->w2.ground.active  = false;
+        unit->movement.order_id = 0;
+        P_ClearMove(unit);
+        return;
+    }
+    if (unit->w2.ground.delay) {
+        --unit->w2.ground.delay;
+        return;
+    }
+    if (states[unit->core.state_id].group == W2_GROUP_ATTACK) {
+        return;
+    }
     if (ground_in_reach(unit, point)) {
         int attack = mobjinfo[unit->type_id].missilestate;
-        if (!attack) { unit->w2.ground.active = false; return; }
+        if (!attack) {
+            unit->w2.ground.active = false;
+            return;
+        }
         P_ClearMove(unit);
-        fixed2_t facing = fixed2_sub(fixed3_xy(point), fixed3_xy(unit->core.position));
-        unit->core.angle = P_PointToAngle(facing.x, facing.y);
+        unit->movement.order_id = 0;
+        unit->core.angle        = W2_AttackAngle(unit, NULL, true);
         P_SetMobjState(unit, attack);
         return;
     }
-    if (P_HasMoveOrder(unit)) return;
-    if (!(unit->traits & MF_MOBILE)) { unit->w2.ground.active = false; return; }
-    if (P_MoveUnitTo(&level, unit, fixed3_xy(point))) return;
-    /* A wall cell is solid: walk to a free cell beside it instead. */
+    if (P_HasMoveOrder(unit)) {
+        return;
+    }
+    if (!(unit->traits & MF_MOBILE) || unit->movement.order_arrived) {
+        unit->w2.ground.active = false;
+        return;
+    }
+    if (P_MoveUnitTo(&level, unit, fixed3_xy(point))) {
+        return;
+    }
+    /* a wall cell is solid. Walk beside it if the direct route failed. */
     ivec2_t wall = fixed2_cell(fixed3_xy(point));
-    static const ivec2_t around[8] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}, {-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-    if (W2_WallAt(wall))
-        for (int i = 0; i < 8; ++i) {
-            ivec2_t cell = ivec2_add(wall, around[i]);
-            if (L_Contains(&level, cell.x, cell.y) && !level.blocked[L_Index(&level, cell.x, cell.y)] &&
-                P_MoveUnitTo(&level, unit, fixed2_cell_center(cell))) return;
+    if (W2_WallAt(wall)) {
+        fixed2_t bay;
+        if (P_ApproachFootprint(unit, wall, (isize2_t){1, 1}, &bay) && P_MoveUnitTo(&level, unit, bay)) {
+            return;
         }
+    }
     unit->w2.ground.active = false;
 }
 
-/* The blow of the attack row: the target may have moved since the windup. */
-void A_W2_Attack(mobj_t *unit) {
-    if (unit && unit->w2.cast.spell) { A_W2_Cast(unit); return; }
-    if (unit && unit->w2.ground.active) { fire_ground(unit); return; }
+/* the target may have moved since the windup */
+void            A_W2_Attack(mobj_t *unit) {
+    if (unit && unit->w2.cast.spell) {
+        A_W2_Cast(unit);
+        return;
+    }
+    if (unit && unit->w2.ground.active) {
+        fire_ground(unit);
+        return;
+    }
     mobj_t *target = unit ? unit->attack.target : NULL;
-    if (!target || target->remove || target->hp <= 0 || unit->hp <= 0 ||
-        !P_CanTarget(unit, target) || !P_InAttackRange(unit, target)) return;
+    if (!target || target->remove || target->hp <= 0 || unit->hp <= 0 || !P_CanTarget(unit, target) || !P_InAttackRange(unit, target)) {
+        return;
+    }
     if (W2_CanCast(unit, W2_SPELL_DEMOLISH)) {
         unit->w2.cast.spell = W2_SPELL_DEMOLISH;
         unit->w2.cast.position = unit->core.position;
@@ -246,7 +378,7 @@ void A_W2_Attack(mobj_t *unit) {
 }
 
 /* A destroyed building stops blocking its cells. */
-void A_W2_Collapse(mobj_t *unit) {
+void            A_W2_Collapse(mobj_t *unit) {
     if (!unit || unit->type_id == 0 || unit->type_id >= NUMMOBJTYPES) return;
     isize2_t foot = mobjinfo[unit->type_id].w2.footprint;
     if (foot.w <= 0 || foot.h <= 0 || !level.cell_solid) return;

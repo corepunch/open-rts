@@ -263,7 +263,42 @@ static int test_income_and_training(void) {
     return 0;
 }
 
-int main(void) {
+/* the mine sprite may be picked outside its footprint. Keep its ID for
+ * the worker, dispatch the other group member as a walker and let the
+ * player choose a depot farther away than the automatic one. */
+static int test_context(void) {
+    fixture(false);
+    mine(500);
+    mobj_t  *source = P_MobjById(level.resource_vents[0].source_id);
+    mobj_t  *guard  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(8.5, 9.5), 0), MT_FOOTMAN);
+    mobj_t  *depot  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(19, 14),   0), MT_TOWN_HALL);
+    CHECK(source && guard && depot);
+    w2_mark_footprint(17, 12, (isize2_t){4, 4});
+    ticcmd_t click = {.order = TC_ORDER, .count = 2, .units = {worker_unit->id, guard->id}, .target = source->id, .position = fixed3_from_fixed2(FIXED2_LIT(13.5, 4.5), 0)};
+    G_RunTiccmd(0, &click);
+    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_TO_MINE);
+    CHECK(P_HasMoveOrder(guard) && guard->move_only && !guard->attack.target);
+    for (int i = 0; i < 600 && worker_unit->harvest.phase != HARVEST_PHASE_TO_BASE; ++i) {
+        tick(1);
+    }
+    CHECK(worker_unit->harvest.cargo == 100 && worker_unit->harvest.base && worker_unit->harvest.base != depot);
+    click.count    = 1;
+    click.target   = depot->id;
+    click.position = depot->core.position;
+    G_RunTiccmd(0, &click);
+    CHECK(worker_unit->harvest.base == depot && worker_unit->harvest.phase == HARVEST_PHASE_TO_BASE);
+    for (int i = 0; i < 800 && worker_unit->harvest.cargo; ++i) {
+        tick(1);
+    }
+    CHECK(level.player_resources[0][0] == 100 && worker_unit->harvest.base == depot);
+    tick(175);
+    depot->hp -= 10;
+    G_RunTiccmd(0, &click);
+    CHECK(worker_unit->w2.repair.target == depot->id && !worker_unit->harvest.phase);
+    return 0;
+}
+
+int        main(void) {
     RTS_RUN(test_gold(false));
     RTS_RUN(test_gold(true));
     RTS_RUN(test_lumber());
@@ -271,6 +306,7 @@ int main(void) {
     RTS_RUN(test_recovery());
     RTS_RUN(test_competition());
     RTS_RUN(test_mining_group());
+    RTS_RUN(test_context());
     RTS_RUN(test_income_and_training());
     P_FreeLevel(&level);
     puts("PASS: gold/lumber, depletion, orders, depot recovery, tree competition, income and training");

@@ -31,15 +31,22 @@ typedef struct {
         int build_progress;\
     };                     \
     int build_left_tics, build_tics; uint32_t builder; \
-    w2_repair_t repair; bool stand_ground; \
-    uint32_t fire; \
+    w2_repair_t repair;       \
+    bool        stand_ground; \
+    uint8_t     march;        \
+    uint32_t    fire;         \
     struct { int phase, wait; ivec2_t to; } ferry; \
     uint16_t mana;          \
     uint16_t recovery;      \
     int      buffs[5];      \
     int      ttl;           \
     struct { int spell; uint32_t target; fixed3_t position; } cast; \
-    struct { bool active; fixed3_t position; } ground; \
+    struct {                \
+        bool     active;    \
+        bool     wall;      \
+        uint8_t  delay;     \
+        fixed3_t position;  \
+    } ground;               \
     struct {                 \
         int       kind;      \
         int       age;       \
@@ -60,7 +67,7 @@ typedef struct {
     HASH((mo)->w2.build_cell.x); HASH((mo)->w2.build_cell.y); HASH((mo)->w2.site); \
     HASH((mo)->w2.build_left_tics); HASH((mo)->w2.builder); \
     HASH((mo)->w2.build_tics); HASH((mo)->w2.build_tries); \
-    HASH((mo)->w2.repair.target); HASH((mo)->w2.repair.tics); HASH((mo)->w2.stand_ground); \
+    HASH((mo)->w2.repair.target); HASH((mo)->w2.repair.tics); HASH((mo)->w2.stand_ground | (mo)->w2.march << 8); \
     HASH((mo)->w2.ferry.phase); HASH((mo)->w2.ferry.wait); \
     HASH((mo)->w2.ferry.to.x); HASH((mo)->w2.ferry.to.y); \
     HASH((mo)->w2.fire); HASH((mo)->w2.fx.kind); HASH((mo)->w2.fx.age); HASH((mo)->w2.fx.clock); \
@@ -74,7 +81,8 @@ typedef struct {
     HASH((mo)->w2.cast.spell); HASH((mo)->w2.cast.target); \
     HASH((mo)->w2.cast.position.x); HASH((mo)->w2.cast.position.y); \
     HASH((mo)->w2.cast.position.z); \
-    HASH((mo)->w2.ground.active); HASH((mo)->w2.ground.position.x); \
+    HASH((mo)->w2.ground.active ? 1 | (mo)->w2.ground.wall << 8 | (mo)->w2.ground.delay << 16 : 0); \
+    HASH((mo)->w2.ground.position.x); \
     HASH((mo)->w2.ground.position.y); HASH((mo)->w2.ground.position.z); \
 } while (0)
 
