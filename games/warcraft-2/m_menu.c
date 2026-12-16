@@ -1411,7 +1411,7 @@ typedef struct { uint32_t dice; int campaign_orc, campaign_level, launch_resourc
 /* The changed map planes follow the fixed record. */
 size_t G_SaveExtraSize(void) {
     const w2_mission_t *mission = level.mission;
-    return sizeof(extra_t) + W2_MapStateSize() + (mission && mission->campaign.number ? sizeof(w2_progress_t) : 0) + (mission && mission->scripts.signature ? sizeof(w2_scripts_t) : 0);
+    return sizeof(extra_t) + W2_MapStateSize() + (mission ? sizeof(w2_progress_t) : 0) + (mission && mission->scripts.signature ? sizeof(w2_scripts_t) : 0);
 }
 
 void   G_SaveExtra(void *out) {
@@ -1424,7 +1424,7 @@ void   G_SaveExtra(void *out) {
     uint8_t *map = (uint8_t *)out + sizeof(extra);
     W2_MapStateSave(map);
     uint8_t *tail = map + W2_MapStateSize();
-    if (mission && mission->campaign.number) {
+    if (mission) {
         memcpy(tail, &mission->progress, sizeof(mission->progress));
         tail += sizeof(mission->progress);
     }
@@ -1445,16 +1445,17 @@ bool   G_LoadExtra(const void *data, size_t size) {
         return false;
     }
     size_t        tail     = size - sizeof(extra) - map_size;
-    w2_progress_t progress = {0};
-    if (extra.campaign_level && tail) {
-        if (tail < sizeof(progress)) {
-            return false;
-        }
+    w2_progress_t progress = {.countdown = 2};
+    /* old skirmishes have no progress block. Preserve the same objective
+     * tic on both peers when a running UDP match restores a snapshot. */
+    if (tail == sizeof(progress) || tail == sizeof(progress) + sizeof(w2_scripts_t)) {
         memcpy(&progress, map + map_size, sizeof(progress));
         tail -= sizeof(progress);
-        if (progress.countdown < 0 || progress.countdown > 30 || progress.hold < 0 || progress.hold > 4) {
+        if (progress.countdown < 0 || progress.countdown > W2_OBJECTIVE_PERIOD || progress.circle_wait < 0 || progress.circle_wait > W2_CIRCLE_PERIOD) {
             return false;
         }
+    } else if (extra.campaign_level && tail) {
+        return false;
     }
     if (tail) {
         w2_scripts_t saved;

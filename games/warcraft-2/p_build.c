@@ -139,6 +139,9 @@ static bool cell_has_unit(ivec2_t cell, const mobj_t *builder) {
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
+        if (other->type_id == MT_CIRCLE_OF_POWER && alive(other) && !footprint_gap(cell, (isize2_t){1, 1}, structure_cell(other), mobjinfo[other->type_id].w2.footprint)) {
+            return true;
+        }
         if (blocks_cell(other, builder) && ivec2_equal(cell, fixed2_cell(fixed3_xy(other->core.position))))
             return true;
     }
@@ -168,6 +171,9 @@ typedef struct {
  * halls from a gold mine. */
 static bool spacing_blocks(const w2_stats_t *s, ivec2_t cell, const mobj_t *other) {
     const w2_stats_t *o = &mobjinfo[other->type_id].w2;
+    if (other->type_id == MT_CIRCLE_OF_POWER) {
+        return footprint_gap(cell, s->footprint, structure_cell(other), o->footprint) == 0;
+    }
     if ((s->store_mask & 4) && (o->gives_mask & 4) &&
         footprint_gap(cell, s->footprint, structure_cell(other), o->footprint) <= 3) return true;
     return (s->flags & W2_HALL) && other->type_id == MT_GOLD_MINE &&
@@ -539,9 +545,7 @@ static bool scan_init(sitescan_t *scan, int owner, uint16_t type, const mobj_t *
         if (blocks_cell(other, NULL)) {
             ivec2_t at = fixed2_cell(fixed3_xy(other->core.position));
             if (L_Contains(&level, at.x, at.y)) scan->units[L_Index(&level, at.x, at.y)] = 1;
-        } else if (spaced_structure(other, NULL) &&
-                   (((s->store_mask & 4) && (mobjinfo[other->type_id].w2.gives_mask & 4)) ||
-                    ((s->flags & W2_HALL) && other->type_id == MT_GOLD_MINE))) {
+        } else if (spaced_structure(other, NULL) && (other->type_id == MT_CIRCLE_OF_POWER || ((s->store_mask & 4) && (mobjinfo[other->type_id].w2.gives_mask & 4)) || ((s->flags & W2_HALL) && other->type_id == MT_GOLD_MINE))) {
             scan->spaced[scan->spaced_count++] = other;
         }
     }

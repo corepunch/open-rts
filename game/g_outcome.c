@@ -1,4 +1,7 @@
 #include "engine.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 /* How a level ends. A game decides its own objectives (campaign scripts,
  * StarCraft triggers) through G_LevelObjectives and G_EndLevel; whatever it
@@ -65,6 +68,12 @@ void G_CheckElimination(unsigned rules) {
         const mobj_t *unit = (const mobj_t *)th;
         if (!counts(unit)) continue;
         if (!member[unit->owner]) { member[unit->owner] = unit; note_side(unit); }
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* support ships and scouts still appear in the results */
+        if ((netgame || unit->owner != consoleplayer) && !W2_EliminationUnit(unit)) {
+            continue;
+        }
+#endif
         if (!side[unit->owner] && th->function && !unit->remove && unit->hp > 0)
             side[unit->owner] = unit;
     }

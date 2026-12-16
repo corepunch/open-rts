@@ -45,8 +45,10 @@ static mobj_t *spawn(int type, int x, int y, int owner) {
 
 /* Runs one objectives check now and reports the outcome it reached. */
 static outcome_t check_now(void) {
-    mobjlist_t list = P_ListMobjs();
-    ((w2_mission_t *)level.mission)->progress.countdown = 0;
+    mobjlist_t    list   = P_ListMobjs();
+    w2_mission_t *active = level.mission;
+    active->progress.circle_wait = 0;
+    active->progress.countdown   = 0;
     G_LevelObjectives(list.items, list.count);
     P_FreeMobjList(&list);
     return G_LevelOutcome();
@@ -69,27 +71,33 @@ static int destroy_all(void) {
     return 0;
 }
 
-/* Mission 3: one shipyard and four oil platforms, finished ones only. */
+/* mission 3 counts four completed platforms after the yard falls */
 static int shipyard_platforms(void) {
     fixture(3);
-    spawn(MT_ORC_SHIPYARD, 4, 4, 0);
-    for (int i = 0; i < 3; ++i) spawn(MT_ORC_OIL_PLATFORM, 10 + i * 3, 10, 0);
+    spawn(MT_PEON, 4, 4, 0);
+    mobj_t *yard = spawn(MT_ORC_SHIPYARD, 6, 6, 0);
+    for (int i = 0; i < 3; ++i) {
+        spawn(MT_ORC_OIL_PLATFORM, 10 + i * 3, 10, 0);
+    }
     CHECK(check_now() == OUTCOME_NONE);
     mobj_t *foundation = spawn(MT_ORC_OIL_PLATFORM, 20, 10, 0);
     foundation->w2.build_left_tics = 5;
     CHECK(check_now() == OUTCOME_NONE);
+    yard->hp                       = 0;
     foundation->w2.build_left_tics = 0;
     CHECK(check_now() == OUTCOME_VICTORY);
     return 0;
 }
 
-/* Mission 6: Cho'gall near a circle of power wins; losing him for both sides loses. */
+/* mission 6 requires Cho'gall inside the circle */
 static int chogall(void) {
     fixture(6);
     mobj_t *hero = spawn(MT_CHOGALL, 20, 20, 0);
     spawn(MT_CIRCLE_OF_POWER, 10, 10, 0);
     CHECK(check_now() == OUTCOME_NONE);
     hero->core.position = fixed3_from_fixed2(FIXED2_LIT(12.5, 10.5), 0);
+    CHECK(check_now() == OUTCOME_NONE);
+    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(11.5, 10.5), 0);
     CHECK(check_now() == OUTCOME_VICTORY);
 
     fixture(6);
@@ -115,6 +123,8 @@ static int zuljin(void) {
     hero->allegiance = ALLEGIANCE_PLAYER;
     CHECK(check_now() == OUTCOME_NONE);
     hero->core.position = fixed3_from_fixed2(FIXED2_LIT(12.5, 10.5), 0);
+    CHECK(check_now() == OUTCOME_NONE);
+    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(11.5, 10.5), 0);
     CHECK(check_now() == OUTCOME_VICTORY);
 
     fixture(2);
@@ -144,17 +154,25 @@ static int runestone_castle(void) {
     return 0;
 }
 
-/* Mission 9: a finished fortress in its zone and a shipyard in a shipyard zone. */
+/* a single matching tile in each footprint suffices, even at its far edge */
 static int fortress_shipyard(void) {
     fixture(9);
-    spawn(MT_FORTRESS, 55, 20, 0);
-    spawn(MT_ORC_SHIPYARD, 60, 50, 0);
+    uint8_t mask[32 * 32 / 8] = {0};
+    pud.circle_region = mask;
+    spawn(MT_PEON, 5, 5, 0);
+    spawn(MT_FORTRESS, 10, 10, 0);
+    mobj_t *yard = spawn(MT_ORC_SHIPYARD, 18, 19, 0);
     CHECK(check_now() == OUTCOME_NONE);
-    mobj_t *yard = spawn(MT_ORC_SHIPYARD, 50, 30, 0);
+    int fortress_cell = L_Index(&level, 13, 13);
+    int yard_cell     = L_Index(&level, 20, 21);
+    mask[fortress_cell >> 3] |= (uint8_t)(1u << (fortress_cell & 7));
+    CHECK(check_now() == OUTCOME_NONE);
+    mask[yard_cell >> 3] |= (uint8_t)(1u << (yard_cell & 7));
     yard->w2.build_left_tics = 5;
     CHECK(check_now() == OUTCOME_NONE);
     yard->w2.build_left_tics = 0;
     CHECK(check_now() == OUTCOME_VICTORY);
+    pud.circle_region = NULL;
     return 0;
 }
 

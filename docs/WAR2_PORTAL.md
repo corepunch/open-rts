@@ -93,7 +93,7 @@ drew the 800 HP actor on both maps in each language.
 - The original archive integration only checked defeat. The objective
   implementation and its checks below supersede that limitation.
 
-## Campaign checks (2026-12-15)
+## Campaign checks (2026-12-16)
 
 Run the C tests with SDL_VIDEODRIVER=dummy and SDL_AUDIODRIVER=dummy.
 The working directory must contain data/WAR2. Each test_campaign process
@@ -116,20 +116,28 @@ uses a temporary directory for the extracted maps.
 
 | CD mission | Human victory tic | Orc victory tic |
 | --- | ---: | ---: |
-| 1. Three farms and a barracks | 16,171 | 15,631 |
-| 2. Rescue and escort | 4,981 | 7,291 |
-| 3. Shipyard and four platforms | 48,031 | 48,541 |
+| 1. Four farms in total and a barracks | 16,283 | 15,680 |
+| 2. Rescue and escort | 5,027 | 7,439 |
+| 3. Shipyard and four platforms | 48,041 | 48,644 |
 
 - Human 2 and 10 keep the initial prisoners' object IDs so a starting
   archer or a newly trained worker cannot stand in for the prisoner. The
   map recreates these IDs on load. The optional fixed-width save tail holds
-  rescue progress, escort progress and the objective timers. Older saves
-  without the tail start with zero progress in those counters.
+  rescue progress, escort progress and the objective timers. Skirmish and
+  network snapshots now carry the timers too. The old layout without
+  progress starts with a fresh clock. The Human 10 soak restores a partial
+  escort with the old solid map planes and checks distinct arrivals.
+- `test_obj_human` checks the CD dispatch for all 52 maps against 67,704
+  variations of the remaining opponent. It also checks the solo and
+  network elimination counters, transfer order and escort timing.
+  `test_campaign` checks the REGM predicate at 17,485 origins on Orc 9.
+  The CD counts finished platforms in mission 3 even if the shipyard
+  was destroyed. The normal gameplay run builds and keeps the yard.
 
 There has been no end-to-end playthrough of missions 4–14 or the expansion.
-The objective tests manipulate positions and unit health. The shipyard
-regions, rescue proximity, spell timing, AI behaviour and script-specific
-events still require comparison during longer games. The CD interpreter
+The objective tests manipulate positions and unit health. Full naval routes,
+spell timing, AI behaviour and script-specific events still require
+comparison during longer games. The CD interpreter
 now executes MAINDAT 277 for active computer slots.
 `test_campaign data/WAR2 --soak` checks that each active
 slot has an instruction pointer and that Orc 2 starts with eleven guards.

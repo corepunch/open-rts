@@ -67,6 +67,7 @@ typedef struct {
     w2_blob_t      programs;
     w2_step_t     *steps;
     uint32_t       animation_hash;
+    uint8_t       *circle_region;
 } w2_pud_t;
 
 bool w2_load_animations(w2_pud_t *pud, const w2_blob_t *bank);
@@ -208,11 +209,12 @@ enum {
 };
 /* The built-in (skirmish) scenarios, MAINDAT 220..247. */
 enum { W2_FIRST_SCENARIO = 220, W2_SCENARIOS = 28 };
+enum { W2_OBJECTIVE_PERIOD = 201, W2_CIRCLE_PERIOD = 50 };
 typedef struct { int number; bool orc; } w2_campaign_t;
 typedef struct {
     uint32_t rescued;
     uint32_t escorted;
-    int32_t  hold;
+    int32_t  circle_wait;
     int32_t  countdown;
 } w2_progress_t;
 
@@ -226,8 +228,13 @@ typedef struct {
     bool          waiting_for_result; /* local HUD only, recomputed at the elimination check */
 } w2_mission_t;
 
-unsigned w2_portal_objectives(w2_mission_t *mission, mobj_t *const *units, int count);
-void     w2_start_campaign(w2_campaign_t campaign);
+irect_t   w2_target_area(const mobj_t *unit);
+bool      w2_prisoner(const w2_mission_t *mission, const mobj_t *unit);
+bool      w2_in_circle(const mobj_t *unit, const mobj_t *circle);
+bool      w2_in_region(const mobj_t *unit);
+outcome_t w2_tides_objectives(w2_mission_t *mission, mobj_t *const *units, int count, bool sample, outcome_t battle);
+outcome_t w2_portal_objectives(w2_mission_t *mission, mobj_t *const *units, int count, bool sample, outcome_t battle);
+void      w2_start_campaign(w2_campaign_t campaign);
 /* Result-scene counters, score and rank (p_stats.c). */
 const w2_tally_t *W2_Tally(int owner);
 void W2_TallyProduced(const mobj_t *unit);
@@ -237,10 +244,6 @@ uint32_t W2_TallyHash(uint32_t hash);
 int W2_RankIndex(int score);
 const char *W2_RankName(bool orc, int score);
 void W2_SetCampaign(int number, bool orc);
-/* Human campaign missions 2-14 (p_obj_human.c): the ELIMINATE_* rules still in force. */
-unsigned W2_HumanObjectives(w2_mission_t *mission, mobj_t *const *units, int count);
-/* Orc campaign missions 2..14 (p_obj_orc.c): ends the level and returns the ELIMINATE_* rules. */
-unsigned W2_OrcObjectives(w2_mission_t *mission, mobj_t *const *units, int count);
 bool w2_init_mission(level_t *map);
 /* One archive read for the whole campaign; a level that is absent has width 0. */
 bool w2_campaign_infos(const char *root, bool orc, w2_pud_info_t infos[W2_CAMPAIGN_LEVELS]);

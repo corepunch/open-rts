@@ -48,7 +48,9 @@ uint32_t    G_ConsistencyExtra(uint32_t hash) {
         hash = G_HashValue(hash, mission->campaign.orc);
         hash = G_HashValue(hash, mission->progress.rescued);
         hash = G_HashValue(hash, mission->progress.escorted);
-        hash = G_HashValue(hash, mission->progress.hold);
+        hash = G_HashValue(hash, mission->progress.circle_wait);
+    }
+    if (mission && (netgame || mission->campaign.number)) {
         hash = G_HashValue(hash, mission->progress.countdown);
     }
     return W2_WallHash(W2_TallyHash(hash));

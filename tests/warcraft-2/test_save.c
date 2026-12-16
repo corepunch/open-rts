@@ -24,9 +24,11 @@ static int programs(void) {
     mission->scripts.player[2].vars[W2_AI_WORKERS] = 9;
     CHECK(G_Consistency() != clean);
     mission->scripts.player[2].wait = 4321;
+    mission->progress.countdown     = 157;
     G_SaveExtra(data);
     size_t tail = size - sizeof(initial);
-    CHECK(G_LoadExtra(data, tail) && G_Consistency() == clean);
+    mission->progress.countdown = 0;
+    CHECK(G_LoadExtra(data, tail) && G_Consistency() == clean && mission->progress.countdown == 157);
     CHECK(!memcmp(&mission->scripts, &initial, sizeof(initial)));
     data[tail] ^= 1;
     CHECK(!G_LoadExtra(data, size) && G_Consistency() == clean);
@@ -38,6 +40,12 @@ static int programs(void) {
     bad.player[2].pc = UINT16_MAX;
     CHECK(!w2_scripts_restore(&bad));
     CHECK(G_LoadExtra(data, tail) && !memcmp(&mission->scripts, &initial, sizeof(initial)));
+    /* accept a pre-timer snapshot with the AI block directly after the map */
+    size_t old = tail - sizeof(mission->progress);
+    memmove(data + old, data + tail, sizeof(initial));
+    CHECK(G_LoadExtra(data, old + sizeof(initial)));
+    CHECK(mission->progress.countdown == 2 && mission->scripts.player[2].wait == 4321);
+    CHECK(G_LoadExtra(data, old) && mission->progress.countdown == 2);
     free(data);
     return 0;
 }

@@ -410,7 +410,9 @@ int main(void) {
         CHECK(P_LoadThings(NULL) > 0);
         mobjlist_t initial = P_ListMobjs();
         menumap = NULL;
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(initial.items, initial.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(initial.items, initial.count);
+        }
         CHECK(!menuactive); /* no enemy base is not the construction objective */
         P_FreeMobjList(&initial);
         P_FreeLevel(&level);
@@ -535,7 +537,9 @@ int main(void) {
         }
         menumap = NULL;
         if (campaign) {
-            for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+            for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+                G_OutcomeTicker(all.items, all.count);
+            }
             CHECK(!menuactive);
             int farms = 0;
             int farm_type = orc ? MT_PIG_FARM : MT_FARM;
@@ -549,11 +553,15 @@ int main(void) {
             barracks->w2.build_left_tics = 1;
             P_FreeMobjList(&all);
             all = P_ListMobjs();
-            for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+            for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+                G_OutcomeTicker(all.items, all.count);
+            }
             CHECK(!menuactive); /* unfinished buildings cannot complete the objective */
             barracks->w2.build_left_tics = 0;
         }
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive);
         if (defeat) {
             CHECK(find(S(21, 2)) && click(S(21, 1)) && !menumap && menuactive);
@@ -602,7 +610,9 @@ int main(void) {
         mobjlist_t all = P_ListMobjs();
         for (int i = 0; i < all.count; ++i)
             if (all.items[i]->owner == consoleplayer) all.items[i]->remove = true;
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive && find(S(21, 2)));
         CHECK(click(S(21, 1)) && menuactive && currentmenu->numitems >= 31);
         CHECK(click(S(22, 1)) && menuactive && !menumap);
@@ -661,6 +671,12 @@ int main(void) {
         W2_SetCampaign(0, false);
         CHECK(G_DoLoadLevel("data/WAR2/ARENA.PUD", &level));
         CHECK(P_LoadThings(NULL) > 0);
+        /* a surviving scout must not keep an eliminated human in play */
+        mobj_t *scout = P_SpawnMobj((fixed3_t){0}, MT_FLYING_MACHINE);
+        CHECK(scout);
+        scout->owner      = 0;
+        scout->team       = 0;
+        scout->allegiance = ALLEGIANCE_PLAYER;
         mobjlist_t all = P_ListMobjs();
         const w2_pud_t *map = level.native_data;
         bool seen[8] = {0};
@@ -672,25 +688,25 @@ int main(void) {
             if (!seen[unit->owner]) { seen[unit->owner] = true; ++others; }
         }
         CHECK(others == 3 && map->owners[1] == 5 && map->owners[2] == 4 && map->owners[3] == 4);
-        for (int tic = 0; tic < 40; ++tic) {
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
             G_OutcomeTicker(all.items, all.count);
         }
         CHECK(!menuactive);
         for (int i = 0; i < all.count; ++i) {
-            if (all.items[i]->owner == consoleplayer) {
+            if (all.items[i]->owner == consoleplayer && all.items[i] != scout) {
                 all.items[i]->remove = true;
             }
         }
-        for (int tic = 0; tic < 40; ++tic) {
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
             G_OutcomeTicker(all.items, all.count);
         }
-        CHECK(!menuactive && ((w2_mission_t *)level.mission)->waiting_for_result);
+        CHECK(!menuactive && ((w2_mission_t *)level.mission)->waiting_for_result && !scout->remove && scout->hp > 0);
         for (int i = 0; i < all.count; ++i) {
             if (all.items[i]->owner == 1) {
                 all.items[i]->remove = true;
             }
         }
-        for (int tic = 0; tic < 40; ++tic) {
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
             G_OutcomeTicker(all.items, all.count);
         }
         CHECK(menuactive && currentmenu->numitems >= 31 && currentmenu->background);
@@ -710,13 +726,23 @@ int main(void) {
         P_InitThinkers();
         CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level));
         CHECK(P_LoadThings(NULL) > 0);
+        mobj_t *carrier = P_SpawnMobj((fixed3_t){0}, MT_ORC_TRANSPORT);
+        CHECK(carrier);
+        carrier->owner      = 1;
+        carrier->team       = 1;
+        carrier->allegiance = ALLEGIANCE_ENEMY;
         all = P_ListMobjs();
-        for (int i = 0; i < all.count; ++i)
-            if (all.items[i]->owner != consoleplayer) all.items[i]->remove = true;
-        /* A menu open on this peer does not hold its end back from the others'. */
+        for (int i = 0; i < all.count; ++i) {
+            if (all.items[i]->owner != consoleplayer && all.items[i] != carrier) {
+                all.items[i]->remove = true;
+            }
+        }
+        /* a menu open on this peer does not hold its end back from the others'. */
         M_StartControlPanel(&app);
         CHECK(menuactive);
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive && currentmenu->numitems >= 31 && currentmenu->background);
         CHECK(!find(S(20, 3)));
         CHECK(!strcmp(M_MenuFind(currentmenu, 1)->text, S(STR_RANKS, 40)));
