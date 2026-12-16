@@ -81,7 +81,30 @@ int main(void) {
                 CHECK(screens[0].pixels[y * W + x] ==
                       (irect_contains((irect_t){48, 48, 160, 160}, (ivec2_t){x, y}) ? BODY : BACK));
     }
-    /* Hidden units cannot leave a selection mark behind. */
+    /* the mine remains clickable through transparent parts of the balloon.
+     * With only the balloon present, retain the usual bounding box. */
+    mobj_t *mine  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4, 4), 0), MT_GOLD_MINE);
+    mobj_t *flyer = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4, 4), 0), MT_ZEPPELIN);
+    CHECK(mine && flyer);
+    mine->owner                    = 15;
+    flyer->owner                   = consoleplayer;
+    bound[mine->core.sprite_id]    = &sprite;
+    bound[flyer->core.sprite_id]   = &transparent;
+    blank.indices[80 * 160 + 80]   = BODY;
+    for (int i = 0; i < 2; ++i) {
+        mobj_t *actors[2] = {0};
+        actors[i]         = flyer;
+        actors[1 - i]     = mine;
+        CHECK(R_PickUnit(&app, &level, actors, 2, NULL, &cache, gameinfo, 128, 128, -1) == i);
+        CHECK(R_PickUnit(&app, &level, actors, 2, NULL, &cache, gameinfo, 128, 129, -1) == 1 - i);
+        CHECK(R_PickUnit(&app, &level, actors, 2, NULL, &cache, gameinfo, 128, 128, 15) == 1 - i);
+        CHECK(R_PickUnit(&app, &level, actors, 2, NULL, &cache, gameinfo, 128, 129, consoleplayer) == i);
+    }
+    P_MobjSetHidden(flyer, true);
+    mobj_t *both[] = {mine, flyer};
+    CHECK(R_PickUnit(&app, &level, both, 2, NULL, &cache, gameinfo, 128, 128, -1) == 0);
+
+    /* hidden units cannot leave a selection mark behind */
     P_MobjSetHidden(units[0], true);
     RTS_RUN(footprint(units[0], &app, (irect_t){0}));
     free(blank.indices);

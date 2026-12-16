@@ -919,27 +919,60 @@ static bool unit_screen_rect_for_view(const app_t *app, const level_t *map, cons
     return true;
 }
 
-int R_PickUnit(const app_t *app, const level_t *map, mobj_t *const *units, int unit_count,
-                        const spritesheet_t *fallback_sprite, const spritecache_t *cache,
-                        const gameinfo_t *game_info, int x, int y, int owner_filter) {
-    int best = -1;
+int R_PickUnit(const app_t *app, const level_t *map, mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite, const spritecache_t *cache, const gameinfo_t *game_info, int x, int y, int owner_filter) {
+    int   best       = -1;
     float best_score = 1000000000.0f;
+#ifdef RTS_MODULE_WARCRAFT_2
+    int   best_plane = -1;
+#endif
     for (int i = unit_count - 1; i >= 0; --i) {
         const mobj_t *unit = units[i];
-        if (!P_VisibleToPlayer(unit) || unit->hp <= 0 ||
-            (unit->traits & MF_SELECTABLE) == 0) continue;
-        if (owner_filter >= 0 && unit->owner != owner_filter) continue;
-        irect_t visible;
-        float sx = 0.0f, sy = 0.0f;
+        if (!P_VisibleToPlayer(unit) || unit->hp <= 0 || !(unit->traits & MF_SELECTABLE) || (owner_filter >= 0 && unit->owner != owner_filter)) {
+            continue;
+        }
+        irect_t visible = {0};
+        float   sx      = 0.0f;
+        float   sy      = 0.0f;
+#ifdef RTS_MODULE_WARCRAFT_2
+        irect_t              dst    = {0};
+        int                  frame  = 0;
+        bool                 flip   = false;
+        const spritesheet_t *sprite = NULL;
+        unit_screen_rect_for_view(app, map, unit, fallback_sprite, cache, game_info, app->ticks_ms, &dst, &visible, &sx, &sy, &frame, &flip, &sprite);
+#else
         unit_screen_rect_for_view(app, map, unit, fallback_sprite, cache, game_info, app->ticks_ms,
                                   NULL, &visible, &sx, &sy, NULL, NULL, NULL);
-        if (!irect_contains(visible, (ivec2_t){ x, y })) continue;
-        float dx = (float)x - sx;
-        float dy = (float)y - sy;
+#endif
+        if (!irect_contains(visible, (ivec2_t){x, y})) {
+            continue;
+        }
+        float dx    = (float)x - sx;
+        float dy    = (float)y - sy;
         float score = dx * dx + dy * dy;
-        if (score >= best_score) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* prefer the visible aircraft. A transparent corner still lets
+         * the player click an exposed mine or worker underneath it. */
+        int plane = 1;
+        if (unit->traits & MF_FLY) {
+            plane = 2;
+            if (sprite && sprite->lumps && frame >= 0 && frame < sprite->numlumps && sprite->lumps[frame].indices && irect_contains(dst, (ivec2_t){x, y})) {
+                int column = flip ? dst.w - 1 - (x - dst.x) : x - dst.x;
+                if (!sprite->lumps[frame].indices[(size_t)(y - dst.y) * dst.w + column]) {
+                    plane = 0;
+                }
+            }
+        }
+        if (plane < best_plane || (plane == best_plane && score >= best_score)) {
+            continue;
+        }
+        best_plane = plane;
+#else
+        if (score >= best_score) {
+            continue;
+        }
+#endif
         best_score = score;
-        best = i;
+        best       = i;
     }
     return best;
 }
@@ -1184,10 +1217,24 @@ static bool world_actor_visible(const app_t *app, const mobj_t *unit) {
         : P_VisibleToPlayer(unit);
 }
 
-static void render_unit_sprite(app_t *app, const level_t *map,
-                               const mobj_t *unit, const spritesheet_t *fallback,
-                               const spritecache_t *cache, const gameinfo_t *info, uint32_t ticks) {
-    if (world_actor_visible(app, unit)) draw_unit_sprite(app, map, unit, fallback, cache, info, ticks);
+static void draw_unit_overlay(app_t *app, const level_t *map, const mobj_t *unit, const spritecache_t *cache, const gameinfo_t *info, unitoverlaydrawf_t draw) {
+    unitoverlaycontext_t ctx = {.app = app, .unit = unit, .cache = cache, .game_info = info};
+    R_MapPositionToScreen(app, map, unit->core.position, &ctx.anchor.x, &ctx.anchor.y);
+    unit_screen_rect_for_view(app, map, unit, NULL, cache, info, 0, NULL, &ctx.bounds, NULL, NULL, NULL, NULL, NULL);
+    draw(&ctx);
+}
+
+static void render_unit_sprite(app_t *app, const level_t *map, const mobj_t *unit, const spritesheet_t *fallback, const spritecache_t *cache, const gameinfo_t *info, uint32_t ticks) {
+    if (!world_actor_visible(app, unit)) {
+        return;
+    }
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* keep the selection frame behind the aircraft and above the ground */
+    if (!app->cinematic_view && info && info->draw_underlays && (unit->traits & MF_FLY) && (unit->traits & MF_RENDERABLE) && P_MobjIsSelected(unit)) {
+        draw_unit_overlay(app, map, unit, cache, info, info->draw_underlays);
+    }
+#endif
+    draw_unit_sprite(app, map, unit, fallback, cache, info, ticks);
 }
 
 void R_DrawBuildingPreview(app_t *app, uint16_t type, ivec2_t cell, int team,
@@ -1233,25 +1280,39 @@ static void render_unit_overlays(app_t *app, const level_t *map, mobj_t *const *
     for (int i = 0; i < unit_count; ++i) {
         const mobj_t *unit = units[i];
         if (!world_actor_visible(app, unit) || !(unit->traits & MF_RENDERABLE)) continue;
-        unitoverlaycontext_t ctx = {
-            .app = app, .unit = unit, .cache = cache,
-            .game_info = game_info,
-        };
-        R_MapPositionToScreen(app, map, unit->core.position, &ctx.anchor.x, &ctx.anchor.y);
-        unit_screen_rect_for_view(app, map, unit, NULL, cache, game_info, 0,
-                                  NULL, &ctx.bounds, NULL, NULL, NULL, NULL, NULL);
-        draw(&ctx);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (draw == game_info->draw_underlays && (unit->traits & MF_FLY)) {
+            continue;
+        }
+#endif
+        draw_unit_overlay(app, map, unit, cache, game_info, draw);
     }
 }
 
-void R_DrawThings(app_t *app, mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
-                  const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
+/* direct drawing and the low-memory path use the same ground and air
+ * passes without allocating or rearranging the simulation's actor list */
+static void draw_unit_list(app_t *app, const level_t *map, mobj_t *const *units, int count, const spritesheet_t *fallback, const spritecache_t *cache, const gameinfo_t *info, uint32_t ticks) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    for (int plane = 0; plane < 2; ++plane) {
+        for (int i = 0; i < count; ++i) {
+            if (units[i] && ((units[i]->traits & MF_FLY) != 0) == plane) {
+                render_unit_sprite(app, map, units[i], fallback, cache, info, ticks);
+            }
+        }
+    }
+#else
+    for (int i = 0; i < count; ++i) {
+        render_unit_sprite(app, map, units[i], fallback, cache, info, ticks);
+    }
+#endif
+}
+
+void        R_DrawThings(app_t *app, mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite, const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
     render_unit_overlays(app, &level, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_shadow : NULL);
     render_unit_overlays(app, &level, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_underlays : NULL);
-    for (int i = 0; i < unit_count; ++i)
-        render_unit_sprite(app, &level, units[i], fallback_sprite, cache, game_info, ticks);
+    draw_unit_list(app, &level, units, unit_count, fallback_sprite, cache, game_info, ticks);
     render_unit_overlays(app, &level, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_overlays : NULL);
 }
@@ -1332,9 +1393,7 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
     drawcommand_t *commands = malloc((size_t)total * sizeof(*commands));
     if (!commands) {
         R_DrawDecorations(app, map, cache);
-        for (int i = 0; i < unit_count; ++i) {
-            render_unit_sprite(app, map, units[i], fallback_sprite, cache, game_info, ticks);
-        }
+        draw_unit_list(app, map, units, unit_count, fallback_sprite, cache, game_info, ticks);
         render_unit_overlays(app, map, units, unit_count, cache, game_info, overlays);
         return;
     }
@@ -1385,10 +1444,18 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
     for (int i = 0; i < unit_count; ++i) {
         if (!world_actor_visible(app, units[i])) continue;
         fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
+        fixed_t height   = units[i]->core.position.z;
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* flight is a movement class in Warcraft II. Only the sort key
+         * needs elevation, since changing position.z also shifts the art. */
+        if ((units[i]->traits & MF_FLY) && height == 0) {
+            height = FIXED_ONE;
+        }
+#endif
         commands[count++] = (drawcommand_t){
             .kind = DRAW_COMMAND_UNIT,
             .layer = RENDER_LAYER_UNIT,
-            .sort_z = units[i]->core.position.z,
+            .sort_z = height,
             .sort_y = L_ScreenYF(map, position.y),
             .stable_index = i,
             .ref.unit = units[i],
