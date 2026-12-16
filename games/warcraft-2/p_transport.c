@@ -181,6 +181,56 @@ fixed2_t    w2_transport_goal(const mobj_t *ship, fixed2_t goal) {
     return P_NavNodePoint(&level, cls, node);
 }
 
+/* pair boarding with a pickup order as in Stratagus. Keep an accessible
+ * berth, otherwise find the closest point connected to both actors. */
+static void meet_passenger(const mobj_t *unit, mobj_t *ship) {
+    if (ship->owner != unit->owner || ship->transport.unloading || ship->w2.ferry.phase || P_HasMoveOrder(ship)) {
+        return;
+    }
+    isize2_t foot = ship->info->footprint;
+    irect_t  hull = P_MobjCells(ship);
+    if (w2_site_reachable(unit, (ivec2_t){hull.x, hull.y}, foot)) {
+        return;
+    }
+    /* use the two cached navigation layers throughout the search. Rechecking
+     * the terrain arrays for every candidate is quadratic in the map area. */
+    int             cls    = P_MobjMoveClass(ship);
+    ivec2_t         from   = P_NavNodeAt(&level, cls, fixed3_xy(ship->core.position));
+    ivec2_t         inland = fixed2_cell(fixed3_xy(unit->core.position));
+    const uint16_t *sea    = P_NavRegions(&level, cls);
+    const uint16_t *land   = P_NavRegions(&level, P_MobjMoveClass(unit));
+    if (!land || !sea || !L_Contains(&level, from.x, from.y) || !L_Contains(&level, inland.x, inland.y)) {
+        return;
+    }
+    uint16_t water = sea[L_Index(&level, from.x, from.y)];
+    uint16_t home  = land[L_Index(&level, inland.x, inland.y)];
+    if (!water || !home) {
+        return;
+    }
+    ivec2_t best  = from;
+    int     score = INT32_MAX;
+    for (int y = 0; y < level.height; ++y) {
+        for (int x = 0; x < level.width; ++x) {
+            ivec2_t node  = {x, y};
+            ivec2_t delta = ivec2_sub(node, inland);
+            int     d     = delta.x * delta.x + delta.y * delta.y;
+            if (d >= score || sea[L_Index(&level, x, y)] != water) {
+                continue;
+            }
+            /* a navigable hull contains only water and coast. Dry land
+             * in this rectangle is necessarily on its outer ring. */
+            irect_t ring = {x - foot.w / 2 - 1, y - foot.h / 2 - 1, foot.w + 2, foot.h + 2};
+            if (w2_region_touches(land, home, ring)) {
+                best  = node;
+                score = d;
+            }
+        }
+    }
+    if (score < INT32_MAX && P_MoveUnitTo(&level, ship, P_NavNodePoint(&level, cls, best))) {
+        w2_end_march(ship, TC_BOARD);
+    }
+}
+
 bool        W2_BoardOrder(mobj_t *unit, mobj_t *ship) {
     if (!P_BoardOrder(unit, ship)) {
         return false;
@@ -194,6 +244,7 @@ bool        W2_BoardOrder(mobj_t *unit, mobj_t *ship) {
     unit->harvest.phase   = HARVEST_PHASE_NONE;
     unit->w2.cast.spell   = 0;
     unit->w2.stand_ground = false;
+    meet_passenger(unit, ship);
     return true;
 }
 

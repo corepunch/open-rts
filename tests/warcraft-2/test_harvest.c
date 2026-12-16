@@ -202,6 +202,31 @@ static int test_competition(void) {
     return 0;
 }
 
+/* simulate a failed route to an active tree in a crowded lane */
+static int test_lumber_detour(void) {
+    fixture(false);
+    grove();
+    tree((ivec2_t){20, 7});
+    CHECK(W2_HarvestOrder(worker_unit, FIXED2_LIT(20.5, 7.5)) && worker_unit->harvest.target == 4);
+    P_ClearMove(worker_unit);
+    worker_unit->movement.order_arrived = false;
+    W2_TickHarvest(worker_unit);
+    CHECK(worker_unit->harvest.target >= 0 && worker_unit->harvest.target < 4 && P_HasMoveOrder(worker_unit));
+    for (int i = 0; i < 3000 && !level.player_resources[0][1]; ++i) {
+        tick(1);
+    }
+    CHECK(level.player_resources[0][1] == 100 && level.resource_vents[4].active);
+
+    fixture(true);
+    tree((ivec2_t){20, 7});
+    CHECK(W2_HarvestOrder(worker_unit, FIXED2_LIT(20.5, 7.5)));
+    P_ClearMove(worker_unit);
+    worker_unit->movement.order_arrived = false;
+    W2_TickHarvest(worker_unit);
+    CHECK(!worker_unit->harvest.target && worker_unit->harvest.phase == HARVEST_PHASE_TO_MINE && P_HasMoveOrder(worker_unit));
+    return 0;
+}
+
 static int test_mining_group(void) {
     fixture(false);
     mine(1000);
@@ -430,6 +455,7 @@ int        main(void) {
     RTS_RUN(test_orders());
     RTS_RUN(test_recovery());
     RTS_RUN(test_competition());
+    RTS_RUN(test_lumber_detour());
     RTS_RUN(test_mining_group());
     RTS_RUN(test_context());
     RTS_RUN(test_income_and_training());

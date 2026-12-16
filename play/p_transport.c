@@ -169,8 +169,12 @@ bool P_TickTransport(mobj_t *unit) {
         irect_t from = P_MobjCells(unit);
         irect_t ship = P_MobjCells(carrier);
         bool    near = abs(from.x - ship.x) <= 2 && abs(from.y - ship.y) <= 2;
-        if (near && (carrier->transport.unloading || P_HasMoveOrder(carrier))) {
-            P_ClearMove(unit);
+        /* the hull may still be offshore. Approach once the ship has
+         * docked so an empty ring of water cannot cancel the pickup. */
+        if (carrier->transport.unloading || P_HasMoveOrder(carrier)) {
+            if (near) {
+                P_ClearMove(unit);
+            }
             return false;
         }
 #else

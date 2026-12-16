@@ -289,6 +289,44 @@ static int move_orders(void) {
     return 0;
 }
 
+/* eight dragons over the harbour at Lordaeron used to share one goal
+ * and could all be hit by a single spell on that cell */
+static int flight_orders(void) {
+    open_field();
+    consoleplayer = 0;
+    mobj_t  *flight[8] = {0};
+    ticcmd_t order     = {.order = TC_MOVE, .count = 8};
+    for (int i = 0; i < 8; ++i) {
+        flight[i] = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){5 + 2 * i, 4}), 0), MT_DRAGON);
+        CHECK(flight[i]);
+        flight[i]->owner      = 0;
+        flight[i]->allegiance = ALLEGIANCE_PLAYER;
+        order.units[i]        = flight[i]->id;
+    }
+    fixed3_t port = fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0);
+    mobj_t  *yard = P_SpawnMobj(port, MT_ORC_SHIPYARD);
+    CHECK(yard);
+    w2_mark_footprint(13, 13, (isize2_t){3, 3});
+    for (int leg = 0; leg < 3; ++leg) {
+        order.position = leg == 0 ? port : fixed3_from_fixed2(leg == 1 ? FIXED2_LIT(26.5, 24.5) : FIXED2_LIT(0.5, 0.5), 0);
+        G_RunTiccmd(0, &order);
+        for (int t = 0; t < 900; ++t) {
+            P_Ticker();
+        }
+        for (int i = 0; i < 8; ++i) {
+            irect_t at = P_MobjCells(flight[i]);
+            CHECK(!P_HasMoveOrder(flight[i]) && L_Contains(&level, at.x, at.y) && L_Contains(&level, at.x + at.w - 1, at.y + at.h - 1));
+            for (int j = 0; j < i; ++j) {
+                CHECK(W2_Distance(flight[i], flight[j]) > 0);
+            }
+        }
+        if (!leg) {
+            CHECK(!W2_Distance(flight[0], yard));
+        }
+    }
+    return 0;
+}
+
 static int follow_orders(void) {
     open_field();
     consoleplayer = 0;
@@ -369,6 +407,7 @@ int        main(void) {
     RTS_RUN(formation());
     RTS_RUN(facings());
     RTS_RUN(move_orders());
+    RTS_RUN(flight_orders());
     RTS_RUN(follow_orders());
     RTS_RUN(breach());
     P_FreeLevel(&level);
