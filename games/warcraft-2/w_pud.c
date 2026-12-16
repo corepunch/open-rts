@@ -19,6 +19,7 @@ static void destroy_pud(void *pointer) {
     if (!pud) return;
     w2_blob_free(&pud->programs);
     w2_free_animations(pud);
+    free(pud->circle_region);
     free(pud->units);
     free(pud);
 }
@@ -436,8 +437,8 @@ bool w2_load_pud(const char *path, level_t *out) {
     if (!pud) { W_FreeFile(&file); return false; }
     pud->view_player = -1;
     int width = 0, height = 0, ver = -1;
-    const uint8_t *mtxm = NULL, *sqm = NULL, *units = NULL, *udta = NULL, *ugrd = NULL, *alow = NULL;
-    uint32_t mtxm_len = 0, sqm_len = 0, unit_len = 0, udta_len = 0, ugrd_len = 0, alow_len = 0;
+    const uint8_t *mtxm = NULL, *sqm = NULL, *units = NULL, *udta = NULL, *ugrd = NULL, *alow = NULL, *regm = NULL;
+    uint32_t       mtxm_len = 0, sqm_len = 0, unit_len = 0, udta_len = 0, ugrd_len = 0, alow_len = 0, regm_len = 0;
     bool failed = false;
 
     while (p < end) {
@@ -485,6 +486,9 @@ bool w2_load_pud(const char *path, level_t *out) {
         } else if (tag_is(header, "SQM ")) {
             sqm = payload;
             sqm_len = length;
+        } else if (tag_is(header, "REGM")) {
+            regm     = payload;
+            regm_len = length;
         } else if (tag_is(header, "UNIT")) {
             units = payload;
             unit_len = length;
@@ -562,6 +566,7 @@ bool w2_load_pud(const char *path, level_t *out) {
             return false;
         }
         pud->unit_count = count;
+        int marker = -1;
         for (int i = 0; i < count; ++i) {
             const uint8_t *rec = units + (size_t)i * 8u;
             pud->units[i] = (w2_pud_unit_t){
@@ -571,6 +576,27 @@ bool w2_load_pud(const char *path, level_t *out) {
                 .player = rec[5],
                 .data = read_u16_le(rec + 6),
             };
+            const w2_pud_unit_t *record = &pud->units[i];
+            if (record->type + 1 == MT_CIRCLE_OF_POWER && L_Contains(out, record->x, record->y)) {
+                marker = L_Index(out, record->x, record->y);
+            }
+        }
+        /* 0x2bc60 uses the region at the marker's origin. The campaign
+         * number may be restored later, after reading the save header. */
+        if (marker >= 0 && regm && regm_len >= cells * 2) {
+            uint16_t region = read_u16_le(regm + 2 * marker);
+            pud->circle_region = calloc((cells + 7) / 8, 1);
+            if (!pud->circle_region) {
+                destroy_pud(pud);
+                W_FreeFile(&file);
+                P_FreeLevel(out);
+                return false;
+            }
+            for (size_t i = 0; i < cells; ++i) {
+                if (read_u16_le(regm + 2 * i) == region) {
+                    pud->circle_region[i >> 3] |= (uint8_t)(1u << (i & 7));
+                }
+            }
         }
     }
     /* The map's own unit and upgrade data, applied by G_DoLoadLevel. */
@@ -673,12 +699,13 @@ int w2_spawn_units(void) {
         if (mission && rec->player < 8 && mission->scripts.player[rec->player].pc && (uint8_t)rec->data && (unit->traits & (MF_MOBILE | MF_HARVESTER | MF_ATTACK)) == (MF_MOBILE | MF_ATTACK)) {
             unit->w2.guard_post = 1 + L_Index(&level, rec->x, rec->y);
         }
-        if (rec->player < 8 && pud->owners[rec->player] == 6) {
-            unit->traits |= MF_NOAUTOTARGET;
-            /* also collect before G_LoadExtra restores the identity of an older campaign */
-            bool archer  = rec->player == 6 && unit->type_id == MT_ARCHER;
-            bool traitor = rec->player == 4 && unit->type_id == MT_PEASANT;
-            if (mission && (archer || traitor) && prisoners < 8) {
+        if (rec->player < 8 && (pud->owners[rec->player] == 6 || pud->owners[rec->player] == 7)) {
+            if (pud->owners[rec->player] == 6) {
+                unit->traits |= MF_NOAUTOTARGET;
+            }
+            /* the CD routine at 0x2be30 marks both rescue slots before transfer. The
+             * counted escorts in entries 194, 210 and 446 have 6, 8 and 7 movers. */
+            if (mission && (info->w2.flags & W2_MOBILE) && prisoners < 8) {
                 mission->prisoners[prisoners++] = unit->id;
             }
         }
@@ -686,7 +713,9 @@ int w2_spawn_units(void) {
             unit->hp = 400;
         }
         unit->core.angle = ANG270;
-        if (info->w2.flags & W2_STRUCTURE) w2_mark_footprint(rec->x, rec->y, foot);
+        if ((info->w2.flags & W2_STRUCTURE) && unit->type_id != MT_CIRCLE_OF_POWER) {
+            w2_mark_footprint(rec->x, rec->y, foot);
+        }
         if ((rec->type == 92 || rec->type == 93 || rec->type == 86 || rec->type == 87) &&
             L_Contains(&level, rec->x + foot.w - 1, rec->y + foot.h - 1)) {
             /* CD 0x2be72 uses only the low byte, with zero meaning 120 lots */

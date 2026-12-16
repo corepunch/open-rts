@@ -111,7 +111,7 @@ angle_t         W2_AttackAngle(const mobj_t *unit, const mobj_t *target, bool hu
 
 /* UDTA 0x98920 uses one occupied cell for mobile combat targets.
  * The two-cell clearance used by ships for navigation is independent. */
-static irect_t  target_area(const mobj_t *unit) {
+irect_t         w2_target_area(const mobj_t *unit) {
     irect_t area = P_MobjCells(unit);
     if (mobjinfo[unit->type_id].w2.flags & W2_MOBILE) {
         area.w = 1;
@@ -137,8 +137,8 @@ static bool     in_box(irect_t from, irect_t to, int range) {
 }
 
 bool            W2_InAttackRange(const mobj_t *unit, const mobj_t *target, int reach) {
-    irect_t from = target_area(unit);
-    irect_t to   = target_area(target);
+    irect_t from = w2_target_area(unit);
+    irect_t to   = w2_target_area(target);
     if (mobjinfo[unit->type_id].w2.flags & W2_STRUCTURE) {
         return in_box(from, to, reach);
     }
@@ -163,7 +163,7 @@ void            W2_AlertDefenders(mobj_t *victim, mobj_t *source) {
         }
         victim->target = source;
     }
-    irect_t area  = target_area(victim);
+    irect_t area  = w2_target_area(victim);
     int     reach = computer ? 13 : (mobjinfo[victim->type_id].w2.flags & W2_SEA) ? 4 : 2;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *guard = (mobj_t *)th;
@@ -201,7 +201,7 @@ mobj_t         *W2_AcquireTarget(const mobj_t *attacker, bool react) {
             range = stats->reaction_range.person;
         }
     }
-    irect_t from    = target_area(attacker);
+    irect_t from    = w2_target_area(attacker);
     int     kind    = stats->projectile;
     int     minimum = kind == W2_FX_ROCK || kind == W2_FX_BOLT ? 2 : kind == W2_FX_CANNON || kind == W2_FX_BIG_CANNON ? 1 : 0;
     mobj_t *best    = NULL;
@@ -211,7 +211,7 @@ mobj_t         *W2_AcquireTarget(const mobj_t *attacker, bool react) {
         if (th->function != P_MobjThinker || candidate->type_id > W2_TYPE_COUNT || candidate->allegiance == ALLEGIANCE_NEUTRAL || !P_CanTarget(attacker, candidate)) {
             continue;
         }
-        irect_t to = target_area(candidate);
+        irect_t to = w2_target_area(candidate);
         if (!in_box(from, to, range)) {
             continue;
         }
@@ -246,7 +246,7 @@ bool            W2_CanAttackGround(const mobj_t *unit) {
 }
 
 static bool     ground_in_reach(const mobj_t *unit, fixed3_t point) {
-    irect_t from  = target_area(unit);
+    irect_t from  = w2_target_area(unit);
     ivec2_t to    = fixed2_cell(fixed3_xy(point));
     int     reach = fixed_floor_int(W2_AttackRange(unit));
     return abs(from.x - to.x) <= reach && abs(from.y - to.y) <= reach;

@@ -3253,3 +3253,118 @@ duration of each command transition in a running battle, defender
 decisions with multiple simultaneous threats and recovery of a patrol
 after pursuit still need full-session comparisons. The isolated checks
 do not establish a percentage for the whole game.
+
+## CD 2X 1.3 objectives and transfers (2026-12-16)
+
+The English and Russian LE binaries share SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The isolated qemu-i386 runs use the same relocated objects, actor stride
+and UDTA initialization as the movement tests above. The executable and
+the probes remain outside the engine. All checks below use original PUD
+type numbers, one less than the corresponding MT value.
+
+**Confirmed.** 0x48d4c sets the word at 0x981a4 to one. 0x111ab calls
+0x49184 after the actor update. It decrements that word, calls the
+function at 0x981a0 upon underflow and reloads 200. Starting at tic 1,
+the first five calls in isolation occurred on tics 2, 203, 404, 605 and
+806. The callbacks select 0x49254 for victory or 0x4939c for defeat.
+The engine displays the result when selected. Multiplayer surrender
+requests a check on the command tic. Snapshot restoration now retains
+the poll countdown in skirmish and multiplayer as well as campaign
+games. The countdown participates in the network consistency check.
+
+**Confirmed.** 0x20904 registers buildings in 0x90620 and mobile actors
+in 0x90640. Bit 7 at actor offset +0x16 gates completed-type counters
+at 0x819c4 and callbacks at 0x81d34. 0x47a98 and 0x47cc5 subtract oil
+tankers (0x903e0), transports (0x90460) and flying scouts (0x902a0)
+from the mobile count. 0x47a98 also checks the connection state of a
+human slot. A side with only these support units can still appear in
+the results. In solo play 0x47c08 treats the local player separately.
+Unit training in 0x80336 and construction in 0x80376 defer the generic
+check. With no mobile actors the player needs at least 400 gold and
+a completed producer counted by 0x90540. This includes PUD types
+60–61, 72–75, 88–91 and 96–99.
+
+Reproduce `test_obj_human` with 600 zeroed actor records at the pointer
+in 0x910e0 and connected human status 1 at 0x8fc08 + 36 times the slot.
+Register actors with 0x20904, bypassing 0x20798 and 0x3ef00 during
+isolated counter setup. The eight `balance` cases vary gold, presence of
+a footman for the other side, unit training, construction and completion
+state. Use slots zero and one in both directions. For each of 93 types
+per owner fold the return from 0x47c08 with objective mask 0x100, then
+the owning slot's result from 0x47a98. Start each digest at 2166136261
+and multiply by 16777619 after XOR with each result, modulo 2^32.
+All eight digests agreed over 1,488 pairs of results.
+
+**Confirmed.** For the 52 handlers use the two dwords for each index
+from 0x8202c and 0x820fc as words at 0x802dc and 0x802de. Use the
+`campaigns` roster in `test_obj_human`, slot 1 for Human, 5 for Orc,
+10,000 gold per player, eight transfers and a uniform region. Link
+owners through 0x8fd70 and actor +0x60. Call 0x48d4c with the diplomacy
+and redraw calls 0x45124 and 0x4542c stubbed out. Supply the required
+arrivals in 0x802e2 for up to three objective calls, stopping on either
+result handler. This lets two-stage objectives arm before the verdict.
+For each opposing slot and each of the 93 types in ascending order
+fold 0 for pending, 1 for defeat or 2 for victory. Repeat with unfinished
+structures. All 104 digests agreed over 67,704 last-opponent cases.
+This isolates the effect of one opposing type with positive conditions
+met. Tactics, completing the positive goals and losing a hero require
+separate tests.
+
+Several earlier interpretations above need qualification.
+
+- 0x47d68 counts four farms including the initial farm and one barracks.
+  0x48d0c counts four completed platforms even if the shipyard is lost.
+  0x47da0 checks all other slots for refineries. 0x47ed4 checks opposing
+  transports, shipyards and platforms. An intact refinery can remain.
+- 0x47e18 checks a completed castle and elimination. 0x47e9c arms
+  elimination after a transfer. 0x47f8c checks for a surviving runestone,
+  its capture and the absence of an opposing castle or fortress.
+- 0x480b4 counts slot 6 buildings and the spellcaster counter 0x9030c.
+  0x4828c excludes transports from the fleet objective but includes
+  tankers. 0x4833c checks a daemon in slot 1. 0x48384 checks a rescued
+  mage and the survival of slots 6, 0 and 2. A prior arrival counts.
+- 0x48590 separately requires three living heroes and three eligible
+  arrivals. 0x486cc exempts slot 4 from the keep and castle check.
+  0x48858 checks slot 4 itself. Both switch permanently to the escort
+  handler and rearm early arrivals. 0x48ac0 accepts generic elimination
+  or less than 400 gold in every other slot, including eliminated slots.
+  0x48494 marks the neutral portal for transfer in the final Orc mission.
+
+**Confirmed.** On entry 209, 0x2bfd0 loads REGM as 16-bit cells via the
+pointer at 0x8ff8c. 0x2bc60 takes the region at marker 100's origin
+(65,21) for objective 10. Its word is 0x4001 on 521 cells. 0x48000
+checks the completed Orc shipyard and fortress with 0x1f7d4. Any cell
+of each footprint can intersect this region. The previous rectangular
+test missed the irregular shoreline. The engine retains a bit per map
+cell on maps with this marker and plane. In row-major order, 694 of
+8,836 shipyard origins and 754 of 8,649 fortress origins match. The
+digests in `test_campaign` are 886a2511 and b4269ebb. The comparison
+covers membership independent of construction and terrain legality.
+
+**Confirmed.** 0x2be30 marks rescue actors of both OWNR 6 and 7.
+0x44994 scans the ground occupancy plane in row order. The upper and
+left margins are two tiles if actor +0x14 has bit 1, one otherwise.
+0x44464 initializes that word from 0x8244c using the movement class.
+0x44af0 checks the hall bit before transferring the remaining slot.
+With a captive at (24,24), move one human footman over the 12 by 12
+square starting at (20,20). Stub 0x448d0 to record the selected owner.
+The four digests in `contacts` cover 576 positions. There were 9 hits
+for an archer, 36 for a hall and 16 each for a destroyer and a dragon.
+
+0x21888 reads exactly the four ground cells of the circle. An eligible
+unit has bit zero of +0x15 set and a human controller. 0x21940 increments
+the count, 0x21951 clears eligibility and 0x21981 sets the wait to 50.
+A hero adds 0x1000 when requested. Repeating the scan with no sound
+callback recorded one arrival on each inside position and none outside.
+The actor stays present. Human 10 requires four different arrivals. A
+save in `test_campaign --soak` keeps two peasants in the marker across
+a load, checks the legacy solid tiles, then brings the other two in.
+
+**Adaptations and unknowns.** The engine retains the existing early
+defeat when no Human 11 captive can be saved and the Khadgar-only final
+attack from the briefing. It uses stable IDs and saved arrival flags for
+escorts. Ground contact during continuous movement, the first phase of
+the circle's wait and exact transition time to the CD result scene still
+need live comparisons. The tests do not establish end-to-end equivalence
+for all 52 missions.

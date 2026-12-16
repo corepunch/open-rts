@@ -34,6 +34,7 @@ typedef struct {
     w2_repair_t repair;       \
     bool        stand_ground; \
     uint8_t     march;        \
+    uint8_t     escorted;     \
     uint32_t    fire;         \
     struct { int phase, wait; ivec2_t to; } ferry; \
     uint16_t mana;          \
@@ -67,7 +68,7 @@ typedef struct {
     HASH((mo)->w2.build_cell.x); HASH((mo)->w2.build_cell.y); HASH((mo)->w2.site); \
     HASH((mo)->w2.build_left_tics); HASH((mo)->w2.builder); \
     HASH((mo)->w2.build_tics); HASH((mo)->w2.build_tries); \
-    HASH((mo)->w2.repair.target); HASH((mo)->w2.repair.tics); HASH((mo)->w2.stand_ground | (mo)->w2.march << 8); \
+    HASH((mo)->w2.repair.target); HASH((mo)->w2.repair.tics); HASH((mo)->w2.stand_ground | (mo)->w2.march << 8 | (mo)->w2.escorted << 16); \
     HASH((mo)->w2.ferry.phase); HASH((mo)->w2.ferry.wait); \
     HASH((mo)->w2.ferry.to.x); HASH((mo)->w2.ferry.to.y); \
     HASH((mo)->w2.fire); HASH((mo)->w2.fx.kind); HASH((mo)->w2.fx.age); HASH((mo)->w2.fx.clock); \

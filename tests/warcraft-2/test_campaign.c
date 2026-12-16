@@ -63,7 +63,7 @@ static int     tutorial(RtsGameModel *model) {
         }
         CHECK(W2_Tally(consoleplayer)->buildings == i + 1);
     }
-    for (int i = 0; i < RTS_TICRATE && !level.outcome; ++i) {
+    for (int i = 0; i < W2_OBJECTIVE_PERIOD && !level.outcome; ++i) {
         CHECK(rts_game_model_tick(model, RTS_TICK_MS));
     }
     CHECK(level.outcome == OUTCOME_VICTORY);
@@ -291,6 +291,69 @@ static mobj_t *add(int type, int x, int y) {
     return unit;
 }
 
+/* human 10 counts four different rescued peasants. Restore after two,
+ * leaving both of them inside the marker until the next sample. */
+static int     save_escort(app_t *app, AiContext *ai, hudtext_t *hud) {
+    w2_mission_t *mission = level.mission;
+    mobjlist_t    list    = P_ListMobjs();
+    mobj_t       *scout   = completed(MT_FOOTMAN, 0);
+    mobj_t       *circle  = NULL;
+    for (int i = 0; i < list.count; ++i) {
+        if (list.items[i]->type_id == MT_CIRCLE_OF_POWER) {
+            circle = list.items[i];
+            break;
+        }
+    }
+    CHECK(scout && circle && mission->prisoners[7]);
+    irect_t area = P_MobjCells(circle);
+    for (int i = 0; i < 4; ++i) {
+        mobj_t *unit = P_MobjById(mission->prisoners[i]);
+        CHECK(unit && unit->type_id == MT_PEASANT);
+        scout->core.position = unit->core.position;
+        G_MissionTicker(&level, list.items, &list.count, NULL, RTS_TICK_MS);
+        CHECK(unit->owner == consoleplayer);
+        if (i < 2) {
+            unit->core.position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){area.x + i, area.y}), 0);
+        }
+    }
+    mission->progress.circle_wait = 0;
+    G_LevelObjectives(list.items, list.count);
+    CHECK(mission->progress.escorted == 2 && !level.outcome);
+    P_FreeMobjList(&list);
+
+    /* simulate the blocked planes found in earlier saves */
+    w2_mark_footprint(area.x, area.y, (isize2_t){area.w, area.h});
+    void    *data   = NULL;
+    size_t   length = 0;
+    uint32_t hash   = G_Consistency();
+    CHECK(G_SaveGameBlob(&data, &length, "Escort", app, ai, hud));
+    W2_VictoryReset();
+    CHECK(G_LoadGameBlob(data, length, app, ai, hud) && G_Consistency() == hash);
+    free(data);
+    list = P_ListMobjs();
+    G_MissionTicker(&level, list.items, &list.count, NULL, RTS_TICK_MS);
+    for (int i = 0; i < W2_CIRCLE_PERIOD; ++i) {
+        G_LevelObjectives(list.items, list.count);
+    }
+    CHECK(mission->progress.escorted == 2 && !level.outcome);
+    for (int i = 0; i < 4; ++i) {
+        mobj_t *unit = P_MobjById(mission->prisoners[i]);
+        ivec2_t cell = {area.x + i % 2, area.y + i / 2};
+        int     tile = L_Index(&level, cell.x, cell.y);
+        CHECK(unit && unit->w2.escorted == (i < 2));
+        CHECK(!level.cell_solid[tile] && !level.blocked[tile]);
+        unit->core.position = fixed3_from_fixed2(fixed2_cell_center(cell), 0);
+    }
+    for (int i = 0; i < W2_CIRCLE_PERIOD + W2_OBJECTIVE_PERIOD && !level.outcome; ++i) {
+        G_LevelObjectives(list.items, list.count);
+    }
+    CHECK(mission->progress.escorted == 4 && level.outcome == OUTCOME_VICTORY);
+    puts("PASS: Human mission 10 restored two arrivals, reopened four tiles and counted two more");
+    P_FreeMobjList(&list);
+    M_ClearMenus();
+    return 0;
+}
+
 static int     save_opening(const char *root, const char *path) {
     RtsGameModel       *model  = rts_game_model_create();
     RtsGameModelConfig  config = {.data_root = root, .map_path = path};
@@ -325,7 +388,42 @@ static int     save_opening(const char *root, const char *path) {
     CHECK(G_LoadGameBlob(data, length, &app, ai, &hud) && G_Consistency() == hash);
     printf("%02d%c: %d ticks, restored %08x\n", number, orc ? 'o' : 'h', leveltime, hash);
     free(data);
+    if (!orc && number == 10) {
+        RTS_RUN(save_escort(&app, ai, &hud));
+    }
     rts_game_model_destroy(model);
+    return 0;
+}
+
+/* unit 100 at (65,21) selects REGM 0x4001 in entry 209. Compare the
+ * CD 0x1f7d4 result for every on-map origin of both required buildings. */
+static int     region(void) {
+    static const struct {
+        int      type;
+        int      eligible;
+        uint32_t hash;
+    } cases[] = {
+        {MT_ORC_SHIPYARD, 694, 0x886a2511},
+        {MT_FORTRESS,     754, 0xb4269ebb}
+    };
+    CHECK(level.width == 96 && level.height == 96);
+    for (int i = 0; i < 2; ++i) {
+        int      type     = cases[i].type;
+        mobj_t   building = {.type_id = type, .hp = 1, .info = &actor_types[type - 1]};
+        isize2_t foot     = building.info->footprint;
+        uint32_t hash     = UINT32_C(2166136261);
+        int      eligible = 0;
+        for (int y = 0; y + foot.h <= level.height; ++y) {
+            for (int x = 0; x + foot.w <= level.width; ++x) {
+                building.core.position = (fixed3_t){FIXED_FROM_INT(x) + foot.w * (FIXED_ONE / 2), FIXED_FROM_INT(y) + foot.h * (FIXED_ONE / 2), 0};
+                bool match = w2_in_region(&building);
+                eligible += match;
+                hash      = (hash ^ match) * UINT32_C(16777619);
+            }
+        }
+        printf("CD Orc 9, type %d, %d eligible origins, digest %08x\n", type, eligible, hash);
+        CHECK(hash == cases[i].hash && eligible == cases[i].eligible);
+    }
     return 0;
 }
 
@@ -360,11 +458,12 @@ static int     scenario(const char *root) {
     mobj_t         *portal  = NULL;
     mobj_t         *khadgar = NULL;
     CHECK(mission && mission->campaign.number == number && mission->campaign.orc == orc);
+    mission->progress.countdown = 0;
     G_LevelObjectives(list.items, list.count);
     CHECK(!level.outcome);
     for (int i = 0; i < list.count; ++i) {
         mobj_t *unit = list.items[i];
-        if (unit->owner == consoleplayer && (unit->traits & MF_MOBILE)) {
+        if (unit->owner == consoleplayer && (unit->traits & (MF_MOBILE | MF_FLY)) == MF_MOBILE) {
             scout = unit;
         }
         if (unit->type_id == MT_CIRCLE_OF_POWER) {
@@ -378,6 +477,15 @@ static int     scenario(const char *root) {
         }
     }
     CHECK(scout);
+    if (circle) {
+        irect_t footprint = P_MobjCells(circle);
+        for (int y = footprint.y; y < footprint.y + footprint.h; ++y) {
+            for (int x = footprint.x; x < footprint.x + footprint.w; ++x) {
+                CHECK(L_Contains(&level, x, y) && !level.cell_solid[L_Index(&level, x, y)]);
+                CHECK(!W2_BuildCellClear(MT_FARM + orc, (ivec2_t){x, y}, NULL));
+            }
+        }
+    }
     if (number == 1) {
         CHECK(!W2_SiteAllowed(consoleplayer, MT_PEASANT + orc, MT_ELVEN_LUMBER_MILL + orc));
         CHECK(W2_SiteAllowed(consoleplayer, MT_PEASANT + orc, MT_FARM + orc));
@@ -429,7 +537,8 @@ static int     scenario(const char *root) {
         CHECK(lost);
         int hp = lost->hp;
         lost->hp = 0;
-        mission->progress.countdown = 0;
+        mission->progress.countdown   = 0;
+        mission->progress.circle_wait = 0;
         G_LevelObjectives(list.items, list.count);
         CHECK(level.outcome == OUTCOME_DEFEAT);
         M_ClearMenus();
@@ -459,6 +568,8 @@ static int     scenario(const char *root) {
     } else if (!orc && (number == 8 || number == 18)) {
         add(MT_CASTLE, 8, 8);
     } else if (orc && number == 9) {
+        CHECK(circle && pud->circle_region);
+        RTS_RUN(region());
         add(MT_FORTRESS, 55, 20);
         add(MT_ORC_SHIPYARD, 50, 30);
     } else if (!orc && number == 14) {
@@ -472,6 +583,8 @@ static int     scenario(const char *root) {
         CHECK(portal);
         if (orc) {
             scout->core.position = portal->core.position;
+            G_MissionTicker(&level, list.items, &list.count, NULL, RTS_TICK_MS);
+            CHECK(portal->owner == consoleplayer);
         } else {
             CHECK(khadgar);
             P_DamageMobj(portal, NULL, portal->hp);
@@ -482,7 +595,8 @@ static int     scenario(const char *root) {
     P_FreeMobjList(&list);
     list = P_ListMobjs();
     for (int t = 0; t < 4 && !level.outcome; ++t) {
-        mission->progress.countdown = 0;
+        mission->progress.countdown   = 0;
+        mission->progress.circle_wait = 0;
         G_LevelObjectives(list.items, list.count);
     }
     CHECK(level.outcome == OUTCOME_VICTORY);
