@@ -100,22 +100,33 @@ The working directory must contain data/WAR2. Each test_campaign process
 uses a temporary directory for the extracted maps.
 
 - `test_campaign` plays both first missions to victory using resource
-  gathering and construction commands. For all 52 maps it checks startup,
+  gathering and construction commands. On the 2X CD it also plays both
+  second missions by breaching the walls and escorting prisoners to the
+  circle of power. For all 52 maps it checks startup,
   rescue ownership changes, extra save data and the ability to reach a
   victory through controlled world-state fixtures. Selected failure cases
   include losing heroes, the roost or the portal.
 - `test_campaign data/WAR2 --soak` also runs 1,800 simulation tics per map
   with computer players, serializes the whole level, reloads it and compares
   the checksum. Using the English and Russian CD roots gave identical logs
-  across both runs. With CD actor and production timings the opening
-  Human and Orc missions finished at 16,171 and 15,631 tics respectively.
+  across both runs. On the 2X maps this mode plays both third missions
+  through the normal economy, naval combat and construction. Both maps
+  have three neutral deposits. The last platform requires recovering a
+  fourth patch by destroying an opposing platform.
+
+| CD mission | Human victory tic | Orc victory tic |
+| --- | ---: | ---: |
+| 1. Three farms and a barracks | 16,171 | 15,631 |
+| 2. Rescue and escort | 4,681 | 6,391 |
+| 3. Shipyard and four platforms | 48,001 | 48,541 |
+
 - Human 2 and 10 keep the initial prisoners' object IDs so a starting
   archer or a newly trained worker cannot stand in for the prisoner. The
   map recreates these IDs on load. The optional fixed-width save tail holds
   rescue progress, escort progress and the objective timers. Older saves
   without the tail start with zero progress in those counters.
 
-There has been no end-to-end playthrough of missions 2–14 or the expansion.
+There has been no end-to-end playthrough of missions 4–14 or the expansion.
 The objective tests manipulate positions and unit health. The shipyard
 regions, rescue proximity, spell timing, AI behaviour and script-specific
 events still require comparison during longer games. The CD interpreter

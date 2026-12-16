@@ -8,40 +8,47 @@ static bool soak;
 
 #define CHECK(c) RTS_CHECK(c, M_va("Warcraft II mission %d%c, line %d", number, orc ? 'o' : 'h', __LINE__), #c)
 
-/* play the opening through issued orders and the normal economy */
-static int     tutorial(const char *root, const char *path) {
-    RtsGameModel       *model  = rts_game_model_create();
-    RtsGameModelConfig  config = {.data_root = root, .map_path = path};
-    CHECK(model && rts_game_model_load(model, &config));
-    mobj_t *worker = NULL;
+static mobj_t *completed(int human_type, int index) {
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *unit = (mobj_t *)th;
-        if (unit->owner == consoleplayer && unit->type_id == MT_PEASANT + orc) {
-            worker = unit;
+        if (th->function == P_MobjThinker && !unit->remove && unit->hp > 0 && unit->type_id == human_type + orc && unit->owner == consoleplayer && !W2_UnderConstruction(unit)) {
+            if (index == 0) {
+                return unit;
+            }
+            --index;
         }
     }
+    return NULL;
+}
+
+static bool    gather(mobj_t *worker, int resource) {
+    resourcevent_t *vent = NULL;
+    int64_t         best = INT64_MAX;
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        resourcevent_t *candidate = &level.resource_vents[i];
+        if (candidate->resource_type != resource || !P_VentOpenTo(&level, candidate, worker)) {
+            continue;
+        }
+        int64_t distance = fixed2_distance_squared64(fixed3_xy(worker->core.position), candidate->attachment);
+        if (distance < best) {
+            best = distance;
+            vent = candidate;
+        }
+    }
+    P_MobjSetSelected(worker, true);
+    return vent && G_SelectedTiccmd(TC_HARVEST, &worker, 1, vent->attachment, 0);
+}
+
+/* play the opening through issued orders and the normal economy */
+static int     tutorial(RtsGameModel *model) {
+    mobj_t *worker = completed(MT_PEASANT, 0);
     CHECK(worker);
     const int *stock = level.player_resources[consoleplayer];
     int        farm  = MT_FARM + orc;
     int        army  = MT_HUMAN_BARRACKS + orc;
     for (int r = 0; r < 2; ++r) {
-        int             price = 3 * mobjinfo[farm].w2.costs.resources[r] + mobjinfo[army].w2.costs.resources[r];
-        resourcevent_t *vent  = NULL;
-        int64_t         best  = INT64_MAX;
-        for (int i = 0; i < level.resource_vent_count; ++i) {
-            resourcevent_t *candidate = &level.resource_vents[i];
-            if (candidate->resource_type != r || !P_VentOpenTo(&level, candidate, worker)) {
-                continue;
-            }
-            int64_t distance = fixed2_distance_squared64(fixed3_xy(worker->core.position), fixed2_cell_center(candidate->cell));
-            if (distance < best) {
-                best = distance;
-                vent = candidate;
-            }
-        }
-        CHECK(vent);
-        P_MobjSetSelected(worker, true);
-        CHECK(G_SelectedTiccmd(TC_HARVEST, &worker, 1, fixed2_cell_center(vent->cell), 0));
+        int price = 3 * mobjinfo[farm].w2.costs.resources[r] + mobjinfo[army].w2.costs.resources[r];
+        CHECK(gather(worker, r));
         for (int t = 0; t < 18000 && stock[r] < price && !level.outcome; ++t) {
             CHECK(rts_game_model_tick(model, RTS_TICK_MS));
         }
@@ -61,8 +68,210 @@ static int     tutorial(const char *root, const char *path) {
     }
     CHECK(level.outcome == OUTCOME_VICTORY);
     printf("PASS: %s mission 1 won through harvesting and building in %d ticks\n", orc ? "Orc" : "Human", leveltime);
-    M_ClearMenus();
-    rts_game_model_destroy(model);
+    return 0;
+}
+
+/* mission 2 on the original CD maps. Break the stockade, approach the
+ * prisoners and lead them back using only player commands. In the Orc
+ * mission a single grunt goes through the breach while the group clears
+ * the archers along Zul'jin's return route. */
+static int     escort(RtsGameModel *model) {
+    typedef struct {
+        int        tic;
+        ticorder_t order;
+        ivec2_t    cell;
+    } command_t;
+    static const command_t human[] = {
+        {   1, TC_ORDER,         { 5, 5}},
+        { 850, TC_ORDER,         { 5, 6}},
+        {1520, TC_ORDER,         { 6, 4}},
+        {2000, TC_ORDER,         { 5, 5}},
+        {2500, TC_ORDER,         { 6, 4}},
+        {2800, TC_ATTACK_GROUND, {10, 6}},
+        {3800, TC_ORDER,         { 5, 4}}
+    };
+    static const command_t horde[] = {
+        {   1, TC_ORDER,         {51, 13}},
+        { 830, TC_ORDER,         {51, 14}},
+        {1500, TC_ORDER,         {51, 14}},
+        {2000, TC_ORDER,         {51, 14}},
+        {2500, TC_ORDER,         {51, 14}},
+        {2800, TC_ATTACK_GROUND, {51, 11}},
+        {3600, TC_MOVE,          {51, 13}},
+        {3700, TC_ORDER,         {33,  8}},
+        {4450, TC_ORDER,         {15, 10}},
+        {5250, TC_ORDER,         { 4, 25}}
+    };
+
+    uint32_t army[9]      = {0};
+    uint32_t prisoners[6] = {0};
+    int      fighters     = 0;
+    int      captives     = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *unit = (const mobj_t *)th;
+        if (unit->owner == consoleplayer && (unit->type_id == MT_ARCHER || unit->type_id == MT_GRUNT || unit->type_id == MT_FOOTMAN)) {
+            CHECK(fighters < 9);
+            army[fighters++] = unit->id;
+        } else if (orc ? unit->type_id == MT_ZULJIN : unit->type_id == MT_ARCHER && unit->owner == 6) {
+            CHECK(captives < 6);
+            prisoners[captives++] = unit->id;
+        }
+    }
+    CHECK(fighters == 9 && captives == (orc ? 1 : 6));
+    const command_t *orders  = orc ? horde : human;
+    size_t           count   = orc ? sizeof(horde) / sizeof(*horde) : sizeof(human) / sizeof(*human);
+    size_t           next    = 0;
+    ivec2_t          circle  = orc ? (ivec2_t){3, 41} : (ivec2_t){31, 37};
+    ivec2_t          wall    = orc ? (ivec2_t){51, 11} : (ivec2_t){10, 6};
+    uint32_t         rescuer = 0;
+    int              freed   = 0;
+    CHECK(W2_WallAt(wall));
+    for (int t = 0; t < 9000 && !level.outcome; ++t) {
+        if (next < count && t == orders[next].tic) {
+            const command_t *command  = &orders[next++];
+            mobj_t          *group[9] = {0};
+            int              selected = 0;
+            if (command->order == TC_MOVE) {
+                rescuer = army[4];
+            }
+            for (int j = 0; j < fighters; ++j) {
+                if (command->order == TC_MOVE ? army[j] != rescuer : army[j] == rescuer) {
+                    continue;
+                }
+                mobj_t *unit = P_MobjById(army[j]);
+                if (unit) {
+                    P_MobjSetSelected(unit, true);
+                    group[selected++] = unit;
+                }
+            }
+            CHECK(G_SelectedTiccmd(command->order, group, selected, fixed2_cell_center(command->cell), 0));
+        }
+        if (!orc || t >= 4500) {
+            for (int j = 0; j < captives; ++j) {
+                mobj_t *unit = P_MobjById(prisoners[j]);
+                if (unit && unit->owner == consoleplayer) {
+                    CHECK(!W2_WallAt(wall));
+                    P_MobjSetSelected(unit, true);
+                    CHECK(G_SelectedTiccmd(TC_MOVE, &unit, 1, fixed2_cell_center(circle), 0));
+                    prisoners[j] = 0;
+                    ++freed;
+                }
+            }
+        }
+        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+    }
+    CHECK(freed == captives && level.outcome == OUTCOME_VICTORY);
+    printf("PASS: %s mission 2 won through a breach and rescue in %d ticks, %d freed, digest %08x\n", orc ? "Orc" : "Human", leveltime, freed, G_Consistency());
+    return 0;
+}
+
+/* mission 3 has only three free oil patches. The fourth platform must
+ * replace one of the opposing player's two starting platforms. */
+static int     oil_fields(RtsGameModel *model) {
+    static const struct {
+        int type;
+        int human;
+        int horde;
+    } orders[] = {
+        {MT_FARM,                  65,    65},
+        {MT_PEASANT,             1445,  1475},
+        {MT_PEASANT,             2375,  1955},
+        {MT_ELVEN_LUMBER_MILL,   4055, 27935},
+        {MT_FARM,                6365, 30065},
+        {MT_HUMAN_SHIPYARD,      9095, 31685},
+        {MT_HUMAN_DESTROYER,    13235, 34535},
+        {MT_HUMAN_DESTROYER,    18065, 35465},
+        {MT_HUMAN_OIL_TANKER,   19715, 36395},
+        {MT_HUMAN_OIL_PLATFORM, 26345, 36935},
+        {MT_HUMAN_OIL_PLATFORM, 30935, 39545},
+        {MT_HUMAN_OIL_PLATFORM, 37595, 42425},
+        {MT_HUMAN_OIL_PLATFORM, 44735, 45695}
+    };
+    ivec2_t field   = orc ? (ivec2_t){59, 1} : (ivec2_t){57, 57};
+    ivec2_t rally   = orc ? (ivec2_t){60, 3} : (ivec2_t){57, 53};
+    int     sail    = orc ? 37900 : 23500;
+    size_t  next    = 0;
+    size_t  count   = sizeof(orders) / sizeof(*orders);
+    int     workers = 3 + orc;
+    int     wells   = 0;
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        const resourcevent_t *vent = &level.resource_vents[i];
+        if (vent->resource_type == 2 && ivec2_equal(vent->cell, field)) {
+            const mobj_t *well = P_MobjById(vent->source_id);
+            CHECK(well && well->owner != consoleplayer && well->type_id == MT_HUMAN_OIL_PLATFORM + !orc);
+            ++wells;
+        }
+    }
+    CHECK(wells == 1);
+    for (int t = 0; t < 52000 && !level.outcome; ++t) {
+        if (t % 30 == 5) {
+            mobj_t *builder = NULL;
+            if (next < count && t == (orc ? orders[next].horde : orders[next].human)) {
+                int type = orders[next++].type;
+                if (type == MT_PEASANT || type == MT_HUMAN_DESTROYER || type == MT_HUMAN_OIL_TANKER) {
+                    const StaticProductDefinition *product = G_ModelProductByClassType(model, RTS_PRODUCT_UNIT, type + orc);
+                    mobj_t                        *maker   = completed(type == MT_PEASANT ? MT_TOWN_HALL : MT_HUMAN_SHIPYARD, 0);
+                    CHECK(product && maker && G_BuildOrder(maker, product->ui_id));
+                } else {
+                    ivec2_t site = {0};
+                    builder = completed(type == MT_HUMAN_OIL_PLATFORM ? MT_HUMAN_OIL_TANKER : MT_PEASANT, 0);
+                    CHECK(builder && (builder->traits & MF_SELECTABLE));
+                    CHECK(W2_FindBuildSite(consoleplayer, type + orc, &site));
+                    CHECK(next != count || ivec2_equal(site, field));
+                    CHECK(G_ConstructOrder(builder, type + orc, site));
+                }
+            }
+            for (int w = 0; w < workers; ++w) {
+                mobj_t *unit = completed(MT_PEASANT, w);
+                if (unit && unit != builder && (unit->traits & MF_SELECTABLE) && !unit->w2.build_phase && !unit->harvest.phase) {
+                    CHECK(gather(unit, w >= 2));
+                }
+            }
+        }
+        if (t >= sail && t <= sail + 10000 && (t - sail) % 250 == 0) {
+            mobj_t *ships[3] = {0};
+            int     size     = 0;
+            while (size < 3) {
+                ships[size] = completed(MT_HUMAN_DESTROYER, size);
+                if (!ships[size]) {
+                    break;
+                }
+                P_MobjSetSelected(ships[size], true);
+                ++size;
+            }
+            CHECK(size);
+            mobj_t *target = NULL;
+            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                mobj_t *enemy = (mobj_t *)th;
+                if (enemy->owner == consoleplayer || enemy->remove || enemy->hp <= 0 || fixed_floor_int(enemy->core.position.x) < 40) {
+                    continue;
+                }
+                bool seen = false;
+                for (int s = 0; s < size && !seen; ++s) {
+                    seen = P_VisibleTo(ships[s], enemy);
+                }
+                if (!seen) {
+                    continue;
+                }
+                if (enemy->type_id == MT_HUMAN_DESTROYER + !orc) {
+                    target = enemy;
+                    break;
+                }
+                if (enemy->type_id == MT_HUMAN_OIL_PLATFORM + !orc) {
+                    target = enemy;
+                }
+            }
+            if (target && t > sail) {
+                CHECK(G_SelectedTiccmd(TC_ATTACK, ships, size, fixed3_xy(target->core.position), target->id));
+            } else if (t < sail + 3000) {
+                CHECK(G_SelectedTiccmd(TC_ORDER, ships, size, fixed2_cell_center(rally), 0));
+            }
+        }
+        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+    }
+    CHECK(next == count && completed(MT_HUMAN_SHIPYARD, 0) && completed(MT_HUMAN_OIL_PLATFORM, 3));
+    CHECK(level.outcome == OUTCOME_VICTORY);
+    printf("PASS: %s mission 3 won with a shipyard and four platforms in %d ticks, digest %08x\n", orc ? "Orc" : "Human", leveltime, G_Consistency());
     return 0;
 }
 
@@ -119,8 +328,14 @@ static int     scenario(const char *root) {
     char path[1200];
     CHECK(w2_extract_campaign_level(root, number, orc, path, sizeof(path)));
     W2_SetCampaign(number, orc);
-    if (number == 1) {
-        RTS_RUN(tutorial(root, path));
+    /* the escort and naval routes use the 2X CD maps */
+    if (number == 1 || (w2_expansion_strings() && (number == 2 || (number == 3 && soak)))) {
+        RtsGameModel       *model  = rts_game_model_create();
+        RtsGameModelConfig  config = {.data_root = root, .map_path = path};
+        CHECK(model && rts_game_model_load(model, &config));
+        RTS_RUN(number == 1 ? tutorial(model) : number == 2 ? escort(model) : oil_fields(model));
+        M_ClearMenus();
+        rts_game_model_destroy(model);
         W2_SetCampaign(number, orc);
     }
     if (soak) {

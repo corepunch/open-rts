@@ -3058,4 +3058,22 @@ All 52 English and Russian campaign logs matched after the 1,800-tic
 save round trip per map. Human 1 and Orc 1 won through player commands
 at 16,171 and 15,631 tics. In a separate unattended run, 51 maps remained
 active after 9,000 tics. Human 25 ended with Turalyon's death at 8,461.
-The later missions still require complete playthroughs.
+
+**Additional campaign checks.** A separate run used normal orders throughout
+the second and third missions for both factions. Both languages gave the
+same results. These are open-rts playthroughs, independent of the x86
+function comparisons.
+
+| CD mission | Last tic | Simulation digest | Observed condition |
+| --- | ---: | --- | --- |
+| Human 2 | 4,681 | `37ae7edc` | Breach (10,6), free the six original archers, hold the circle |
+| Orc 2 | 6,391 | `c5acbe13` | Breach (51,11), escort Zul'jin past the guards to the circle |
+| Human 3 | 48,001 | `51126001` | Replace the opposing platform at (57,57) |
+| Orc 3 | 48,541 | `c43a3c9b` | Replace the opposing platform at (59,1) |
+
+Use `test_campaign data/WAR2 --soak` on a 2X set. The model starts from
+each original PUD independently. The player's script knows the map and
+selects reachable sites. It issues ordinary orders and advances the world
+until the mission ends. No resources, positions, units or victory flags
+are injected during these six runs. For the other 46 missions the tests
+still stage the objective conditions separately from the opening soak.
