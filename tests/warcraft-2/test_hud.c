@@ -323,6 +323,75 @@ static int test_construction_buttons(menu_t *menu, app_t *app, mobjlist_t *units
     return 0;
 }
 
+/* compare the real mine and flying sprites with a reference composed
+ * one actor at a time. Both world paths must agree for either list order. */
+static int overflight(app_t *app, spritecache_t *sprites, const mobjlist_t *units) {
+    static const int types[] = {MT_ZEPPELIN, MT_DRAGON, MT_FLYING_MACHINE, MT_GRYPHON_RIDER};
+    mobj_t *mine = NULL;
+    for (int i = 0; i < units->count; ++i) {
+        if (units->items[i]->type_id == MT_GOLD_MINE) {
+            mine = units->items[i];
+            break;
+        }
+    }
+    CHECK(mine);
+    size_t   size     = (size_t)screens[0].w * screens[0].h;
+    uint8_t *ground   = malloc(size);
+    uint8_t *expected = malloc(size);
+    int      cases    = 0;
+    CHECK(ground && expected);
+    app->cam = fvec2_sub((fvec2_t){400, 240}, fvec2_scale(fixed3_xy_to_fvec2(mine->core.position), 32));
+    for (int i = 0; i < 4; ++i) {
+        CHECK(w2_cache_unit_sprite("data/WAR2", sprites, types[i] - 1));
+        mobj_t *flyer = P_SpawnMobj(mine->core.position, types[i]);
+        CHECK(flyer && (flyer->traits & MF_FLY));
+        flyer->owner      = consoleplayer;
+        flyer->team       = consoleplayer;
+        flyer->core.angle = ANG270;
+        P_UpdateSight();
+        CHECK(P_VisibleToPlayer(mine) && P_VisibleToPlayer(flyer));
+        for (int pass = 0; pass < 6; ++pass) {
+            int dy = pass % 3 - 1;
+            P_MobjSetSelected(flyer, pass >= 3);
+            flyer->core.position.y = mine->core.position.y + dy * (FIXED_ONE / 2);
+            uint32_t before = G_Consistency();
+            memset(screens[0].pixels, 0, size);
+            R_DrawThings(app, &mine, 1, NULL, sprites, gameinfo, 0);
+            memcpy(ground, screens[0].pixels, size);
+            R_DrawThings(app, &flyer, 1, NULL, sprites, gameinfo, 0);
+            memcpy(expected, screens[0].pixels, size);
+            size_t hit = 0;
+            while (hit < size && (!ground[hit] || expected[hit] == ground[hit])) {
+                ++hit;
+            }
+            CHECK(hit < size);
+            for (int order = 0; order < 2; ++order) {
+                mobj_t *pair[2] = {0};
+                pair[order]     = flyer;
+                pair[1 - order] = mine;
+                for (int path = 0; path < 2; ++path) {
+                    memset(screens[0].pixels, 0, size);
+                    if (path) {
+                        R_DrawThings(app, pair, 2, NULL, sprites, gameinfo, 0);
+                    } else {
+                        R_RenderPlayerView(app, &level, NULL, pair, 2, NULL, sprites, gameinfo, 0);
+                    }
+                    CHECK(!memcmp(expected, screens[0].pixels, size));
+                    ++cases;
+                }
+                if (pass < 3) {
+                    CHECK(R_PickUnit(app, &level, pair, 2, NULL, sprites, gameinfo, hit % screens[0].w, hit / screens[0].w, -1) == order);
+                }
+            }
+            CHECK(G_Consistency() == before);
+        }
+    }
+    free(expected);
+    free(ground);
+    printf("PASS: %d mine overflights, both draw paths and both object orders\n", cases);
+    return 0;
+}
+
 static int test_hud(const char *capture, bool orc) {
     G_InitGame();
     P_InitThinkers();
@@ -454,6 +523,9 @@ static int test_hud(const char *capture, bool orc) {
     CHECK(bottom && right && wide);
     w2_free_hud_art(&native);
     G_ShutdownHUD();
+    if (orc) {
+        RTS_RUN(overflight(&app, &sprites, &units));
+    }
     V_FreeScreen();
     R_FreeTileset(&tiles);
     R_FreeSprite(&unit);
