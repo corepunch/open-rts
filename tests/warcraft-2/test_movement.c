@@ -105,7 +105,41 @@ static int check_oblique(void) {
     return 0;
 }
 
-int main(void) {
+static int blocked_turn(void) {
+    open_field();
+    fixed2_t here = FIXED2_LIT(8.5, 8.5);
+    fixed2_t goal = FIXED2_LIT(14.5, 8.5);
+    mobj_t  *unit = P_SpawnMobj(fixed3_from_fixed2(here, 0), MT_PEASANT);
+    CHECK(unit);
+    unit->movement.goal = goal;
+    unit->movement.path = (navpath_t){.points = {here, goal}, .count = 2, .complete = true, .goal = goal};
+    w2_mark_footprint(10, 8, (isize2_t){2, 2});
+    for (int tick = 0; tick < 600 && P_HasMoveOrder(unit); ++tick) {
+        P_Ticker();
+    }
+    CHECK(unit->movement.order_arrived && fixed2_equal(fixed3_xy(unit->core.position), goal));
+    P_FreeLevel(&level);
+    return 0;
+}
+
+/* the next cell is beside a solid building. Another walker on the right
+ * must not push the chosen heading through the building's corner */
+static int narrow_turn(void) {
+    open_field();
+    fixed2_t here = FIXED2_LIT(8.5, 8.5);
+    fixed2_t next = FIXED2_LIT(8.5, 9.5);
+    mobj_t  *unit = P_SpawnMobj(fixed3_from_fixed2(here, 0), MT_PEASANT);
+    CHECK(unit && P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(9.2, 9.4), 0), MT_PEASANT));
+    w2_mark_footprint(7, 9, (isize2_t){1, 2});
+    unit->movement.goal = next;
+    unit->movement.path = (navpath_t){.points = {next}, .count = 1, .complete = true, .goal = next};
+    fixed2_t direction = FIXED2_LIT(0, 1);
+    CHECK(fixed2_equal(P_SteerAvoid(unit, direction, FIXED_STEP_PER_TIC(unit->speed)), direction));
+    P_FreeLevel(&level);
+    return 0;
+}
+
+int        main(void) {
     G_InitGame();
     P_InitThinkers();
     RTS_RUN(check_cycles());
@@ -122,6 +156,8 @@ int main(void) {
     R_FreeSpriteCache(&cache);
     RTS_RUN(check_diagonal());
     RTS_RUN(check_oblique());
+    RTS_RUN(blocked_turn());
+    RTS_RUN(narrow_turn());
     P_FreeLevel(&level);
     puts("PASS: 17 movement cycles, diagonal and oblique routes with stable GRP facings");
     return 0;

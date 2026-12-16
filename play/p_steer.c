@@ -59,7 +59,16 @@ bool P_SteerTarget(const level_t *map, mobj_t *unit, fixed2_t *target, bool *fin
          * a bend so the group can turn as soon as its discs fit. */
         bool cut = (near || ((uint32_t)leveltime + unit->id) % 2 == 0) &&
                    P_NavLineClear(map, P_MobjMoveClass(unit), position, next, radius);
-        if (!cut) break;
+        if (!cut) {
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* a building can close the next segment after this waypoint was reached.
+             * moving zero units to the same point would never enter the stuck timer */
+            if (fixed2_equal(position, here) && (++unit->movement.replans > MAX_REPLANS || !P_ReplanUnit(map, unit))) {
+                return false;
+            }
+#endif
+            break;
+        }
         ++path->current;
     }
     *final = path->current + 1 >= path->count && path->complete;
@@ -68,7 +77,14 @@ bool P_SteerTarget(const level_t *map, mobj_t *unit, fixed2_t *target, bool *fin
      * still clear and replan the moment it is not, instead of grinding against a wall. */
     if (((uint32_t)leveltime + unit->id) % 4 == 0 &&
         !P_NavLineClear(map, P_MobjMoveClass(unit), position, *target, radius)) {
-        if (!P_ReplanUnit(map, unit)) return false;
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (radius >= FIXED_ONE / 2 && ++unit->movement.replans > MAX_REPLANS) {
+            return false;
+        }
+#endif
+        if (!P_ReplanUnit(map, unit)) {
+            return false;
+        }
         path->current = 0;
         *final = path->count == 1 && path->complete;
         *target = *final ? unit->movement.goal : path->points[0];
@@ -106,6 +122,12 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
         fixed2_t perp = { -direction.y, direction.x };
         bend = fixed2_add(bend, fixed2_scale(perp, fixed_mul32(side, push)));
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool tight = radius >= FIXED_ONE / 2 && P_MobjMoveClass(unit) == 1;
+    if (tight && !bend.x && !bend.y) {
+        return direction;
+    }
+#endif
     fixed2_t steered = fixed2_add(direction, fixed2_scale(bend, FIXED_LIT(1.5)));
     fixed_t length = fixed2_length(steered);
     if (length < FIXED_LIT(0.001)) return direction;
@@ -121,6 +143,17 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
                                            (fixed3_t){ fixed_mul32(steered.x, step),
                                                        fixed_mul32(steered.y, step), 0 });
     fixed2_t from = fixed3_xy(unit->core.position);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* a one-cell lane has no lateral clearance. A sidestep that fits this tic
+     * can still force the next plan back to the same cell centre forever. */
+    const navpath_t *path = &unit->movement.path;
+    if (tight && path->current < path->count) {
+        fixed2_t next = path->points[path->current];
+        if (fixed2_distance_squared64(from, next) <= FIXED_LIT_64(4.0) && !P_NavLineClear(&level, P_MobjMoveClass(unit), fixed3_xy(candidate), next, radius)) {
+            return direction;
+        }
+    }
+#endif
     return P_MapCircleWalkable(&level, P_MobjMoveClass(unit), fixed3_xy(candidate),
                                radius, &from) ? steered : direction;
 }
