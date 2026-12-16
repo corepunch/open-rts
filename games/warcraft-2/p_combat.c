@@ -181,12 +181,11 @@ static void fire_ground(mobj_t *unit) {
     if (!reached) return;
     S_ActorSound(unit, SE_ATTACK);
     unit->w2.buffs[W2_BUFF_INVISIBLE] = 0;
-    /* A melee blow has no flight: Stratagus Missile-none hits the wall
-     * with CalculateDamageStats at once. */
-    if (!w2_fire_ground(unit, point) || !mobjinfo[unit->type_id].w2.projectile) {
+    /* 0x10ed8 rolls against no defender for a direct wall order */
+    if (!w2_fire_ground(unit, point)) {
         ivec2_t cell = fixed2_cell(fixed3_xy(point));
         if (W2_WallAt(cell)) {
-            W2_HitWall(cell, W2_WallDamage(unit, W2_BasicDamage(unit), W2_PiercingDamage(unit), W2_ROLL_HIT));
+            w2_strike_wall(cell, W2_AttackDamage(unit, NULL, W2_ROLL_HIT));
         }
     }
     /* A wall order lasts until the wall falls (Stratagus attack-tile order); only
@@ -240,7 +239,9 @@ void A_W2_Attack(mobj_t *unit) {
     }
     S_ActorSound(unit, SE_ATTACK);
     unit->w2.buffs[W2_BUFF_INVISIBLE] = 0;
-    if (w2_fire_projectile(unit, target)) return;
+    if (w2_fire_projectile(unit, target, 0)) {
+        return;
+    }
     P_DamageMobj(target, unit, W2_AttackDamage(unit, target, W2_ROLL_HIT));
 }
 

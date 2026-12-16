@@ -128,6 +128,8 @@ static int test_alamo(void) {
     mobjlist_t list = P_ListMobjs();
     spritecache_t cache = { 0 };
     bool sprites_ok = R_InitSprites("data/WAR2", &level, list.items, list.count, &cache);
+    const cachedsprite_t *corpse = R_CacheFind(&cache, "corpse");
+    RTS_CHECK(corpse && corpse->sprite.numlumps == 35 && corpse->sprite.spritedef.numframes == 7, "alamo", "CD corpse rows");
     fprintf(stderr, "alamo sprites ok=%d cache=%d\n", sprites_ok, cache.count);
     cachedsprite_t *grunt = R_CacheFind(&cache, "grunt");
     RTS_CHECK(grunt && grunt->sprite.spritedef.numframes >= 5 &&

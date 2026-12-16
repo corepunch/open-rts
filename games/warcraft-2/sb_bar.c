@@ -926,7 +926,7 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
     }
     if (portrait->production && portrait->production->queue_count) {
         const production_t *prod = portrait->production;
-        int completed = prod->time_ms > 0 ? (prod->time_ms - prod->time_left_ms) * 100 / prod->time_ms : 0;
+        int completed = 100 * w2_order_progress(prod) / 255;
         if (completed < 0) completed = 0;
         if (completed > 100) completed = 100;
         V_FillRect((irect_t){rect.x + 12, rect.y + 153, 152 * completed / 100, 14},

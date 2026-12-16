@@ -38,7 +38,7 @@ static const uint8_t requests[] = {
 typedef struct {
     int      race;
     int      owner;
-    int      unplaced;
+    uint32_t unplaced;
     uint16_t stock[W2_TYPE_COUNT + 1];
     mobj_t  *ready[MT_FORTRESS - MT_FARM + 1];
 } town_t;
@@ -69,7 +69,9 @@ static bool buy(AiContext *ctx, level_t *map, town_t *town, int kind, int type) 
     }
     if (site) {
         if (!ctx->game->purchase(map, town->owner, product->ui_id)) {
-            town->unplaced = type;
+            if (type >= MT_FARM && type <= MT_ORC_REFINERY) {
+                town->unplaced |= 1u << (type - MT_FARM);
+            }
             return false;
         }
     } else {
@@ -136,7 +138,7 @@ static int  next_order(const town_t *town, const uint8_t *list, unsigned limit) 
         unsigned item = list[i];
         if (item < 128) {
             int type = item + 1 + town->race;
-            if (type != town->unplaced && ++wanted[type] > town->stock[type]) {
+            if (!(town->unplaced & (1u << (type - MT_FARM))) && ++wanted[type] > town->stock[type]) {
                 return type;
             }
         } else if (item < 152) {
@@ -175,7 +177,9 @@ void        w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t
         if (delay == UINT16_MAX) {
             continue;
         }
-        if (unit->w2.ai_delay > delay) {
+        /* 0x219fd sees one callback per idle program turn, including
+         * the callback that first increments the counter from zero */
+        if (unit->w2.ai_delay >= (delay + 2) * W2_ORDER_STEP - 1) {
             unit->w2.ai_delay          = 0;
             town.ready[type - MT_FARM] = unit;
             due                        = true;
@@ -190,22 +194,24 @@ void        w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t
     int race = town.race;
     int todo = next_order(&town, list, script->vars[W2_AI_BUILD_LIMIT]);
     int hall = MT_TOWN_HALL + race;
-    if (think && town.stock[MT_PEASANT + race]) {
+    if (town.stock[MT_PEASANT + race]) {
         if (!town.stock[hall]) {
             buy(ctx, map, &town, RTS_PRODUCT_BUILDING, hall);
         } else {
-            w2_food_t food = w2_food(owner);
-            bool      farm = food.supply + food.planned <= food.used + 3 && food.units < 200 && buy(ctx, map, &town, RTS_PRODUCT_BUILDING, MT_FARM + race);
-            if (!farm && todo > 0 && W2_Buildable(todo)) {
-                buy(ctx, map, &town, RTS_PRODUCT_BUILDING, todo);
-                /* 0x318f0 continues past an impossible site, including an
-                 * expansion on an island with no remaining free mine */
-                if (town.unplaced == todo) {
-                    todo = next_order(&town, list, script->vars[W2_AI_BUILD_LIMIT]);
-                    if (todo > 0 && W2_Buildable(todo)) {
-                        buy(ctx, map, &town, RTS_PRODUCT_BUILDING, todo);
-                    }
+            if (think) {
+                w2_food_t food = w2_food(owner);
+                if (food.supply + food.planned <= food.used + 3 && food.units < 200) {
+                    buy(ctx, map, &town, RTS_PRODUCT_BUILDING, MT_FARM + race);
                 }
+            }
+            /* 0x318f0 skips unplaceable sites. Also do this on producer
+             * turns, which need never coincide with a worker decision. */
+            while (todo > 0 && W2_Buildable(todo)) {
+                uint32_t skipped = town.unplaced;
+                if (buy(ctx, map, &town, RTS_PRODUCT_BUILDING, todo) || skipped == town.unplaced) {
+                    break;
+                }
+                todo = next_order(&town, list, script->vars[W2_AI_BUILD_LIMIT]);
             }
         }
     }

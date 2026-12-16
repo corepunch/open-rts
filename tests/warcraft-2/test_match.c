@@ -37,7 +37,7 @@ static int     opening(RtsGameModel *model, int player, uint32_t *digest) {
     CHECK(builder && w2_food(player).used == 1 && !w2_food(player).supply);
     int      types[]  = {MT_TOWN_HALL + player, MT_HUMAN_BARRACKS + player, MT_FARM + player};
     int      stock[3] = {0};
-    uint64_t deadline = SDL_GetTicks64() + 150000;
+    uint64_t deadline = SDL_GetTicks64() + 210000;
     memcpy(stock, level.player_resources[player], sizeof(stock));
     for (int step = 0; step < 3; ++step) {
         int     type = types[step];
@@ -161,7 +161,7 @@ static int     peer(int player, int read_fd, int write_fd, bool full, bool start
     CHECK(G_BuildOrder(hall[player], 3 + player));
     uint32_t first_id = level.next_mobj_id;
     uint64_t deadline = SDL_GetTicks64() + (start ? 130000 : 30000);
-    int      end      = start ? 5400 : full ? 450 : 90;
+    int      end      = start ? 8400 : full ? 600 : 90;
     while (gametic < end) {
         CHECK(advance(model, &digest, deadline));
         for (int p = 0; p < 2; ++p) {

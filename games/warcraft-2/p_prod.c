@@ -193,25 +193,23 @@ void W2_ApplyUpgrade(int owner, int id) {
     }
 }
 
-/* Stratagus upgrade-to: the building becomes the new type where it stands,
- * keeping its share of hit points. */
+/* CD 0x1a0c3 and 0x450c7 carry the amount of damage across the upgrade */
 bool W2_TransformUnit(mobj_t *unit, uint16_t type) {
     if (!unit || unit->remove || type == 0 || type >= NUMMOBJTYPES || !mobjinfo[type].name) return false;
-    const mobjinfo_t *to = &mobjinfo[type];
-    int old_max = unit->max_hp > 0 ? unit->max_hp : 1;
-    int hp = unit->hp > 0 ? unit->hp : 1;
-    unit->type_id = type;
-    unit->info = &actor_types[type - 1];
-    unit->speed = unit->info->speed;
-    if (!unit->w2.mana && to->w2.mana.max) unit->w2.mana = to->w2.mana.initial;
-    unit->traits = (unit->traits & (MF_SELECTED | MF_DONTDRAW)) | unit->info->traits;
+    const mobjinfo_t *to     = &mobjinfo[type];
+    int               damage = unit->max_hp > unit->hp ? unit->max_hp - unit->hp : 0;
+    unit->type_id     = type;
+    unit->info        = &actor_types[type - 1];
+    unit->speed       = unit->info->speed;
+    unit->w2.mana     = to->w2.mana.initial;
+    unit->w2.recovery = 0;
+    unit->traits      = (unit->traits & (MF_SELECTED | MF_DONTDRAW)) | unit->info->traits;
     if (unit->transport.boarded) {
         unit->traits &= ~(MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE);
         unit->traits |= MF_NOBLOCKMAP;
     }
     unit->max_hp = to->spawnhealth > 0 ? to->spawnhealth : 1;
-    unit->hp = hp * unit->max_hp / old_max;
-    if (unit->hp < 1) unit->hp = 1;
+    unit->hp     = type == MT_CRITTER ? unit->max_hp : damage >= unit->max_hp ? 1 : unit->max_hp - damage;
     snprintf(unit->core.sprite_name, sizeof(unit->core.sprite_name), "%s", to->name);
     unit->core.state_id = 0;
     P_SetMobjState(unit, to->spawnstate);
@@ -427,11 +425,54 @@ int G_ModelBuildingStateForProduct(const gameinfo_t *info,
     return -1;
 }
 
-int G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
+int  G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
+    if (!product) {
+        return 0;
+    }
     const w2_upgrade_t *upgrade = product_upgrade(product);
-    if (upgrade) return w2_cost_ms(upgrade->time);
-    if (!product) return 0;
-    return w2_cost_ms(mobjinfo[product->product_type].w2.costs.time);
+    int                 cost    = upgrade ? upgrade->time : mobjinfo[product->product_type].w2.costs.time;
+    if (cost <= 0) {
+        return 0;
+    }
+    /* CD 0x19f4a and 0x19fee double the cost for production and research */
+    int ticks = w2_product_is_site(product) ? (cost + 1) * W2_SITE_STEP : W2_ORDER_START + 2 * cost * W2_ORDER_STEP;
+    return ticks * RTS_TICK_MS;
+}
+
+int  w2_order_progress(const production_t *queue) {
+    int ticks = (queue->time_ms - queue->time_left_ms) / RTS_TICK_MS;
+    int total = (queue->time_ms / RTS_TICK_MS - W2_ORDER_START) / W2_ORDER_STEP;
+    if (ticks < W2_ORDER_START || total <= 0) {
+        return 1;
+    }
+    int done = 1 + (ticks - W2_ORDER_START) / W2_ORDER_STEP;
+    return done >= total ? 255 : 255 * done / total;
+}
+
+/* only the exact old cost is convertible. The generic save loader still
+ * checks every result against the current map's prices and durations. */
+void W2_RestoreQueueClock(production_t *queue) {
+    for (int i = 0; i < queue->queue_count; ++i) {
+        productionitem_t               item    = P_ProductionItem(queue, i);
+        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, item.product_class, item.product_type);
+        if (!product || item.time_ms <= 0) {
+            continue;
+        }
+        const w2_upgrade_t *upgrade  = product_upgrade(product);
+        int                 cost     = upgrade ? upgrade->time : mobjinfo[product->product_type].w2.costs.time;
+        int                 duration = G_ModelProductTrainingTimeMs(product);
+        if (item.time_ms != 200 * cost || duration == item.time_ms) {
+            continue;
+        }
+        if (i) {
+            queue->pending[i - 1].time_ms = duration;
+        } else {
+            if (!queue->blocked) {
+                queue->time_left_ms = (int)(((int64_t)queue->time_left_ms * duration + item.time_ms - 1) / item.time_ms);
+            }
+            queue->time_ms = duration;
+        }
+    }
 }
 
 /* a paid unit keeps its place even if its farm is destroyed during training */

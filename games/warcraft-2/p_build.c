@@ -83,10 +83,14 @@ bool W2_UnderConstruction(const mobj_t *unit) {
         (mobjinfo[unit->type_id].w2.flags & W2_STRUCTURE) && unit->w2.build_left_tics > 0;
 }
 
-int W2_BuildProgress(const mobj_t *site) {
-    if (!site || site->w2.build_tics <= 0) return 100;
-    int left = site->w2.build_left_tics < 0 ? 0 : site->w2.build_left_tics;
-    return (site->w2.build_tics - left) * 100 / site->w2.build_tics;
+int  W2_BuildProgress(const mobj_t *site) {
+    return W2_UnderConstruction(site) ? 100 * site->w2.build_progress / 255 : 100;
+}
+
+static int foundation_hp(const mobj_t *site) {
+    /* CD 0x445c3 gives the site a tenth of full HP, capped at forty */
+    int hp = site->max_hp / 10;
+    return hp > 40 ? 40 : hp < 1 ? 1 : hp;
 }
 
 static ivec2_t structure_cell(const mobj_t *unit) {
@@ -300,19 +304,19 @@ static bool start_site(mobj_t *unit) {
         vent->source_id = site->id;
     }
     for (int r = 0; r < 3; ++r) stock[r] -= price[r];
-    site->owner = unit->owner;
-    site->team = unit->team;
-    site->allegiance = unit->allegiance;
-    site->core.angle = ANG270;
-    site->harvest.target = -1;
-    site->hp = 1;
-    site->w2.build_tics = mobjinfo[type].w2.costs.time * 6;
+    site->owner              = unit->owner;
+    site->team               = unit->team;
+    site->allegiance         = unit->allegiance;
+    site->core.angle         = ANG270;
+    site->harvest.target     = -1;
+    site->hp                 = foundation_hp(site);
+    site->w2.build_tics      = (mobjinfo[type].w2.costs.time + 1) * W2_SITE_STEP;
     site->w2.build_left_tics = site->w2.build_tics;
-    site->w2.builder = unit->id;
+    site->w2.builder         = unit->id;
     w2_mark_footprint(cell.x, cell.y, foot);
     P_SetMobjState(site, W2_BUILD_STATE(type - 1));
     W2_EnsureUnitSprite(type - 1);
-    unit->w2.site = site->id;
+    unit->w2.site        = site->id;
     unit->w2.build_phase = W2_BUILD_WORKING;
     P_ClearMove(unit);
     unit->core.momentum = fixed3_zero();
@@ -322,23 +326,64 @@ static bool start_site(mobj_t *unit) {
     return true;
 }
 
-/* Hit points track the time spent: one at the start, full at the end. */
-static int hp_at(const mobj_t *site, int left) {
-    int total = site->w2.build_tics;
-    if (total <= 0) return site->max_hp;
-    if (left < 0) left = 0;
-    return 1 + (int)((int64_t)(site->max_hp - 1) * (total - left) / total);
-}
-
+/* CD 0x4340c distributes the missing HP over the cost steps. Taking
+ * differences of the two integer quotients retains the original remainder
+ * and leaves damage already inflicted on the unfinished site intact. */
 void w2_advance_build(mobj_t *site, int ticks) {
-    int before = hp_at(site, site->w2.build_left_tics);
-    site->w2.build_left_tics -= ticks;
-    site->hp += hp_at(site, site->w2.build_left_tics) - before;
-    if (site->hp > site->max_hp) site->hp = site->max_hp;
+    int cost = mobjinfo[site->type_id].w2.costs.time;
+    if (cost < 1) {
+        return;
+    }
+    if (site->w2.build_tics == 6 * cost) {
+        /* migrate a pre-CD save, preserving work already done and damage */
+        int old     = site->w2.build_tics;
+        int elapsed = old - site->w2.build_left_tics;
+        int damage  = 1 + (int)((int64_t)(site->max_hp - 1) * elapsed / old) - site->hp;
+        int initial = foundation_hp(site);
+        int steps   = elapsed * cost / old;
+        site->w2.build_tics      = (cost + 1) * W2_SITE_STEP;
+        site->w2.build_left_tics = site->w2.build_tics - elapsed * W2_SITE_STEP / 6;
+        site->w2.build_progress  = 255 * elapsed / old;
+        site->hp                 = initial + (site->max_hp - initial) * steps / cost - damage;
+        if (site->hp < 1) {
+            site->hp = 1;
+        } else if (site->hp > site->max_hp) {
+            site->hp = site->max_hp;
+        }
+    }
+    while (ticks > 0 && site->w2.build_left_tics > 0) {
+        int step = 1 + (site->w2.build_left_tics - 1) % W2_SITE_STEP;
+        if (ticks < step) {
+            site->w2.build_left_tics -= ticks;
+            break;
+        }
+        site->w2.build_left_tics -= step;
+        ticks                    -= step;
+        if (site->w2.build_progress == 255) {
+            break;
+        }
+        if (!site->w2.build_left_tics) {
+            /* a damaged site that never reached full HP spends one more
+             * step at the final marker, just like 0x43539 */
+            site->w2.build_progress  = 255;
+            site->w2.build_left_tics = W2_SITE_STEP;
+            continue;
+        }
+        int elapsed = (site->w2.build_tics - site->w2.build_left_tics) / W2_SITE_STEP;
+        int gain    = site->max_hp - foundation_hp(site);
+        site->hp += gain * elapsed / cost - gain * (elapsed - 1) / cost;
+        if (site->hp >= site->max_hp) {
+            site->hp                 = site->max_hp;
+            site->w2.build_left_tics = W2_SITE_STEP;
+        }
+        int health   = 255 * site->hp / site->max_hp;
+        int progress = 255 * elapsed / (cost + 1);
+        site->w2.build_progress = health > progress ? health : progress;
+    }
     if (site->w2.build_left_tics <= 0) {
         mobj_t *builder = P_MobjById(site->w2.builder);
         site->w2.build_left_tics = 0;
-        site->w2.builder = 0;
+        site->w2.builder         = 0;
         P_SetMobjState(site, mobjinfo[site->type_id].spawnstate);
         W2_TallyProduced(site);
         if (builder) {
@@ -349,10 +394,11 @@ void w2_advance_build(mobj_t *site, int ticks) {
         }
         return;
     }
-    int percent = W2_BuildProgress(site);
-    int stage = percent < 25 ? 0 : percent < 50 ? 1 : 2;
+    int stage = site->w2.build_progress < 64 ? 0 : site->w2.build_progress < 128 ? 1 : 2;
     int state = W2_BUILD_STATE(site->type_id - 1) + stage;
-    if (site->core.state_id != state) P_SetMobjState(site, state);
+    if (site->core.state_id != state) {
+        P_SetMobjState(site, state);
+    }
 }
 
 bool W2_TickBuild(mobj_t *unit) {

@@ -139,7 +139,7 @@ static int paladin(void) {
     mobj_t *skeleton = spawn(MT_SKELETON, 8, 6, 0);
     caster->w2.mana = 255;
     tactics(1);
-    CHECK(caster->w2.cast.spell == W2_SPELL_EXORCISM && caster->w2.cast.target == skeleton->id);
+    CHECK(caster->w2.cast.spell == W2_SPELL_EXORCISM && !caster->w2.cast.target && fixed2_equal(fixed3_xy(caster->w2.cast.position), fixed3_xy(skeleton->core.position)));
     tick(20);
     CHECK(skeleton->hp <= 0 || skeleton->remove);
     return 0;

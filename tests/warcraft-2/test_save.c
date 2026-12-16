@@ -56,14 +56,15 @@ int        main(void) {
     mobj_t *first = list.items[0], *other = list.items[1];
     uint32_t first_id = first->id, other_id = other->id;
     fixed3_t at = first->core.position;
-    first->hp = 17;
-    first->target = other;
-    first->w2.mana = 123;
+    first->hp                      = 17;
+    first->target                  = other;
+    first->w2.mana                 = 123;
+    first->w2.recovery             = 31;
     first->w2.buffs[W2_BUFF_HASTE] = 456;
-    first->w2.cast.spell = W2_SPELL_HASTE;
-    first->w2.cast.target = other->id;
-    first->w2.repair.target = other->id;
-    first->transport.carrier = other->id;
+    first->w2.cast.spell           = W2_SPELL_HASTE;
+    first->w2.cast.target          = other->id;
+    first->w2.repair.target        = other->id;
+    first->transport.carrier       = other->id;
     level.w2_research[consoleplayer] = UINT64_C(1) << W2_UPGRADE_DEATH_AND_DECAY;
     level.player_resources[consoleplayer][0] = 1234;
     level.w2_tally[consoleplayer] = (w2_tally_t){.units = 4, .buildings = 2, .resources = {900, 450, 70},
@@ -135,12 +136,64 @@ int        main(void) {
           W2_Tally(consoleplayer)->resources[0] == 900 && W2_Tally(consoleplayer)->resources[1] == 450 &&
           W2_Tally(consoleplayer)->resources[2] == 70 && W2_Tally(consoleplayer)->kills == 3 &&
           W2_Tally(consoleplayer)->razings == 1 && W2_Tally(consoleplayer)->score == 640);
-    CHECK(first->w2.mana == 123 && first->w2.buffs[W2_BUFF_HASTE] == 456);
+    CHECK(first->w2.mana == 123 && first->w2.recovery == 31 && first->w2.buffs[W2_BUFF_HASTE] == 456);
     CHECK(first->w2.cast.spell == W2_SPELL_HASTE && first->w2.cast.target == other_id);
     CHECK(first->w2.repair.target == other_id && first->transport.carrier == other_id);
     CHECK(W2_HasResearch(consoleplayer, W2_UPGRADE_DEATH_AND_DECAY));
     shot = by_id(shot_id);
     CHECK(shot && shot->target == first && shot->w2.fx.subject == other_id && shot->w2.fx.basic == 12);
+
+    /* resume a shot between two of its integer flight steps */
+    mobj_t *archer = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0), MT_ARCHER);
+    mobj_t *grunt  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(18.5, 12.5), 0), MT_GRUNT);
+    CHECK(archer && grunt && w2_fire_projectile(archer, grunt, 0));
+    uint32_t grunt_id = grunt->id;
+    shot    = (mobj_t *)thinkercap.prev;
+    shot_id = shot->id;
+    for (int i = 0; i < 6; ++i) {
+        CHECK(P_TickMobjState(shot));
+    }
+    CHECK(shot->missile.age == 60);
+    CHECK(G_SaveGame(path, "In flight", &app, &ai, &hud));
+    for (int run = 0; run < 2; ++run) {
+        if (run) {
+            CHECK(G_LoadGame(path, &app, &ai, &hud));
+            shot  = by_id(shot_id);
+            grunt = by_id(grunt_id);
+            CHECK(shot && grunt && shot->missile.age == 60);
+        }
+        for (int i = 6; i < 12; ++i) {
+            CHECK(P_TickMobjState(shot));
+        }
+        CHECK(!P_TickMobjState(shot) && grunt->hp < grunt->max_hp);
+        if (!run) {
+            dice = G_Consistency();
+        } else {
+            CHECK(G_Consistency() == dice);
+        }
+    }
+
+    /* preserve the remaining fraction in an old half-complete queue.
+     * A duration from neither timing model still fails validation. */
+    mobj_t *barracks = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14, 14), 0), MT_HUMAN_BARRACKS);
+    CHECK(barracks);
+    uint32_t      id    = barracks->id;
+    production_t *queue = P_EnsureMobjProduction(barracks);
+    CHECK(queue);
+    queue->product_class = RTS_PRODUCT_UNIT;
+    queue->product_type  = MT_FOOTMAN;
+    queue->actor_id      = MT_FOOTMAN;
+    queue->queue_count   = 2;
+    queue->time_ms       = 12000;
+    queue->time_left_ms  = 6000;
+    queue->pending[0]    = (productionitem_t){MT_FOOTMAN, RTS_PRODUCT_UNIT, MT_FOOTMAN, 12000};
+    CHECK(G_SaveGame(path, "Earlier build", &app, &ai, &hud) && G_LoadGame(path, &app, &ai, &hud));
+    queue = by_id(id)->production;
+    CHECK(queue && queue->time_ms == 613 * RTS_TICK_MS && queue->time_left_ms == (queue->time_ms + 1) / 2);
+    CHECK(queue->pending[0].time_ms == queue->time_ms);
+    queue->pending[0].time_ms = 11999;
+    CHECK(G_SaveGame(path, "Unknown duration", &app, &ai, &hud));
+    CHECK(!G_LoadGame(path, &app, &ai, &hud) && by_id(id)->production == queue);
 
     /* A damaged file is refused rather than misread. */
     FILE *file = fopen(path, "r+b");

@@ -367,6 +367,11 @@ static void apply_state_visuals(const gameinfo_t *game_info, mobjcore_t *mobj,
     if (!game_info || !mobj || !state) return;
     mobj->sprite_id = state->sprite;
     mobj->frame = state->frame + mobj->state_frame;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (state->steps) {
+        mobj->frame = state->steps[mobj->state_frame].row;
+    }
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     /* setflipstate pins the flip and setfldirect pins the facing; every other
      * state follows the sprite frame and the angle the unit is turning to. */
@@ -408,8 +413,12 @@ bool P_SetMobjStateFrame(mobj_t *unit, int state_id, int frame) {
         }
         const state_t *state = &game_info->states[state_id];
         if (frame >= P_StateFrames(state)) {
-            state_id = state->nextstate;
+#ifdef RTS_MODULE_WARCRAFT_2
+            frame = state->nextstate == state_id ? state->repeat : 0;
+#else
             frame = 0;
+#endif
+            state_id = state->nextstate;
             ++guard;
             continue;
         }
@@ -417,7 +426,9 @@ bool P_SetMobjStateFrame(mobj_t *unit, int state_id, int frame) {
         unit->core.state_frame = frame;
         unit->core.tics = P_StateTics(state, frame);
 #ifdef RTS_MODULE_WARCRAFT_2
-        if (unit->core.tics > 0) {
+        if (state->steps) {
+            unit->core.tics = W2_StepWait(unit, &state->steps[frame]);
+        } else if (unit->core.tics > 0) {
             if (unit->w2.buffs[W2_BUFF_SLOW]) unit->core.tics *= 2;
             if (unit->w2.buffs[W2_BUFF_HASTE] && unit->core.tics > 1) unit->core.tics /= 2;
         }
@@ -455,7 +466,17 @@ bool P_TickMobjState(mobj_t *unit) {
     if (unit->core.state_id <= 0) return false;
     if (unit->core.tics > 0) unit->core.tics--;
     if (unit->core.tics != 0) return true;
-    return P_SetMobjStateFrame(unit, unit->core.state_id, unit->core.state_frame + 1);
+    int id = unit->core.state_id;
+    if (!P_SetMobjStateFrame(unit, id, unit->core.state_frame + 1)) {
+        return false;
+    }
+#ifdef RTS_MODULE_WARCRAFT_2
+    const state_t *state = &states[id];
+    if (unit->core.state_id == id && !unit->core.state_frame && state->steps && (state->steps[0].flags & W2_STEP_KEEP)) {
+        unit->core.frame = state->steps[state->count - 1].row;
+    }
+#endif
+    return true;
 }
 
 production_t *P_EnsureMobjProduction(mobj_t *unit) {
@@ -1641,12 +1662,12 @@ static void tick_actor(mobj_t *u) {
     W2_UpgradeUnit(u);
     W2_TickSpells(u);
     W2_TickGroundAttack(u);
-    if (u->hp > 0 && u->hp < u->max_hp && leveltime % (2 * RTS_TICRATE) == 0 &&
-        (u->type_id == MT_AXETHROWER || u->type_id == MT_BERSERKER || u->type_id == MT_ZULJIN) &&
-        W2_HasResearch(u->owner, W2_UPGRADE_REGENERATION)) ++u->hp;
 #endif
     if (u->hp > 0 && P_TickTransport(u)) return;
     if (u->core.state_id <= 0) P_InitMobj(game_info, u);
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool next_frame = u->core.tics == 1;
+#endif
     P_TickMobjState(u);
     if (u->remove || u->hp <= 0) return;
     if (game_info && game_info->mobj_ticker) {
@@ -1736,7 +1757,17 @@ static void tick_actor(mobj_t *u) {
                 !turn_unit_toward(u, desired, dt_ms)) moving = false;
         }
     }
-    if (moving) {
+    fixed_t step = FIXED_STEP_PER_TIC(u->speed);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* movement opcodes run once on entry. A wait keeps the current walk
+     * pose and must not advance the crowd planner's stuck counter. */
+    const state_t *walk = &states[mobjinfo[u->type_id].seestate];
+    if (moving && walk->steps) {
+        const state_t *pose = &states[u->core.state_id];
+        step = next_frame && pose->group == W2_GROUP_WALK && pose->steps ? pose->steps[u->core.state_frame].pixels * (FIXED_ONE / TILE_W) : 0;
+    }
+#endif
+    if (moving && step > 0) {
         fixed2_t position = fixed3_xy(u->core.position);
         fixed2_t target = move_target;
         fixed2_t delta = fixed2_sub(target, position);
@@ -1749,15 +1780,19 @@ static void tick_actor(mobj_t *u) {
             moving = false;
         } else {
             bool flying = u->traits & MF_FLY;
-            fixed_t step = FIXED_STEP_PER_TIC(u->speed);
             if (!flying && P_MobjMoveClass(u)) { /* Terrain slows or speeds the class (swamp 25%, road 200%). */
                 ivec2_t under = fixed2_cell(fixed3_xy(u->core.position));
                 int percent = L_MoveSpeed(map, P_MobjMoveClass(u), under.x, under.y);
                 step = (fixed_t)(((int64_t)step * (percent > 0 ? percent : 100)) / 100);
             }
 #ifdef RTS_MODULE_WARCRAFT_2
-            /* a walker covers the same pixels per axis on a diagonal */
-            if (P_MobjMoveClass(u) == 1 && abs(delta.x) == abs(delta.y)) {
+            /* retain the exact axial step. Normalising a diagonal and
+             * multiplying back otherwise loses a fraction of a pixel per tic. */
+            fixed_t axis = 0;
+            if ((walk->steps || P_MobjMoveClass(u) == 1) && abs(delta.x) == abs(delta.y)) {
+                if (walk->steps) {
+                    axis = step;
+                }
                 step = fixed_hypot32(step, step);
             }
 #endif
@@ -1782,8 +1817,15 @@ static void tick_actor(mobj_t *u) {
                 fixed2_t heading = direction;
                 if (!flying) direction = P_SteerAvoid(u, direction, step);
                 u->core.angle = angle_from_map_vector_fixed(map, heading.x, heading.y);
+                fixed2_t displacement = fixed2_scale(direction, step);
+#ifdef RTS_MODULE_WARCRAFT_2
+                if (axis && fixed2_equal(direction, heading)) {
+                    displacement.x = delta.x > 0 ? axis : -axis;
+                    displacement.y = delta.y > 0 ? axis : -axis;
+                }
+#endif
                 fixed3_t before = u->core.position;
-                bool     moved  = move_unit_if_walkable_fixed(u, fixed2_scale(direction, step));
+                bool     moved  = move_unit_if_walkable_fixed(u, displacement);
                 if (moved && !flying) {
                     fixed3_t travelled = fixed3_planar_displacement(before, u->core.position);
                     fixed_t made = fixed_hypot32(travelled.x, travelled.y);

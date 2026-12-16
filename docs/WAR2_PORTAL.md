@@ -104,10 +104,11 @@ uses a temporary directory for the extracted maps.
   rescue ownership changes, extra save data and the ability to reach a
   victory through controlled world-state fixtures. Selected failure cases
   include losing heroes, the roost or the portal.
-- `test_campaign data/WAR2 --soak` also runs one simulated minute per map
+- `test_campaign data/WAR2 --soak` also runs 1,800 simulation tics per map
   with computer players, serializes the whole level, reloads it and compares
   the checksum. Using the English and Russian CD roots gave identical logs
-  across both runs. The first missions finished at 13,801 and 13,081 ticks.
+  across both runs. With CD actor and production timings the opening
+  Human and Orc missions finished at 16,171 and 15,631 tics respectively.
 - Human 2 and 10 keep the initial prisoners' object IDs so a starting
   archer or a newly trained worker cannot stand in for the prisoner. The
   map recreates these IDs on load. The optional fixed-width save tail holds

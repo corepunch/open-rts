@@ -1992,6 +1992,10 @@ static void build_combat_states(int pud, int phases) {
 
 void w2_build_states(int pud, int phases) {
     if (pud < 0 || pud >= W2_TYPE_COUNT) return;
+    /* loading a sprite lazily must not replace a CD program on just one peer */
+    if (states[stand_state(pud) + 1].steps || states[W2_ATTACK_STATE(pud)].steps) {
+        return;
+    }
     mobjinfo_t *unit = &mobjinfo[pud + 1];
     int stand = stand_state(pud);
     int walk = stand + 1;
@@ -2017,6 +2021,12 @@ void w2_build_states(int pud, int phases) {
         .nextstate = walk, .group = W2_GROUP_WALK,
     };
     unit->seestate = mobile ? walk : stand;
+    if (pud + 1 == MT_GOLD_MINE) {
+        /* a stationary mine has a second pose for occupied shafts */
+        states[stand].tics   = 5;
+        states[stand].action = A_W2_Platform;
+        states[walk]         = (state_t){.sprite = pud, .frame = 1, .count = 1, .tics = 5, .action = A_W2_Platform, .nextstate = walk};
+    }
 }
 
 /* ── Tile-based fog of war ────────────────────────────────────────────── */
@@ -2225,8 +2235,9 @@ void w2_build_info(void) {
             .tics = mobjinfo[pud + 1].w2.gather[2].resource_wait,
             .nextstate = stand_state(pud), .group = W2_GROUP_WORK};
     sprnames[W2_SPRITE_CONSTRUCTION] = "construction-site";
-    sprnames[W2_SPRITE_RUBBLE] = "destroyed-site";
+    sprnames[W2_SPRITE_RUBBLE]       = "destroyed-site";
     sprnames[W2_SPRITE_SMALL_RUBBLE] = "small-destroyed-site";
+    sprnames[W2_CORPSE_SPRITE]       = "corpse";
     for (int i = 0; i < 4; ++i) {
         int stand = W2_CARRY_STATE(i);
         sprnames[W2_TYPE_COUNT + i] = carriers[i];
@@ -2236,21 +2247,24 @@ void w2_build_info(void) {
             .count = 4, .tics = W2_WALK_TICS, .nextstate = stand + 1, .group = 2 };
     }
     game_info = (gameinfo_t){
-        .sprnames = (const char *const *)sprnames,
-        .sprite_count = W2_SPRITE_COUNT,
-        .states = states,
-        .state_count = W2_STATE_COUNT,
-        .mobjinfo = mobjinfo,
-        .mobj_type_count = W2_MOBJ_COUNT,
-        .null_state = 0,
+        /* CD 0x16056 selects speed five. The 100 Hz timer advances three
+         * simulation tics per eight pulses, or 125% of open-rts' 30 Hz. */
+        .game_speed       = 125,
+        .sprnames         = (const char *const *)sprnames,
+        .sprite_count     = W2_SPRITE_COUNT,
+        .states           = states,
+        .state_count      = W2_STATE_COUNT,
+        .mobjinfo         = mobjinfo,
+        .mobj_type_count  = W2_MOBJ_COUNT,
+        .null_state       = 0,
         .state_coord_mode = RTS_STATE_COORDS_GROUND_OFFSET,
         .selection_marker = { .style = SELECTION_STYLE_DEFAULT },
-        .draw_underlays = w2_draw_selection,
-        .draw_overlays = w2_draw_buffs,
-        .sound = &w2_soundinfo,
-        .draw_fog = w2_draw_fog,
-        .can_board = w2_can_board,
-        .on_carrier_lost = w2_on_carrier_lost,
+        .draw_underlays   = w2_draw_selection,
+        .draw_overlays    = w2_draw_buffs,
+        .sound            = &w2_soundinfo,
+        .draw_fog         = w2_draw_fog,
+        .can_board        = w2_can_board,
+        .on_carrier_lost  = w2_on_carrier_lost,
     };
 }
 

@@ -19,6 +19,10 @@ void w2_on_carrier_lost(mobj_t *passenger, mobj_t *carrier) {
 
 uint32_t G_ConsistencyExtra(uint32_t hash) {
     hash = G_HashValue(hash, W2_CombatState());
+    const w2_pud_t *pud = level.native_data;
+    if (pud && pud->animation_hash) {
+        hash = G_HashValue(hash, pud->animation_hash);
+    }
     for (int p = 0; p < 8; ++p) {
         hash = G_HashValue(hash, (uint32_t)level.w2_research[p]);
         hash = G_HashValue(hash, (uint32_t)(level.w2_research[p] >> 32));

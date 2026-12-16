@@ -1,7 +1,13 @@
 #ifndef OPEN_RTS_GAMES_WARCRAFT_2_MOBJ_DATA_H
 #define OPEN_RTS_GAMES_WARCRAFT_2_MOBJ_DATA_H
 
-typedef struct { uint32_t target; int tics; } w2_repair_t;
+typedef struct {
+    uint32_t target;
+    union {
+        int tics;    /* worker helping a builder */
+        int strokes; /* repaired structure, shared by every repairer */
+    };
+} w2_repair_t;
 
 /* the first saved word is shared by three mutually exclusive tasks
  * for a lumber worker, a computer producer and a posted fighter.
@@ -16,15 +22,38 @@ typedef struct { uint32_t target; int tics; } w2_repair_t;
         int ai_delay;      \
         int guard_post;    \
     };                     \
-    int build_phase; uint16_t build_type; ivec2_t build_cell; uint32_t site; int build_tries; \
+    int      build_phase;  \
+    uint16_t build_type;   \
+    ivec2_t  build_cell;   \
+    uint32_t site;         \
+    union {                \
+        int build_tries;   \
+        int build_progress;\
+    };                     \
     int build_left_tics, build_tics; uint32_t builder; \
     w2_repair_t repair; bool stand_ground; \
     uint32_t fire; \
     struct { int phase, wait; ivec2_t to; } ferry; \
-    int mana, buffs[5], ttl; \
+    uint16_t mana;          \
+    uint16_t recovery;      \
+    int      buffs[5];      \
+    int      ttl;           \
     struct { int spell; uint32_t target; fixed3_t position; } cast; \
     struct { bool active; fixed3_t position; } ground; \
-    struct { int kind, age, clock, basic, piercing, mask, bounces; uint32_t subject; fixed3_t end; } fx; \
+    struct {                 \
+        int       kind;      \
+        int       age;       \
+        int       clock;     \
+        int       basic;     \
+        int       piercing;  \
+        int       mask;      \
+        int       bounces;   \
+        uint32_t  subject;   \
+        union {              \
+            fixed3_t end;    \
+            ivec2_t  flight; \
+        };                   \
+    } fx;                    \
 } w2;
 #define MOBJ_GAME_CHECKSUM(HASH, mo) do { \
     HASH((mo)->w2.chops); HASH((mo)->w2.build_phase); HASH((mo)->w2.build_type); \
@@ -38,7 +67,7 @@ typedef struct { uint32_t target; int tics; } w2_repair_t;
     HASH((mo)->w2.fx.basic); HASH((mo)->w2.fx.piercing); HASH((mo)->w2.fx.mask); HASH((mo)->w2.fx.bounces); \
     HASH((mo)->w2.fx.subject); HASH((mo)->w2.fx.end.x); HASH((mo)->w2.fx.end.y); \
     HASH((mo)->w2.fx.end.z); \
-    HASH((mo)->w2.mana); HASH((mo)->w2.ttl); \
+    HASH((mo)->w2.mana | (uint32_t)(mo)->w2.recovery << 16); HASH((mo)->w2.ttl); \
     for (int b = 0; b < 5; ++b) { \
         HASH((mo)->w2.buffs[b]); \
     } \

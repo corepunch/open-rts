@@ -1,4 +1,7 @@
 #include "engine.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,22 +101,12 @@ static bool valid_saved_production(const production_t *queue, int width, int hei
     return true;
 }
 
-static bool saved_production_durations_match(const blob_t *file, const save_t *save) {
-    size_t cells = (size_t)save->width * save->height;
-    const uint8_t *records = file->bytes + sizeof(*save) + cells * 5 +
-        (size_t)save->vents * sizeof(resourcevent_t);
-    for (int i = 0; i < save->objects; ++i) {
-        savedmobj_t record;
-        memcpy(&record, records + (size_t)i * sizeof(record), sizeof(record));
-        if (!record.production) continue;
-        const production_t *queue = &record.queue;
-        const StaticProductDefinition *product=G_ModelProductByClassType(
-            NULL, queue->product_class, queue->product_type);
-        if (!product || queue->time_ms != G_ModelProductTrainingTimeMs(product)) return false;
-        for (int j = 1; j < queue->queue_count; ++j) {
-            const productionitem_t *item = &queue->pending[j - 1];
-            product = G_ModelProductByClassType(NULL, item->product_class, item->product_type);
-            if (!product || item->time_ms != G_ModelProductTrainingTimeMs(product)) return false;
+static bool saved_production_durations_match(const production_t *queue) {
+    for (int i = 0; i < queue->queue_count; ++i) {
+        productionitem_t               item    = P_ProductionItem(queue, i);
+        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, item.product_class, item.product_type);
+        if (!product || item.time_ms != G_ModelProductTrainingTimeMs(product)) {
+            return false;
         }
     }
     return true;
@@ -295,8 +288,7 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     resourcevent_t *vents = save.vents ? malloc((size_t)save.vents * sizeof(*vents)) : NULL;
     mobj_t **objects = calloc((size_t)save.objects + 1, sizeof(*objects));
     if ((save.vents && !vents) || !objects || save.width != level.width ||
-        save.height != level.height || strcmp(save.info.map, level.map_path) ||
-        !saved_production_durations_match(&file, &save)) goto done;
+        save.height != level.height || strcmp(save.info.map, level.map_path)) goto done;
     if (save.vents) memcpy(vents, next, (size_t)save.vents * sizeof(*vents));
     next += (size_t)save.vents * sizeof(*vents);
     for (int i = 0; i < save.objects; ++i) {
@@ -308,6 +300,12 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         objects[i]->info = type_info(objects[i]->type_id);
         objects[i]->thinker.function = record.removed ? NULL : P_MobjThinker;
         if (record.production) {
+#ifdef RTS_MODULE_WARCRAFT_2
+            W2_RestoreQueueClock(&record.queue);
+#endif
+            if (!saved_production_durations_match(&record.queue)) {
+                goto done;
+            }
             objects[i]->production = malloc(sizeof(record.queue));
             if (!objects[i]->production) goto done;
             *objects[i]->production = record.queue;

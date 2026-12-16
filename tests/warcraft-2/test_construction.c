@@ -162,7 +162,7 @@ static int test_build_cycle(void) {
     mobj_t *site = arrive(peasant);
     CHECK(site && site->type_id == MT_FARM && site->owner == 0 && W2_UnderConstruction(site));
     CHECK(stock[0] == 500 && stock[1] == 750);
-    CHECK(site->hp == 1 && site->max_hp == 400 && W2_BuildProgress(site) == 0);
+    CHECK(site->hp == 40 && site->max_hp == 400 && W2_BuildProgress(site) == 0);
     CHECK(site->core.state_id == W2_BUILD_STATE(MT_FARM - 1) && states[site->core.state_id].group == W2_GROUP_BUILD);
     CHECK(site->core.sprite_id == W2_SPRITE_CONSTRUCTION && site->core.frame == 0 &&
           !strcmp(site->core.sprite_name, "construction-site"));
@@ -174,16 +174,17 @@ static int test_build_cycle(void) {
           fixed_floor_int(bay.y) >= 7 && fixed_floor_int(bay.y) <= 11); /* Beside the footprint. */
     int ticks = 0;
     while (ticks < 4000 && W2_BuildProgress(site) < 25) { tick(1); ++ticks; }
-    CHECK(ticks == 150); /* Cost 100: 600 reference cycles (20 seconds). */
+    CHECK(ticks == 204 && site->w2.build_progress == 64);
     CHECK(site->core.state_id == W2_BUILD_STATE(MT_FARM - 1) + 1 && site->core.frame == 1 &&
           site->core.sprite_id == W2_SPRITE_CONSTRUCTION);
-    CHECK(site->hp >= 95 && site->hp <= 105);
+    CHECK(site->hp == 101);
     while (ticks < 4000 && W2_BuildProgress(site) < 50) { tick(1); ++ticks; }
+    CHECK(ticks == 540 && site->w2.build_progress == 128);
     CHECK(site->core.state_id == W2_BUILD_STATE(MT_FARM - 1) + 2 && site->core.sprite_id == MT_FARM - 1 &&
           site->core.frame == 1 && !strcmp(site->core.sprite_name, "farm"));
     CHECK(hidden(peasant) && W2_UnderConstruction(site));
     while (ticks < 4000 && W2_UnderConstruction(site)) { tick(1); ++ticks; }
-    CHECK(ticks == 600);
+    CHECK(ticks == 1212);
     CHECK(site->hp == 400 && site->core.state_id == mobjinfo[MT_FARM].spawnstate && site->w2.builder == 0);
     CHECK(G_ModelHasActorType(NULL, 0, MT_FARM));
     CHECK(!hidden(peasant) && (peasant->traits & (MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE)) &&
@@ -231,8 +232,7 @@ static int test_cancel_and_orders(void) {
     return 0;
 }
 
-/* Razing a site frees its builder; the builder inside cannot be hit.
- * Siege damage must overcome the corrected 600-cycle farm construction. */
+/* razing a site frees its builder. The builder inside cannot be hit. */
 static int test_site_destroyed(void) {
     fixture();
     mobj_t *peasant = spawn(MT_PEASANT, 3, 3, 0);
@@ -338,6 +338,55 @@ static int test_computer_player(void) {
     return 0;
 }
 
+/* the original construction routine 0x4340c ran once per tick. The digest
+ * includes HP, completion byte and sprite frame up to the final reveal. */
+static int construction_clock(void) {
+    static const struct {
+        int      type;
+        int      duration;
+        int      damage;
+        uint32_t digest;
+    } cases[] = {
+        {MT_FARM,              1212,  0, 0x3d228e73},
+        {MT_TOWN_HALL,         3072,  0, 0x650e799f},
+        {MT_HUMAN_WATCH_TOWER,  732,  0, 0xcd6df38d},
+        {MT_FARM,              1224, 25, 0x17d41ebb}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        fixture();
+        level.player_resources[0][0] = 5000;
+        mobj_t *builder = spawn(MT_PEASANT, 7, 8, 0);
+        CHECK(W2_ConstructOrder(builder, cases[i].type, (ivec2_t){8, 8}));
+        mobj_t  *site = arrive(builder);
+        uint32_t hash = UINT32_C(2166136261);
+        CHECK(site);
+        for (int t = 1; t < cases[i].duration; ++t) {
+            if (t == 200) {
+                P_DamageMobj(site, NULL, cases[i].damage);
+            }
+            tick(1);
+            CHECK(W2_UnderConstruction(site));
+            hash = (hash ^ site->hp)                * UINT32_C(16777619);
+            hash = (hash ^ site->w2.build_progress) * UINT32_C(16777619);
+            hash = (hash ^ site->core.frame)        * UINT32_C(16777619);
+        }
+        tick(1);
+        CHECK(hash == cases[i].digest && !W2_UnderConstruction(site));
+        CHECK(site->hp == site->max_hp - cases[i].damage && !hidden(builder));
+    }
+    /* an older half-built farm had 200 HP before damage */
+    fixture();
+    mobj_t *old = spawn(MT_FARM, 8, 8, 0);
+    old->w2.build_tics      = 600;
+    old->w2.build_left_tics = 300;
+    old->hp                 = 190;
+    w2_advance_build(old, 1);
+    CHECK(old->hp == 210 && old->w2.build_left_tics == 611);
+    w2_advance_build(old, 623);
+    CHECK(old->hp == 390 && !W2_UnderConstruction(old));
+    return 0;
+}
+
 static int expansion(void) {
     fixture();
     CHECK(w2_init_mission(&level));
@@ -437,6 +486,7 @@ int        main(void) {
     RTS_RUN(test_cancel_and_orders());
     RTS_RUN(test_site_destroyed());
     RTS_RUN(test_computer_player());
+    RTS_RUN(construction_clock());
     RTS_RUN(expansion());
     RTS_RUN(quotas());
     RTS_RUN(repairs());

@@ -1,11 +1,24 @@
-#ifndef GAME_CONFIG_H
-#define GAME_CONFIG_H
+#ifndef OPEN_RTS_GAMES_WARCRAFT_2_GAME_CONFIG_H
+#define OPEN_RTS_GAMES_WARCRAFT_2_GAME_CONFIG_H
+
+#include <stdint.h>
+
 #define RTS_MUSIC_MP3 1
 /* Compile-time shape of this game's engine build. Shared code tests these
  * capability macros and these level fields; it never names the game. */
 #define RTS_MODULE_WARCRAFT_2 1
 #define RTS_LOCAL_ALLEGIANCE 1
 #define RTS_MAX_PRODUCTION_QUEUE 9
+
+/* a frame of MAINDAT 278, up to and including the wait instruction */
+typedef struct {
+    uint8_t row;
+    uint8_t pixels;
+    uint8_t wait;
+    uint8_t flags;
+} w2_step_t;
+enum { W2_STEP_WAIT = 15, W2_STEP_RELEASE = 16, W2_STEP_KEEP = 32, W2_STEP_NEUTRAL = 64 };
+
 /* Historical counters for the result scene (p_stats.c). Part of the
  * simulation, the lockstep checksum and saved games. Resources are indexed
  * gold, lumber, oil. */
@@ -13,4 +26,4 @@ typedef struct { int units, buildings, resources[3], kills, razings, score; } w2
 #define LEVEL_GAME_FIELDS \
     uint64_t w2_research[8]; \
     w2_tally_t w2_tally[8];
-#endif
+#endif /* OPEN_RTS_GAMES_WARCRAFT_2_GAME_CONFIG_H */

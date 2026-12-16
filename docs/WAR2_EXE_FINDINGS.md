@@ -1,7 +1,7 @@
 # Warcraft II gathering and HUD evidence (2026-10-04)
 
 For the newer 2X 1.3 executable and the current training, movement and
-campaign checks, see the December 15 entries at the end. Older addresses
+campaign checks, see the December 15 and 16 entries below. Older addresses
 and statements about missing objectives refer to earlier builds.
 
 ## Completeness recheck (2026-10-11)
@@ -2829,3 +2829,233 @@ program at its entry point. Use matching module versions on every peer.
   51 missions lasted 9,000 tics and Human 25 ended in defeat at tic 8,011
   after Turalyon died. These observations cannot establish a full
   campaign completion rate or a percentage of overall fidelity.
+
+## CD 2X 1.3 clocks, actor programs and missiles (2026-12-16)
+
+The DOS executable is the 0x10000 image identified above, SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+MAINDAT entry 278 is 4,998 bytes in both the English and Russian sets,
+SHA-256 `9367b3f61ea1e5691d7ff1b84bac17509edf6141eb4f3a4702588ae01a2e7a77`.
+The original routines below ran independently in the same qemu-i386
+layout used for the combat checks. Pointers to the artwork, sound and
+order callbacks were replaced with data or probes in the test process.
+Only the measurements, the tests and the C implementation belong in
+the engine. All time values here count simulation tics.
+
+### Time and movement
+
+**Confirmed.** 0x11102 sets a 100 Hz timer, 0x6b6a8 converts the rate to
+a period and 0x11098 counts pulses. 0x11290 consumes the three successive
+delays for each speed at 0x10f90. The seven triples are (6,6,6), (5,5,6),
+(4,5,5), (4,4,4), (3,3,4), (2,3,3) and (2,2,2). 0x16056 selects index
+five by default. This gives 37.5 tics per second, represented by 125%
+on the open-rts 30 Hz clock. The slider, saved preferences and explicit
+speed overrides still use engine percentages. This matches the mean
+rate. The individual DOS timer pulses are not simulated.
+
+0x369ae opens resource 0x4fe. 0x36a18 indexes the first 110 little-endian
+words by PUD type and then the action table by slot. Both offsets count
+bytes from the beginning of entry 278. 0x36a5c uses the next directory
+at byte 220 for effects. Actor offsets +4, +7, +8, +9 and +0xa hold the
+program counter, wait, slot, frame and direction. 0x10b8c decrements
+the wait before dispatch through 0x81166. Slots 1 through 5 select
+fall, idle, walk, attack or work, and production.
+
+| Opcode | Observed action |
+| --- | --- |
+| 0, 1, 2, 3 | Yield to the order dispatcher for one tic, wait a byte count, stop, jump to an absolute word offset |
+| 4, 5, 6 | Set pose, advance pixels, or advance and set pose. Five stored facings make one row |
+| 7, 8, 9 | Adjust the wait for both speed effects, Haste only, or Slow only |
+| 10, 11 | Sound event and action release through 0x10f3c and 0x84554 |
+| 12 | Add one to the wait when carrying goods before applying speed modifiers |
+| 13, 14, 15 | Double displacement with optional pose, or transfer to neutral |
+
+0x109f1 applies Slow by doubling and Haste by halving with a minimum
+of one. 0x44c65 derives the cargo flag from bit 0x20 at +0x6d.
+The direction tables start at 0x81146. Diagonal steps advance the same
+pixel count on both axes. Attack recovery and release are independent.
+A footman hits at 10 and repeats after 25, an ogre hits at 7 and
+repeats after 25. An axe thrower repeats after 65, a submarine after 100.
+
+**Correction.** The HUD speed is derived from movement, see 0x10b65
+and 0x368e0. Dividing the displayed number by eight does not reproduce
+the displacement or its pauses. The old calculation is a fallback for
+games without usable programs. The native loader folds instructions up
+to each wait into a frame, preserves jumps after introductions and
+rejects invalid offsets and unbounded loops before binding any state.
+Lazy GRP loading cannot overwrite an active program. The archive digest,
+actor state and countdown participate in the peer consistency check.
+
+**Differential check.** In `test_animation`, compare the output of
+0x36a18 and 0x10b8c for the 53 named mobile types. Exclude PUD slots
+34, 36, 37, 48 and 54. For slot 4 skip the eight unarmed mobile types
+and add towers 96–99. Face east, replace actions 10 and 15 with no-ops,
+record action 11, and vary the signed speed and cargo bytes at 0x968bd
+and 0x968be. Run up to 520 tics for falling, stopping before the first
+order marker, then 72 for idle, 256 for walking and 512 for attacking.
+Fold X, row, remaining wait, marker and release as successive 32-bit
+words with `h = (h ^ word) * 16777619`, starting at 2166136261. All 24
+digests matched. Separately, 90 straight and diagonal runs through
+`P_Ticker` cover 128 pixels from the initial marker at tic zero.
+
+| Unit | Slow | Normal | Haste |
+| --- | ---: | ---: | ---: |
+| Footman | 124 | 64 | 48 |
+| Loaded peon | 172 | 88 | 48 |
+| Knight | 92 | 48 | 40 |
+| Mage | 140 | 72 | 48 |
+| Ballista | 252 | 128 | 68 |
+| Battleship | 210 | 106 | 64 |
+
+### Construction, repairs, production and resources
+
+**Confirmed.** 0x445c3 assigns an initial tenth of full HP capped at
+40. 0x44e4e invokes 0x4340c. Every twelfth tic distributes another share
+of the missing HP, retaining the integer remainder and any damage.
+Progress is the larger of the time and health fractions scaled to 255.
+0x433bc changes the art at 64 and 128. Completion follows the final
+marker at 0x43539. A damaged site may require an additional step.
+
+| Fixture | First art change | Second art change | Completion | HP, progress and frame digest |
+| --- | ---: | ---: | ---: | --- |
+| Farm | 204 | 540 | 1212 | `3d228e73` |
+| Town Hall | 696 | 1488 | 3072 | `650e799f` |
+| Scout Tower | 132 | 336 | 732 | `cd6df38d` |
+| Farm hit for 25 at tic 200 | 288 | 612 | 1224 | `17d41ebb` |
+
+`test_construction` checks the per-tic sequence before completion.
+The isolated x86 caller initialized +0x1a to foundation HP, +0x80 to
+time cost and +0x82 to missing HP. The final farm retained 25 damage.
+0x21fdc requires one gold and one lumber to repair. Every second stroke
+on the building spends that pair. Each ordinary stroke repairs four HP.
+Open-rts retains assistance during construction and its own exit choice.
+
+0x19f4a and 0x19fee double the unit or research cost. 0x44fc0 sets a
+three-tic delay and slot 5 adds ten before the first production callback.
+0x1a440 advances at five-tic intervals. One more callback after progress
+255 completes the order. The active duration is `13 + 10 * cost`.
+The open-rts queue begins this clock on acceptance. The possible wait
+of up to four tics for a preceding idle marker is not modeled.
+0x1a0c3 and 0x450c7 carry the amount of damage over to the upgraded type.
+
+| Order | Tics | Completed steps and progress digest |
+| --- | ---: | --- |
+| Peasant | 463 | `66fc8101` |
+| Footman | 613 | `22ed1880` |
+| Keep | 2013 | `72a73835` |
+| First sword upgrade | 2013 | `72a73835` |
+
+`test_research` compares the counters at +0x66 and +0x1e on each tic.
+`test_save` restores a two-item queue with the former 200 ms per cost
+unit, keeps the remaining fraction and rejects a different duration.
+A building from a six-tic save migrates on its next construction step.
+These fixtures do not establish compatibility with every old save.
+
+0x2657b deducts a load from the deposit on entry. 0x2653b calls 0x260c4
+to credit goods when entering the depot. A worker or tanker waits inside
+for 150 tics at 0x2643a, then outside for 25 at 0x26382. The last load
+survives depletion. 0x26559 and 0x2629b select the occupied mine and
+platform poses. 0x25ea1 requires 51 chops. See `test_harvest` and
+`test_naval` for repeated trips, the final load and interrupted delivery.
+
+0x219fd counts producer decisions on idle callbacks, five tics apart.
+0x318f0 skips unplaceable sites. Worker decisions and producer turns
+can have disjoint schedules. Considering skipped sites on both schedules
+lets an island player continue building when no mine can be claimed.
+`test_ai` checks LAND_SEA, ISLANDS and DRAGON including landings.
+
+### Recovery, corpses and spells
+
+**Confirmed.** The per-actor timers at 0x43790 restore one mana every
+40 tics below capacity. Researched berserkers (PUD 19) recover one HP
+every 240 tics. The hero at PUD 53 does not get this recovery.
+`test_animation` checks the first 1,000 and 8,000 tics against the
+original loop with the rune sweep disabled. Give the mage 85 mana,
+the paladin 255, spend 110 on tic 113 and start both trolls at 30 HP.
+The two digests are `3289f53a` and `08294791`.
+
+- 0x444dc and 0x438cf count 255 intervals from the unit decay table,
+  then take five HP per interval. Intervals are three tics for an eye
+  and 100 for a skeleton.
+- 0x216c3 maps the dead type through 0x81f89 to one of three programs
+  for PUD 105, MAINDAT 120. The ogre facing remap is at 0x81f7c.
+  Following the fall, land remains last 800 tics and transfer to neutral
+  after 200. Wrecks last 200. Open-rts retains the dead actor's type.
+  0x399a0 raises eligible land corpses within six cells for 50 mana each.
+- 0x39336 limits a heal to 40 HP at six mana per point. 0x39388 and
+  0x39094 visit undead in square rings to radius three at four per HP.
+  0x395b3 and 0x86054 give Flame Shield an 80 mana cost and 500 tics.
+- 0x3967a and 0x39e8e offset opposing speed durations against each
+  other. 0x39f18 halves HP with a minimum of one for Unholy Armor,
+  which lasts 500 tics. 0x43814 removes volatile units under armor or
+  invisibility.
+- 0x39a84 spends Death Coil mana before scanning a five-by-five square
+  on both layers. 0x39c62 sorts targets by ascending HP. It distributes
+  up to 50 points, launches an ordinary shot per target, overwrites the
+  damage at 0x39d98 and heals the caster on launch at 0x39da2.
+  `test_features` places the wounded target farther away.
+
+### Ordinary projectiles and area damage
+
+**Confirmed.** 0x1d17c and 0x1d354 create shots from mobile attackers and
+towers. 0x1d0c8 uses the target centre or the centre of a ground tile.
+The mobile launcher adds `(roll & 7) - 3` on each axis after setting
+damage. Towers omit this scatter. A direct shot stores the 0x21260 roll
+and its target at launch. 0x1da5e applies it to that target even after
+movement. For kinds 7, 13, 14 and 24, 0x818e8 selects area damage and
+0x211d0 stores the sum of both damage components capped at 255.
+
+0x2aa50 initializes an integer error from half the longer axis, minimum
+one. 0x2aaf0 subtracts the shorter axis each step, taking the minor step
+and adding the longer axis when the error reaches zero or below.
+0x818ca gives the step in pixels. Arrows and axes advance 12, siege
+shots eight and submarine shots 16. 0x81924 sets minimum distances
+of 64 pixels for cannon shots and 96 for siege. 0x1d64c switches to
+the impact program only when the remaining distance becomes negative.
+Each step consumes a synchronized roll. 0x1d6cc adds a second roll
+while selecting one of five arc phases for a rock or small cannon.
+The effect directory supplies launch, flight and impact slots. Lightning
+waits ten extra tics, Touch of Death fifteen, rocks and daemon fire four.
+
+At 0x1d858 the centre tile precedes a row-major scan and each unit
+is hit once. 0x1d778 compares the larger squared pixel offset to 0x1ff
+and 0x6ff. The resulting bands are 0–22 pixels at full strength, 23–42
+at a quarter, and no hit beyond 42. Armor applies after division. The
+shooter is excluded. A small cannon targeting a flyer also considers
+the air layer. Walls take the centre impact and a quarter on the four
+axial neighbours. 0x212f8 adds at least one damage step per hit, otherwise
+one per four points. Twenty steps destroy a wall. `test_walls` checks
+the conversion to a 40 HP tile and the melee and siege orders.
+
+**Differential check.** Seed 0xa82dc with seven and allocate free
+52-byte records at the pointer in 0x910e4. For each of 14 attacker
+types aim from pixel (400,400) at a grunt with offsets (128,0),
+(-143,68) and (37,-117). Use 0x10b8c and dispatch markers through
+0x81944 up to the first impact callback. `test_animation` compares
+damage at launch, impact tic and the digest of X, Y, row and RNG at
+each preceding tic. All 42 trajectories matched. A second probe recorded
+the damage passed to 0x21390 by 0x1d778 for four shots against a grunt,
+a farm and a town hall at offsets (d,-d) from -45 through 45. The 1,092
+damage and RNG samples matched. `test_save` resumes an arrow after
+60 pixels and checks consistency after the hit.
+
+**Still open.** Group paths, turning under obstruction, original placement
+and exit choices, the siege minimum override on certain computer wall
+orders, overlapping units, bouncing shots, persistent area spells, audio
+events and the order of RNG calls over a whole battle need more checks.
+The sampled functions establish specific behaviours only.
+
+### Integration checks
+
+`test_match --full` ran 601 tics on EARS, `--opening` ran 8,401 on HOURGLAS
+and `--computers` ran 2,461 on ARENA. Each pair of UDP peers compared
+the simulation every tic without a resync. Two local Linux mcview clients
+using the same WASM module trained and moved workers and infantry of both
+races on scenario 228, Opposing City States. Both reached the results
+screen after successive surrenders.
+
+All 52 English and Russian campaign logs matched after the 1,800-tic
+save round trip per map. Human 1 and Orc 1 won through player commands
+at 16,171 and 15,631 tics. In a separate unattended run, 51 maps remained
+active after 9,000 tics. Human 25 ended with Turalyon's death at 8,461.
+The later missions still require complete playthroughs.

@@ -31,7 +31,9 @@ bool W2_HasResearch(int owner, int id);
 void W2_UpgradeUnit(mobj_t *unit);
 uint16_t W2_TrainedType(int owner, uint16_t type); /* An archer is a ranger after its research. */
 fixed_t W2_AttackRange(const mobj_t *unit);
-int W2_SightRange(const mobj_t *unit);
+int     W2_SightRange(const mobj_t *unit);
+int     W2_StepWait(const mobj_t *unit, const w2_step_t *step);
+void    W2_RestoreQueueClock(production_t *queue);
 typedef enum { W2_SPELL_NONE, W2_SPELL_VISION, W2_SPELL_HEAL, W2_SPELL_EXORCISM,
     W2_SPELL_EYE, W2_SPELL_BLOODLUST, W2_SPELL_RUNES, W2_SPELL_FIREBALL,
     W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD, W2_SPELL_INVISIBILITY, W2_SPELL_POLYMORPH,
