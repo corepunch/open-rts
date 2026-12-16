@@ -152,6 +152,136 @@ static int shore(void) {
     return 0;
 }
 
+/* the shield must travel with the passenger and orbit the transport
+ * while aboard. An adjacent ship still takes the ordinary area damage. */
+static int passenger_shield(void) {
+    fixture();
+    mobj_t *mage   = spawn(MT_MAGE,            FIXED2_LIT( 5.5, 12.5));
+    mobj_t *knight = spawn(MT_KNIGHT,          FIXED2_LIT( 9.5, 12.5));
+    mobj_t *ship   = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(11,   13));
+    mobj_t *next   = spawn(MT_HUMAN_DESTROYER, FIXED2_LIT(13,   13));
+    int     hull   = ship->hp;
+    int     nearby = next->hp;
+    W2_ApplyUpgrade(0, W2_UPGRADE_FLAME_SHIELD);
+    mage->w2.mana = 50;
+    CHECK(W2_CastOrder(mage, W2_SPELL_FLAME_SHIELD, knight, knight->core.position));
+    A_W2_Cast(mage);
+    CHECK(!mage->w2.mana && w2_flame_shielded(knight));
+    CHECK(W2_BoardOrder(knight, ship) && P_TickTransport(knight) && knight->transport.boarded);
+    for (int i = 0; i < 96; ++i) {
+        P_Ticker();
+    }
+    CHECK(ship->hp == hull && next->hp == nearby - 60 && w2_flame_shielded(knight));
+    CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
+    for (int i = 0; i < 15; ++i) {
+        P_Ticker();
+    }
+    CHECK(!knight->transport.boarded && w2_flame_shielded(knight) && knight->hp == knight->max_hp);
+    return 0;
+}
+
+/* the Wargus volatile flag only applies to the Unholy Armor callback */
+static int passenger_invisibility(void) {
+    fixture();
+    mobj_t *mage   = spawn(MT_MAGE,             FIXED2_LIT( 5.5, 12.5));
+    mobj_t *death  = spawn(MT_DEATH_KNIGHT,     FIXED2_LIT( 6.5, 14.5));
+    mobj_t *squad  = spawn(MT_DEMOLITION_SQUAD, FIXED2_LIT( 9.5, 12.5));
+    mobj_t *ship   = spawn(MT_HUMAN_TRANSPORT,  FIXED2_LIT(11,   13));
+    mobj_t *goblin = spawn(MT_GOBLIN_SAPPERS,   FIXED2_LIT( 9.5, 15.5));
+    W2_ApplyUpgrade(0, W2_UPGRADE_INVISIBILITY);
+    W2_ApplyUpgrade(0, W2_UPGRADE_UNHOLY_ARMOR);
+    mage->w2.mana  = 200;
+    death->w2.mana = 100;
+    CHECK(W2_CastOrder(mage, W2_SPELL_INVISIBILITY, squad, squad->core.position));
+    A_W2_Cast(mage);
+    CHECK(W2_BoardOrder(squad, ship));
+    P_Ticker();
+    CHECK(squad->hp == squad->max_hp && squad->transport.boarded && !W2_VisibleTo(squad, 1));
+    CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
+    for (int i = 0; i < 15; ++i) {
+        P_Ticker();
+    }
+    CHECK(!squad->transport.boarded && squad->hp == squad->max_hp && !W2_VisibleTo(squad, 1));
+    CHECK(W2_CastOrder(death, W2_SPELL_UNHOLY_ARMOR, goblin, goblin->core.position));
+    A_W2_Cast(death);
+    CHECK(!goblin->hp && !death->w2.mana);
+    return 0;
+}
+
+static int naval_spells(void) {
+    fixture();
+    mobj_t *mage  = spawn(MT_MAGE,            FIXED2_LIT( 8.5, 11.5));
+    mobj_t *death = spawn(MT_DEATH_KNIGHT,    FIXED2_LIT( 8.5, 13.5));
+    mobj_t *ogre  = spawn(MT_OGRE_MAGE,       FIXED2_LIT( 8.5, 15.5));
+    mobj_t *ship  = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(12,   13));
+    const int upgrades[] = {W2_UPGRADE_HASTE, W2_UPGRADE_SLOW, W2_UPGRADE_UNHOLY_ARMOR, W2_UPGRADE_INVISIBILITY, W2_UPGRADE_BLOODLUST, W2_UPGRADE_POLYMORPH, W2_UPGRADE_BLIZZARD, W2_UPGRADE_DEATH_AND_DECAY};
+    for (size_t i = 0; i < sizeof(upgrades) / sizeof(*upgrades); ++i) {
+        W2_ApplyUpgrade(0, upgrades[i]);
+    }
+    mage->w2.mana  = 255;
+    death->w2.mana = 255;
+    ogre->w2.mana  = 255;
+    CHECK(!W2_CastOrder(ogre, W2_SPELL_BLOODLUST, ship, ship->core.position));
+    CHECK(!W2_CastOrder(mage, W2_SPELL_POLYMORPH, ship, ship->core.position));
+    CHECK(ogre->w2.mana == 255 && mage->w2.mana == 255);
+    CHECK(W2_CastOrder(death, W2_SPELL_HASTE, ship, ship->core.position));
+    A_W2_Cast(death);
+    CHECK(W2_CastOrder(mage, W2_SPELL_SLOW, ship, ship->core.position));
+    A_W2_Cast(mage);
+    CHECK(ship->w2.buffs[W2_BUFF_SLOW] == 1000 && !ship->w2.buffs[W2_BUFF_HASTE]);
+    CHECK(W2_CastOrder(death, W2_SPELL_HASTE, ship, ship->core.position));
+    A_W2_Cast(death);
+    CHECK(ship->w2.buffs[W2_BUFF_HASTE] == 1000 && !ship->w2.buffs[W2_BUFF_SLOW]);
+    ship->hp = 101;
+    CHECK(W2_CastOrder(death, W2_SPELL_UNHOLY_ARMOR, ship, ship->core.position));
+    A_W2_Cast(death);
+    P_DamageMobj(ship, NULL, 40);
+    CHECK(ship->hp == 51 && ship->w2.buffs[W2_BUFF_ARMOR] == 500 && death->w2.mana == 55);
+    CHECK(W2_CastOrder(mage, W2_SPELL_INVISIBILITY, ship, ship->core.position));
+    A_W2_Cast(mage);
+    CHECK(W2_VisibleTo(ship, 0) && !W2_VisibleTo(ship, 1) && mage->w2.mana == 5);
+
+    /* both effects can be refreshed during their last nine tics */
+    mage->w2.mana                     = 200;
+    death->w2.mana                    = 100;
+    ship->w2.buffs[W2_BUFF_INVISIBLE] = 10;
+    ship->w2.buffs[W2_BUFF_ARMOR]     = 10;
+    CHECK(!W2_CastOrder(mage, W2_SPELL_INVISIBILITY, ship, ship->core.position));
+    CHECK(!W2_CastOrder(death, W2_SPELL_UNHOLY_ARMOR, ship, ship->core.position));
+    W2_TickSpells(ship);
+    CHECK(W2_CastOrder(mage, W2_SPELL_INVISIBILITY, ship, ship->core.position));
+    CHECK(W2_CastOrder(death, W2_SPELL_UNHOLY_ARMOR, ship, ship->core.position));
+    A_W2_Cast(mage);
+    A_W2_Cast(death);
+    CHECK(ship->w2.buffs[W2_BUFF_INVISIBLE] == 2000 && ship->w2.buffs[W2_BUFF_ARMOR] == 500 && ship->hp == 51);
+    CHECK(!mage->w2.mana && !death->w2.mana);
+
+    /* a click on the far edge of the hull addresses a cell for both
+     * bombardments, even when the input command supplies an object id */
+    for (int side = 0; side < 2; ++side) {
+        mobj_t  *caster = side ? death : mage;
+        int      spell  = side ? W2_SPELL_DECAY : W2_SPELL_BLIZZARD;
+        fixed3_t goal   = fixed3_from_fixed2(FIXED2_LIT(11.5, 13.5), 0);
+        ticcmd_t cmd    = {.order = TC_SPELL, .count = 1, .units = {caster->id}, .product = spell, .target = ship->id, .position = goal};
+        caster->w2.mana = 25;
+        G_RunTiccmd(0, &cmd);
+        CHECK(caster->w2.cast.spell == spell && !caster->w2.cast.target && fixed2_equal(fixed3_xy(caster->w2.cast.position), fixed3_xy(goal)));
+        A_W2_Cast(caster);
+        CHECK(!caster->w2.mana && !caster->w2.cast.spell);
+        int shards = 0;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            const mobj_t *effect = (const mobj_t *)th;
+            if (th->function == P_MobjThinker && effect->type_id == MT_W2_EFFECT && effect->w2.cast.spell == spell) {
+                ivec2_t cell = fixed2_cell(fixed3_xy(effect->w2.fx.end));
+                CHECK(abs(cell.x - 11) <= 2 && abs(cell.y - 13) <= 2);
+                ++shards;
+            }
+        }
+        CHECK(shards == 55);
+    }
+    return 0;
+}
+
 static int fleet(int side) {
     const int types[] = {MT_HUMAN_TRANSPORT, MT_HUMAN_DESTROYER, MT_BATTLESHIP, MT_GNOMISH_SUBMARINE};
     for (int i = 0; i < 4; ++i) {
@@ -322,10 +452,15 @@ static int native_art(const char *path) {
 }
 
 int main(int argc, char **argv) {
-    RTS_RUN(launch(0)); RTS_RUN(launch(1));
+    RTS_RUN(launch(0));
+    RTS_RUN(launch(1));
     RTS_RUN(shore());
     RTS_RUN(corners());
-    RTS_RUN(fleet(0)); RTS_RUN(fleet(1));
+    RTS_RUN(passenger_shield());
+    RTS_RUN(passenger_invisibility());
+    RTS_RUN(naval_spells());
+    RTS_RUN(fleet(0));
+    RTS_RUN(fleet(1));
     RTS_RUN(native_art(argc > 1 ? argv[1] : NULL));
     P_FreeLevel(&level);
     puts("PASS: both navies launch, move, build platforms, gather oil, refine and exhaust reserves; shoreline placement; 2x2 hulls on tile corners");
