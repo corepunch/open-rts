@@ -218,7 +218,9 @@ static bool            next_tree(mobj_t *unit, fixed2_t origin) {
     fixed2_t bay;
     for (int i = 0; i < level.resource_vent_count; ++i) {
         resourcevent_t *vent = &level.resource_vents[i];
-        if (!vent->active || vent->resource_type != 1) continue;
+        if (!vent->active || vent->resource_type != 1 || i == unit->harvest.target) {
+            continue;
+        }
         int64_t d = fixed2_distance_squared64(origin, vent->attachment);
         if ((best >= 0 && d >= distance) || !P_ApproachFootprint(unit, vent->cell, vent->footprint, &bay)) continue;
         best = i;
@@ -370,6 +372,16 @@ bool                   W2_TickHarvest(mobj_t *unit) {
         if (P_HasMoveOrder(unit)) return false;
         irect_t area = {vent->cell.x, vent->cell.y, vent->footprint.w, vent->footprint.h};
         if (!w2_work_range(unit, area)) {
+            /* search from the worker as in Stratagus after a
+             * failed route. Retrying the far side of the same stand can
+             * leave the whole line of returning workers trapped. */
+            if (vent->resource_type == 1 && !unit->movement.order_arrived) {
+                int previous = unit->harvest.target;
+                if (next_tree(unit, fixed3_xy(unit->core.position))) {
+                    return false;
+                }
+                unit->harvest.target = previous;
+            }
             go_to_deposit(unit, vent);
             return false;
         }

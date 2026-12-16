@@ -1,6 +1,9 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "p_nav.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 static uint32_t next_move_order_id(void) {
     if (++level.next_move_order_id == 0) ++level.next_move_order_id;
@@ -404,6 +407,9 @@ bool P_MoveUnitTo(const level_t *map, mobj_t *unit, fixed2_t goal_position) {
     if (!map || !unit || unit->hp <= 0 || (unit->traits & MF_MOBILE) == 0) return false;
     unit->core.momentum = fixed3_zero();
     if (unit->traits & MF_FLY) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        goal_position = W2_FlightGoal(unit, goal_position);
+#endif
         unit->movement.goal = goal_position;
         P_ClearMove(unit);
         unit->movement.order_id = next_move_order_id();

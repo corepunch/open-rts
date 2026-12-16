@@ -14,9 +14,8 @@ enum {
     MAX_REPLANS = 8,
 };
 
-static bool ground_mover(const mobj_t *unit) {
-    return unit && !unit->remove && unit->hp > 0 &&
-           (unit->traits & (MF_MOBILE | MF_FLY)) == MF_MOBILE;
+static bool     mover(const mobj_t *unit, bool airborne) {
+    return unit && !unit->remove && unit->hp > 0 && (unit->traits & (MF_MOBILE | MF_FLY)) == (airborne ? MF_MOBILE | MF_FLY : MF_MOBILE) && (!airborne || !P_HasMoveOrder(unit));
 }
 
 #ifdef RTS_MODULE_WARCRAFT_2
@@ -149,7 +148,7 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
-        if (other == unit || !ground_mover(other) || P_HarvesterDocked(other) ||
+        if (other == unit || !mover(other, false) || P_HarvesterDocked(other) ||
             P_HarvesterSharingVent(other)) continue;
 #ifdef RTS_MODULE_WARCRAFT_2
         if (unit->w2.march == W2_FOLLOW && unit->target == other) {
@@ -246,15 +245,39 @@ void P_SeparateUnits(const level_t *map) {
     for (int iter = 0; iter < 3; ++iter) {
         for (thinker_t *tha = thinkercap.next; tha != &thinkercap; tha = tha->next) {
             mobj_t *a = (mobj_t *)tha;
-            if (!ground_mover(a)) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+            bool airborne = (a->traits & MF_FLY) != 0;
+#else
+            bool airborne = false;
+#endif
+            if (!mover(a, airborne)) {
+                continue;
+            }
             for (thinker_t *thb = tha->next; thb != &thinkercap; thb = thb->next) {
                 mobj_t *b = (mobj_t *)thb;
-                if (!ground_mover(b)) continue;
-                fixed_t min_dist = P_MobjRadius(a) + P_MobjRadius(b);
-                fixed2_t a_position = mobj_xy(a), b_position = mobj_xy(b);
-                fixed2_t delta = fixed2_sub(b_position, a_position);
+                if (!mover(b, airborne)) {
+                    continue;
+                }
+                fixed_t  min_dist   = P_MobjRadius(a) + P_MobjRadius(b);
+                fixed2_t a_position = mobj_xy(a);
+                fixed2_t b_position = mobj_xy(b);
+                fixed2_t delta      = fixed2_sub(b_position, a_position);
+#ifdef RTS_MODULE_WARCRAFT_2
+                /* flyers can stop short of their reserved goal to attack.
+                 * Separate their square footprints along the shorter push. */
+                if (airborne && a->info && b->info) {
+                    min_dist = (a->info->footprint.w + b->info->footprint.w) * (FIXED_ONE / 2);
+                    if (abs(delta.x) >= abs(delta.y)) {
+                        delta.y = 0;
+                    } else {
+                        delta.x = 0;
+                    }
+                }
+#endif
                 int64_t dist2 = fixed2_length_squared64(delta); /* 32.32 */
-                if (dist2 >= (int64_t)min_dist * min_dist) continue;
+                if (dist2 >= (int64_t)min_dist * min_dist) {
+                    continue;
+                }
                 fixed_t dist = fixed2_length(delta);
                 if (dist < FIXED_LIT(0.0001) + 1) {
                     /* Coincident: separate along a deterministic pseudo-random heading. */
@@ -264,8 +287,9 @@ void P_SeparateUnits(const level_t *map) {
                     dist = FIXED_ONE;
                 }
                 bool docked_a = P_HarvesterDocked(a), docked_b = P_HarvesterDocked(b);
-                if (docked_a && docked_b) continue;
-                if (P_HarvesterSharingVent(a) || P_HarvesterSharingVent(b)) continue;
+                if ((docked_a && docked_b) || P_HarvesterSharingVent(a) || P_HarvesterSharingVent(b)) {
+                    continue;
+                }
                 /* Whoever is going somewhere keeps most of its ground. */
                 bool moving_a = P_HasMoveOrder(a), moving_b = P_HasMoveOrder(b);
                 fixed_t share_a = moving_a == moving_b ? FIXED_LIT(0.5) :
@@ -293,14 +317,14 @@ void P_SeparateUnits(const level_t *map) {
                     separated_b = lane_step(map, b, separated_b, queued);
                 }
 #endif
-                if (weight_a > 0 && P_CheckPosition(map, a, separated_a)) {
+                if (weight_a > 0 && (airborne || P_CheckPosition(map, a, separated_a))) {
                     fixed3_t before = a->core.position;
                     a->core.position = (fixed3_t){ separated_a.x, separated_a.y, before.z };
                     P_ClampToLevel(map, a);
                     a->core.momentum = fixed3_add(a->core.momentum,
                         fixed3_planar_displacement(before, a->core.position));
                 }
-                if (weight_b > 0 && P_CheckPosition(map, b, separated_b)) {
+                if (weight_b > 0 && (airborne || P_CheckPosition(map, b, separated_b))) {
                     fixed3_t before = b->core.position;
                     b->core.position = (fixed3_t){ separated_b.x, separated_b.y, before.z };
                     P_ClampToLevel(map, b);

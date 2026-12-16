@@ -1,5 +1,55 @@
 #include "w2_local.h"
 
+/* reserve the Stratagus air layer for flyers. Include friendly
+ * destinations so consecutive orders cannot stack a whole squadron on
+ * one cell. Ground troops, ships and buildings do not occupy this layer. */
+static bool air_space(const mobj_t *unit, fixed2_t point) {
+    isize2_t foot = unit->info->footprint;
+    ivec2_t  cell = fixed2_footprint_corner(point, foot);
+    if (!L_Contains(&level, cell.x, cell.y) || !L_Contains(&level, cell.x + foot.w - 1, cell.y + foot.h - 1)) {
+        return false;
+    }
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        const mobj_t *other = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || other == unit || other->remove || other->hp <= 0 || !other->info || (other->traits & (MF_MOBILE | MF_FLY)) != (MF_MOBILE | MF_FLY) || !P_IsAlly(unit, other)) {
+            continue;
+        }
+        isize2_t size = other->info->footprint;
+        fixed2_t pos  = P_HasMoveOrder(other) ? other->movement.goal : fixed3_xy(other->core.position);
+        ivec2_t  at   = fixed2_footprint_corner(pos, size);
+        if (at.x < cell.x + foot.w && at.x + size.w > cell.x && at.y < cell.y + foot.h && at.y + size.h > cell.y) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fixed2_t    W2_FlightGoal(const mobj_t *unit, fixed2_t goal) {
+    if (!unit->info || unit->info->footprint.w <= 0 || unit->info->footprint.h <= 0 || air_space(unit, goal)) {
+        return goal;
+    }
+    /* keep the original sub-tile offset when choosing the closest free slot */
+    int      limit = level.width > level.height ? level.width : level.height;
+    int      best  = INT32_MAX;
+    fixed2_t found = fixed3_xy(unit->core.position);
+    for (int r = 1; r <= limit && r * r < best; ++r) {
+        for (int y = -r; y <= r; ++y) {
+            for (int x = -r; x <= r; ++x) {
+                int distance = x * x + y * y;
+                if ((abs(x) != r && abs(y) != r) || distance >= best) {
+                    continue;
+                }
+                fixed2_t point = fixed2_add(goal, fixed2_from_cell((ivec2_t){x, y}));
+                if (air_space(unit, point)) {
+                    found = point;
+                    best  = distance;
+                }
+            }
+        }
+    }
+    return found;
+}
+
 /* 0x3653c measures each axis independently. A click inside the selection
  * box or on a wall gives everyone the same goal. For a compact axis the
  * entire group shifts by the distance from its truncated mean to the click. */
@@ -76,6 +126,9 @@ void        w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, 
         }
         if (target && target->owner == unit->owner && P_IsTransport(target) && mobjinfo[unit->type_id].w2.domain == W2_DOMAIN_LAND) {
             W2_BoardOrder(unit, target);
+            continue;
+        }
+        if (cmd->order == TC_ORDER && target && target->owner == unit->owner && P_IsTransport(unit) && W2_BoardOrder(target, unit)) {
             continue;
         }
         G_InterruptOrders(cmd, &unit, 1, cmd->order == TC_ORDER);

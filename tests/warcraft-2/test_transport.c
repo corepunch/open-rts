@@ -267,6 +267,28 @@ static int     allies(void) {
     return 0;
 }
 
+/* a request made before the transport is docked must survive the approach */
+static int     pickup(void) {
+    for (int mode = 0; mode < 3; ++mode) {
+        fixture();
+        mobj_t  *ship = spawn(MT_ORC_TRANSPORT, FIXED2_LIT(32,   18),   0, ALLEGIANCE_PLAYER);
+        mobj_t  *one  = spawn(MT_DEATH_KNIGHT,  FIXED2_LIT( 3.5,  8.5), 0, ALLEGIANCE_PLAYER);
+        mobj_t  *two  = spawn(MT_OGRE_MAGE,     FIXED2_LIT( 4.5,  9.5), 0, ALLEGIANCE_PLAYER);
+        bool     call = mode == 2;
+        mobj_t  *goal = call ? one : ship;
+        ticcmd_t cmd  = {.order = mode ? TC_ORDER : TC_BOARD, .count = call ? 1 : 2, .units = {call ? ship->id : one->id, two->id}, .target = goal->id, .position = goal->core.position};
+        G_RunTiccmd(0, &cmd);
+        CHECK(one->transport.carrier == ship->id && P_HasMoveOrder(ship));
+        int seats = call ? 1 : 2;
+        for (int t = 0; t < 1800 && P_PassengerCount(ship) < seats; ++t) {
+            P_Ticker();
+        }
+        CHECK(one->transport.boarded && two->transport.boarded == !call && P_PassengerCount(ship) == seats);
+        CHECK(!P_HasMoveOrder(ship) && P_MobjCells(ship).x == 10);
+    }
+    return 0;
+}
+
 /* sample 0x21a30 around a ship anchored at (28,28) */
 static int     boarding_range(void) {
     fixture();
@@ -403,6 +425,7 @@ int            main(void) {
     RTS_RUN(unload_all());
     RTS_RUN(status_row());
     RTS_RUN(allies());
+    RTS_RUN(pickup());
     puts("PASS: transports unload one chosen passenger or all at the shore, refuse strangers, take allied boarders, and list passengers in the status row");
     return 0;
 }
