@@ -14,33 +14,120 @@ static mobj_t *spawn(int type, fixed2_t at, int owner, uint8_t allegiance) {
     return unit;
 }
 
-/* Same coastline as test_naval.c: land from x = 11, a coast column at x = 10. */
-static void fixture(void) {
+/* land through x = 9, coast at x = 10 and water beyond it */
+static void    fixture(void) {
     P_FreeLevel(&level); P_InitThinkers(); G_InitGame();
     consoleplayer = 0; leveltime = 1;
-    level.width = level.height = 32;
-    level.tile_ids = calloc(1024, sizeof(*level.tile_ids));
-    level.blocked = calloc(1024, 1);
-    level.cell_solid = calloc(1024, 1);
-    level.cell_terrain = calloc(1024, 1);
-    level.speeds = calloc(1, sizeof(*level.speeds));
+    level.width = level.height = 64;
+    level.tile_ids     = calloc(64 * 64, sizeof(*level.tile_ids));
+    level.blocked      = calloc(64 * 64, 1);
+    level.cell_solid   = calloc(64 * 64, 1);
+    level.cell_terrain = calloc(64 * 64, 1);
+    level.speeds       = calloc(1, sizeof(*level.speeds));
     level.speeds->class_count = 5;
     level.speeds->terrain[1][0] = 100;
     level.speeds->terrain[2][1] = 100;
     level.speeds->terrain[4][1] = level.speeds->terrain[4][3] = 100;
     level.speeds->footprint[2] = level.speeds->footprint[4] = 2;
-    for (int y = 0; y < 32; ++y) for (int x = 10; x < 32; ++x) {
-        level.cell_terrain[L_Index(&level, x, y)] = x == 10 ? 3 : 1;
-        level.blocked[L_Index(&level, x, y)] = 1;
+    for (int y = 0; y < level.height; ++y) {
+        for (int x = 10; x < level.width; ++x) {
+            level.cell_terrain[L_Index(&level, x, y)] = x == 10 ? 3 : 1;
+            level.blocked[L_Index(&level, x, y)]      = 1;
+        }
     }
-    for (int r = 0; r < 3; ++r) level.player_resources[0][r] = 10000;
+    for (int r = 0; r < 3; ++r) {
+        level.player_resources[0][r] = 10000;
+    }
 }
 
-static int aboard(const mobj_t *ship, uint32_t *ids) {
+/* compare every cell of eight coastlines with the inland transport
+ * click correction at 0x3085c, in row order from (0,0) to (63,63) */
+static int     shores(void) {
+    static const uint32_t expected[] = {0xa3ec55c5, 0xd10d637f, 0xc6353c45, 0x4b978ee9, 0xf424d82d, 0xee9ad693, 0x776f58a4, 0x50319dfa};
+    fixture();
+    uint16_t regions[64 * 64] = {0};
+    w2_pud_t pud              = {.regions = regions};
+    level.native_data = &pud;
+    mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(33, 33), 0, ALLEGIANCE_PLAYER);
+    int     hits = 0;
+    for (int mode = 0; mode < 8; ++mode) {
+        uint32_t hash = UINT32_C(2166136261);
+        for (int i = 0; i < 64 * 64; ++i) {
+            int x    = mode & 1 ? i / 64 : i % 64;
+            int y    = mode & 1 ? i % 64 : i / 64;
+            int east = mode & 2 ? 63 - x : x;
+            int edge = 18 + (mode & 4 ? (y / 4) & 3 : 0);
+            regions[i]            = east <= edge ? 0x4000 : 0;
+            level.cell_terrain[i] = east < edge ? 0 : east == edge ? 3 : 1;
+        }
+        for (int i = 0; i < 64 * 64; ++i) {
+            if (level.cell_terrain[i] != 0) {
+                continue;
+            }
+            ivec2_t hit = w2_landing_cell(ship, (ivec2_t){i % 64, i / 64});
+            hash = (hash ^ (hit.x | hit.y << 16)) * UINT32_C(16777619);
+            ++hits;
+        }
+        printf("CD shoreline %d, digest %08x\n", mode, hash);
+        CHECK(hash == expected[mode]);
+    }
+    CHECK(hits == 9600);
+    level.native_data = NULL;
+    P_FreeLevel(&level);
+    return 0;
+}
+
+/* block each accepted anchor in turn and compare the entire search
+ * order with 0x43b50 for a ship, a hall and three smaller producers */
+static int     exits(void) {
+    static const struct {
+        int      source;
+        int      type;
+        int      count;
+        uint32_t digest;
+    } cases[] = {
+        {MT_HUMAN_TRANSPORT, MT_FOOTMAN,         49, 0xda354f47},
+        {MT_TOWN_HALL,       MT_PEASANT,        129, 0xa1afc49a},
+        {MT_HUMAN_BARRACKS,  MT_FOOTMAN,        161, 0xc07e5629},
+        {MT_GRYPHON_AVIARY,  MT_GRYPHON_RIDER,   32, 0x0815b615},
+        {MT_HUMAN_SHIPYARD,  MT_HUMAN_DESTROYER, 32, 0x0815b615}
+    };
+    for (int i = 0; i < 5; ++i) {
+        fixture();
+        int      size    = mobjinfo[cases[i].source].w2.footprint.w;
+        mobj_t  *source  = spawn(cases[i].source, FIXED2_LIT(28 + size * 0.5, 28 + size * 0.5), 0, ALLEGIANCE_PLAYER);
+        mobj_t  *unit    = spawn(cases[i].type, FIXED2_LIT(1, 1), 0, ALLEGIANCE_PLAYER);
+        int      wide    = mobjinfo[unit->type_id].w2.domain != W2_DOMAIN_LAND;
+        int      count   = 0;
+        uint32_t hash    = UINT32_C(2166136261);
+        fixed2_t at      = {0};
+        memset(level.cell_terrain, i == 4, 64 * 64);
+        if (!i) {
+            level.cell_terrain[L_Index(&level, 28, 28)] = 3;
+        }
+        while (W2_ExitPoint(unit, source, &at)) {
+            int x = fixed_floor_int(at.x) - wide;
+            int y = fixed_floor_int(at.y) - wide;
+            CHECK(++count <= cases[i].count && L_Contains(&level, x, y));
+            hash = (hash ^ (x | y << 16)) * UINT32_C(16777619);
+            if (unit->traits & MF_FLY) {
+                spawn(cases[i].type, at, 0, ALLEGIANCE_PLAYER);
+            } else {
+                level.cell_solid[L_Index(&level, x, y)] = 1;
+            }
+        }
+        printf("CD exit %d, %d anchors, digest %08x\n", i, count, hash);
+        CHECK(count == cases[i].count && hash == cases[i].digest);
+        P_FreeLevel(&level);
+    }
+    return 0;
+}
+
+static int     aboard(const mobj_t *ship, uint32_t *ids) {
     return W2_PassengerIds(ship, ids, 9);
 }
 
-static bool in_list(uint32_t id, const uint32_t *ids, int count) {
+static bool    in_list(uint32_t id, const uint32_t *ids, int count) {
     for (int i = 0; i < count; ++i) if (ids[i] == id) return true;
     return false;
 }
@@ -62,7 +149,7 @@ static mobj_t *loaded_ship(mobj_t *passengers[6], mobj_t **spare) {
 /* Selective unload: one chosen passenger lands at the shore, the rest stay
  * aboard; a stale or foreign target changes nothing; unload-all still empties
  * the ship. */
-static int unload_one(void) {
+static int     unload_one(void) {
     fixture();
     mobj_t *passengers[6], *spare = NULL;
     mobj_t *ship = loaded_ship(passengers, &spare);
@@ -95,7 +182,7 @@ static int unload_one(void) {
 
 /* Unload all empties a ship whose passengers all find a bay: the west coast
  * offers four landing cells beside a 2x2 hull. */
-static int unload_all(void) {
+static int     unload_all(void) {
     fixture();
     mobj_t *passengers[4];
     mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(11, 13), 0, ALLEGIANCE_PLAYER);
@@ -119,7 +206,7 @@ static int unload_all(void) {
 
 /* The status row lists a selected transport's passengers as targets, one
  * unit each; the command card keeps its unload-all button. */
-static int status_row(void) {
+static int     status_row(void) {
     fixture();
     mobj_t *passengers[3];
     mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(11, 13), 0, ALLEGIANCE_PLAYER);
@@ -157,7 +244,7 @@ static int status_row(void) {
 }
 
 /* Allied owners board an allied transport; enemies are refused. */
-static int allies(void) {
+static int     allies(void) {
     fixture();
     mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(11, 13), 0, ALLEGIANCE_PLAYER);
     CHECK(P_CheckPosition(&level, ship, FIXED2_LIT(11, 13)));
@@ -180,7 +267,138 @@ static int allies(void) {
     return 0;
 }
 
-int main(void) {
+/* sample 0x21a30 around a ship anchored at (28,28) */
+static int     boarding_range(void) {
+    fixture();
+    mobj_t  *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(29, 29), 0, ALLEGIANCE_PLAYER);
+    uint32_t hash = UINT32_C(2166136261);
+    for (int i = 0; i < 81; ++i) {
+        mobj_t *unit = spawn(MT_FOOTMAN, FIXED2_LIT(24.5 + i % 9, 24.5 + i / 9), 0, ALLEGIANCE_PLAYER);
+        CHECK(W2_BoardOrder(unit, ship));
+        P_TickTransport(unit);
+        hash = (hash ^ unit->transport.boarded) * UINT32_C(16777619);
+        P_RemoveMobj(unit);
+    }
+    CHECK(hash == 0xc841b2c4);
+    mobj_t *unit = spawn(MT_FOOTMAN, FIXED2_LIT(27.5, 28.5), 0, ALLEGIANCE_PLAYER);
+    CHECK(P_MoveUnitTo(&level, ship, FIXED2_LIT(22, 23)));
+    CHECK(W2_BoardOrder(unit, ship));
+    P_TickTransport(unit);
+    CHECK(!unit->transport.boarded && unit->transport.carrier == ship->id);
+    P_ClearMove(ship);
+    CHECK(P_TickTransport(unit) && unit->transport.boarded);
+    P_FreeLevel(&level);
+    return 0;
+}
+
+/* 0x43d54 fills the vacant second slot, 0x21cd8 unloads in reverse.
+ * Compare the passenger positions after disembarking actor two alone. */
+static int     boarding_order(void) {
+    fixture();
+    for (int y = 0; y < level.height; ++y) {
+        for (int x = 10; x <= 28; ++x) {
+            level.cell_terrain[L_Index(&level, x, y)] = x == 28 ? 3 : 0;
+            level.blocked[L_Index(&level, x, y)]      = x == 28;
+        }
+    }
+    static const int     order[] = {4, 2, 6, 1, 3, 5};
+    static const ivec2_t exit[]  = {{26, 30}, {26, 29}, {26, 28}, {26, 27}, {27, 27}, {27, 29}};
+    mobj_t  *ship     = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(29, 29), 0, ALLEGIANCE_PLAYER);
+    mobj_t  *group[8] = {0};
+    uint32_t ids[6]   = {0};
+    for (int i = 1; i < 7; ++i) {
+        group[i] = spawn(MT_FOOTMAN, FIXED2_LIT(27.5, 28.5), 0, ALLEGIANCE_PLAYER);
+    }
+    for (int i = 0; i < 6; ++i) {
+        CHECK(W2_BoardOrder(group[order[i]], ship));
+        P_Ticker();
+        CHECK(aboard(ship, ids) == i + 1 && ids[i] == group[order[i]]->id);
+    }
+    mobj_t *worker = spawn(MT_PEASANT, FIXED2_LIT(27.5, 29.5), 0, ALLEGIANCE_PLAYER);
+    worker->w2.stand_ground = true;
+    ticcmd_t full = {.order = TC_ORDER, .count = 1, .units = {worker->id}, .target = ship->id, .position = ship->core.position};
+    G_RunTiccmd(0, &full);
+    CHECK(worker->w2.stand_ground && !worker->transport.carrier);
+    CHECK(W2_UnloadPassengerOrder(ship, group[2]->id, fixed3_xy(ship->core.position)));
+    for (int t = 0; t < 40 && ship->transport.unloading; ++t) {
+        P_Ticker();
+    }
+    CHECK(aboard(ship, ids) == 5 && !group[2]->w2.seat);
+    CHECK(ivec2_equal(fixed2_cell(fixed3_xy(group[2]->core.position)), (ivec2_t){27, 28}));
+    G_RunTiccmd(0, &full);
+    P_Ticker();
+    CHECK(aboard(ship, ids) == 6 && ids[1] == worker->id && !worker->w2.stand_ground);
+    CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
+    for (int t = 0; t < 40 && ship->transport.unloading; ++t) {
+        P_Ticker();
+    }
+    CHECK(!P_PassengerCount(ship));
+    for (int i = 0; i < 6; ++i) {
+        mobj_t *unit = P_MobjById(ids[i]);
+        CHECK(unit && !unit->w2.seat && ivec2_equal(fixed2_cell(fixed3_xy(unit->core.position)), exit[i]));
+    }
+    P_FreeLevel(&level);
+    return 0;
+}
+
+/* after departure, occupy the original beach. Check that the AI lands
+ * a partial group, clears the shore and returns for the rest. */
+static int     ferry(bool blocked) {
+    fixture();
+    for (int y = 0; y < level.height; ++y) {
+        for (int x = 22; x < level.width; ++x) {
+            level.cell_terrain[L_Index(&level, x, y)] = x == 22 ? 3 : 0;
+            level.blocked[L_Index(&level, x, y)]      = x == 22;
+        }
+    }
+    mobj_t *ship     = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(11, 13), 0, ALLEGIANCE_PLAYER);
+    mobj_t *goal     = spawn(MT_PIG_FARM,        FIXED2_LIT(30, 13), 1, ALLEGIANCE_ENEMY);
+    mobj_t *group[6] = {0};
+    for (int i = 0; i < 6; ++i) {
+        group[i] = spawn(MT_FOOTMAN, FIXED2_LIT(8.5 + i % 2, 11.5 + i / 2), 0, ALLEGIANCE_PLAYER);
+        group[i]->traits &= ~MF_NOAUTOTARGET;
+    }
+    CHECK(w2_ai_dispatch(&level, 0, group, 6, goal) && ship->w2.ferry.phase);
+    bool sailed  = false;
+    bool partial = false;
+    int  tic     = 0;
+    for (; tic < 3000 && ship->w2.ferry.phase; ++tic) {
+        if (tic % 4 == 0) {
+            mobjlist_t all = P_ListMobjs();
+            w2_ai_tactics(&level, 0, all.items, all.count);
+            P_FreeMobjList(&all);
+        }
+        int aboard_now = P_PassengerCount(ship);
+        if (!sailed && ship->transport.unloading) {
+            CHECK(aboard_now == 6);
+            sailed = true;
+            if (blocked) {
+                for (int y = 8; y <= 16; ++y) {
+                    for (int x = 23; x < 26; ++x) {
+                        spawn(MT_PEON, FIXED2_LIT(x + 0.5, y + 0.5), 1, ALLEGIANCE_ENEMY);
+                    }
+                }
+            }
+        }
+        partial |= sailed && aboard_now > 0 && aboard_now < 6;
+        P_Ticker();
+    }
+    CHECK(sailed && partial == blocked && !ship->w2.ferry.phase && !P_PassengerCount(ship));
+    for (int i = 0; i < 6; ++i) {
+        CHECK(!group[i]->transport.boarded && fixed_floor_int(group[i]->core.position.x) >= 23);
+    }
+    printf("PASS: six passengers landed on the %s shore after %d tics\n", blocked ? "contested" : "free", tic);
+    P_FreeLevel(&level);
+    return 0;
+}
+
+int            main(void) {
+    RTS_RUN(shores());
+    RTS_RUN(exits());
+    RTS_RUN(boarding_range());
+    RTS_RUN(boarding_order());
+    RTS_RUN(ferry(false));
+    RTS_RUN(ferry(true));
     RTS_RUN(unload_one());
     RTS_RUN(unload_all());
     RTS_RUN(status_row());

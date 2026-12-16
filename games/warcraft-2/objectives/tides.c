@@ -4,7 +4,7 @@
  * any cell in a completed building's footprint in the same region. */
 bool             w2_in_region(const mobj_t *unit) {
     const w2_pud_t *pud = level.native_data;
-    if (!pud || !pud->circle_region || W2_UnderConstruction(unit)) {
+    if (!pud || !pud->regions || pud->circle_cell < 0 || W2_UnderConstruction(unit)) {
         return false;
     }
     irect_t footprint = P_MobjCells(unit);
@@ -12,7 +12,7 @@ bool             w2_in_region(const mobj_t *unit) {
         for (int x = footprint.x; x < footprint.x + footprint.w; ++x) {
             if (L_Contains(&level, x, y)) {
                 int cell = L_Index(&level, x, y);
-                if (pud->circle_region[cell >> 3] & (1u << (cell & 7))) {
+                if (pud->regions[cell] == pud->regions[pud->circle_cell]) {
                     return true;
                 }
             }

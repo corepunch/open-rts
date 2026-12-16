@@ -19,7 +19,7 @@ static void destroy_pud(void *pointer) {
     if (!pud) return;
     w2_blob_free(&pud->programs);
     w2_free_animations(pud);
-    free(pud->circle_region);
+    free(pud->regions);
     free(pud->units);
     free(pud);
 }
@@ -566,7 +566,7 @@ bool w2_load_pud(const char *path, level_t *out) {
             return false;
         }
         pud->unit_count = count;
-        int marker = -1;
+        pud->circle_cell = -1;
         for (int i = 0; i < count; ++i) {
             const uint8_t *rec = units + (size_t)i * 8u;
             pud->units[i] = (w2_pud_unit_t){
@@ -578,24 +578,21 @@ bool w2_load_pud(const char *path, level_t *out) {
             };
             const w2_pud_unit_t *record = &pud->units[i];
             if (record->type + 1 == MT_CIRCLE_OF_POWER && L_Contains(out, record->x, record->y)) {
-                marker = L_Index(out, record->x, record->y);
+                pud->circle_cell = L_Index(out, record->x, record->y);
             }
         }
-        /* 0x2bc60 uses the region at the marker's origin. The campaign
-         * number may be restored later, after reading the save header. */
-        if (marker >= 0 && regm && regm_len >= cells * 2) {
-            uint16_t region = read_u16_le(regm + 2 * marker);
-            pud->circle_region = calloc((cells + 7) / 8, 1);
-            if (!pud->circle_region) {
+        /* both the Orc 9 objective and disembarkation use the original
+         * REGM words, independent of obstacles added during play */
+        if (regm && regm_len >= cells * 2) {
+            pud->regions = malloc(cells * sizeof(*pud->regions));
+            if (!pud->regions) {
                 destroy_pud(pud);
                 W_FreeFile(&file);
                 P_FreeLevel(out);
                 return false;
             }
             for (size_t i = 0; i < cells; ++i) {
-                if (read_u16_le(regm + 2 * i) == region) {
-                    pud->circle_region[i >> 3] |= (uint8_t)(1u << (i & 7));
-                }
+                pud->regions[i] = read_u16_le(regm + 2 * i);
             }
         }
     }

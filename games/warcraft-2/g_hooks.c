@@ -81,7 +81,7 @@ bool        G_UnitCommandable(const mobj_t *unit) {
 }
 
 /* special orders replace an escort or patrol only after acceptance */
-static void end_march(mobj_t *unit, ticorder_t next) {
+void        w2_end_march(mobj_t *unit, ticorder_t next) {
     unit->target    = NULL;
     unit->w2.march  = 0;
     unit->move_only = false;
@@ -109,7 +109,7 @@ bool        G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *un
     }
     if (cmd->order == TC_CONSTRUCT && cmd->product) {
         if (cmd->product > 0 && cmd->product <= UINT16_MAX && W2_ConstructOrder(units[0], (uint16_t)cmd->product, fixed2_cell(fixed3_xy(cmd->position)))) {
-            end_march(units[0], cmd->order);
+            w2_end_march(units[0], cmd->order);
         }
         return true;
     }
@@ -127,7 +127,7 @@ bool        G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *un
             W2_CancelConstruction(unit);
             break;
         case TC_BOARD:
-            accepted = W2_BoardOrder(unit, target);
+            W2_BoardOrder(unit, target);
             break;
         case TC_UNLOAD:
             accepted = cmd->target ? W2_UnloadPassengerOrder(unit, cmd->target, fixed3_xy(cmd->position)) : W2_UnloadOrder(unit, fixed3_xy(cmd->position));
@@ -148,7 +148,7 @@ bool        G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *un
             return false;
         }
         if (accepted) {
-            end_march(unit, cmd->order);
+            w2_end_march(unit, cmd->order);
         }
     }
     return true;
@@ -164,7 +164,7 @@ void        G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int cou
         W2_InterruptHarvest(units[i]);
         W2_InterruptBuild(units[i]);
         P_InterruptBoarding(units[i]);
-        end_march(units[i], cmd->order);
+        w2_end_march(units[i], cmd->order);
         units[i]->w2.stand_ground     = false;
         units[i]->w2.cast.spell       = 0;
         units[i]->transport.unloading = false;
@@ -189,7 +189,7 @@ bool        G_GameHarvestAt(mobj_t *const *units, int count, fixed2_t position, 
     *issued = false;
     for (int i = 0; i < count; ++i) {
         if (W2_HarvestOrder(units[i], position)) {
-            end_march(units[i], TC_HARVEST);
+            w2_end_march(units[i], TC_HARVEST);
             *issued = true;
         }
     }

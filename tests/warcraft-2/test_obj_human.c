@@ -400,13 +400,12 @@ static int      campaigns(void) {
         int number = entry / 2 + 1;
         int me     = race ? 5 : 1;
         fixture(number, race, me);
-        uint8_t       region[128];
+        uint16_t      regions[32 * 32] = {0};
         w2_pud_t     *pud     = level.native_data;
         w2_mission_t *mission = level.mission;
         mobj_t        foe     = {.hp = 1};
         mobj_t       *units[sizeof(roster) + 2];
-        memset(region, 0xff, sizeof(region));
-        pud->circle_region = region;
+        pud->regions = regions;
         for (int p = 0; p < 8; ++p) {
             level.player_resources[p][0] = 10000;
         }
@@ -449,7 +448,7 @@ static int      campaigns(void) {
             printf("CD %02d%c mode %d, digest %08x\n", number, race ? 'o' : 'h', mode, digest);
             CHECK(digest == expected[cases[entry / 2][race]][mode]);
         }
-        pud->circle_region = NULL;
+        pud->regions = NULL;
     }
     CHECK(total == 67704);
     puts("PASS: 67,704 last-opponent cases across all 52 CD campaign maps");

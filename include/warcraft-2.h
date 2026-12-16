@@ -104,10 +104,13 @@ void W2_TickGroundAttack(mobj_t *unit);
 void A_W2_Collapse(mobj_t *unit);
 void W2_Burning(mobj_t *unit);
 void W2_RestoreOilPatch(mobj_t *site);
+enum { W2_SEATS = 6 };
+void W2_Seats(const mobj_t *ship, mobj_t **slots);
+bool W2_ExitPoint(const mobj_t *unit, const mobj_t *source, fixed2_t *out);
 bool W2_BoardOrder(mobj_t *unit, mobj_t *ship);
 bool W2_UnloadOrder(mobj_t *ship, fixed2_t goal);
 bool W2_UnloadPassengerOrder(mobj_t *ship, uint32_t passenger, fixed2_t goal);
-int W2_PassengerIds(const mobj_t *ship, uint32_t *ids, int max);
+int  W2_PassengerIds(const mobj_t *ship, uint32_t *ids, int max);
 bool W2_TickTransport(mobj_t *unit);
 
 #endif /* OPEN_RTS_INCLUDE_WARCRAFT_2_H */

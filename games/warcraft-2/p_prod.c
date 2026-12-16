@@ -501,12 +501,10 @@ bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer, const 
     return true;
 }
 
-bool G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer,
-                                     const StaticProductDefinition *product,
-                                     const mobj_t *new_unit,
-                                     fixed2_t *out) {
-    (void)model; (void)producer; (void)product; (void)new_unit; (void)out;
-    return false;
+bool G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer, const StaticProductDefinition *product, const mobj_t *new_unit, fixed2_t *out) {
+    (void)model;
+    (void)product;
+    return W2_ExitPoint(new_unit, producer, out);
 }
 
 static void append_ui_script(char *dst, size_t dst_size, const char *fmt, ...) {

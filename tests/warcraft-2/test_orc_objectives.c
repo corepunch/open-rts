@@ -157,22 +157,24 @@ static int runestone_castle(void) {
 /* a single matching tile in each footprint suffices, even at its far edge */
 static int fortress_shipyard(void) {
     fixture(9);
-    uint8_t mask[32 * 32 / 8] = {0};
-    pud.circle_region = mask;
+    uint16_t regions[32 * 32] = {0};
+    pud.regions     = regions;
+    pud.circle_cell = L_Index(&level, 25, 16);
+    regions[pud.circle_cell] = 0x4001;
     spawn(MT_PEON, 5, 5, 0);
     spawn(MT_FORTRESS, 10, 10, 0);
     mobj_t *yard = spawn(MT_ORC_SHIPYARD, 18, 19, 0);
     CHECK(check_now() == OUTCOME_NONE);
     int fortress_cell = L_Index(&level, 13, 13);
     int yard_cell     = L_Index(&level, 20, 21);
-    mask[fortress_cell >> 3] |= (uint8_t)(1u << (fortress_cell & 7));
+    regions[fortress_cell] = 0x4001;
     CHECK(check_now() == OUTCOME_NONE);
-    mask[yard_cell >> 3] |= (uint8_t)(1u << (yard_cell & 7));
+    regions[yard_cell] = 0x4001;
     yard->w2.build_left_tics = 5;
     CHECK(check_now() == OUTCOME_NONE);
     yard->w2.build_left_tics = 0;
     CHECK(check_now() == OUTCOME_VICTORY);
-    pud.circle_region = NULL;
+    pud.regions = NULL;
     return 0;
 }
 
