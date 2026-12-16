@@ -80,44 +80,78 @@ void G_InitGame(void) {
     W2_SeedCombat(0x9E3779B9u);
 }
 
-/* scenario-220.pud names a MAINDAT entry. A file that is already a PUD loads as it is. */
-static const char *loadable_map(const char *path, char *extracted, size_t size) {
-    struct stat st;
+/* portable replays identify each archived map by its filename. A real
+ * PUD in the data directory still takes priority. */
+static const char *loadable_map(const char *path, char *extracted, size_t size, w2_campaign_t *campaign) {
+    struct stat   st;
     w2_pud_info_t info;
-    /* A missing scenario-N.pud is a MAINDAT name, not a failed open. */
-    if (!path || (stat(path, &st) == 0 && S_ISREG(st.st_mode) && w2_pud_info(path, &info)))
+    if (!path || (stat(path, &st) == 0 && S_ISREG(st.st_mode) && w2_pud_info(path, &info))) {
         return path;
-    const char *base = M_FileName(path);
-    int entry = 0;
-    char tail = 0;
-    if (!base || sscanf(base, "scenario-%d.pud%c", &entry, &tail) != 1 ||
-        entry < W2_FIRST_SCENARIO || entry >= W2_FIRST_SCENARIO + W2_SCENARIOS)
+    }
+    const char *base  = M_FileName(path);
+    int         entry = 0;
+    char        tail  = 0;
+    if (!base) {
         return path;
+    }
+    static const char prefix[] = "campaign-level";
+    bool story = !netgame && !strncmp(base, prefix, sizeof(prefix) - 1);
+    if (story) {
+        const char *id = base + sizeof(prefix) - 1;
+        if (id[0] < '0' || id[0] > '9' || id[1] < '0' || id[1] > '9' || (id[2] != 'h' && id[2] != 'o') || strcmp(id + 3, ".pud")) {
+            return path;
+        }
+        entry = (id[0] - '0') * 10 + id[1] - '0';
+        tail  = id[2];
+    } else if (sscanf(base, "scenario-%d.pud%c", &entry, &tail) != 1 || entry < W2_FIRST_SCENARIO || entry >= W2_FIRST_SCENARIO + W2_SCENARIOS) {
+        return path;
+    }
     size_t dir_len = (size_t)(base - path);
-    while (dir_len && path[dir_len - 1] == '/') --dir_len;
+    while (dir_len && path[dir_len - 1] == '/') {
+        --dir_len;
+    }
     char root[1100];
-    if (!dir_len) snprintf(root, sizeof(root), ".");
-    else if (dir_len >= sizeof(root)) return path;
-    else {
+    if (!dir_len) {
+        snprintf(root, sizeof(root), ".");
+    } else if (dir_len >= sizeof(root)) {
+        return path;
+    } else {
         memcpy(root, path, dir_len);
         root[dir_len] = '\0';
+    }
+    if (story) {
+        if (!w2_extract_campaign_level(root, entry, tail == 'o', extracted, size)) {
+            return NULL;
+        }
+        *campaign = (w2_campaign_t){entry, tail == 'o'};
+        return extracted;
     }
     return w2_extract_map(root, entry, base, extracted, size) ? extracted : path;
 }
 
-bool G_DoLoadLevel(const char *path, level_t *out) {
-    char extracted[1200];
-    const char *load = loadable_map(path, extracted, sizeof(extracted));
-    if (!load || !w2_load_pud(load, out)) return false;
-    /* The checked-in tables are the authority; this map's UDTA/UGRD overlay them. */
+bool               G_DoLoadLevel(const char *path, level_t *out) {
+    char          extracted[1200];
+    w2_campaign_t campaign = {0};
+    const char   *load     = loadable_map(path, extracted, sizeof(extracted), &campaign);
+    if (!load || !w2_load_pud(load, out)) {
+        return false;
+    }
+    if (campaign.number) {
+        W2_SetCampaign(campaign.number, campaign.orc);
+    }
+    /* overlay this map's UDTA and UGRD on the checked-in tables */
     R_PatchApply(&g_rulepatch);
     w2_apply_net_seats(out);
-    if (!w2_init_mission(out)) { P_FreeLevel(out); return false; }
+    if (!w2_init_mission(out)) {
+        P_FreeLevel(out);
+        return false;
+    }
     const w2_pud_t *pud = out->native_data;
-    /* Single player watches the OWNR 5 slot. Sight and allegiance both read
+    /* single player watches the OWNR 5 slot. Sight and allegiance both read
      * consoleplayer after this returns. */
-    if (!netgame && pud && pud->view_player >= 0 && pud->view_player < 8)
+    if (!netgame && pud && pud->view_player >= 0 && pud->view_player < 8) {
         consoleplayer = pud->view_player;
+    }
     return true;
 }
 

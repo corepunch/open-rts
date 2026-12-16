@@ -434,8 +434,11 @@ build/bin/warcraft-2 --map SOME.PUD
 ```
 
 Both races have objectives for the 14 original and 12 Beyond the Dark Portal
-missions. The CD build supplies per-mission restrictions, in-game messages
-and score labels. The engine reads unit and research tables from MAINDAT
+missions. The CD build supplies the base restrictions, in-game messages
+and score labels. Crestfall also permits Polymorph and Blizzard. Its Wargus
+objective counts Orc shipyards, refineries and transports. In the final Orc
+mission the last enemy tanker or scout still counts as an opponent.
+The engine reads unit and research tables from MAINDAT
 unless a scenario overrides them. AIPL selects a program for each computer
 player. Save games retain the instruction pointers and counters.
 Training, research and building upgrades use the Stratagus action clock.
@@ -449,6 +452,22 @@ Run `test_campaign data/WAR2 --soak` for opening simulations and save checks.
 Run `test_match --opening` for a two-process UDP match from one worker to
 surrender and `test_match --supply` for a paid queue waiting on a farm.
 Allow several minutes and set `SDL_VIDEODRIVER=dummy` for tests.
+
+To focus on the two naval missions, run the following from the repository root
+after building the Warcraft II test binaries.
+
+```sh
+env SDL_VIDEODRIVER=dummy build/bin/tests/warcraft-2/test_campaign data/WAR2 --fleet
+env SDL_VIDEODRIVER=dummy build/bin/tests/warcraft-2/test_obj_human --fleet
+```
+
+In an offline game you can address archived maps by name. For example,
+`build/bin/warcraft-2 --map campaign-level12h.pud` starts Crestfall and
+`--map campaign-level14o.pud` starts The Fall of Lordaeron. Add
+`--record-demo match.ortsdemo` to record orders. Run the same binary with
+`--play-demo match.ortsdemo` to watch or `--demo-check match.ortsdemo`
+to check the final tic and consistency hash. Each player supplies the
+matching game data. A loose PUD of the same name takes priority.
 
 ### StarCraft
 

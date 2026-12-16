@@ -2983,3 +2983,34 @@ the starting rules used here from evidence in the level files.
 [Wargus](https://github.com/Wargus/wargus/tree/cde1a0718a0058cc651ecd56ff8149fc39f624e9)
 provided an independent check of the Warcraft II campaign resource slots
 and the Dragon sprite shared by Deathwing.
+
+### Warcraft II naval campaigns and spell targets (2026-12-16)
+
+The following pinned sources describe the rules used to compare Human 12
+and Orc 14 with the CD implementation. The game still loads the player's
+archives and uses the existing C simulation.
+
+- [The Battle at Crestfall](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/human/level12h_c.sms#L15-L46)
+  supplies the three port targets, the owner and the allowed research.
+  [The Fall of Lordaeron](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/orc/level14o_c.sms#L15-L20)
+  uses [opponent counting](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/game/trigger.cpp#L303-L314).
+  The [player counters](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/stratagus/script_player.cpp#L1011-L1028)
+  distinguish the total from the per-type count changed at
+  [construction start](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_build.cpp#L337)
+  and [completion](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_built.cpp#L153).
+- [Spell definitions](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/spells.lua),
+  [cursor targeting](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/ui/mouse.cpp#L1435-L1468),
+  [adjusting vitals](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/spell/spell_adjustvital.cpp),
+  [area bombardment](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/spell/spell_areabombardment.cpp)
+  and [Flame Shield](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/missile/missile_flameshield.cpp#L47-L102)
+  explain target selection, costs, volleys and the passenger's container.
+  [Human](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/human/anim.lua#L368-L382) and
+  [Orc](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/anim.lua#L322-L336) transport steps already
+  use the minimum [animation wait](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/animation/animation_wait.cpp#L43-L56).
+- [Transport clicks](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/ui/mouse.cpp#L145-L199) and
+  [boarding orders](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_board.cpp#L155-L222) pair a ship
+  with a passenger. [Terrain harvesting](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_resource.cpp#L397-L430)
+  retries from the worker on an unreachable route. The
+  [air movement mask](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/unit/unittype.cpp#L609-L657) separates
+  airborne occupants from buildings and ships. Open RTS uses its own
+  navigation regions and fixed-point movement to implement these rules.

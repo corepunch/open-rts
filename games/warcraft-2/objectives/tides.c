@@ -110,7 +110,8 @@ outcome_t        w2_tides_objectives(w2_mission_t *mission, mobj_t *const *units
         } else {
             enemy_hq  |= type == MT_CASTLE || type == MT_FORTRESS;
             enemy_oil |= type == MT_HUMAN_REFINERY || type == MT_ORC_REFINERY;
-            fleet     |= type == MT_HUMAN_TRANSPORT || type == MT_ORC_TRANSPORT || type == MT_HUMAN_SHIPYARD || type == MT_ORC_SHIPYARD || type == MT_HUMAN_OIL_PLATFORM || type == MT_ORC_OIL_PLATFORM;
+            /* check the orc port in slot zero at Crestfall, including refineries */
+            fleet     |= unit->owner == 0 && (type == MT_ORC_TRANSPORT || type == MT_ORC_SHIPYARD || type == MT_ORC_REFINERY);
         }
     }
     bool won = false;

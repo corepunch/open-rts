@@ -128,6 +128,9 @@ uses a temporary directory for the extracted maps.
   soldiers must disembark before the march inland. The model decides
   the result without position, health, resource or outcome overrides.
 
+The following results come from the earlier eight-game run. The two-map
+naval check below runs separately.
+
 | CD map with the Stratagus production clock | Human victory tic | Orc victory tic |
 | --- | ---: | ---: |
 | 1. Four farms in total and a barracks | 16,685 | 16,082 |
@@ -142,8 +145,9 @@ uses a temporary directory for the extracted maps.
   network snapshots now carry the timers too. The old layout without
   progress starts with a fresh clock. The Human 10 soak restores a partial
   escort with the old solid map planes and checks distinct arrivals.
-- `test_obj_human` checks the CD dispatch for all 52 maps against 67,704
-  variations of the remaining opponent. It also checks the solo and
+- `test_obj_human` covers the dispatch for all 52 maps with 67,704
+  variations of the remaining opponent. The Crestfall and Lordaeron
+  cases follow Wargus. The test also checks the solo and
   network elimination counters, transfer order and escort timing.
   `test_campaign` checks the REGM predicate at 17,485 origins on Orc 9.
   The CD counts finished platforms in mission 3 even if the shipyard
@@ -151,11 +155,51 @@ uses a temporary directory for the extracted maps.
   The fixtures supply the correct faction's buildings in missions 1
   and 3 and separately check foreign and unfinished structures.
 
-There has been no end-to-end playthrough of missions 5–14 or the expansion.
-The objective tests manipulate positions and unit health. Full naval routes,
-spell timing, AI behaviour and script-specific events still require
-comparison during longer games. The CD interpreter
-now executes MAINDAT 277 for active computer slots.
+## Two naval missions with spellcasters
+
+`test_campaign data/WAR2 --fleet` checks the opening 1,800 tics and
+save round trip through portable map names, then the original menu
+extraction path and staged end conditions. The English and Russian 2X
+archives gave identical checksums, `780e302d` for Human 12 and `d765c312`
+for Orc 14. `test_obj_human --fleet` checks 2,604 combinations of
+last opponent, owner and construction state across this pair. It also
+buys both newly available spells and tests victory and defeat with
+support craft, refineries, oil platforms and walls.
+
+Separate scripted players played both missions from their starting
+positions through victory. The players knew the map, chose landing
+sites and could bombard terrain. They issued normal commands for
+gathering, construction, production, research, movement, boarding and
+combat. They only targeted visible opponents by ID. There were no
+resource, health, position or result overrides during these two games.
+The recordings contain commands and camera notes. Replaying a recording
+requires the matching archives. The recordings are local test artifacts.
+
+| Mission | MAINDAT | Commands | Victory tic | Consistency | Save round trips |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Human 12, The Battle at Crestfall | 214 | 2,596 | 78,191 | `5ceca5cd` | 6 |
+| Orc 14, The Fall of Lordaeron | 219 | 30,150 | 247,835 | `9144e64e` | 12 |
+
+- At Crestfall six mages landed on tic 69,806. The player paid for
+  35 Blizzard volleys. The fleet finished clearing slot zero's ports
+  and transports. Only the completed Orc shipyards, refineries and
+  transports in that slot matter for victory.
+- At Lordaeron four death knights, an ogre mage and a grunt landed
+  on tic 69,295. Six more death knights landed on tic 129,115 and
+  four peons on tic 136,517. The peons established a second base.
+  The player used Bloodlust, Haste, Unholy Armor and 56 Death and
+  Decay volleys. Enemy paladins healed and cast Exorcism. The last
+  three opponents were submarines near the original base.
+
+Headless playback checks the same orders in native SDL and the WASI
+module with both data sets. The save checks interrupt a separate model
+playback, including loaded transports and active bombardments. They
+compare each restored checksum and the eventual victory checksum.
+
+The other 42 missions lack full playthroughs. The staged objective
+tests manipulate positions and unit health. An automated victory
+only covers one strategy. The CD interpreter executes MAINDAT 277
+for active computer slots.
 `test_campaign data/WAR2 --soak` checks that each active
 slot has an instruction pointer and that Orc 2 starts with eleven guards.
 [The CD dispatch analysis](WAR2_EXE_FINDINGS.md) describes the difference

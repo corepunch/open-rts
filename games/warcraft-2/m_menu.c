@@ -750,6 +750,33 @@ static int briefing_band(int level) {
     return 4;
 }
 
+/* the CD names derricks at Crestfall. Match the Wargus goal in the
+ * briefing and the in-game objectives, keeping the other localized lines. */
+static void load_objectives(int index) {
+    size_t length = w2_label_copy(STR_LEVELS, index, objective_text, sizeof(objective_text));
+    if (index != 2 * (12 - 1)) {
+        return;
+    }
+    static const struct {
+        const char *from;
+        const char *to;
+    } terms[] = {
+        {"Oil Derricks", "Oil Refineries"},
+        /* the Russian CP866 replacements are буровые вышки and очистные заводы */
+        {"\xa1\xe3\xe0\xae\xa2\xeb\xa5 \xa2\xeb\xe8\xaa\xa8", "\xae\xe7\xa8\xe1\xe2\xad\xeb\xa5 \xa7\xa0\xa2\xae\xa4\xeb"}
+    };
+    for (size_t i = 0; i < sizeof(terms) / sizeof(*terms); ++i) {
+        char  *name = strstr(objective_text, terms[i].from);
+        size_t from = strlen(terms[i].from);
+        size_t to   = strlen(terms[i].to);
+        if (name && length - from + to < sizeof(objective_text)) {
+            memmove(name + to, name + from, strlen(name + from) + 1);
+            memcpy(name, terms[i].to, to);
+            break;
+        }
+    }
+}
+
 static void open_briefing(void) {
     button_race = brief_orc ? 1 : 0;
     const spritesheet_t *backdrop = &art.briefing[button_race][briefing_band(brief_level)];
@@ -761,7 +788,7 @@ static void open_briefing(void) {
     w2_label_copy(base + index, 0, briefing_text, sizeof(briefing_text));
     menuitem_t *body = M_MenuFind(&brief_screen.menu, 1);
     if (body) { body->prose = briefing_text; body->text[0] = '\0'; }
-    w2_label_copy(STR_LEVELS, index, objective_text, sizeof(objective_text));
+    load_objectives(index);
     menuitem_t *goals = M_MenuFind(&brief_screen.menu, -4);
     if (goals) { goals->prose = objective_text; goals->text[0] = '\0'; }
     menuitem_t *title = M_MenuFind(&brief_screen.menu, -5);
@@ -1054,7 +1081,7 @@ static void open_objectives(menu_t *menu, menuitem_t *item, menuaction_t action)
     int index = mission && mission->campaign.number > 0
                     ? 2 * (mission->campaign.number - 1) + (mission->campaign.orc ? 1 : 0)
                     : w2_expansion_strings() ? 58 : 34;
-    w2_label_copy(STR_LEVELS, index, objective_text, sizeof(objective_text));
+    load_objectives(index);
     menuitem_t *body = M_MenuFind(&options_screen.menu, -4);
     if (body) { body->prose = objective_text; body->text[0] = '\0'; }
     wire(&options_screen, help_action);
