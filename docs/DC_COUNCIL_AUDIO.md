@@ -14,8 +14,7 @@ The expansion's
 `HXSCENE.TXT` and `GXSCENE.TXT` list eight missions each. The corresponding
 `EXP/MISSION/H1.WAV` through `H8.WAV` and `G1.WAV` through `G8.WAV` are all
 44,100 Hz stereo 16-bit PCM. The expansion uses the same side and one-based
-scene convention inferred from these files. Only entering a Council Wars
-briefing plays a cue. One mixer slot is reused and unloaded on exit.
+scene convention inferred from these files. Each campaign plays the matching briefing cue from its own bank. One mixer slot is reused and unloaded on exit.
 Missing or undecodable files leave the briefing usable.
 
 ## Evidence from the supplied data
@@ -41,5 +40,24 @@ from their originals, all base samples matched again on return, and switching
 levels did not grow the sound table. The probe repeated a switch after
 shutdown and reinitialization. A second probe visited all 16 briefings,
 checked one successful playback per entry and verified release on Back or
-To Battle. No cue started on an original map or for a missing file.
-Retail executable timing was not compared.
+To Battle. The earlier probe predates base campaign narration.
+Retail loudspeaker timing remains unmeasured.
+
+## Mixed-mode CD and expansion weapons
+
+The English NRG contains four audio tracks after its data track. The
+importer uses DAOX index 1 through the track end, excluding pregaps.
+It emits stereo PCM16 at 44100 Hz in `MUSIC/TRACK02.WAV` through
+`MUSIC/TRACK05.WAV`. The engine streams a bounded block, averages adjacent
+frames per channel and queues 22050 Hz through the existing music mixer.
+An absent CD soundtrack leaves effects and speech available. A level
+change closes the source and clears the music queue.
+
+The additional GAMESTAT rows use sparse weapon IDs. VATO and URUR fire
+47, selecting SLIST GUN 36 and sound object 94. SNAK uses 48, selecting
+GUN 48 and expansion object 169, COBRA.WAV. SCID weapon 55 selects group
+15. Run `tests/dark-colony/test_sounds` with a combined installation to
+check the two sample paths and the optional CD queue.
+
+For the AVI timing probe and its host limitations, see
+[edition comparison](DC_EXE_FINDINGS.md#edition-comparison-and-reproduction-2026-12-19).

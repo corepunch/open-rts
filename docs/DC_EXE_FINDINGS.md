@@ -8642,3 +8642,204 @@ make test-dark-colony-campaign TEST_JOBS=8
 make build/bin/tests/dark-colony/test_results
 build/bin/tests/dark-colony/test_results
 ```
+
+## Edition comparison and reproduction (2026-12-19)
+
+### Inputs and scope
+
+The [local media fingerprints](../REFERENCES.md#dark-colony) identify the
+images. The new executable comparisons used the following SHA-256 values.
+The addresses below refer to the English EXP.EXE identified there.
+
+| Source | SHA-256 of executable |
+|---|---|
+| UK DC.EXE | `65028ee7dca7db0fffd32160e282a5b360d8cf505fd55b53d1002063357a582b` |
+| UK DC16.EXE | `3159a24c69b4299e668d981daca0a21f5a8c1ade7bcc48c9f89379450d27762f` |
+| English ENGEXP.EXE | `2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92` |
+| ReBuild English | `7c003f85d902dc025d05ab4c5b8f754cd7568bafdf60af6866e8dbcc9b2d57f1` |
+| ReBuild CW, identical to ENGEXP16 | `3b930ba92cfd07ab4403c499d5251d604e660f4e8b092303691315e13a1737f4` |
+| ReBuild New World Studio and Nasha Marka | `363558f8ccbf9e857b0deda0b4a4ba659c6eb563234689cd629250fbfd69623a` |
+| ReBuild Fargus | `6828180cdcbd007020f0a591b0580c6d6df2230589e701b29eb966d49bf2e65b` |
+
+**Confirmed by launch.** Original Russian and UK DC.EXE reached the Human
+briefing, HUMAN01 landing and troop deployment in an isolated Wine desktop
+at 640 by 480. English ENGEXP.EXE reached the AERO01 briefing and landing.
+The expansion data disc was exposed as a CD drive. In these tests the base
+game stopped in ddex4.c line 840 with the GDI renderer. Wine's GL renderer
+and backbuffer mode worked. Intro files were omitted from temporary launch
+copies during navigation checks. These observations supersede the earlier
+CD prompt as a blocker to observing the first mission. They do not measure
+an uninterrupted playthrough, drive audio, AI decisions or internal ticks.
+
+**Confirmed by file comparison.** The 3556 Inno entries form five ordered
+sets. Some have the same destination but distinct contents. Merging all
+collisions would mix languages. The two Russian builds with identical
+executables have different data. Packaging uses separate trees for the
+installed RU game, UK, their combinations with English CW and five ReBuild
+variants. ReBuild was unpacked without executing it. No Windows program
+is required by the engine. A nested EXP tree also works without flattening.
+For a missing name the DOS fallback requires a unique case-insensitive
+match at each component. The extra scenario folders MULTI~13 and MULTI-~1
+are aliases for EXTRA, distinct from MPLAYER.
+
+Ignoring comments, final FF markers, case and whitespace gave identical
+base GAMESTAT, WEAPSTAT, DEPEND, UNITID, MBULLET and BOOMSTAT rows on all
+nine trees. No different balance rule was established for those tables.
+The expansion retains its own 118-row GAMESTAT for expansion scenarios.
+UK includes D8PLAY07. The two D4PLAY09 versions have different MAP and
+PTH bytes. The UK and English ReBuild group includes their CW variants.
+The five other variants agree with each other. SCN translations alone
+are insufficient evidence for a gameplay fork.
+
+At setup the engine hashes PTH, SCN gameplay lines, compiled TRO
+instructions, trigger ranges and trip cells in addition to the existing
+map and world state. SCN lines 2 and 3 hold a filename and a localized
+title. Excluding them and MSG strings allowed compatible translations to
+join. The packaged rule tag is derived from the six base tables. These
+checks do not imply that arbitrary modded scripts or databases work.
+
+### Campaign records and presentation
+
+**Confirmed in code and tables.** EXP 0x401010 and 0x40101c (file offset
+0x410) hold 10, 100, 400 and 5, 10, 15. The same threshold sequence occurs
+in all 18 indexed executables. At 0x405548 the debrief combines stat 11
+with carried experience at +0x1508 and advances at most one rank. At
+0x45ad4f–0x45ae34 it is the first commander's proximity (Manhattan
+distance below 20) that matters. The direct kill count at 0x45acb6
+and the sum for types 69–72 or 73–76 at 0x40482c serve a different
+purpose. Medal conditions include victory, 15 commander kills, 30 with
+the earlier award, 80 cumulative kills, scene 14 and scene 7. The Gray
+frames start six later. The rank frame at 0x403dd8 adds four for Humans.
+The rank names reside at 0x49e70c and 0x49e71c. The player setup at
+0x4014a6 writes rank at +0x19c0. The spawn path includes 0x4251f4.
+
+**Engine behavior.** Award evaluation has no side effects on redraw.
+Only starting the associated next map carries the result. A defeat
+retries with the pre-mission record. The open-rts ORTSDC1 version is 4.
+Earlier versions 1 to 3 remain readable. The new mission progress
+record appends career and counters after the version 2 fields. Restoring
+an older record clears the extension. Test with `test_results`,
+`test_menu_actions` and an earlier open-rts save. Original binary save
+files are outside this compatibility contract.
+
+The first INTROE label distinguishes the three Cyrillic font layouts.
+In hex the Fargus key starts with 59 4a 44 46 5a, Nasha Marka with
+48 4f 42 41 51 and New World Studio with 67 68 5d 5b 79. Preserve the
+encoded bytes of ENCYCLO.TXT titles. Converting them a second time
+lost the high bytes in Fargus. Only generated and typed strings need
+the appropriate conversion.
+
+EXP do_scenario2 0x403852 uses the pair of planet sheets at (34,26)
+at 0x403b21 and 0x403b2d. The sequence at 0x40408b–0x404137 forms the
+planet, rotates to the scene frame, then animates EPIC at the recorded
+position. The picture code at 0x43a553–0x43a5c4 uses 50 and 45 ms steps.
+The training data also selects the Earth pair.
+
+The earlier observation about stripped text colors is superseded.
+`do_story_board` 0x4029d1 and `do_scenario2` create typewriter windows.
+`create_tty` 0x43854e reads ~0 through ~7, wraps to a fixed grid and
+keeps separate selectors. `do_tty` 0x4379ae advances when elapsed
+milliseconds strictly exceed 1, starting at index 4. It calls
+`ShowCharacter` 0x438d2a with brightness 31, 28, 24, 20 and 16.
+The port advances from elapsed time in 2 ms cells and lets manual
+scrolling take over. This reproduces the observed color changes and
+rolling view. Hardware-dependent frame cadence, cursor and overlays
+are still visibly different in some captures.
+
+### Computer opponents
+
+The [Krusty scheduling evidence](#krusty-scheduling-task-goals-and-sight)
+now drives production in ordinary matches and LAN. The campaign setup
+offers the same schedule. `ai_player_tick` 0x424c23 also calls `mrand`
+0x4196b1 for the single-task descriptor. Omitting this draw changed the
+battle trace. All active seats start on clock four, including seat one
+again at clock eight. The scheduler uses cumulative native 66 ms clocks.
+The first unsatisfied goal permits only one order. Count pending units,
+map deployed towers to their slot, exclude workers from the combat draw,
+and use DEPEND order to resolve equal products of count and weight.
+The second worker follows ten combat units. The earlier purchase counts
+at ten minutes depended on a different worker schedule. The regression
+checks first orders and owner slots, then samples sustained production
+at 16, 20 and 25 minutes. The sweep counts completed units lost in combat.
+A custom ruleset still uses its own technology goals.
+
+**Inferred and incomplete.** Skipping the two non-building dependencies
+matches the class check. The complete defense, capture, scouting, PTH
+station and two-group attack controller has not been validated. Keeping
+the previous campaign opening plans as the default preserves the 60
+verified order routes. Switching only the economics initially broke 12
+routes. Eight were recovered with different orders or timing. In Krusty
+mode the HUMAN15, ALIEN15, AERO01 and AERO08 routes still fail. These
+are losses of the test player, not proof that a mission is impossible.
+The shared planner still has different intelligence and target selection.
+A full run in the default mode starts each map independently.
+
+The headless Dark Colony world now runs the scenario and outcome checks
+before AI, as in interactive play. Both paths use the same production
+ticker. Other games keep their existing order.
+
+### Audio and video
+
+The supplied NRG's NER5 footer leads to DAOX. Track records start after
+22 bytes and have stride 42. For audio tracks 2–5 the sector size is
+2352 and mode is 7. The index 1 and end offsets are the following
+half-open byte intervals.
+
+| Track | Start | End |
+|---|---:|---:|
+| 2 | 532742688 | 558943968 |
+| 3 | 559296768 | 597686112 |
+| 4 | 598038912 | 631293840 |
+| 5 | 631646640 | 668638896 |
+
+EXP Win_Start_Scenario_Music 0x442de5 and Win_Do_Scenario_Music
+0x442e73 start with 2. MCI SetTrack 0x470e70 seeks and starts play
+without an end track. The scenario and ambient paths include 0x42ad82
+and 0x446520. Continuous playback through the audio portion is inferred
+from these calls. Restart latency and physical CD playback are unknown.
+See [audio routing](DC_COUNCIL_AUDIO.md#mixed-mode-cd-and-expansion-weapons).
+
+**Confirmed from packets.** Localized Cinepak streams also use 00db.
+1508 pictures have a 24-byte record tagged FD before the two strips.
+For example Fargus ATRAN4 frame 16 has the record after the ten-byte
+picture header. Seven movies count a longer audio tail in avih. The
+video strh count matches their actual video packets. A zero-length
+packet repeats one picture. Some Xvid files store sound after a picture.
+Reading through the following audio before presenting the pending
+picture removed a 1470-frame output deficit. End playback after the
+longer stream, preserving the audio tail or silent video ending.
+
+For the nine tested sets, SHA-256 deduplication gave 241 AVI and 441 WAV.
+The bundled decoder presented 74327 frame intervals and submitted
+109777998 stereo PCM frames. The probe checked the duration, frame count,
+channel duplication, content checksum and source-bounded PCM position
+at each video callback. Maximum error was 667 microseconds with
+millisecond test-clock sleeps, with zero missing PCM frames at that
+boundary. This measures callback scheduling. ABI 3 cannot report the
+physical output position. Host buffering and underflow remain unmeasured.
+PP.AVI is absent across the tested editions and is skipped.
+
+### Reproduction
+
+Use SDL2 development headers and the bundled movie backend. Set ROOT
+and OTHER to the roots of two prepared data trees. Write temporary
+traces outside the source tree.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make PLATFORM=embedded MOVIES=1 dc-compare
+tool=build/movies/dc-compare
+map=SCENARIO/MPLAYER/D2PLAY01.MAP
+"$tool" --trace "$ROOT" "$map" 240 > /tmp/colony.trace
+"$tool" --trace "$OTHER" "$map" 240 /tmp/colony.trace
+"$tool" --media "$ROOT"/AVI/*.AVI "$ROOT"/SOUND/*.WAV
+make test-dark-colony-campaign
+build/bin/tests/dark-colony/test_campaign --krusty --play=HUMAN05.MAP
+```
+
+The trace contains open-rts ticks, RNG, daylight, outcome, consistency,
+player credits, kills, losses and actor state including positions, targets
+and animation frames. It compares two engine runs. The 969 startup
+combinations covered 123 distinct paths, 240 ticks each. D4PLAY09 alone
+split into two trace groups. This comparison does not expose a retail
+process's internal simulation state.
