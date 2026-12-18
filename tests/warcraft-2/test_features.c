@@ -230,6 +230,11 @@ static int automatic_spells(void) {
     CHECK(W2_AutoCast(paladin, W2_SPELL_HEAL, false) && paladin->w2.cast.target == injured->id);
     A_W2_Cast(paladin);
     CHECK(injured->hp == injured->max_hp && hostile->hp == 1);
+    mobj_t *far = spawn(MT_FOOTMAN, FIXED2_LIT(10.5, 10.5), 0);
+    --far->hp;
+    CHECK(W2_CastOrder(paladin, W2_SPELL_HEAL, far, far->core.position));
+    A_W2_Cast(paladin);
+    CHECK(far->hp == far->max_hp - 1);
     berserk->hp -= 10;
     int health = berserk->hp;
     int mana   = paladin->w2.mana;
@@ -420,7 +425,7 @@ static int spell_effects(void) {
         mobj_t *u = (mobj_t *)th;
         if (th->function == P_MobjThinker && u->type_id == MT_EYE_OF_KILROGG && !u->remove) eye = u;
     }
-    CHECK(eye && eye->owner == 0 && eye->w2.ttl > 700);
+    CHECK(eye && eye->owner == 0 && eye->w2.ttl > 700 && P_HasMoveOrder(eye));
     eye->w2.ttl                  = 1;
     eye->w2.buffs[W2_BUFF_ARMOR] = 100;
     uint32_t eye_id = eye->id;
@@ -501,7 +506,9 @@ static int spell_effects(void) {
     CHECK(effect(W2_FX_WHIRLWIND) && effect(W2_FX_WHIRLWIND)->w2.ttl == 800);
     mobj_t *sapper = spawn(MT_DEMOLITION_SQUAD, FIXED2_LIT(24.5, 24.5), 0);
     mobj_t *farm = spawn(MT_FARM, FIXED2_LIT(26, 24), 1);
-    CHECK(W2_CastOrder(sapper, W2_SPELL_DEMOLISH, NULL, sapper->core.position)); A_W2_Cast(sapper);
+    CHECK(W2_CastOrder(sapper, W2_SPELL_DEMOLISH, NULL, (fixed3_t){0}));
+    CHECK(sapper->w2.cast.position.x == sapper->core.position.x);
+    A_W2_Cast(sapper);
     CHECK(sapper->hp == 0 && farm->hp == 0);
     return 0;
 }
