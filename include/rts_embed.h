@@ -1,6 +1,6 @@
 /* Blocking host interface for one statically selected Open RTS game. */
-#ifndef OPEN_RTS_EMBED_H
-#define OPEN_RTS_EMBED_H
+#ifndef OPEN_RTS_INCLUDE_RTS_EMBED_H
+#define OPEN_RTS_INCLUDE_RTS_EMBED_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -10,6 +10,11 @@ extern "C" {
 #endif
 
 #define RTS_HOST_VERSION 1u
+#define RTS_HOST_LOADING_PROGRESS 1
+
+enum {
+    RTS_LOAD_RESOURCES, RTS_LOAD_GRAPHICS, RTS_LOAD_AUDIO, RTS_LOAD_MENU
+};
 
 /* Buffers belong to the game and are valid only during the callback.
  * Each pixel is an index into 256 opaque 0xAARRGGBB palette entries. */
@@ -81,6 +86,9 @@ typedef struct {
      * bytes R,G,B,A and pitch is in bytes. Storage is borrowed. */
     void (*video_rgba)(void *userdata, const uint8_t *pixels, uint32_t width,
                        uint32_t height, uint32_t pitch);
+
+    /* optional v1 extension. Percent covers startup through menu preparation (0..100). */
+    void (*loading_progress)(void *userdata, uint32_t stage, uint32_t percent);
 } RtsHost;
 
 typedef struct {
@@ -99,4 +107,4 @@ int rts_run(const RtsHost *host, const RtsConfig *config);
 #ifdef __cplusplus
 }
 #endif
-#endif /* OPEN_RTS_EMBED_H */
+#endif /* OPEN_RTS_INCLUDE_RTS_EMBED_H */

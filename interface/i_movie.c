@@ -4,6 +4,7 @@
 #include "i_platform.h"
 #include "movie/stream.h"
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -189,7 +190,7 @@ int Movie_Finish(movie_t *movie, int64_t duration) {
 
 bool I_CanPlayMovie(const app_t *app) {
 #ifdef RTS_EMBEDDED
-    return app && rts_host && rts_host->size >= sizeof(*rts_host) && rts_host->video_rgba;
+    return app && rts_host && rts_host->size >= offsetof(RtsHost, video_rgba) + sizeof(rts_host->video_rgba) && rts_host->video_rgba;
 #else
     return app && app->renderer;
 #endif
