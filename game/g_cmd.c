@@ -254,6 +254,12 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
 }
 
 uint32_t G_HashValue(uint32_t hash, uint32_t value) {
+#ifdef RTS_ROLLBACK
+    /* four zero bytes multiply the accumulator by the fourth power of the FNV prime */
+    if (!value) {
+        return hash * (UINT32_C(16777619) * UINT32_C(16777619) * UINT32_C(16777619) * UINT32_C(16777619));
+    }
+#endif
     for (int i = 0; i < 4; ++i) { hash = (hash ^ (value & 255)) * UINT32_C(16777619); value >>= 8; }
     return hash;
 }

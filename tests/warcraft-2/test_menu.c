@@ -332,7 +332,7 @@ int main(void) {
     press(SDLK_ESCAPE);
     CHECK(find(S(4, 1)));
 
-    /* Multiplayer opens TCP create and join. Create picks a map, then the lobby. */
+    /* Multiplayer opens UDP create and join. Create picks a map, then the lobby. */
     CHECK(click(S(4, 2)));
     CHECK(find(S(38, 3)) && find(S(38, 1)) && find(S(5, 2)));
     draw("8-multiplayer");

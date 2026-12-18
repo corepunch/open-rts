@@ -7,6 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+static inline bool local_checkpoint(void) {
+#ifdef RTS_ROLLBACK
+    return net_checkpoint;
+#else
+    return false;
+#endif
+}
+
 /* Doom p_saveg.c, for every game: archive the thinkers, rebuild their
  * function and info from tables, then link the individually allocated mobjs
  * again. Pointers become mobj ids, which survive the round trip. The level
@@ -214,7 +222,11 @@ bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *
     save.ai.game = NULL;
     snprintf(save.info.name, sizeof(save.info.name), "%s", name);
     snprintf(save.info.map, sizeof(save.info.map), "%s", level.map_path);
-    if (!save_signature(level.map_path, &save.signature)) return false;
+    if (!local_checkpoint()) {
+        if (!save_signature(level.map_path, &save.signature)) {
+            return false;
+        }
+    }
     memcpy(save.resources, level.player_resources, sizeof(save.resources));
     memcpy(save.income_scale, level.income_scale, sizeof(save.income_scale));
     memcpy(save.vision, level.sight.allies, sizeof(save.vision));
@@ -247,7 +259,9 @@ bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *
         memcpy(next, &record, sizeof(record)); next += sizeof(record);
     }
     if (save.extra_size) G_SaveExtra(next);
-    save.checksum = checksum(&save, sizeof(save)) ^ checksum(body, size);
+    if (!local_checkpoint()) {
+        save.checksum = checksum(&save, sizeof(save)) ^ checksum(body, size);
+    }
     uint8_t *whole = realloc(body, sizeof(save) + size);
     if (!whole) { free(body); return false; }
     memmove(whole + sizeof(save), whole, size);
@@ -281,7 +295,16 @@ static mobj_t *reference(mobj_t **objects, int count, uint32_t id) {
 bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, hudtext_t *hud) {
     blob_t file = {.bytes = (uint8_t *)data, .size = length};
     save_t save;
-    if (!parse_save(&file, &save)) return false;
+    /* only the private in-process rewind buffer can use this path.
+     * peer snapshots and disk saves always undergo full validation */
+    if (local_checkpoint()) {
+        if (length < sizeof(save)) {
+            return false;
+        }
+        memcpy(&save, data, sizeof(save));
+    } else if (!parse_save(&file, &save)) {
+        return false;
+    }
     bool ok = false;
     size_t cells = (size_t)save.width * save.height;
     const uint8_t *next = file.bytes + sizeof(save) + cells * 5;
@@ -347,7 +370,9 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     *ai = save.ai;
     P_AiAttachGame(ai, G_AiInterface());
     *hud = save.hud;
-    G_ClearTiccmds();
+    if (!local_checkpoint()) {
+        G_ClearTiccmds();
+    }
     ok = true;
 done:
     if (!ok && objects) for (int i = 0; i < save.objects; ++i) {

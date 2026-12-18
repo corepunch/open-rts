@@ -45,7 +45,11 @@ static uint64_t gametime, oldentertics;
 static uint64_t lastreceived[MAXNETNODES];
 static int skiptics, frameon, frameskip[4], oldnettics;
 
+#ifdef RTS_ROLLBACK
+enum { RESENDCOUNT = 10, NETVERSION = 8 };
+#else
 enum { RESENDCOUNT = 10, NETVERSION = 7 };
+#endif
 
 static uint64_t I_GetTime(void) {
     return scaled_time() * RTS_TICRATE / 100 / 1000 / (uint64_t)ticdup;
@@ -141,6 +145,9 @@ static void resync_free(void) {
 
 /* Restart lockstep from tic `base` with every ring empty. */
 static void reset_to_tic(int base, uint32_t epoch) {
+#ifdef RTS_ROLLBACK
+    D_ClearHistory(base);
+#endif
     net_epoch = epoch;
     gametic = base * ticdup;
     maketic = base;
@@ -208,6 +215,12 @@ static bool begin_resync(void) {
 static void take_snapshot(void) {
     rs.want_snapshot = false;
     resync_free();
+#ifdef RTS_ROLLBACK
+    if (!D_RestoreConfirmed(rs.handlers)) {
+        snapshot_failed("cannot restore confirmed history");
+        return;
+    }
+#endif
     void *saved = NULL;
     if (!rs.handlers->save(&saved, &rs.size) || !saved || !rs.size ||
         rs.size > RS_MAX_BYTES) { free(saved); rs.size = 0; snapshot_failed("cannot save the game"); return; }
@@ -360,6 +373,14 @@ static void GetPackets(void) {
             printf("Player %d left the game.\n", player + 1);
             continue;
         }
+#ifdef RTS_ROLLBACK
+        if (netgame) {
+            if (netbuffer->checksum & NCMD_RETRANSMIT) {
+                D_ReceiveInputs(node, player);
+            }
+            continue;
+        }
+#endif
         int start = ExpandTics(netbuffer->starttic);
         int end = start + netbuffer->numtics;
         if (resendcount[node] <= 0 && (netbuffer->checksum & NCMD_RETRANSMIT)) {
@@ -408,6 +429,9 @@ void D_CheckNetGame(uint32_t signature) {
     net_epoch = 0;
     netdesync = (struct netdesync_s){0};
     netresyncs = 0;
+#ifdef RTS_ROLLBACK
+    D_ClearHistory(0);
+#endif
     resync_free();
     rs.state = RS_IDLE; rs.done_id = 0; rs.id = 0; rs.want_snapshot = false;
     G_ClearTiccmds();
@@ -462,7 +486,19 @@ void NetUpdate(void) {
         printf("Network game synchronized.\n");
         newtics = 1;
     }
+#ifdef RTS_ROLLBACK
+    if (rs.want_snapshot) {
+        take_snapshot();
+    }
+#endif
     if (resync_update()) return;
+#ifdef RTS_ROLLBACK
+    if (netgame) {
+        D_ExchangeInputs(newtics);
+        GetPackets();
+        return;
+    }
+#endif
     if (newtics <= 0 || neterror[0]) return;
     int skip = skiptics < newtics ? skiptics : newtics;
     newtics -= skip; skiptics -= skip;
@@ -498,6 +534,11 @@ int TryRunTics(void) {
     oldentertics = now;
     NetUpdate();
     if (!netready || neterror[0]) return 0;
+#ifdef RTS_ROLLBACK
+    if (netgame) {
+        return rs.state == RS_IDLE ? D_PredictTics(rs.handlers) : 0;
+    }
+#endif
     int lowtic = maketic;
     for (int node = 0; node < doomcom->numnodes; ++node)
         if (nodeingame[node] && nettics[node] < lowtic) lowtic = nettics[node];
@@ -552,6 +593,17 @@ bool D_RunTiccmds(void) {
         if (rs.want_snapshot) take_snapshot();
         return false;
     }
+#ifdef RTS_ROLLBACK
+    if (netgame) {
+        if (D_Desync()) {
+            if (begin_resync()) {
+                neterror[0] = 0;
+            }
+            return false;
+        }
+        return D_PlayInputs(rs.handlers);
+    }
+#endif
     int tic = gametic / ticdup, slot = tic % BACKUPTICS;
     for (int player = 0; player < doomcom->numplayers; ++player) {
         if (!playeringame[player]) continue;
@@ -589,6 +641,9 @@ void D_QuitNetGame(void) {
     }
     resync_free();
     rs.state = RS_IDLE;
+#ifdef RTS_ROLLBACK
+    D_ClearHistory(0);
+#endif
     I_ShutdownNetwork();
     netactive = netgame = netready = false;
     consoleplayer = 0;
