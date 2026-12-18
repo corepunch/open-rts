@@ -261,6 +261,12 @@ static int move_orders(void) {
     mobj_t *b = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(5.5, 3.5), 0), MT_FOOTMAN);
     mobj_t *c = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5, 4.5), 0), MT_ARCHER);
     CHECK(a && b && c);
+    /* a single explicit destination remains the ordered cell even
+     * when another soldier is standing there as the order is issued. */
+    ticcmd_t solo = {.order = TC_MOVE, .count = 1, .units = {a->id}, .position = b->core.position};
+    G_RunTiccmd(0, &solo);
+    CHECK(fixed2_equal(a->movement.goal, fixed3_xy(b->core.position)));
+
     ticcmd_t move = {.order = TC_ORDER, .count = 3, .units = {c->id, b->id, a->id}, .position = fixed3_from_fixed2(FIXED2_LIT(20.3, 14.8), 0)};
     G_RunTiccmd(0, &move);
     CHECK(fixed2_equal(a->movement.goal, FIXED2_LIT(19.5, 14.5)));

@@ -420,7 +420,7 @@ void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int unit_count
 #ifdef RTS_MODULE_WARCRAFT_2
             /* an idle unit outside the formation can occupy a translated
              * slot. Keep its neighbours clear of the other reserved goals. */
-            if (destinations && soft && unit->move_only && P_MobjMoveClass(unit) == 1) {
+            if (selected_count > 1 && destinations && soft && unit->move_only && P_MobjMoveClass(unit) == 1) {
                 ivec2_t cell = fixed2_cell(slots[i]);
                 if (L_Contains(map, cell.x, cell.y) && soft[L_Index(map, cell.x, cell.y)] && find_nearest_position(map, 1, units, unit_count, i, order_id, slots[i], P_MobjRadius(unit), 8, soft, &slots[i])) {
                     unit->movement.goal = slots[i];

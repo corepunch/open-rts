@@ -3649,3 +3649,11 @@ five clicks. All 15 grunts arrive without an immediate facing reversal.
 `test_movement` checks the original formation digests, `test_animation`
 checks 102 travel times and `test_transport` lands all six troops on
 both the free and contested shore.
+
+**Correction for single orders.** Restrict idle-cell reassignment to
+formations. A solo Move retains its explicit destination even if a unit
+is there when the order arrives. Applying the same reassignment to solo
+orders changed the Lordaeron replay checksum to `6de11a88`. Restricting
+only that step restores `9144e64e` at tic 247835 and preserves the five
+Orc 1 checks. Run `test_movement` and the two local fleet recordings
+with `--demo-check` to verify the result.
