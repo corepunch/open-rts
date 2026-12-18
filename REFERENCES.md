@@ -3063,3 +3063,25 @@ through the same boarding and unloading commands players use.
   together to avoid a burst of messages from a large formation.
 
 Run `test_orders` with the Warcraft II assets for input, save and replay checks.
+
+### Warcraft II diplomacy, spell targeting and timing (2026-12-18)
+
+- [Diplomacy choices](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/menus/diplomacy.lua#L71-L115)
+  and [Stratagus player masks](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/stratagus/player.cpp#L1445-L1474)
+  distinguish allied, enemy, neutral and both bits set. Vision has a
+  separate direction.
+- [Wargus revelation settings](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/stratagus.lua#L185-L187),
+  the [timer](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L1340-L1351)
+  and [minimap visibility](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L1678-L1693)
+  govern the markers after the last hall falls. [Beginning a replacement](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/action_build.cpp#L315-L320)
+  ends the effect.
+- [Spell definitions](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/spells.lua),
+  [distance between unit footprints](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L3098-L3142)
+  and the [Holy Vision exception](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/campaigns/human-exp/levelx07h_c.sms#L127)
+  inform the spell tests. The original Eye cast at the caster's coordinates
+  starts exploration. The demolisher targets its own position.
+- A running Wargus and Stratagus comparison used a cleared section of
+  EARS.PUD. The farm cost 500 gold at cycle 43 and completed at 643.
+  Adjacent footman and grunt hits were 25 cycles apart. Open RTS tests
+  cover the 600-cycle build and 25-cycle attack periods. The two engines
+  still use different random damage sequences.

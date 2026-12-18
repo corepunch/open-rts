@@ -78,7 +78,7 @@ The same options work in `build/bin/dark-reign`, `build/bin/7legion` and
 `build/bin/kknd`; choose a map appropriate to that game. The executable selects
 the game. A client running a different game is rejected.
 
-Warcraft II uses setup protocol 8 and session protocol 10. The other
+Warcraft II uses setup protocol 9 and session protocol 11. The other
 modules use setup protocol 7 and session protocol 9. JOIN
 retries carry up to 8 opaque bytes of the joiner's own lobby choice
 (`I_SetNetChoice`; the host reads it with `I_NetChoice`), the id of the last
@@ -107,6 +107,27 @@ x/y cells. Counts 1..8, modes 0..2 and the complete packet span are validated;
 simulation validates every cell before installing any route. Ordinary commands
 retain their 32-byte base and used unit IDs. Route cursor, direction and points
 participate in the deterministic world checksum; local drafts/saved lists do not.
+
+## Warcraft II lobby and match controls
+
+The host sets resources, starting units, fog, initial map knowledge,
+difficulty, computer count and computer strategy. A map supplies the
+available start slots. The strategy selector picks a map, land, sea, air
+or passive program for the computer players. A shared team number grants
+mutual alliance and sight at launch. Solo leaves both unset between players.
+The host can change speed during play through a synchronized command.
+
+Use F9 for diplomacy. Each row sets your relation to the other player
+and separately grants that player your vision. An alliance can be
+one-sided. The fourth option sets both ally and enemy flags, as in
+Stratagus. Use Enter for chat and Shift+Enter to address allies. The
+recipient mask controls display. All peers receive the command, so team
+chat has no confidentiality guarantee.
+
+After losing a previously held main building, a player has 30 seconds
+of simulation time to start a replacement. After that, visible unit types
+are marked on the minimap until rebuilding starts. This gives no extra
+targeting range or sight of the surrounding terrain.
 
 ## Warcraft II recovery over UDP
 
@@ -138,6 +159,14 @@ units appear after recovery. The result screen waits for confirmation.
 A confirmed checksum mismatch still invokes the shared save-based repair
 protocol under a fresh epoch. Local checkpoints stay in memory and never
 replace disk saves. Save blobs from peers retain their normal validation.
+
+The snapshot stores the explored cells of all eight players in bits
+8 through 15 of each sight word. Restore rebuilds the renderer's local
+bit from the receiving player's mask. The local camera, selection and
+unsent commands survive. Commands sent for the discarded part of the
+timeline are restored in front of unsent input. The first command to
+keep is the checkpoint number. Previously delivered chat is skipped.
+Run `test_session` to exercise this boundary and independent sight grants.
 
 The model API and manual command duplication with `--dup` greater than 1
 use the same delivery protocol and wait for complete inputs. The
