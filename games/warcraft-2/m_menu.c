@@ -15,8 +15,7 @@
 /* Native dialog geometry comes from REZDAT linked records; assets come from
  * its GFUs and bitmaps. Callback dispatch and dynamic contents belong here.
  *
- * The classic campaign starts at the race's first briefing. The expansion
- * menu also offers a mission list. In-game popups are the REZDAT dialogs
+ * Both campaigns offer a mission list. In-game popups are the REZDAT dialogs
  * named by the game menu's result switch. Screens are built when opened.
  * A popup over a level leaves the background empty so the map shows; the
  * front end uses the title, or the dimmed title behind a full-screen page.
@@ -174,6 +173,66 @@ enum { CONFIRM_SURRENDER = 1, CONFIRM_RESTART, CONFIRM_MENU, CONFIRM_QUIT, CONFI
 static int confirm_kind;
 static bool brief_from_menu, brief_orc;
 static int brief_level;
+
+/* separate campaign progress from save slots. A missing or unwritable
+ * directory leaves the current session playable. */
+typedef struct {
+    uint32_t version;
+    int32_t  best[2][W2_LAST_LEVEL + 1];
+    uint8_t  resume[2][2];
+    uint8_t  difficulty;
+    uint8_t  reserved[3];
+} campaign_profile_t;
+
+static campaign_profile_t profile;
+static bool               russian;
+
+static void load_profile(void) {
+    profile = (campaign_profile_t){.version = 1, .difficulty = 2};
+    if (!D_UserDirectory()[0]) {
+        return;
+    }
+    char path[1200];
+    M_PathJoin(path, sizeof(path), D_UserDirectory(), "campaign.bin");
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        return;
+    }
+    campaign_profile_t saved;
+    bool               valid = fread(&saved, sizeof(saved), 1, file) == 1 && fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (!valid || saved.version != 1 || saved.difficulty < 1 || saved.difficulty > 5) {
+        return;
+    }
+    for (int race = 0; race < 2; ++race) {
+        if (saved.resume[race][0] > W2_CAMPAIGN_LEVELS || saved.resume[race][1] > W2_PORTAL_LEVELS) {
+            return;
+        }
+        for (int i = 1; i <= W2_LAST_LEVEL; ++i) {
+            if (saved.best[race][i] < 0) {
+                return;
+            }
+        }
+    }
+    profile = saved;
+}
+
+static void save_profile(void) {
+    if (!D_UserDirectory()[0]) {
+        return;
+    }
+    char path[1200], temporary[1200];
+    M_PathJoin(path,      sizeof(path),      D_UserDirectory(), "campaign.bin");
+    M_PathJoin(temporary, sizeof(temporary), D_UserDirectory(), "campaign.tmp");
+    FILE *file = fopen(temporary, "wb");
+    if (!file) {
+        return;
+    }
+    bool ok = fwrite(&profile, sizeof(profile), 1, file) == 1;
+    if (fclose(file) || !ok || rename(temporary, path)) {
+        remove(temporary);
+    }
+}
 static menu_t *dialog_return;
 static char net_text[NETTEXT_COUNT][160];
 
@@ -375,6 +434,38 @@ static void bind_choice(menuitem_t *item, const choices_t *choices, int value, m
     item->popup_rows = 6;
 }
 
+static const char *difficulty_row(const menuitem_t *item, int row) {
+    (void)item;
+    static const char *const names[2][5] = {
+        {"Easy", "Normal", "Hard", "Nightmare", "Hell"},
+        /* легко, нормально, сложно, кошмар, ад in the CD's CP866 font */
+        {"\x8b\xa5\xa3\xaa\xae", "\x8d\xae\xe0\xac\xa0\xab\xec\xad\xae", "\x91\xab\xae\xa6\xad\xae", "\x8a\xae\xe8\xac\xa0\xe0", "\x80\xa4"}
+    };
+    return (unsigned)row < 5 ? names[russian][row] : "";
+}
+
+static void        difficulty_change(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    (void)menu;
+    if (action == MA_CHANGE && (unsigned)item->value < 5) {
+        profile.difficulty = (uint8_t)(item->value + 1);
+        save_profile();
+    }
+}
+
+static void        difficulty_choice(screen_t *s, irect_t caption, irect_t box) {
+    menuitem_t *label = screen_add(s, MI_STATIC,   caption);
+    menuitem_t *item  = screen_add(s, MI_DROPDOWN, box);
+    snprintf(label->text, sizeof(label->text), "%s", russian ? "\x91\xab\xae\xa6\xad\xae\xe1\xe2\xec \x88\x88" : "AI Difficulty");
+    native_rows(item);
+    item->id         = 12;
+    item->routine    = difficulty_change;
+    item->row        = difficulty_row;
+    item->rows       = 5;
+    item->value      = profile.difficulty - 1;
+    item->popup_rows = 5;
+    item->font       = small();
+}
+
 /* Native player count: the slots a person plays (owner 5). */
 static int scenario_players(const w2_pud_info_t *info) {
     int players = 0;
@@ -469,6 +560,7 @@ static void open_setup(void) {
     button_race = 1;
     screen_t *s = &setup_screen;
     if (!native_scene(s, 6001, backdrop(), NULL, escape_to_single)) return;
+    difficulty_choice(s, (irect_t){400, 306, 180, 18}, (irect_t){404, 324, 180, 24});
     static const struct { int id; const choices_t *choices; } dropdowns[] = {
         {10, &setup_races}, {7, &setup_opponents}, {4, &setup_resources},
         {8, &setup_terrain}, {6, &setup_units}, {5, &setup_placement},
@@ -596,6 +688,7 @@ static void set_launch_path(const char *path) {
 
 static void start_level(const char *path, bool apply_resources) {
     w2_set_net_races(NULL);
+    W2_SetDifficulty(profile.difficulty);
     set_launch_path(path);
     launch_resources = apply_resources ? resources_mode : 0;
     W2_SetStartResources(launch_resources);
@@ -675,17 +768,21 @@ static void show_dialog(menu_t *menu) {
     show(dialog_return);
 }
 
-/* Use the retail full-screen list for installations with both campaigns.
- * The original four-control race dialog still starts the first mission. */
+/* retain free selection even when the profile has a later mission */
 static void missions_escape(menu_t *menu) { (void)menu; open_campaign(); }
 
 static void mission_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (action != MA_ACTIVATE) return;
     if (item->id == -3) { missions_escape(menu); return; }
-    if (item->id != 1 && item->id != -2) return;
+    if (item->id != 1 && item->id != -2 && item->id != 13) return;
     menuitem_t *list = M_MenuFind(menu, 1);
     if (!list || list->value < 0 || list->value >= list->rows) return;
-    brief_level = (brief_level > W2_CAMPAIGN_LEVELS ? W2_CAMPAIGN_LEVELS + 1 : 1) + list->value;
+    bool extra = brief_level > W2_CAMPAIGN_LEVELS;
+    int  row   = item->id == 13 ? profile.resume[brief_orc][extra] - 1 : list->value;
+    if (row < 0 || row >= list->rows) {
+        return;
+    }
+    brief_level = (extra ? W2_CAMPAIGN_LEVELS + 1 : 1) + row;
     open_briefing();
 }
 
@@ -700,8 +797,11 @@ static void open_missions(void) {
     bool extra = brief_level > W2_CAMPAIGN_LEVELS;
     int first = extra ? W2_CAMPAIGN_LEVELS + 1 : 1;
     entry_count = extra ? W2_PORTAL_LEVELS : W2_CAMPAIGN_LEVELS;
-    for (int i = 0; i < entry_count; ++i)
-        level_title(first + i, brief_orc, entries[i].label, sizeof(entries[i].label));
+    for (int i = 0; i < entry_count; ++i) {
+        int    best   = profile.best[brief_orc][first + i];
+        size_t prefix = best ? (size_t)snprintf(entries[i].label, sizeof(entries[i].label), "[%d] ", best) : 0;
+        level_title(first + i, brief_orc, entries[i].label + prefix, sizeof(entries[i].label) - prefix);
+    }
     native_rows(list);
     list->row = pick_row;
     list->value = brief_level - first;
@@ -712,6 +812,13 @@ static void open_missions(void) {
     apply_label(title, L(STR_CAMPAIGN, (extra ? 5 : 2) + !brief_orc, ""));
     apply_label(ok, L(STR_PICK, 1, "OK"));
     ok->hotkey = SDLK_RETURN;
+    difficulty_choice(s, (irect_t){170, 172, 120, 18}, (irect_t){296, 168, 180, 24});
+    menuitem_t *resume = screen_add(s, MI_BUTTON, (irect_t){208, 444, 224, 28});
+    resume->id      = 13;
+    resume->enabled = profile.resume[brief_orc][extra] != 0;
+    resume->hotkey  = SDLK_c;
+    bind_button(resume, &art.widgets[1]);
+    snprintf(resume->text, sizeof(resume->text), "%s %d", russian ? "\x8f\xe0\xae\xa4\xae\xab\xa6\xa8\xe2\xec" : "Continue", resume->enabled ? profile.resume[brief_orc][extra] : 1);
     wire(s, mission_action);
     show(&s->menu);
 }
@@ -723,6 +830,9 @@ static void begin_briefed_level(void) {
         return;
     }
     W2_SetCampaign(brief_level, brief_orc);
+    bool extra = brief_level > W2_CAMPAIGN_LEVELS;
+    profile.resume[brief_orc][extra] = (uint8_t)(brief_level - (extra ? W2_CAMPAIGN_LEVELS : 0));
+    save_profile();
     start_level(path, false);
 }
 
@@ -733,8 +843,7 @@ static void briefing_action(menu_t *menu, menuitem_t *item, menuaction_t action)
 
 static void briefing_escape(menu_t *menu) {
     (void)menu;
-    if (brief_from_menu && has_portal_campaign()) open_missions();
-    else if (brief_from_menu) open_campaign();
+    if (brief_from_menu) open_missions();
     else show(&stats_screen.menu);
 }
 
@@ -754,6 +863,22 @@ static int briefing_band(int level) {
  * briefing and the in-game objectives, keeping the other localized lines. */
 static void load_objectives(int index) {
     size_t length = w2_label_copy(STR_LEVELS, index, objective_text, sizeof(objective_text));
+    if (!W2_Legacy()) {
+        /* match the playable Wargus goals in both STRDAT languages */
+        const char *text = NULL;
+        switch (index) {
+        case 2: text = russian ? "-\x8e\xe1\xa2\xae\xa1\xae\xa4\xa8\xe2\xec \xa2\xe1\xa5\xe5 \xe3\xe6\xa5\xab\xa5\xa2\xe8\xa8\xe5 \xab\xe3\xe7\xad\xa8\xaa\xae\xa2\n-\x84\xae\xe1\xe2\xa0\xa2\xa8\xe2\xec \xe1\xaf\xa0\xe1\xa5\xad\xad\xae\xa3\xae \xab\xe3\xe7\xad\xa8\xaa\xa0 \xaa \xaa\xe0\xe3\xa3\xe3" : "-Free all surviving archers\n-Bring a rescued archer to the circle"; break;
+        case 18: text = russian ? "-\x91\xae\xa1\xe0\xa0\xe2\xec \xe3 \xaa\xe0\xe3\xa3\xa0 \xe1\xe0\xa0\xa7\xe3 \xe7\xa5\xe2\xeb\xe0\xa5\xe5 \xe1\xaf\xa0\xe1\xa5\xad\xad\xeb\xe5 \xaa\xe0\xa5\xe1\xe2\xec\xef\xad" : "-Gather four rescued peasants together at the circle"; break;
+        case 37: text = russian ? "-\x87\xa0\xe5\xa2\xa0\xe2\xa8\xe2\xec \xab\xae\xa3\xae\xa2\xae \xa4\xe0\xa0\xaa\xae\xad\xae\xa2" : "-Capture the Dragon Roost"; break;
+        case 41: text = russian ? "-\x8f\xae\xe1\xe2\xe0\xae\xa8\xe2\xec \xaf\xef\xe2\xec \xa2\xa5\xe0\xe4\xa5\xa9\n-\x8f\xae\xe2\xae\xaf\xa8\xe2\xec \xab\xa8\xad\xaa\xae\xe0\xeb\x2c \xed\xe1\xac\xa8\xad\xe6\xeb \xa8 \xe2\xe0\xa0\xad\xe1\xaf\xae\xe0\xe2\xeb \xaf\xe0\xae\xe2\xa8\xa2\xad\xa8\xaa\xa0" : "-Build five shipyards\n-Sink the enemy battleships, destroyers and transports"; break;
+        case 46: text = russian ? "-\x90\xa0\xa7\xa3\xe0\xae\xac\xa8\xe2\xec \xa2\xe1\xa5 \xe2\xe0\xa8 \xa0\xe0\xac\xa8\xa8 \xa2\xe0\xa0\xa3\xa0\n-\x82\xe1\xa5 \xaf\xef\xe2\xec \xa3\xa5\xe0\xae\xa5\xa2 \xa4\xae\xab\xa6\xad\xeb \xa2\xeb\xa6\xa8\xe2\xec" : "-Destroy all three enemy forces\n-All five heroes must survive"; break;
+        case 51: text = russian ? "-\x93\xad\xa8\xe7\xe2\xae\xa6\xa8\xe2\xec \xa2\xe1\xa5 \xe1\xa8\xab\xeb \xaf\xe0\xae\xe2\xa8\xa2\xad\xa8\xaa\xa0" : "-Defeat all enemy forces"; break;
+        }
+        if (text) {
+            snprintf(objective_text, sizeof(objective_text), "%s", text);
+            return;
+        }
+    }
     if (index != 2 * (12 - 1)) {
         return;
     }
@@ -821,8 +946,7 @@ static void start_campaign(int id) {
     brief_level = id > 2 ? W2_CAMPAIGN_LEVELS + 1 : 1;
     brief_orc = id == 1 || id == 3;
     brief_from_menu = true;
-    if (has_portal_campaign()) open_missions();
-    else if (id <= 2) open_briefing();
+    open_missions();
 }
 
 /* Credits are REZDAT 84 over the title. The prose is STRDAT 57. */
@@ -1129,6 +1253,7 @@ static void open_end_menu(menu_t *menu, menuitem_t *item, menuaction_t action) {
 static void reload_level(void) {
     const w2_mission_t *mission = level.mission;
     if (mission) W2_SetCampaign(mission->campaign.number, mission->campaign.orc);
+    W2_SetDifficulty(W2_Difficulty());
     W2_SetStartResources(launch_resources);
     set_launch_path(level.map_path);
     menumap = launch_path;
@@ -1185,12 +1310,6 @@ static void leave_match(void) {
     M_ClearMenus();
 }
 
-/* Best victory score of each campaign mission this session, by race. Wargus
- * adds the earlier missions' best scores to the rank score
- * (reference/wargus/scripts/menus/results.lua); it persists them in
- * preferences, this build keeps them for the session only. */
-static int best_score[2][W2_LAST_LEVEL + 1];
-
 static void set_text(menu_t *menu, int id, const char *text) {
     menuitem_t *item = M_MenuFind(menu, id);
     if (item) snprintf(item->text, sizeof(item->text), "%s", text);
@@ -1238,8 +1357,10 @@ static void open_stats(bool victory) {
     int number = mission && !netgame ? mission->campaign.number : 0;
     if (number > 0 && number <= W2_LAST_LEVEL) {
         int first = number > W2_CAMPAIGN_LEVELS ? W2_CAMPAIGN_LEVELS + 1 : 1;
-        for (int i = first; i < number; ++i) rank_score += best_score[race][i];
-        if (victory && mine > best_score[race][number]) best_score[race][number] = mine;
+        for (int i = first; i < number; ++i) {
+            int best = profile.best[mission->campaign.orc][i];
+            rank_score = rank_score > INT32_MAX - best ? INT32_MAX : rank_score + best;
+        }
     }
     int rank = W2_RankIndex(rank_score);
     set_text(menu, 2, L(STR_RANKS, 2 * rank + race, W2_RankName(race == 1, rank_score)).text);
@@ -1272,6 +1393,19 @@ void W2_ShowResult(bool victory) {
     if (mission) { mission->done = true; mission->victory = victory; }
     if (!front_app) {
         return;
+    }
+    if (victory && !netgame && !W2_Playback() && mission && mission->campaign.number > 0 && mission->campaign.number <= W2_LAST_LEVEL) {
+        int               number = mission->campaign.number;
+        bool              orc    = mission->campaign.orc;
+        bool              extra  = number > W2_CAMPAIGN_LEVELS;
+        int               last   = extra ? W2_LAST_LEVEL : W2_CAMPAIGN_LEVELS;
+        const w2_tally_t *own    = W2_Tally(consoleplayer);
+        int               score  = own ? own->score + 500 : 0;
+        if (score > profile.best[orc][number]) {
+            profile.best[orc][number] = score;
+        }
+        profile.resume[orc][extra] = (uint8_t)(number + (number < last) - (extra ? W2_CAMPAIGN_LEVELS : 0));
+        save_profile();
     }
     if (netgame) { open_stats(victory); return; }
     if (!native_scene(s, victory ? 3057 : 3058, NULL, &art.panel[race][W2_PANEL_DIALOG], NULL)) return;
@@ -1778,6 +1912,7 @@ static void show_movies(menu_t *menu, menuitem_t *item, menuaction_t action) {
 
 bool G_InitMenus(app_t *app, const char *root) {
     front_app = app;
+    load_profile();
     snprintf(data_root, sizeof(data_root), "%s", root && root[0] ? root : g_game_default_root);
     W2_StartMedia(data_root, &cd_music_on);
     memset(&chosen, 0, sizeof(chosen));
@@ -1789,6 +1924,7 @@ bool G_InitMenus(app_t *app, const char *root) {
     w2_dialog_art(&art);
     if (!w2_strings_load(root))
         fprintf(stderr, "warcraft-2: dialog text was not loaded; using built-in labels\n");
+    russian = (unsigned char)L(STR_CAMPAIGN, 2, "").text[0] >= 128;
     return true;
 }
 
