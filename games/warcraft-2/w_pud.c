@@ -822,6 +822,23 @@ bool w2_load_assets(const char *data_root, const level_t *map, const char *sprit
 
 bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
                              mobj_t *const *units, int unit_count, spritecache_t *cache) {
+    /* training a second unit of the same type already has every sheet.
+     * The shared sprites follow the PUD types in the bound state table. */
+    if (cache->sprites && cache->numsprites == W2_SPRITE_COUNT && cache->turrets) {
+        bool ready = true;
+        for (int i = W2_TYPE_COUNT; i < W2_SPRITE_COUNT && ready; ++i) {
+            ready = cache->sprites[i] != NULL;
+        }
+        for (int i = 0; i < unit_count && ready; ++i) {
+            int type = units[i] ? units[i]->type_id : 0;
+            if (type > 0 && type <= W2_TYPE_COUNT && mobjinfo[type].name) {
+                ready = cache->sprites[type - 1] != NULL;
+            }
+        }
+        if (ready) {
+            return true;
+        }
+    }
     char path[1024];
     w2_archive_t arc;
     if (!w2_archive_open(&arc, maindat_path(data_root, path, sizeof(path)))) return false;

@@ -125,9 +125,11 @@ static int test_alamo(void) {
     fprintf(stderr, "alamo visible human units=%d\n", visible_own);
     RTS_CHECK(visible_own > 1, "alamo", "human units in sight");
 
-    mobjlist_t list = P_ListMobjs();
-    spritecache_t cache = { 0 };
-    bool sprites_ok = R_InitSprites("data/WAR2", &level, list.items, list.count, &cache);
+    mobjlist_t            list       = P_ListMobjs();
+    spritecache_t         cache      = {0};
+    bool                  sprites_ok = R_InitSprites("data/WAR2", &level, list.items, list.count, &cache);
+    const spritesheet_t **bound      = cache.sprites;
+    RTS_CHECK(sprites_ok && R_InitSprites("no-archive-here", &level, list.items, list.count, &cache) && cache.sprites == bound, "alamo", "repeated types reuse the bound sheets without reading the archive");
     const cachedsprite_t *corpse = R_CacheFind(&cache, "corpse");
     RTS_CHECK(corpse && corpse->sprite.numlumps == 35 && corpse->sprite.spritedef.numframes == 7, "alamo", "CD corpse rows");
     fprintf(stderr, "alamo sprites ok=%d cache=%d\n", sprites_ok, cache.count);
@@ -149,6 +151,10 @@ static int test_alamo(void) {
                   carrier->sprite.spritedef.spriteframes[0].rotations == 8, "alamo", "native carrier frames");
     }
     RTS_CHECK(tileset.tile_lookup[W2_TILE_LOOKUP] == 126, "alamo", "native removed-tree tile");
+
+    mobj_t  dragon   = {.type_id = MT_DRAGON};
+    mobj_t *newcomer = &dragon;
+    RTS_CHECK(!cache.sprites[MT_DRAGON - 1] && R_InitSprites("data/WAR2", &level, &newcomer, 1, &cache) && cache.sprites[MT_DRAGON - 1], "alamo", "a new unit type still loads its sheet");
 
     P_FreeMobjList(&list);
     R_FreeSpriteCache(&cache);
