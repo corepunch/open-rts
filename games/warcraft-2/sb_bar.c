@@ -478,6 +478,11 @@ static void fill_mobile(const mobj_t *unit, bool orc) {
         put_cmd(6, CK_UNLOAD, orc ? 163 : 162, 0, 0, 0, 0, SDLK_u, "Unload");
     else if (mobjinfo[unit->type_id].w2.domain == W2_DOMAIN_LAND)
         put_cmd(6, CK_BOARD, orc ? 21 : 20, 0, 0, 0, 0, SDLK_b, "Board transport");
+    if (!W2_Legacy() && W2_CanCast(unit, W2_SPELL_DEMOLISH)) {
+        const w2_spell_t *def = &w2_spells[W2_SPELL_DEMOLISH];
+        put_cmd(8, CK_SPELL, def->icon, W2_SPELL_DEMOLISH, 0, 0, 0, SDLK_d, def->label);
+        return;
+    }
     for (int spell = 1; spell < W2_SPELL_COUNT; ++spell) if (W2_CanCast(unit, spell)) {
         put_cmd(5, CK_PAGE, w2_spells[spell].icon, 3, 0, 0, 0, SDLK_c, "Spells");
         break;
@@ -884,15 +889,17 @@ static void on_command(menu_t *menu, menuitem_t *item, menuaction_t action) {
         }
         return;
     }
-    if (action == MA_TARGET) {
+    bool demolish = cmd->kind == CK_SPELL && cmd->arg == W2_SPELL_DEMOLISH && !W2_Legacy();
+    if (action == MA_TARGET || (action == MA_ACTIVATE && demolish)) {
         if (cmd->kind == CK_SPELL) {
-            fvec2_t  goal  = cursor_goal(menu);
-            int      hit   = cursor_unit(menu, goal);
+            fvec2_t  goal  = demolish ? (fvec2_t){0} : cursor_goal(menu);
+            int      hit   = demolish ? -1 : cursor_unit(menu, goal);
             ticcmd_t order = {.order = TC_SPELL, .product = cmd->arg, .position = fixed3_from_fixed2(fixed2_from_fvec2(goal), 0), .target = hit >= 0 ? hudview.units[hit]->id : 0, .queued = (I_GetModState() & KMOD_SHIFT) != 0};
             for (int i = 0; i < hudview.unit_count && order.count < MAXCOMMANDUNITS; ++i) {
                 mobj_t *unit = hudview.units[i];
-                if (P_MobjIsSelected(unit) && unit->owner == consoleplayer && W2_CanCast(unit, cmd->arg))
+                if (P_MobjIsSelected(unit) && unit->owner == consoleplayer && W2_CanCast(unit, cmd->arg)) {
                     order.units[order.count++] = unit->id;
+                }
             }
             G_QueueTiccmd(&order);
         }

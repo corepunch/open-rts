@@ -30,6 +30,11 @@ bool           W2_CanCast(const mobj_t *unit, w2_spell_id_t spell) {
     if (!unit || unit->hp <= 0 || unit->remove || spell <= 0 || spell >= W2_SPELL_COUNT) {
         return false;
     }
+    /* levelx07h_c.sms permits trained paladins but forbids Holy Vision */
+    const w2_mission_t *mission = level.mission;
+    if (spell == W2_SPELL_VISION && !W2_Legacy() && mission && !mission->campaign.orc && mission->campaign.number == W2_CAMPAIGN_LEVELS + 7) {
+        return false;
+    }
     const w2_spell_t *def   = &w2_spells[spell];
     const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
     for (int i = 0; i < 6; ++i) {
@@ -92,7 +97,7 @@ bool           W2_SpellEnemy(const mobj_t *caster, const mobj_t *target) {
 /* the position callback in spells.lua weighs the priority of neighbours
  * within five tiles, subtracting friendly units from the score */
 static int     area_priority(const mobj_t *caster, const mobj_t *target) {
-    int score = 0;
+    int score = target->hp <= 0 ? mobjinfo[target->type_id].w2.priority : 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *near = (const mobj_t *)th;
         if (th->function != P_MobjThinker || near == caster || near->hp <= 0 || near->remove || near->type_id > W2_TYPE_COUNT || (near->traits & MF_NOBLOCKMAP) || near->allegiance == ALLEGIANCE_NEUTRAL || W2_Distance(target, near) > 5 || !P_VisibleTo(caster, near)) {
@@ -152,13 +157,13 @@ bool           W2_AutoCast(mobj_t *caster, int spell, bool computer) {
         case W2_SPELL_EXORCISM:     score = enemy ? target->hp : 0; break;
         case W2_SPELL_BLOODLUST:    score = ally && attacker ? stats->priority + 1 : 0; break;
         case W2_SPELL_UNHOLY_ARMOR: score = ally && attacker && !(stats->attributes & W2_VOLATILE) ? stats->points + 1 : 0; break;
-        case W2_SPELL_FLAME_SHIELD: score = ally && attacker && !w2_flame_shielded(target) ? stats->priority + 1 : 0; break;
+        case W2_SPELL_FLAME_SHIELD: score = attacker && (!computer || (ally && !w2_flame_shielded(target))) ? stats->priority + 1 : 0; break;
         case W2_SPELL_INVISIBILITY: score = ally && (computer ? stats->domain != W2_DOMAIN_LAND : stats->domain == W2_DOMAIN_AIR) ? stats->priority + 1 : 0; break;
         case W2_SPELL_HASTE:        score = ally && fighter ? stats->priority + 1 : 0; break;
         case W2_SPELL_SLOW:         score = enemy && fighter ? stats->speed + 1 : 0; break;
         case W2_SPELL_POLYMORPH:    score = enemy && target->hp * 2 > target->max_hp ? target->hp : 0; break;
         case W2_SPELL_DEATH_COIL:   score = enemy && (stats->attributes & W2_ORGANIC) ? target->hp : 0; break;
-        case W2_SPELL_RAISE_DEAD:   score = !(stats->flags & (W2_STRUCTURE | W2_SEA)) ? range + 1 - distance : 0; break;
+        case W2_SPELL_RAISE_DEAD:   score = enemy && !(stats->flags & (W2_STRUCTURE | W2_SEA)) ? area_priority(caster, target) : 0; break;
         case W2_SPELL_DEMOLISH:     score = enemy && distance <= def->range ? 1 : 0; break;
         case W2_SPELL_WHIRLWIND:
         case W2_SPELL_FIREBALL:
@@ -190,6 +195,9 @@ bool           W2_CastOrder(mobj_t *unit, w2_spell_id_t spell, mobj_t *target, f
         position = target->core.position;
     } else {
         target = NULL;
+        if (spell == W2_SPELL_DEMOLISH && !W2_Legacy()) {
+            position = unit->core.position;
+        }
     }
     if (!L_Contains(&level, position.x >> FIXED_FRAC_BITS, position.y >> FIXED_FRAC_BITS)) {
         return false;
@@ -213,12 +221,17 @@ static bool    in_range(const mobj_t *unit) {
         return true;
     }
     const mobj_t *target = P_MobjById(unit->w2.cast.target);
-    if (target) {
-        return W2_Distance(unit, target) <= range;
+    ivec2_t point = fixed2_cell(fixed3_xy(unit->w2.cast.position));
+    if (W2_Legacy()) {
+        ivec2_t from = fixed2_cell(fixed3_xy(unit->core.position));
+        return target ? W2_Distance(unit, target) <= range : abs(from.x - point.x) <= range && abs(from.y - point.y) <= range;
     }
-    ivec2_t from = fixed2_cell(fixed3_xy(unit->core.position));
-    ivec2_t to   = fixed2_cell(fixed3_xy(unit->w2.cast.position));
-    return abs(from.x - to.x) <= range && abs(from.y - to.y) <= range;
+    /* Stratagus floors the Euclidean distance between footprint edges */
+    irect_t a  = P_MobjCells(unit);
+    irect_t b  = target ? P_MobjCells(target) : (irect_t){point.x, point.y, 1, 1};
+    int     dx = a.x > b.x ? a.x - b.x - b.w + 1 : b.x - a.x - a.w + 1;
+    int     dy = a.y > b.y ? a.y - b.y - b.h + 1 : b.y - a.y - a.h + 1;
+    return (dx > 0 ? dx * dx : 0) + (dy > 0 ? dy * dy : 0) < (range + 1) * (range + 1);
 }
 
 static mobj_t *summon(mobj_t *unit, int type, fixed3_t at) {
@@ -356,7 +369,14 @@ void           A_W2_Cast(mobj_t *unit) {
         success = effect != NULL;
         break;
     }
-    case W2_SPELL_EYE: success = summon(unit, MT_EYE_OF_KILROGG, at) != NULL; break;
+    case W2_SPELL_EYE: {
+        mobj_t *eye = summon(unit, MT_EYE_OF_KILROGG, at);
+        success = eye != NULL;
+        if (eye && !W2_Legacy() && ivec2_equal(fixed2_cell(fixed3_xy(at)), fixed2_cell(fixed3_xy(unit->core.position)))) {
+            G_RunTiccmd(unit->owner, &(ticcmd_t){.order = TC_EXPLORE, .count = 1, .units = {eye->id}});
+        }
+        break;
+    }
     case W2_SPELL_RAISE_DEAD: {
         /* one pass over the corpses within six tiles of the cast point */
         int     price  = cost;

@@ -107,6 +107,8 @@ static int campaign_allow(void) {
         mission->campaign = (w2_campaign_t){cases[i].number, cases[i].orc};
         const StaticProductDefinition *product = G_ModelProductByClassType(NULL, cases[i].product, cases[i].type);
         CHECK(product && W2_Banned(consoleplayer, product) == cases[i].banned);
+        mobj_t paladin = {.type_id = MT_PALADIN, .hp = 1};
+        CHECK(W2_CanCast(&paladin, W2_SPELL_VISION) == (cases[i].number != 21 || cases[i].orc));
     }
     P_FreeLevel(&level);
     return 0;
