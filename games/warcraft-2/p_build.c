@@ -67,6 +67,9 @@ bool W2_CountsAs(uint16_t type, uint16_t wanted) {
 
 bool W2_Buildable(uint16_t type) {
     if (type == 0 || type >= NUMMOBJTYPES || !mobjinfo[type].name) return false;
+    if (type == MT_HUMAN_WALL || type == MT_ORC_WALL) {
+        return !W2_Legacy() && netgame;
+    }
     const w2_stats_t *s = &mobjinfo[type].w2;
     if ((s->flags & (W2_STRUCTURE | W2_SKIP)) != W2_STRUCTURE || s->costs.time <= 0) return false;
     if (type == MT_HUMAN_OIL_PLATFORM || type == MT_ORC_OIL_PLATFORM) return true;
@@ -418,9 +421,15 @@ void w2_advance_build(mobj_t *site, int ticks) {
             if (mobjinfo[site->type_id].w2.gives_mask)
                 W2_HarvestOrder(builder, fixed3_xy(site->core.position));
         }
+        if (site->type_id == MT_HUMAN_WALL || site->type_id == MT_ORC_WALL) {
+            w2_finish_wall(site);
+        }
         return;
     }
     int stage = site->w2.build_progress < 64 ? 0 : site->w2.build_progress < 128 ? 1 : 2;
+    if (stage == 2 && (site->type_id == MT_HUMAN_WALL || site->type_id == MT_ORC_WALL)) {
+        stage = 1;
+    }
     int state = W2_BUILD_STATE(site->type_id - 1) + stage;
     if (site->core.state_id != state) {
         P_SetMobjState(site, state);

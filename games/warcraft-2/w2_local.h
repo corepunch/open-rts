@@ -286,6 +286,7 @@ void w2_remove_rock(ivec2_t cell);
 
 /* Tile walls and rocks (p_wall.c). Wargus/Stratagus keep a wall as a map
  * tile whose Value is its hit points, not as a unit. */
+void w2_finish_wall(mobj_t *site);
 void w2_walls_init(const level_t *map);   /* Scan map->tile_ids once the tiles are set. */
 bool w2_wall_tile(uint16_t tile);         /* A standing wall tile (intact or broken). */
 bool w2_rock_tile(uint16_t tile);
