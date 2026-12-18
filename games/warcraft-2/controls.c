@@ -9,6 +9,7 @@ static struct {
     fvec2_t  event;
     fvec2_t  bookmarks[3];
     unsigned marked;
+    unsigned scroll;
     bool     has_event;
 } view;
 
@@ -137,12 +138,39 @@ void        w2_select_type(app_t *app, mobj_t *const *units, int count, const mo
     }
 }
 
-bool        w2_control_key(app_t *app, mobj_t *const *units, int count, const SDL_KeyboardEvent *key) {
+/* Only key presses that pass the chat, menus and command card may pan.
+ * Retain that decision until release, even if the command card changes. */
+static unsigned letter_bit(SDL_Scancode code) {
+    return code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z ? 1u << (code - SDL_SCANCODE_A) : 0;
+}
+
+void            w2_camera_event(const SDL_Event *event) {
+    if (event->type == SDL_KEYUP || (event->type == SDL_KEYDOWN && !event->key.repeat)) {
+        view.scroll &= ~letter_bit(event->key.keysym.scancode);
+    } else if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        view.scroll = 0;
+    }
+}
+
+void            w2_camera_move(app_t *app, float dt, const Uint8 *keys) {
+    float speed = 600.0f * dt * W2_ScrollSpeed(false);
+    bool  left  = keys[SDL_SCANCODE_LEFT]  || (keys[SDL_SCANCODE_A] && (view.scroll & letter_bit(SDL_SCANCODE_A)));
+    bool  right = keys[SDL_SCANCODE_RIGHT] || (keys[SDL_SCANCODE_D] && (view.scroll & letter_bit(SDL_SCANCODE_D)));
+    bool  up    = keys[SDL_SCANCODE_UP]    || (keys[SDL_SCANCODE_W] && (view.scroll & letter_bit(SDL_SCANCODE_W)));
+    bool  down  = keys[SDL_SCANCODE_DOWN]  || (keys[SDL_SCANCODE_S] && (view.scroll & letter_bit(SDL_SCANCODE_S)));
+    app->cam.x += speed * (left - right);
+    app->cam.y += speed * (up - down);
+}
+
+bool            w2_control_key(app_t *app, mobj_t *const *units, int count, const SDL_KeyboardEvent *key) {
     SDL_Keycode code  = key->keysym.sym;
     unsigned    mods  = key->keysym.mod;
     bool        shift = (mods & KMOD_SHIFT) != 0;
     bool        ctrl  = (mods & KMOD_CTRL) != 0;
     bool        alt   = (mods & KMOD_ALT) != 0;
+    if (!(mods & (KMOD_CTRL | KMOD_ALT | KMOD_GUI))) {
+        view.scroll |= letter_bit(key->keysym.scancode);
+    }
     if (shift && !alt && code >= SDLK_0 && code <= SDLK_9) {
         controlgroup_t *group = &app->groups[code - SDLK_0];
         const mobj_t   *base  = NULL;

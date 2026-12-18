@@ -1821,14 +1821,15 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
 
 void G_CameraMove(app_t *app, float dt) {
     const Uint8 *keys = I_GetKeyboardState(NULL);
-    float speed = 600.0f * dt;
 #ifdef RTS_MODULE_WARCRAFT_2
-    speed *= W2_ScrollSpeed(false);
-#endif
+    w2_camera_move(app, dt, keys);
+#else
+    float speed = 600.0f * dt;
     if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) app->cam.x += speed;
     if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) app->cam.x -= speed;
     if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) app->cam.y += speed;
     if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) app->cam.y -= speed;
+#endif
 }
 
 void R_ClampCamera(app_t *app, const level_t *map, int viewport_w, int viewport_h) {

@@ -41,6 +41,7 @@ void W2_ResetSession(void) {
 }
 
 bool W2_SessionEvent(const SDL_Event *event) {
+    w2_camera_event(event);
     if (!netgame || event->type == SDL_QUIT || event->type == SDL_WINDOWEVENT) {
         return false;
     }
