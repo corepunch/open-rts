@@ -6,8 +6,18 @@
 
 /* the map is loaded after the campaign menu or test has selected its entry */
 static w2_campaign_t next_campaign;
+static int           next_difficulty = 2;
 
 void                 W2_SetCampaign(int number, bool orc) { next_campaign = (w2_campaign_t){number, orc}; }
+
+void                 W2_SetDifficulty(int difficulty)     {
+    next_difficulty = difficulty >= 1 && difficulty <= 5 ? difficulty : 2;
+}
+
+int                  W2_Difficulty(void)                  {
+    const w2_mission_t *mission = level.mission;
+    return mission && mission->difficulty ? mission->difficulty : 2;
+}
 
 bool                 w2_init_mission(level_t *map) {
     w2_mission_t *mission = calloc(1, sizeof(*mission));
@@ -15,8 +25,10 @@ bool                 w2_init_mission(level_t *map) {
         return false;
     }
     mission->campaign           = next_campaign;
+    mission->difficulty         = (uint8_t)next_difficulty;
     mission->progress.countdown = 2;
     next_campaign               = (w2_campaign_t){0};
+    next_difficulty             = 2;
     map->mission                = mission;
     map->destroy_mission        = free;
     return true;
