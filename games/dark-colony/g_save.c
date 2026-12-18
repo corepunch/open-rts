@@ -44,16 +44,30 @@ static const mobjtype_t *type_info(uint16_t type) {
     return NULL;
 }
 
-static bool save_signature(const char *path, uint32_t *signature) {
+bool G_SavedObjectValid(const mobj_t *unit) {
+    if (unit->type_id == MT_DROPSHIP) {
+        const dc_drop_t *drop = &unit->drop;
+        return (unsigned)drop->payload_count <= DROPSHIP_MAX_PAYLOAD_TYPES && (unsigned)drop->payload_index <= (unsigned)drop->payload_count && drop->released_count >= 0 && drop->released_count <= DROPSHIP_MAX_PAYLOAD_TYPES * UINT8_MAX;
+    }
+    if (unit->type_id == MT_RESEARCH_SITE) {
+        return unit->special.artifact_count <= sizeof(unit->special.artifacts);
+    }
+    return true;
+}
+
+static bool save_signature(const char *path, uint32_t version, uint32_t *signature) {
     blob_t file;
     if (!W_ReadFile(path, &file)) return false;
     uint32_t hash = checksum(file.bytes, file.size);
     W_FreeFile(&file);
-    const int count = DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
+    const int count = version >= 2 ? NUM_DC_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
     for (int i = 0; i < count; ++i) {
         const state_t *state = &states[i];
         int fields[] = {i, state->sprite, state->frame, state->count, state->tics,
                         state->nextstate, state->group};
+        if (version == 1 && fields[1] >= SPR_VATO) {
+            fields[1] -= NUMSPRITES - SPR_ARTF;
+        }
         hash = (hash ^ checksum(fields, sizeof(fields))) * UINT32_C(16777619);
         for (int j = 0; j < P_StateFrames(state); ++j)
             hash = (hash ^ (uint32_t)P_StateTics(state, j)) * UINT32_C(16777619);
@@ -66,7 +80,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || save->version != 1 ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version != 1 && save->version != 2) ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -95,12 +109,12 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         savedmobj_t record;
         memcpy(&record, records + (size_t)i * sizeof(record), sizeof(record));
         const mobj_t *object = &record.object;
-        if (!object->id || !type_info(object->type_id) || object->info || object->target ||
+        if (!object->id || !type_info(object->type_id) || !G_SavedObjectValid(object) || object->info || object->target ||
             object->attack.target || object->harvest.base || object->production ||
             object->thinker.next || object->thinker.prev || object->thinker.function ||
             object->owner >= 8 || object->team >= 16 || object->core.state_id < 0 ||
-            object->core.state_id >= (council ? NUM_COUNCIL_STATES : NUMSTATES) ||
-            (!council && object->type_id >= MT_VATO) || object->waypoints.count < 0 ||
+            object->core.state_id >= NUM_DC_STATES ||
+            (!council && ((object->type_id >= MT_VATO && object->type_id < MT_HUMAN_COMMANDER) || (object->core.state_id >= NUMSTATES && object->core.state_id < NUM_COUNCIL_STATES))) || object->waypoints.count < 0 ||
             object->waypoints.count > MAXWAYPOINTS || object->movement.path.count < 0 ||
             object->movement.path.count > NAV_MAX_WAYPOINTS) goto fail;
         for (int j = 0; j < i; ++j) {
@@ -110,7 +124,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         }
     }
     uint32_t signature;
-    if (!save_signature(save->info.map, &signature) || signature != save->signature ||
+    if (!save_signature(save->info.map, save->version, &signature) || signature != save->signature ||
         !DC_ValidateMissionArchive(records + (size_t)save->objects * sizeof(savedmobj_t),
                                   save->mission_size)) goto fail;
     return true;
@@ -131,7 +145,7 @@ bool DC_SaveInfo(const char *path, dc_saveinfo_t *info) {
 bool DC_SaveGame(const char *path, const char *name, const app_t *app,
                  const AiContext *ai, const hudtext_t *hud) {
     if (netgame || !level.map_path[0] || !level.blocked || !level.sight.cells) return false;
-    save_t save = {.magic = "ORTSDC1", .version = 1, .header_size = sizeof(save),
+    save_t save = {.magic = "ORTSDC1", .version = 2, .header_size = sizeof(save),
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
@@ -140,7 +154,9 @@ bool DC_SaveGame(const char *path, const char *name, const app_t *app,
     save.ai.game = NULL;
     snprintf(save.info.name, sizeof(save.info.name), "%s", name);
     snprintf(save.info.map, sizeof(save.info.map), "%s", level.map_path);
-    if (!save_signature(level.map_path, &save.signature)) return false;
+    if (!save_signature(level.map_path, save.version, &save.signature)) {
+        return false;
+    }
     const dc_skirmish_t *setup = DC_LevelSkirmish(&level);
     if (setup) { save.info.skirmish = true; save.info.setup = *setup; }
     memcpy(save.resources, level.player_resources, sizeof(save.resources));
@@ -216,7 +232,22 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
         objects[i] = malloc(sizeof(*objects[i]));
         if (!objects[i]) goto done;
         *objects[i] = record.object;
-        objects[i]->info = type_info(objects[i]->type_id);
+        mobj_t *unit = objects[i];
+        if (save.version == 1) {
+            unit->trip_cell  = 0;
+            unit->capturable = 0;
+            if (unit->core.sprite_id >= SPR_ARTF) {
+                unit->core.sprite_id += NUMSPRITES - SPR_ARTF;
+            }
+        }
+        if (save.version == 1 && !save.info.skirmish && unit->team < 8 && unit->allegiance != ALLEGIANCE_NEUTRAL) {
+            unit->owner = unit->team;
+        }
+        if (save.version == 1 && unit->native_type_id >= 69 && unit->native_type_id <= 76) {
+            unit->type_id = unit->native_type_id < 73 ? MT_HUMAN_COMMANDER : MT_GRAY_COMMANDER;
+            unit->speed   = type_info(unit->type_id)->speed;
+        }
+        unit->info = type_info(unit->type_id);
         objects[i]->thinker.function = record.removed ? NULL : P_MobjThinker;
         if (record.production) {
             objects[i]->production = malloc(sizeof(record.queue));

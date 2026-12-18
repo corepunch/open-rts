@@ -20,7 +20,9 @@ static void hit(mobj_t *building, int remaining_hp) {
     attacker.owner = attacker.team = 2; /* Human02's team 1 allies with team 0; team 2 does not. */
     attacker.attack.target = building;
     attacker.core.position = building->core.position;
-    building->hp = remaining_hp + attacker.info->attack.damage;
+    /* MBULLET class zero against a city has a five percent 8.8 factor */
+    assert(DC_DirectFactor(&attacker, building) == 12);
+    building->hp = remaining_hp + (attacker.info->attack.damage * 12 >> 8);
     assert(P_Attack(&attacker));
     assert(building->hp == remaining_hp);
     mobj_t *sparks = (mobj_t *)thinkercap.prev;

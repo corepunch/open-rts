@@ -39,11 +39,9 @@ extern const soundinfo_t dc_soundinfo;
 void DC_PlayNarration(const char *root, const char *name);
 void DC_StopBriefing(void);
 
-/* Scenario TEAM records are native map data, but AI consumption belongs to
- * the simulation.  owner 0 is the human side; non-zero owners are DC's
- * computer-controlled side in the current runtime mapping. */
+/* campaign AI mode 3 runs the strategic player, mode 4 follows the script. */
 bool map_has_ai(const struct level_s *map, int owner);
-int DC_PlayerRace(int owner);
+int  DC_PlayerRace(int owner);
 void DC_SelectPurchase(int owner, int ui_id, bool refund);
 void DC_SubmitPurchases(int owner);
 void DC_RunPurchases(void);
@@ -181,23 +179,26 @@ int P_DC_BloodStates(uint16_t native_type, int out[7]);
 bool DC_StartDropship(int team, ivec2_t origin,
                       const DropshipPayload *payload, int payload_count);
 
-
-void DC_UpdateAI(const level_t *map, mobj_t *const *units, int unit_count);
-
-
 typedef enum {
     MISSION_ACTIVE, MISSION_WON, MISSION_LOST, MISSION_ALLY_LOST,
 } MissionState;
 typedef struct ScriptState ScriptState;
 
 ScriptState *DC_LoadScript(const char *map_path);
-void DC_FreeScript(ScriptState *script);
+void         DC_FreeScript(ScriptState *script);
+unsigned     DC_ScriptErrors(const ScriptState *script);
+uint32_t     DC_MissionHash(uint32_t hash);
+int          DC_ScriptAI(const level_t *map, int owner, int initial);
+void         DC_RecordIncome(level_t *map, int owner, int amount);
+bool         DC_CanUndeploy(void);
+bool         DC_CanDeploy(const mobj_t *actor);
+bool         DC_UseAbility(mobj_t *unit);
+bool         DC_SecondaryImpact(mobj_t *shot);
+bool         DC_DependencyAllowed(int team, int row);
 MissionState DC_ScriptState(const ScriptState *script);
-/* The script ends the mission itself (a bail action), so the engine's
- * elimination rules do not apply to it. */
-bool DC_ScriptDecidesOutcome(const ScriptState *script);
-void DC_UpdateScript(ScriptState *mission, level_t *map, mobj_t *const *units,
-                     int *unit_count, hudtext_t *hud, int dt_ms);
+/* missions with scripted outcomes suppress elimination */
+bool         DC_ScriptDecidesOutcome(const ScriptState *script);
+void         DC_UpdateScript(ScriptState *mission, level_t *map, mobj_t *const *units, int *unit_count, hudtext_t *hud, int dt_ms);
 
 
 /* The level owns this aggregate; each subsystem owns its private state. */
@@ -227,7 +228,10 @@ void DC_AimMissile(mobj_t *missile, fixed3_t destination);
 void DC_ScatterMissile(mobj_t *missile, fixed3_t destination);
 int DC_WeaponLevel(const mobj_t *actor);
 int DC_DefendedDamage(const mobj_t *victim, int damage);
-int DC_DaylightDamage(const mobj_t *shooter, int damage);
+int  DC_DaylightDamage(const mobj_t *shooter, int damage);
+int  DC_ImpactDamage(const mobj_t *actor, int damage);
+int  DC_DirectFactor(const mobj_t *attacker, const mobj_t *victim);
+void DC_ConfigureWeapon(mobjtype_t *actor, int id);
 bool DC_LoadWeapons(level_t *map, const char *root);
 void DC_FreeWeapons(level_t *map);
 mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type);

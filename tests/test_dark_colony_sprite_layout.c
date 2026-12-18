@@ -582,12 +582,17 @@ static int assert_exploiter_16_direction_states(void) {
 }
 
 static int assert_generated_mobj_table_coverage(void) {
-    /* the base game ends at the scout bomb. Council Wars extends all
-     * three tables only after the expansion object file has been read. */
-    if (game_info.mobjinfo != mobjinfo || game_info.mobj_type_count != MT_SCOUT_BOMB + 1 || game_info.mobj_type_count != MT_VATO || game_info.sprite_count != NUMSPRITES || game_info.state_count != NUMSTATES) {
+    /* new scenario actors follow the legacy expansion IDs and use base sprites */
+    if (game_info.mobjinfo != mobjinfo || MT_SCOUT_BOMB + 1 != MT_VATO || game_info.mobj_type_count != NUMMOBJTYPES || game_info.sprite_count != NUMSPRITES || game_info.state_count != NUM_DC_STATES) {
         return fail("base game object, sprite and state boundaries");
     }
-    for (int type = MT_VATO; type < NUMMOBJTYPES; ++type) {
+    for (int type = MT_HUMAN_COMMANDER; type < NUMMOBJTYPES; ++type) {
+        int state = mobjinfo[type].spawnstate;
+        if (state <= S_NULL || state >= NUM_DC_STATES || states[state].sprite >= NUMSPRITES) {
+            return fail("scenario actor without a base sprite");
+        }
+    }
+    for (int type = MT_VATO; type < MT_HUMAN_COMMANDER; ++type) {
         int state = mobjinfo[type].spawnstate;
         if (state < NUMSTATES || state >= NUM_COUNCIL_STATES) {
             return fail("Council Wars object without expansion spawn state");

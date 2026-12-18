@@ -189,7 +189,9 @@ int main(void) {
     ScriptState *script = DC_LoadScript(script_path);
     assert(script);
     int units = 0;
-    DC_UpdateScript(script, &level, NULL, &units, NULL, 1.0f);
+    DC_UpdateScript(script, &level, NULL, &units, NULL, 16 * WORLD_CLOCK_MS - 1);
+    assert(!level.resource_vents[dormant->resource_vent_index].active);
+    DC_UpdateScript(script, &level, NULL, &units, NULL, 1);
     tick(1);
     assert(active(dormant) && !P_MobjIsHidden(dormant));
     assert(level.resource_vents[dormant->resource_vent_index].rate == 12);

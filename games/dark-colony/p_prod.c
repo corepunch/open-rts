@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "info.h"
 
 #include <math.h>
@@ -313,7 +314,9 @@ bool DC_PrerequisiteMet(int owner, int row_id) {
 bool G_ModelProductAvailable(const RtsGameModel *model, int owner,
                              const StaticProductDefinition *product) {
     (void)model;
-    if (!product) return false;
+    if (!product || !DC_DependencyAllowed(owner, product->row_id)) {
+        return false;
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE) {
         int tier;
         uint8_t *value=upgrade_value(owner,product,&tier);
@@ -326,7 +329,9 @@ bool G_ModelProductAvailable(const RtsGameModel *model, int owner,
 
 bool G_ModelProductAvailableForUnits(mobj_t *const *units, int unit_count,
                                      const StaticProductDefinition *product) {
-    if (!units || unit_count < 0 || !product) return false;
+    if (!units || unit_count < 0 || !product || !DC_DependencyAllowed(consoleplayer, product->row_id)) {
+        return false;
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE)
         return G_ModelProductAvailable(NULL,consoleplayer,product);
     for (int i = 0; i < product->prerequisite_count; ++i) {
@@ -364,9 +369,18 @@ bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
                                    const StaticProductDefinition *product,
                                    uint16_t actor_id) {
     (void)model;
-    if (!producer || !producer->production || !product ||
-        producer->type_id != MT_BRRKPOD || product->product_class != RTS_PRODUCT_UNIT ||
-        actor_id != MT_TROOPER) return false;
+    if (!producer || !producer->production || !product || product->product_class != RTS_PRODUCT_UNIT) {
+        return false;
+    }
+    if (producer->production->queue_count > 0 && DC_TroopLimitReached(producer->owner)) {
+        int *money = &level.player_resources[producer->owner][0];
+        *money = *money <= INT_MAX - product->cost ? *money + product->cost : INT_MAX;
+        G_RemoveProductionAt(producer, 0);
+        return true;
+    }
+    if (producer->type_id != MT_BRRKPOD || actor_id != MT_TROOPER) {
+        return false;
+    }
     mobj_t *release = P_SpawnMobj(producer->core.position, MT_PRODUCTION_RELEASE);
     if (!release) return false;
     release->producer_id = producer->id;
@@ -597,16 +611,25 @@ void DC_SubmitPurchases(int owner) {
 }
 
 void DC_RunPurchases(void) {
-    /* 0x434c64 walks DEPEND row order, independent of the visible tab. */
-    for (int owner = 0; owner < 8; ++owner)
-    for (int row = 0; row < 110; ++row) {
-        const StaticProductDefinition *product = product_by_row_id(row);
-        uint8_t *quantity = &level.purchases[owner][row].queued;
-        if (!product) continue;
-        while (*quantity) {
-            mobj_t *producer = G_FindProducer(owner, product);
-            if (!producer || !build_product(producer, product, true)) break;
-            --*quantity;
+    /* 0x434c64 consumes queued products in DEPEND row order. Most
+     * ticks have no pending purchases, so skip empty rows before lookup. */
+    for (int owner = 0; owner < 8; ++owner) {
+        for (int row = 0; row < 110; ++row) {
+            uint8_t *quantity = &level.purchases[owner][row].queued;
+            if (!*quantity) {
+                continue;
+            }
+            const StaticProductDefinition *product = product_by_row_id(row);
+            if (!product) {
+                continue;
+            }
+            while (*quantity) {
+                mobj_t *producer = G_FindProducer(owner, product);
+                if (!producer || !build_product(producer, product, true)) {
+                    break;
+                }
+                --*quantity;
+            }
         }
     }
 }

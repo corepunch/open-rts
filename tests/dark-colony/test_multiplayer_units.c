@@ -125,18 +125,39 @@ int main(void) {
     spritecache_t *cache = calloc(1, sizeof(*cache));
     assert(R_InitSprites("data/DCOLONY", &level, NULL, 0, cache));
     mobjlist_t objects = P_ListMobjs();
-    assert(objects.count == 21);
-    mobj_t *sarge = NULL, *osprey = NULL;
+    mobj_t *sarge  = NULL;
+    mobj_t *osprey = NULL;
+    int     sites  = 0;
     for (int i = 0; i < objects.count; ++i) {
         mobj_t *u = objects.items[i];
         assert(u->type_id != MT_EXPLOITER && u->type_id != MT_SLUG);
-        if (u->type_id == MT_CYBORG) sarge = u;
-        if (u->type_id == MT_SCOUT) osprey = u;
+        if (u->type_id == MT_CYBORG) {
+            sarge = u;
+        }
+        if (u->type_id == MT_SCOUT) {
+            osprey = u;
+        }
+        if (u->type_id == MT_RESEARCH_SITE) {
+            assert(u->team == 8 && u->allegiance == ALLEGIANCE_NEUTRAL);
+            ++sites;
+        }
         if (u->type_id == MT_EXCOPOD || u->type_id == MT_ALIEN_MINDHIVE) {
             fixed2_t at = fixed3_xy(u->core.position);
             assert(at.x == (u->owner ? 23 : 65) * FIXED_ONE);
             assert(at.y == (u->owner ? FIXED_LIT(5.46875) : FIXED_LIT(74.46875)));
         }
+    }
+    if (!sarge && !osprey) {
+        /* the Russian D2PLAY01 contains two infantry, two commanders, two
+         * bases, two towers, a research site and eight vents. Use the same PTH
+         * cell as the edition that ships the Sarge and Osprey here. */
+        assert(objects.count == 17 && sites == 1 && level.resource_vent_count == 8);
+        P_FreeMobjList(&objects);
+        sarge   = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(68.5, 76.5), 0), MT_CYBORG);
+        osprey  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(72.5, 76.5), 0), MT_SCOUT);
+        objects = P_ListMobjs();
+    } else {
+        assert(objects.count - sites == 21);
     }
     assert(sarge && osprey);
     check_sarge(&app, cache, &objects, sarge);

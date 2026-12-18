@@ -1,5 +1,7 @@
 #include "engine.h"
 #include "dark-colony.h"
+#include "info.h"
+#include "dc_local.h"
 
 /* Dark Colony's share of the engine's game hooks: alliances and purchases
  * that need no unit, its environment clock, and the state it adds to saves and
@@ -12,13 +14,22 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
         HASH(level.alliance_offers[0][p]); HASH(level.alliance_offers[1][p]);
         HASH(level.exo_income[p]);
     }
-    for (int owner = 0; owner < 8; ++owner)
+    for (int owner = 0; owner < 8; ++owner) {
         for (int row = 0; row < 110; ++row) {
             HASH(level.purchases[owner][row].selected);
             HASH(level.purchases[owner][row].queued);
         }
+    }
 #undef HASH
-    return hash;
+    return DC_MissionHash(hash);
+}
+
+bool G_UnitCommandable(const mobj_t *unit) {
+    if (unit->capturable || unit->allegiance == ALLEGIANCE_NEUTRAL) {
+        return false;
+    }
+    int vent = unit->harvest.target;
+    return unit->harvest.phase != HARVEST_PHASE_MINING || (unsigned)vent >= (unsigned)level.resource_vent_count || !level.resource_vents[vent].active || DC_CanUndeploy();
 }
 
 bool G_GameCommand(int player, const ticcmd_t *cmd) {
@@ -43,6 +54,44 @@ bool G_GameCommand(int player, const ticcmd_t *cmd) {
         return true;
     default:
         return false;
+    }
+}
+
+bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target) {
+    (void)player;
+    (void)target;
+    if (cmd->order != TC_ATTACK_GROUND && cmd->order != TC_SPELL) {
+        return false;
+    }
+    ivec2_t cell = fixed2_cell(fixed3_xy(cmd->position));
+    if (!L_Contains(&level, cell.x, cell.y)) {
+        return true;
+    }
+    for (int i = 0; i < count; ++i) {
+        mobj_t *unit = units[i];
+        if (cmd->order == TC_SPELL) {
+            DC_ArmSecondary(unit, cmd->target, cell);
+        } else if (unit->type_id == MT_THUNDERBOLT || unit->type_id == MT_ATRIL) {
+            P_ClearMove(unit);
+            unit->attack.target   = NULL;
+            unit->waypoints       = (waypoints_t){0};
+            unit->special.ground  = fixed2_cell_center(cell);
+            unit->special.bombard = true;
+        }
+    }
+    return true;
+}
+
+void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, bool late) {
+    if (late || cmd->order == TC_MODE || cmd->order == TC_BUILD) {
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        mobj_t *unit = units[i];
+        if (unit->type_id != MT_DROPSHIP && unit->special.bombard) {
+            unit->special.bombard = false;
+            unit->special.ground  = (fixed2_t){0};
+        }
     }
 }
 

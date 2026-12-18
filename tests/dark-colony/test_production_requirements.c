@@ -254,7 +254,7 @@ int main(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {
         .data_root = "data/DCOLONY",
-        .map_path = "SCENARIO/HUMAN/HUMAN02.MAP",
+        .map_path = "SCENARIO/HUMAN/HUMAN12.MAP",
     };
     if (!model || !rts_game_model_load(model, &config))
         return rts_fail("production", "load Dark Colony product table");

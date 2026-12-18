@@ -1,14 +1,14 @@
 #include "dark-colony.h"
 #include "dc_local.h"
+#include "info.h"
 #include <ctype.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static void replace_extension(char *dst, size_t dst_size, const char *path, const char *ext) {
+static void  replace_extension(char *dst, size_t dst_size, const char *path, const char *ext) {
     char copy[1024];
-    /* snprintf destination and source must not overlap; glibc clears the output first. */
+    /* glibc clears the output before reading the input to snprintf */
     snprintf(copy, sizeof(copy), "%s", path);
     char *dot = strrchr(copy, '.');
     char *slash = strrchr(copy, '/');
@@ -22,10 +22,14 @@ static void replace_extension(char *dst, size_t dst_size, const char *path, cons
 
 static char *load_text(const char *path) {
     FILE *fp = fopen(path, "rb");
-    if (!fp) return NULL;
+    if (!fp) {
+        return NULL;
+    }
     fclose(fp);
     blob_t blob;
-    if (!W_ReadFile(path, &blob)) return NULL;
+    if (!W_ReadFile(path, &blob)) {
+        return NULL;
+    }
     char *text = malloc(blob.size + 1);
     if (!text) {
         W_FreeFile(&blob);
@@ -37,352 +41,507 @@ static char *load_text(const char *path) {
     return text;
 }
 
-static void trim_copy(char *dst, size_t dst_size, const char *src) {
-    while (*src && isspace((unsigned char)*src)) src++;
+static void  trim_copy(char *dst, size_t dst_size, const char *src) {
+    while (*src && isspace((unsigned char)*src)) {
+        ++src;
+    }
     size_t len = strlen(src);
-    while (len > 0 && isspace((unsigned char)src[len - 1])) len--;
-    if (len >= dst_size) len = dst_size - 1;
+    while (len > 0 && isspace((unsigned char)src[len - 1])) {
+        --len;
+    }
+    if (len >= dst_size) {
+        len = dst_size - 1;
+    }
     memcpy(dst, src, len);
     dst[len] = '\0';
 }
 
-typedef enum {
-    SCRIPT_CMD_NONE,
-    SCRIPT_CMD_MSG,
-    SCRIPT_CMD_REINFORCE,
-    SCRIPT_CMD_REINFORCE2,
-    SCRIPT_CMD_NEWTYPE,
-    SCRIPT_CMD_BAIL,
-    SCRIPT_CMD_NEWRATE,
-    SCRIPT_CMD_SETARRAY,
-    SCRIPT_CMD_SETLIFES,
-    SCRIPT_CMD_WAYPOINT,
-    SCRIPT_CMD_EXOMONEY,
-} ScriptCommandType;
-
-typedef enum {
-    COND_COUNTER_GT,    /* c > N */
-    COND_ALL_BUILDINGS_DESTROYED, /* b(team,0..4)==0 */
-    COND_UNIT_TYPE_EXISTS, /* s(team,type,slot)==1 */
-    COND_TRIP_PLAYER_NEAR, /* S==0 */
-    COND_COUNTER_GT_STATE, /* c > s(team,type,slot) */
-    COND_STATE_ARRAY_EQ,   /* s(team,arr,idx) == val */
-    COND_UNSUPPORTED,
-    COND_CITY_SLOTS,
-    COND_TYPE_LOSSES,
-    COND_TEAM_EMPTY,
-    COND_FLAGS_SET,
-} ConditionKind;
-
-typedef struct {
-    int team;
-    int slots[5];
-    int slot_count;
-} BuildingCondition;
-
-/* The supported Council conjunctions use one predicate kind each. The
- * longest city condition names 25 slots, across five different teams. */
-typedef struct {
-    uint8_t city[8];
-    uint8_t indices[4];
-    int count, team, value;
-    bool greater;
-} CouncilCondition;
-
-_Static_assert(sizeof(CouncilCondition) <= sizeof(BuildingCondition), "keep the mission save layout");
-
-typedef struct {
-    int team;
-    int type;
-    int slot;
-    int expected_value;
-} UnitStateCondition;
-
+/* EXP.EXE 0x4548e3 uses signed 16-bit operands. Compile the text once,
+ * preserving native trigger IDs, precedence and the order of RNG draws. */
 enum {
-    SCRIPT_COUNTER_MS = 1000,
-    MAX_CITY_SLOTS = 5,
-    COUNCIL_VARIABLES = 15,
+    TRIGGERS     = 128,
+    NATIVE_TYPES = 128,
+    STACK_LIMIT  = 256,
+    MAX_CODE     = UINT16_MAX,
+    MISSION_V2   = 0x324f5254
 };
 
-typedef struct {
-    ScriptCommandType type;
-    union {
-        int a[8];
-        struct {
-            ivec2_t origin;
-            waypoints_t route;
-        } waypoint;
-    };
-} ScriptCommand;
+typedef enum {
+    NUMBER, COUNTER, RANDOM, SIDE, TYPE, CITY, VENT, STAT, TSTAT,
+    OR, AND, EQ, NE, LT, GT, LE, GE, ADD, SUB, MUL, DIV, MOD, TEST,
+    MSG, BAIL, REINFORCE, REINFORCE2, WAYPOINT, NEWTYPE, SETARRAY, SETLIFES, EXOMONEY,
+    NEWRATE, NEWRATE2, SETMONEY, ALLY, VISION, AI, AIMSG, NOUNDEPLOY, ARTIFACT,
+    ABDUCT, DFIDDLE, NOPICKUP, FUNKYTOWER
+} Opcode;
 
 typedef struct {
-    int id;
-    bool trip;
-    bool fired;
-    int c_gt;
-    bool requires_player_near;
-    int trigger_x;
-    int trigger_y;
-    /* Block condition fields for s() and b() predicates. */
-    int cond_type; /* 0 = none/c>N, 1 = b(team,slot)==N, 2 = s(team,arr,idx)==N, 3 = c>s(team,arr,idx) */
-    int cond_a;    /* team (b, s) */
-    int cond_b;    /* slot (b), arr (s) */
-    int cond_c;    /* ==N value (b, s) */
-    int cond_d;    /* idx (s) */
-    int cond_gt;   /* for c>s: state_arrays[team][idx] threshold */
-    ScriptCommand commands[32];
-    int command_count;
-    ConditionKind condition_kind;
-    bool condition_negated; /* true if condition should be negated (e.g. enabled=0) */
-    union {
-        BuildingCondition building_cond;
-        CouncilCondition council_cond;
-    };
-    UnitStateCondition unit_state_cond;
-    int counter_gt_state_team;
-    int counter_gt_state_type;
-    int counter_gt_state_slot;
-} ScriptBlock;
+    uint8_t  op;
+    uint8_t  args;
+    uint16_t value;
+} Instruction;
 
 typedef struct {
-    int id;
+    uint16_t begin;
+    uint16_t end;
+    bool     trip;
+} Trigger;
+
+typedef struct {
+    uint32_t version;
+    uint32_t clock;
+    uint32_t state;
+    uint32_t council;
+    uint8_t  lives[TRIGGERS];
+    int16_t  variables[NATIVE_TYPES];
+    uint16_t deaths[8][NATIVE_TYPES];
+    uint16_t lost[8];
+    uint16_t kills[8];
+    uint32_t income[8];
+    uint8_t  ai[8];
+    uint8_t  weights[8][4];
+    uint8_t  no_pickup;
+    uint8_t  tower;
+    uint8_t  no_undeploy;
+    uint8_t  started;
+    uint8_t  dependency[8][110];
+} Progress;
+
+typedef struct {
+    int  id;
     char text[256];
 } ScriptMessage;
 
-typedef struct {
-    int team;
-    int slot;
-    int anchor_x;
-    int anchor_y;
-    int race;
-} CitySlotInfo;
-
 struct ScriptState {
+    Progress      progress;
+    Trigger       triggers[TRIGGERS];
+    Instruction  *code;
+    unsigned      length;
+    unsigned      capacity;
+    unsigned      errors;
+    bool          outcome;
+    blob_t        grid;
     ScriptMessage messages[64];
-    int message_count;
-    ScriptBlock blocks[64];
-    int block_count;
-    int elapsed_ms;
-    MissionState state;
-    int city_slot_count;
-    CitySlotInfo city_slots[32];
-    /* Reuse the 16 reserved script words without growing old archives.
-     * Council uses s(0,2,n) for flags and timers, s(team,0,type) for losses. */
-    int council;
-    int variables[COUNCIL_VARIABLES];
-    int state_arrays[8][128];
+    int           message_count;
 };
 
-void G_UnitKilled(mobj_t *victim, mobj_t *killer) {
-    (void)killer;
-    Mission *mission = level.mission;
-    ScriptState *script = mission ? mission->script : NULL;
-    if (!script || !script->council || !victim || victim->team >= 8 || victim->native_type_id >= 128) return;
-    int *count = &script->state_arrays[victim->team][victim->native_type_id];
-    if (*count < INT_MAX) ++*count;
+typedef struct {
+    ScriptState *script;
+    const char  *p;
+    int          depth;
+} Parser;
+
+typedef struct {
+    ScriptState    *script;
+    level_t        *map;
+    mobj_t *const  *units;
+    int             count;
+    const mobj_t   *entrant;
+    uint8_t         city[8];
+    int             troops[8];
+} Context;
+
+static ScriptState *active_script(const level_t *map) {
+    const Mission *mission = map ? map->mission : NULL;
+    return mission ? mission->script : NULL;
 }
 
-const void *DC_MissionArchive(size_t *size) {
-    const Mission *mission = level.mission;
-    *size = mission && mission->script ? sizeof(ScriptState) : 0;
-    return *size ? mission->script : NULL;
+void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
+    ScriptState *script = active_script(&level);
+    if (!script || !victim || victim->team >= 8 || victim->native_type_id >= NATIVE_TYPES) {
+        return;
+    }
+    Progress *progress = &script->progress;
+    ++progress->deaths[victim->team][victim->native_type_id];
+    ++progress->lost[victim->team];
+    if (killer && killer->team < 8 && killer->team != victim->team) {
+        ++progress->kills[killer->team];
+    }
 }
 
-bool DC_ValidateMissionArchive(const void *data, size_t size) {
-    if (!size) return true;
-    if (size != sizeof(ScriptState)) return false;
-    ScriptState copy;
-    memcpy(&copy, data, sizeof(copy));
-    if (copy.message_count < 0 || copy.message_count > 64 || copy.block_count < 0 ||
-        copy.block_count > 64 || copy.city_slot_count < 0 || copy.city_slot_count > 32 ||
-        (unsigned)copy.state > MISSION_ALLY_LOST) return false;
-    for (int i = 0; i < copy.message_count; ++i)
-        if (!memchr(copy.messages[i].text, 0, sizeof(copy.messages[i].text))) return false;
-    if (copy.council != 0 && copy.council != 1) return false;
-    for (int i = 0; i < copy.block_count; ++i) {
-        const ScriptBlock *block = &copy.blocks[i];
-        if (block->command_count < 0 || block->command_count > 32) return false;
-        if (block->condition_kind <= COND_UNSUPPORTED) continue;
-        const CouncilCondition *cond = &block->council_cond;
-        if (!copy.council || block->condition_kind > COND_FLAGS_SET ||
-            (unsigned)cond->team >= 8 || (unsigned)cond->count > sizeof(cond->indices)) return false;
-        for (int j = 0; j < cond->count; ++j)
-            if (cond->indices[j] >= (block->condition_kind == COND_FLAGS_SET ? COUNCIL_VARIABLES : 128)) return false;
+void                DC_BeginScript(level_t *map) {
+    ScriptState *script = active_script(map);
+    if (script && !script->progress.started) {
+        for (int i = 0; i < 8; ++i) {
+            script->progress.income[i] = map->player_resources[i][0];
+        }
+        script->progress.started = 1;
+    }
+}
+
+void                DC_RecordIncome(level_t *map, int owner, int amount) {
+    ScriptState *script = active_script(map);
+    if (script && (unsigned)owner < 8 && amount > 0) {
+        script->progress.income[owner] += (uint32_t)amount;
+    }
+}
+
+int                 DC_ScriptAI(const level_t *map, int owner, int initial) {
+    const ScriptState *script = active_script(map);
+    return script && (unsigned)owner < 8 && script->progress.ai[owner] ? script->progress.ai[owner] - 1 : initial;
+}
+
+const uint8_t      *DC_ArmyWeights(const level_t *map, int owner) {
+    const ScriptState *script = active_script(map);
+    if (!script || (unsigned)owner >= 8) {
+        return NULL;
+    }
+    const uint8_t *weights = script->progress.weights[owner];
+    return weights[0] || weights[1] || weights[2] || weights[3] ? weights : NULL;
+}
+
+bool                DC_CanUndeploy(void) {
+    const ScriptState *script = active_script(&level);
+    return !script || !script->progress.no_undeploy;
+}
+
+bool                DC_DependencyAllowed(int team, int row) {
+    const ScriptState *script = active_script(&level);
+    if (script && (unsigned)team < 8 && (unsigned)row < 110 && script->progress.dependency[team][row]) {
+        return script->progress.dependency[team][row] == 2;
+    }
+    return !script || DC_InitialDependency(team, row);
+}
+
+uint32_t            DC_MissionHash(uint32_t hash) {
+    const ScriptState *script = active_script(&level);
+    if (!script) {
+        return hash;
+    }
+    const uint8_t *bytes = (const uint8_t *)&script->progress;
+    for (size_t i = 0; i < sizeof(Progress); ++i) {
+        hash = (hash ^ bytes[i]) * UINT32_C(16777619);
+    }
+    return hash;
+}
+
+const void         *DC_MissionArchive(size_t *size) {
+    const ScriptState *script = active_script(&level);
+    *size = script ? sizeof(Progress) : 0;
+    return script ? &script->progress : NULL;
+}
+
+/* ORTSDC1 included 64 parsed blocks. Recover their IDs and progress without
+ * ever accepting executable commands or pointers from a saved game. */
+typedef struct {
+    int32_t id;
+    uint8_t trip;
+    uint8_t fired;
+    uint8_t unused[2986];
+    int32_t commands;
+    uint8_t condition[64];
+} LegacyTrigger;
+
+typedef struct {
+    uint8_t       messages[64 * 260];
+    int32_t       message_count;
+    LegacyTrigger blocks[64];
+    int32_t       block_count;
+    int32_t       elapsed_ms;
+    int32_t       state;
+    int32_t       cities;
+    uint8_t       slots[32 * 20];
+    int32_t       council;
+    int32_t       variables[15];
+    int32_t       arrays[8][128];
+} LegacyMission;
+
+_Static_assert(sizeof(LegacyMission) == 217300, "ORTSDC1 script layout");
+
+static int32_t legacy_value(const void *data, size_t offset) {
+    int32_t value;
+    memcpy(&value, (const uint8_t *)data + offset, sizeof(value));
+    return value;
+}
+
+bool           DC_ValidateMissionArchive(const void *data, size_t size) {
+    if (!size) {
+        return true;
+    }
+    if (!data) {
+        return false;
+    }
+    if (size == sizeof(Progress)) {
+        Progress p;
+        memcpy(&p, data, size);
+        return p.version == MISSION_V2 && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1;
+    }
+    if (size != sizeof(LegacyMission)) {
+        return false;
+    }
+    int count = legacy_value(data, offsetof(LegacyMission, block_count));
+    if ((unsigned)count > 64 || (unsigned)legacy_value(data, offsetof(LegacyMission, message_count)) > 64 || (unsigned)legacy_value(data, offsetof(LegacyMission, cities)) > 32) {
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        size_t pos = offsetof(LegacyMission, blocks) + i * sizeof(LegacyTrigger);
+        if ((unsigned)legacy_value(data, pos) >= TRIGGERS || (unsigned)legacy_value(data, pos + offsetof(LegacyTrigger, commands)) > 32) {
+            return false;
+        }
+    }
+    return (unsigned)legacy_value(data, offsetof(LegacyMission, state)) <= MISSION_ALLY_LOST && (unsigned)legacy_value(data, offsetof(LegacyMission, council)) <= 1 && legacy_value(data, offsetof(LegacyMission, elapsed_ms)) >= 0;
+}
+
+bool           DC_RestoreMission(const void *data, size_t size) {
+    ScriptState *script = active_script(&level);
+    if (!size) {
+        return !script;
+    }
+    if (!script || !DC_ValidateMissionArchive(data, size)) {
+        return false;
+    }
+    Progress *p = &script->progress;
+    if (size == sizeof(*p)) {
+        if ((unsigned)legacy_value(data, offsetof(Progress, council)) != p->council) {
+            return false;
+        }
+        memcpy(p, data, size);
+        return true;
+    }
+    if ((unsigned)legacy_value(data, offsetof(LegacyMission, council)) != p->council) {
+        return false;
+    }
+    p->clock = (uint32_t)legacy_value(data, offsetof(LegacyMission, elapsed_ms)) * RTS_TICRATE;
+    p->state = legacy_value(data, offsetof(LegacyMission, state));
+    int count = legacy_value(data, offsetof(LegacyMission, block_count));
+    for (int i = 0; i < count; ++i) {
+        size_t pos = offsetof(LegacyMission, blocks) + i * sizeof(LegacyTrigger);
+        int    id  = legacy_value(data, pos);
+        if (p->council || ((const uint8_t *)data)[pos + offsetof(LegacyTrigger, fired)]) {
+            p->lives[id] = !((const uint8_t *)data)[pos + offsetof(LegacyTrigger, fired)];
+        }
+    }
+    size_t variables = p->council ? offsetof(LegacyMission, variables) : offsetof(LegacyMission, arrays);
+    for (int i = 0; i < (p->council ? 15 : 128); ++i) {
+        p->variables[i] = (int16_t)legacy_value(data, variables + i * 4);
+    }
+    if (p->council) {
+        for (int team = 0; team < 8; ++team) {
+            for (int i = 0; i < NATIVE_TYPES; ++i) {
+                unsigned n = legacy_value(data, offsetof(LegacyMission, arrays) + (team * 128 + i) * 4);
+                p->deaths[team][i]  = (uint16_t)n;
+                p->lost[team]      += (uint16_t)n;
+            }
+        }
     }
     return true;
 }
 
-bool DC_RestoreMission(const void *data, size_t size) {
-    Mission *mission = level.mission;
-    if (!size) return !mission;
-    if (!mission || !mission->script || !DC_ValidateMissionArchive(data, size)) return false;
-    int council;
-    memcpy(&council, (const uint8_t *)data + offsetof(ScriptState, council), sizeof(council));
-    if (mission->script->council != council) return false;
-    memcpy(mission->script, data, size);
+static bool emit(ScriptState *s, Opcode op, int args, int value) {
+    if (s->length == MAX_CODE) {
+        return false;
+    }
+    if (s->length == s->capacity) {
+        unsigned     capacity = s->capacity ? s->capacity * 2 : 128;
+        Instruction *code     = realloc(s->code, capacity * sizeof(*code));
+        if (!code) {
+            return false;
+        }
+        s->capacity = capacity;
+        s->code     = code;
+    }
+    s->code[s->length++] = (Instruction){(uint8_t)op, (uint8_t)args, (uint16_t)value};
     return true;
 }
 
-static const char *script_message(const ScriptState *script, int id) {
-    if (!script) return NULL;
-    for (int i = 0; i < script->message_count; ++i)
-        if (script->messages[i].id == id) return script->messages[i].text;
-    return NULL;
+static void whitespace(Parser *parser) {
+    while (isspace((unsigned char)*parser->p)) {
+        ++parser->p;
+    }
 }
 
-static bool player_near(const level_t *map, mobj_t *const *units,
-                                    int unit_count, int gx, int gy) {
-    (void)map;
-    fixed2_t center = fixed2_cell_center((ivec2_t){ gx, gy });
-    for (int i = 0; i < unit_count; ++i) {
-        if (units[i]->owner != 0 || units[i]->remove || units[i]->hp <= 0) continue;
-        if (fixed2_distance_squared64(
-            fixed3_xy(units[i]->core.position), center) <= fixed_sq64(FIXED_FROM_INT(4))) return true;
+static bool expression(Parser *parser, int minimum) {
+    static const struct {
+        const char *name;
+        int         precedence;
+        Opcode      op;
+    } ops[] = {
+        {"||", 1, OR},  {"&&", 2, AND}, {"==", 3, EQ}, {"!=", 3, NE},
+        {"<=", 3, LE},  {">=", 3, GE},  {"<",  3, LT}, {">",  3, GT},
+        {"+",  4, ADD}, {"-",  4, SUB}, {"*",  5, MUL}, {"/", 5, DIV}, {"%", 5, MOD}
+    };
+    if (++parser->depth > 32) {
+        return false;
+    }
+    whitespace(parser);
+    char c = *parser->p;
+    if (isdigit((unsigned char)c) || (c == '-' && isdigit((unsigned char)parser->p[1]))) {
+        char *end;
+        long  number = strtol(parser->p, &end, 10);
+        if (number < INT16_MIN || number > UINT16_MAX || !emit(parser->script, NUMBER, 0, (int)number)) {
+            return false;
+        }
+        parser->p = end;
+    } else if (c == '(') {
+        ++parser->p;
+        if (!expression(parser, 1) || *parser->p != ')') {
+            return false;
+        }
+        ++parser->p;
+    } else if (c == 's' || c == 'b' || c == 'm') {
+        ++parser->p;
+        if (*parser->p != '(') {
+            return false;
+        }
+        int args = 0;
+        do {
+            ++parser->p;
+            if (++args > 3 || !expression(parser, 1)) {
+                return false;
+            }
+        } while (*parser->p == ',');
+        Opcode op = c == 'b' ? CITY : c == 'm' ? VENT : args == 3 ? TSTAT : STAT;
+        if (*parser->p != ')' || args != (op == TSTAT ? 3 : 2) || !emit(parser->script, op, args, 0)) {
+            return false;
+        }
+        ++parser->p;
+    } else {
+        Opcode op = c == 'S' ? SIDE : c == 't' ? TYPE : c == 'r' ? RANDOM : c == 'c' ? COUNTER : NUMBER;
+        if (op == NUMBER || !emit(parser->script, op, 0, 0)) {
+            return false;
+        }
+        ++parser->p;
+    }
+    for (;;) {
+        whitespace(parser);
+        /* HUMAN09 has an extra conjunction in b(1,3)&&==0. */
+        if (!strncmp(parser->p, "&&==", 4)) {
+            parser->p += 2;
+        }
+        unsigned i = 0;
+        for (; i < sizeof(ops) / sizeof(*ops); ++i) {
+            if (!strncmp(parser->p, ops[i].name, strlen(ops[i].name))) {
+                break;
+            }
+        }
+        if (i == sizeof(ops) / sizeof(*ops) || ops[i].precedence < minimum) {
+            --parser->depth;
+            return true;
+        }
+        parser->p += strlen(ops[i].name);
+        if (!expression(parser, ops[i].precedence + 1) || !emit(parser->script, ops[i].op, 2, 0)) {
+            return false;
+        }
+    }
+}
+
+static bool command(ScriptState *script, const char *line) {
+    static const struct {
+        const char *name;
+        Opcode      op;
+        uint8_t     min;
+        uint8_t     max;
+    } commands[] = {
+        {"msg",        MSG,         5,  5}, {"bail",      BAIL,      1,  2},
+        {"reinforce",  REINFORCE,   5, 15}, {"reinforce2",REINFORCE2,5, 15},
+        {"waypoint",   WAYPOINT,    5, 19}, {"newtype",   NEWTYPE,   3,  3},
+        {"setarray",   SETARRAY,    2,  2}, {"setlifes",  SETLIFES,  2,  2},
+        {"exomoney",   EXOMONEY,    2,  2}, {"setmoney",  SETMONEY,  3,  3},
+        {"newrate",    NEWRATE,     3,  3}, {"newrate2",  NEWRATE2,  3,  3},
+        {"ally",       ALLY,        3,  3}, {"vision",    VISION,    2,  3},
+        {"ai",         AI,          2,  2}, {"aimsg",     AIMSG,     4,  4},
+        {"noundeploy", NOUNDEPLOY,  0,  0}, {"artifact",  ARTIFACT,  2,  2},
+        {"abduct",     ABDUCT,      2,  2}, {"dfiddle",   DFIDDLE,   3,  3},
+        {"nopickup",   NOPICKUP,    1,  1}, {"funkytower",FUNKYTOWER,1,  1}
+    };
+    size_t len = strcspn(line, " \t");
+    for (unsigned i = 0; i < sizeof(commands) / sizeof(*commands); ++i) {
+        if (strlen(commands[i].name) != len || strncmp(line, commands[i].name, len)) {
+            continue;
+        }
+        Parser parser = {script, line + len, 0};
+        int    args   = 0;
+        whitespace(&parser);
+        while (*parser.p) {
+            if (++args > commands[i].max || !expression(&parser, 1)) {
+                return false;
+            }
+        }
+        if (args < commands[i].min || !emit(script, commands[i].op, args, 0)) {
+            return false;
+        }
+        script->outcome |= commands[i].op == BAIL && args == 2;
+        return true;
     }
     return false;
 }
 
-static int script_nearest_vent(const level_t *map, int gx, int gy) {
-    int best = -1;
-    int64_t best_distance2 = INT64_MAX;
-    if (!map || !map->resource_vents) return best;
-    fixed2_t target = fixed2_cell_center((ivec2_t){ gx, gy });
-    for (int i = 0; i < map->resource_vent_count; ++i) {
-        const resourcevent_t *vent = &map->resource_vents[i];
-        int64_t distance2 = fixed2_distance_squared64(target, fixed2_cell_center(vent->cell));
-        if (distance2 < best_distance2) {
-            best_distance2 = distance2;
-            best = i;
+static void parse_tro(ScriptState *script, const char *path) {
+    char    *text  = load_text(path);
+    Trigger *block = NULL;
+    for (char *line = text; line && *line;) {
+        char *next = strpbrk(line, "\r\n");
+        if (next) {
+            *next++ = 0;
         }
-    }
-    return best;
-}
-
-static void execute_script_block(ScriptState *script, ScriptBlock *block,
-                                              level_t *map, hudtext_t *hud) {
-    if (!script || !block) return;
-    for (int i = 0; i < block->command_count; ++i) {
-        ScriptCommand *cmd = &block->commands[i];
-        if (cmd->type == SCRIPT_CMD_WAYPOINT) {
-            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-                mobj_t *actor = (mobj_t *)th;
-                if (actor->remove || actor->hp <= 0) continue;
-                ivec2_t cell = fixed2_cell(fixed3_xy(actor->core.position));
-                if (!ivec2_equal(cell, cmd->waypoint.origin)) continue;
-                actor->waypoints = cmd->waypoint.route;
-                actor->attack.target = NULL;
-                P_ClearMove(actor);
-                actor->movement.order_id = 0;
-                actor->movement.order_arrived = false;
-                break;
-            }
-        } else if (cmd->type == SCRIPT_CMD_MSG) {
-            const char *message = script_message(script, cmd->a[0]);
-            if (message) HU_PushMessage(hud, message, -1);
-        } else if (cmd->type == SCRIPT_CMD_REINFORCE ||
-                   cmd->type == SCRIPT_CMD_REINFORCE2) {
-            int team = cmd->a[0], x = cmd->a[1], y = cmd->a[2];
-            int count = cmd->a[3] > 0 ? cmd->a[3] : 1;
-            int type = cmd->a[4];
-            if (cmd->type == SCRIPT_CMD_REINFORCE && cmd->a[5]) {
-                DropshipPayload payload[DROPSHIP_MAX_PAYLOAD_TYPES];
-                int payload_count = 0;
-                for (int j = i; j < block->command_count; ++j) {
-                    const ScriptCommand *drop_cmd = &block->commands[j];
-                    if (drop_cmd->type != SCRIPT_CMD_REINFORCE) break;
-                    if (j != i && drop_cmd->a[5]) break;
-                    if (payload_count < DROPSHIP_MAX_PAYLOAD_TYPES)
-                        payload[payload_count++] = (DropshipPayload){
-                            drop_cmd->a[4], drop_cmd->a[3] > 0 ? drop_cmd->a[3] : 1,
-                        };
-                }
-                DC_StartDropship(team,
-                                 (ivec2_t){ x, y }, payload, payload_count);
-            }
-            for (int n = 0; n < count; ++n) {
-                if (cmd->type == SCRIPT_CMD_REINFORCE2)
-                    DC_SpawnReinforcement(team, x, y, type);
-            }
-        } else if (cmd->type == SCRIPT_CMD_BAIL) {
-            int n = cmd->a[0], m = cmd->a[1];
-            if (!script->council && n >= 0 && n < script->block_count)
-                script->blocks[n].fired = true;
-            if (!script->council && m >= 0 && m < script->block_count)
-                script->blocks[m].fired = false;
-            {
-                /* bail 0 <reason> wins and bail 1 <reason> loses: reason
-                 * 2 is the player's buildings, 3 an ally or the commander,
-                 * 4 a protected colony (HUMAN01). */
-                MissionState new_state = MISSION_ACTIVE;
-                const char *msg = NULL;
-                if (n == 0) {
-                    new_state = MISSION_WON;
-                    if (m == 1) msg = "ALIEN HIVE DESTROYED.";
-                } else if (script->council && (n == 2 || n == 3) && (m == 2 || m == 3)) {
-                    new_state = m == 3 ? MISSION_ALLY_LOST : MISSION_LOST;
-                } else if (n == 1 && m == 3) {
-                    new_state = MISSION_ALLY_LOST;
-                    msg = "ALLIED BASE LOST.";
-                } else if (n == 1 && m >= 2) {
-                    new_state = MISSION_LOST;
-                    if (m == 2) msg = "ALL YOUR BUILDINGS HAVE BEEN DESTROYED.";
-                }
-                if (new_state != MISSION_ACTIVE) {
-                    if (getenv("OPEN_RTS_DEBUG_SCRIPT")) {
-                        fprintf(stderr, "Dark Colony mission state -> %d (bail %d %d)\n",
-                                new_state, n, m);
-                    }
-                    script->state = new_state;
-                    if (msg && !script->council) HU_PushMessage(hud, msg, -1);
+        line += strspn(line, " \t");
+        if (!*line) {
+            line = next;
+            continue;
+        }
+        if (isdigit((unsigned char)*line)) {
+            char *end;
+            long  id = strtol(line, &end, 10);
+            end += strspn(end, " \t");
+            bool trip = !strncmp(end, "trip", 4);
+            block = NULL;
+            if ((unsigned long)id < TRIGGERS && (trip || !strncmp(end, "norm", 4))) {
+                end += 4;
+                end += strspn(end, " \t");
+                /* ALIEN02 trigger 8 omits the life count. */
+                long     lives  = *end == '(' ? 1 : strtol(end, &end, 10);
+                Parser   parser = {script, end, 0};
+                unsigned start  = script->length;
+                if ((unsigned long)lives <= UINT8_MAX && expression(&parser, 1) && !*parser.p && emit(script, TEST, 1, 0)) {
+                    block = &script->triggers[id];
+                    *block = (Trigger){(uint16_t)start, (uint16_t)script->length, trip};
+                    script->progress.lives[id] = (uint8_t)lives;
+                } else {
+                    script->length = start;
                 }
             }
-        } else if (cmd->type == SCRIPT_CMD_EXOMONEY) {
-            /* Trigger action 12 (0x43a218): team +0xe1c = amount. */
-            if (cmd->a[0] >= 0 && cmd->a[0] < 8) map->exo_income[cmd->a[0]] = cmd->a[1];
-        } else if (cmd->type == SCRIPT_CMD_NEWRATE) {
-            int rate = cmd->a[0], x = cmd->a[1], y = cmd->a[2];
-            int vi = script_nearest_vent(map, x, y);
-            if (vi >= 0) {
-                resourcevent_t *vent = &map->resource_vents[vi];
-                vent->rate = rate;
-                vent->active = rate > 0 && vent->amount > 0;
+            if (!block) {
+                ++script->errors;
             }
-        } else if (cmd->type == SCRIPT_CMD_SETARRAY) {
-            int slot = cmd->a[0];
-            int val = 0;
-            if (cmd->a[1] == -1) {
-                val = script->elapsed_ms / SCRIPT_COUNTER_MS + cmd->a[2];
+        } else if (!strncmp(line, "end", 3)) {
+            block = NULL;
+        } else if (block) {
+            if (command(script, line)) {
+                block->end = (uint16_t)script->length;
             } else {
-                val = cmd->a[2];
+                ++script->errors;
+                script->length = block->end;
             }
-            if (script->council) {
-                if ((unsigned)slot < COUNCIL_VARIABLES) script->variables[slot] = val;
-            } else if (slot >= 0 && slot < 128)
-                script->state_arrays[0][slot] = val;
-        } else if (cmd->type == SCRIPT_CMD_SETLIFES) {
-            int blk = cmd->a[0], val = cmd->a[1];
-            if (script->council) {
-                for (int j = 0; j < script->block_count; ++j) {
-                    if (script->blocks[j].id != blk) continue;
-                    script->blocks[j].fired = val == 0;
-                    break;
-                }
-            } else if (blk >= 0 && blk < script->block_count)
-                script->blocks[blk].fired = val == 0;
+        } else {
+            ++script->errors;
         }
+        line = next;
     }
-    block->fired = true;
+    free(text);
 }
 
-static void parse_messages(ScriptState *script, const char *path) {
+static const char *script_message(const ScriptState *script, int id) {
+    for (int i = 0; i < script->message_count; ++i) {
+        if (script->messages[i].id == id) {
+            return script->messages[i].text;
+        }
+    }
+    return NULL;
+}
+
+static void        parse_messages(ScriptState *script, const char *path) {
     char *text = load_text(path);
-    if (!text) return;
+    if (!text) {
+        return;
+    }
     ScriptMessage *current = NULL;
     for (char *line = text; line && *line;) {
         char *next = strpbrk(line, "\r\n");
         if (next) {
-            char nl = *next; *next++ = '\0';
-            if (nl == '\r' && *next == '\n') next++;
+            char nl = *next;
+            *next++ = 0;
+            if (nl == '\r' && *next == '\n') {
+                ++next;
+            }
         }
         char token[256];
         trim_copy(token, sizeof(token), line);
@@ -395,659 +554,422 @@ static void parse_messages(ScriptState *script, const char *path) {
             }
         } else if (current && token[0] != '\0') {
             size_t len = strlen(current->text);
-            snprintf(current->text + len, sizeof(current->text) - len, "%s%s",
-                     len > 0 ? " " : "", token);
+            snprintf(current->text + len, sizeof(current->text) - len, "%s%s", len > 0 ? " " : "", token);
         }
         line = next;
     }
     free(text);
 }
 
-static void script_add_command(ScriptBlock *block,
-                                           ScriptCommand command) {
-    if (!block || block->command_count >= (int)(sizeof(block->commands) / sizeof(block->commands[0])))
-        return;
-    block->commands[block->command_count++] = command;
+static resourcevent_t *vent_at(level_t *map, int x, int y) {
+    for (int i = 0; i < map->resource_vent_count; ++i) {
+        resourcevent_t *vent = &map->resource_vents[i];
+        if (vent->cell.x == x && vent->cell.y == y) {
+            return vent;
+        }
+    }
+    return NULL;
 }
 
-static int parse_command_ints(const char *token, const char *keyword,
-                                          int *out, int max_out) {
-    if (!token || !keyword || !out || max_out <= 0) return -1;
-    size_t keyword_len = strlen(keyword);
-    if (strncmp(token, keyword, keyword_len) != 0) return -1;
-    if (token[keyword_len] != '\0' && !isspace((unsigned char)token[keyword_len])) return -1;
-
-    const char *p = token + keyword_len;
-    int count = 0;
-    while (*p && count < max_out) {
-        while (isspace((unsigned char)*p)) p++;
-        if (*p == '\0') break;
-        char *end = NULL;
-        long value = strtol(p, &end, 10);
-        if (end == p) break;
-        out[count++] = (int)value;
-        p = end;
+static int             statistic(const Context *ctx, int team, int stat) {
+    if ((unsigned)team >= 8) {
+        return 0;
     }
-    return count;
-}
-
-static void add_reinforce_commands(ScriptBlock *block,
-                                               ScriptCommandType type,
-                                               const int *v, int count) {
-    if (!block || !v || count < 5) return;
-    int team = v[0];
-    int x = v[1];
-    int y = v[2];
-    bool drop_added = false;
-    for (int pair = 3; pair + 1 < count; pair += 2) {
-        ScriptCommand cmd;
-        memset(&cmd, 0, sizeof(cmd));
-        cmd.type = type;
-        cmd.a[0] = team;
-        cmd.a[1] = x;
-        cmd.a[2] = y;
-        cmd.a[3] = v[pair + 1];
-        cmd.a[4] = v[pair];
-        if (cmd.a[3] <= 0) continue;
-        cmd.a[5] = type == SCRIPT_CMD_REINFORCE && !drop_added;
-        drop_added = drop_added || cmd.a[5];
-        script_add_command(block, cmd);
-    }
-    if (block->trigger_x < 0) {
-        block->trigger_x = x;
-        block->trigger_y = y;
+    const Progress      *p     = &ctx->script->progress;
+    const dc_skirmish_t *setup = DC_LevelSkirmish(ctx->map);
+    switch (stat) {
+    case 0:
+        if (!setup) {
+            return 0;
+        }
+        switch (team) {
+        case 1: return setup->quantity * 64;
+        case 2: return setup->flow * 64;
+        case 3: return setup->erupting;
+        case 4: return setup->renewable;
+        case 5: return setup->storage;
+        case 6: return setup->artifacts;
+        default: return 0;
+        }
+    case 1:  return (int16_t)p->income[team];
+    case 2:  return p->kills[team];
+    case 3:  return p->lost[team];
+    case 6:  return ctx->troops[team];
+    case 10: return !ctx->map->daylight.phase;
+    default: return 0;
     }
 }
 
-static void parse_block_condition(ScriptBlock *block, const char *cond) {
-    if (!block || !cond) return;
-    /* The caller strips every parenthesis: b(2,0)==0 arrives as b2,0==0, and
-     * ((b(2,0)==0)&&(b(2,1)==0)&&...) as b2,0==0&&b2,1==0&&... Every slot
-     * of the first team must be destroyed. */
-    int team = -1, slot = -1;
-    if (cond[0] == 'b' && sscanf(cond, "b%d,%d==0", &team, &slot) == 2) {
-        block->condition_kind = COND_ALL_BUILDINGS_DESTROYED;
-        block->building_cond.team = team;
-        block->building_cond.slot_count = 0;
-        for (const char *p = cond; p && block->building_cond.slot_count < MAX_CITY_SLOTS;
-             p = strstr(p, "&&")) {
-            if (p != cond) p += 2;
-            int t, n;
-            if (sscanf(p, "b%d,%d==0", &t, &n) == 2 && t == team)
-                block->building_cond.slots[block->building_cond.slot_count++] = n;
-        }
-        return;
-    }
-    /* Detect s(team,type,slot)==N */
-    int array = -1, index = -1, expected = -1;
-    if (sscanf(cond, "s(%d,%d,%d)==%d", &team, &array, &index, &expected) == 4 ||
-        sscanf(cond, "(s(%d,%d,%d))==%d", &team, &array, &index, &expected) == 4) {
-        block->condition_kind = COND_UNIT_TYPE_EXISTS;
-        block->unit_state_cond.team = team;
-        block->unit_state_cond.type = array;
-        block->unit_state_cond.slot = index;
-        block->unit_state_cond.expected_value = expected;
-        return;
-    }
-    /* Detect compound s() conditions with || */
-    if (strstr(cond, "s(") && strstr(cond, "==1")) {
-        block->condition_kind = COND_UNIT_TYPE_EXISTS;
-        block->unit_state_cond.team = -1;
-        block->unit_state_cond.type = -1;
-        block->unit_state_cond.slot = -1;
-        block->unit_state_cond.expected_value = 1;
-        const char *p = cond;
-        while (*p) {
-            int s_team = -1, s_type = -1, s_slot = -1;
-            if (sscanf(p, " s(%d,%d,%d)==1", &s_team, &s_type, &s_slot) == 3 ||
-                sscanf(p, "(s(%d,%d,%d))==1", &s_team, &s_type, &s_slot) == 3) {
-                if (block->unit_state_cond.team < 0) {
-                    block->unit_state_cond.team = s_team;
-                    block->unit_state_cond.type = s_type;
-                    block->unit_state_cond.slot = s_slot;
-                }
-            }
-            p++;
-        }
-        return;
-    }
-    /* Detect c>s(team,type,slot) */
-    if (sscanf(cond, "c>s(%d,%d,%d)", &team, &slot, &expected) == 3) {
-        block->condition_kind = COND_COUNTER_GT_STATE;
-        block->counter_gt_state_team = team;
-        block->counter_gt_state_type = slot;
-        block->counter_gt_state_slot = expected;
-        return;
-    }
-}
-
-/* Parse only the complete forms in AEROGEN and COUNCIL. In particular,
- * do not fire a compound timer just because its leading c>N matches. */
-static void council_condition(ScriptBlock *block, char *expr) {
-    char *dst = expr;
-    for (const char *p = expr; *p; ++p)
-        if (*p != '(' && *p != ')') *dst++ = *p;
-    *dst = '\0';
-
-    CouncilCondition *cond = &block->council_cond;
-    int n = 0, index, team, value;
-    if (sscanf(expr, "c>%d%n", &value, &n) == 1 && !expr[n] && value >= 0 && value <= INT_MAX / SCRIPT_COUNTER_MS) {
-        block->c_gt = value;
-        block->condition_kind = COND_COUNTER_GT;
-    } else if (sscanf(expr, "c>s0,2,%d%n", &index, &n) == 1 && !expr[n] && (unsigned)index < COUNCIL_VARIABLES) {
-        block->cond_d = index;
-        block->condition_kind = COND_COUNTER_GT_STATE;
-    } else if (sscanf(expr, "s%d,6<1%n", &team, &n) == 1 && n && !expr[n] && (unsigned)team < 8) {
-        cond->team = team;
-        block->condition_kind = COND_TEAM_EMPTY;
-    } else if (expr[0] == 'b') {
-        for (char *p = expr;; p += 2) {
-            if (sscanf(p, "b%d,%d==%d%n", &team, &index, &value, &n) != 3 ||
-                (unsigned)team >= 8 || (unsigned)index >= MAX_CITY_SLOTS ||
-                (value && (value != 1 || p != expr || p[n]))) return;
-            cond->city[team] |= 1u << index;
-            cond->value = value;
-            p += n;
-            if (!*p) break;
-            if (strncmp(p, "&&", 2)) return;
-        }
-        block->condition_kind = COND_CITY_SLOTS;
-    } else if (expr[0] == 's') {
-        ConditionKind kind = COND_UNSUPPORTED;
-        for (char *p = expr;; p += 2) {
-            int array;
-            char op[3];
-            if (sscanf(p, "s%d,%d,%d%2[=>]%d%n", &team, &array, &index, op, &value, &n) != 5 ||
-                (unsigned)team >= 8 || (unsigned)cond->count >= sizeof(cond->indices)) return;
-            bool greater = !strcmp(op, ">");
-            if (!greater && strcmp(op, "==")) return;
-            ConditionKind term;
-            if (array == 0 && (unsigned)index < 128) term = COND_TYPE_LOSSES;
-            else if (team == 0 && array == 2 && (unsigned)index < COUNCIL_VARIABLES && !greater && value == 1) term = COND_FLAGS_SET;
-            else return;
-            if (p != expr && (term != kind || team != cond->team || greater != cond->greater || value != cond->value)) return;
-            kind = term;
-            cond->team = team;
-            cond->value = value;
-            cond->greater = greater;
-            cond->indices[cond->count++] = (uint8_t)index;
-            p += n;
-            if (!*p) break;
-            if (strncmp(p, kind == COND_TYPE_LOSSES ? "||" : "&&", 2)) return;
-        }
-        block->condition_kind = kind;
-    }
-}
-
-static void parse_tro(ScriptState *script, const char *path) {
-    char *text = load_text(path);
-    if (!text) return;
-    ScriptBlock *block = NULL;
-    for (char *line = text; line && *line;) {
-        char *next = strpbrk(line, "\r\n");
-        if (next) {
-            char nl = *next; *next++ = '\0';
-            if (nl == '\r' && *next == '\n') next++;
-        }
-        char token[512]; /* COUN08 block 2 is 334 bytes. */
-        trim_copy(token, script->council ? sizeof(token) : 256, line);
-        if (token[0] == '\0') {
-            line = next;
+static mobj_t         *unit_at(int x, int y) {
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) {
             continue;
         }
-        int id = 0, enabled = 0, c_gt = 0;
-        char kind[16] = { 0 };
-        if (sscanf(token, "%d %15s %d", &id, kind, &enabled) == 3 &&
-            (strcmp(kind, "norm") == 0 || strcmp(kind, "trip") == 0)) {
-            if (script->block_count < (int)(sizeof(script->blocks) / sizeof(script->blocks[0]))) {
-                block = &script->blocks[script->block_count++];
-                memset(block, 0, sizeof(*block));
-                block->id = id;
-                block->trip = strcmp(kind, "trip") == 0;
-                block->c_gt = -1;
-                block->trigger_x = -1;
-                block->trigger_y = -1;
-                block->condition_kind = block->trip ? COND_TRIP_PLAYER_NEAR : COND_UNSUPPORTED;
-                if (script->council) {
-                    /* Zero lives means dormant until setlifes enables this ID. */
-                    block->fired = !enabled;
-                    char *expr = strchr(token, '(');
-                    if (expr && !block->trip) council_condition(block, expr);
-                    line = next;
-                    continue;
-                }
-                block->condition_negated = (enabled == 0);
-                block->cond_type = 0;
-                if (sscanf(token, "%*d %*s %*d (c>%d)", &c_gt) == 1) {
-                    block->c_gt = c_gt;
-                    block->condition_kind = COND_COUNTER_GT;
-                }
-                else if (sscanf(token, "%*d %*s %*d (b(%d,%d)==%d)", &block->cond_a, &block->cond_b, &block->cond_c) == 3)
-                    block->cond_type = 1;
-                else if (sscanf(token, "%*d %*s %*d (s(%d,%d,%d)==%d)", &block->cond_a, &block->cond_d, &block->cond_b, &block->cond_c) == 4)
-                    block->cond_type = 2;
-                else if (sscanf(token, "%*d %*s %*d (c>s(%d,%d,%d))", &block->cond_a, &block->cond_d, &block->cond_b) == 3)
-                    block->cond_type = 3;
-                if (block->cond_type == 2) block->condition_kind = COND_STATE_ARRAY_EQ;
-                else if (block->cond_type == 3) block->condition_kind = COND_COUNTER_GT_STATE;
-                if (block->trip) block->requires_player_near = true;
-                /* Parse condition from block header */
-                const char *cond_start = strchr(token, '(');
-                if (cond_start) {
-                    /* Skip leading parentheses */
-                    while (*cond_start == '(') cond_start++;
-                    /* Find matching close paren */
-                    const char *cond_end = cond_start + strlen(cond_start);
-                    while (cond_end > cond_start && *(cond_end - 1) == ')') cond_end--;
-                    char cond_buf[256];
-                    size_t cond_len = (size_t)(cond_end - cond_start);
-                    if (cond_len < sizeof(cond_buf)) {
-                        memcpy(cond_buf, cond_start, cond_len);
-                        cond_buf[cond_len] = '\0';
-                        /* Strip inner parentheses */
-                        char inner[256];
-                        const char *src = cond_buf;
-                        char *dst = inner;
-                        while (*src && (size_t)(dst - inner) < sizeof(inner) - 1) {
-                            if (*src != '(' && *src != ')') *dst++ = *src;
-                            src++;
-                        }
-                        *dst = '\0';
-                        parse_block_condition(block, inner);
-                    }
-                }
-            }
-        } else if (block && strcmp(token, "end") == 0) {
-            block = NULL;
-        } else if (block) {
-            ScriptCommand cmd;
-            memset(&cmd, 0, sizeof(cmd));
-            int v[32] = { 0 };
-            int parsed = 0;
-            if ((parsed = parse_command_ints(token, "waypoint", v, 31)) >= 3) {
-                if (v[2] > 0 && v[2] <= MAXWAYPOINTS && parsed == 3 + v[2] * 2) {
-                    cmd.type = SCRIPT_CMD_WAYPOINT;
-                    cmd.waypoint.origin = (ivec2_t){ v[0], v[1] };
-                    cmd.waypoint.route.count = v[2];
-                    cmd.waypoint.route.mode = WP_LOOP;
-                    for (int j = 0; j < v[2]; ++j)
-                        cmd.waypoint.route.points[j] = (ivec2_t){ v[3 + j * 2], v[4 + j * 2] };
-                    script_add_command(block, cmd);
-                }
-            } else if (sscanf(token, "msg %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4]) == 5) {
-                cmd.type = SCRIPT_CMD_MSG;
-                cmd.a[0] = v[2];
-                script_add_command(block, cmd);
-            } else if ((parsed = parse_command_ints(token, "reinforce2", v, 31)) >= 5) {
-                add_reinforce_commands(block, SCRIPT_CMD_REINFORCE2, v, parsed);
-            } else if ((parsed = parse_command_ints(token, "reinforce", v, 31)) >= 5) {
-                add_reinforce_commands(block, SCRIPT_CMD_REINFORCE, v, parsed);
-            } else if (sscanf(token, "newtype %d %d %d", &v[0], &v[1], &v[2]) == 3) {
-                cmd.type = SCRIPT_CMD_NEWTYPE;
-                cmd.a[0] = v[0];
-                cmd.a[1] = v[1];
-                cmd.a[2] = v[2];
-                script_add_command(block, cmd);
-                if (block->trigger_x < 0) {
-                    block->trigger_x = v[0];
-                    block->trigger_y = v[1];
-                }
-            } else if (sscanf(token, "bail %d %d", &v[0], &v[1]) == 2) {
-                cmd.type = SCRIPT_CMD_BAIL;
-                cmd.a[0] = v[0];
-                cmd.a[1] = v[1];
-                script_add_command(block, cmd);
-            } else if (sscanf(token, "exomoney %d %d", &v[0], &v[1]) == 2) {
-                cmd.type = SCRIPT_CMD_EXOMONEY;
-                cmd.a[0] = v[0];
-                cmd.a[1] = v[1];
-                script_add_command(block, cmd);
-            } else if (sscanf(token, "newrate %d %d %d", &v[0], &v[1], &v[2]) == 3) {
-                cmd.type = SCRIPT_CMD_NEWRATE;
-                cmd.a[0] = v[0];
-                cmd.a[1] = v[1];
-                cmd.a[2] = v[2];
-                script_add_command(block, cmd);
-            } else if (sscanf(token, "setarray %d c+%d", &v[0], &v[1]) == 2 ||
-                       sscanf(token, "setarray %d (c+%d)", &v[0], &v[1]) == 2) {
-                cmd.type = SCRIPT_CMD_SETARRAY;
-                cmd.a[0] = v[0];
-                cmd.a[1] = -1; /* expression: c+N */
-                cmd.a[2] = v[1];
-                script_add_command(block, cmd);
-            } else if (sscanf(token, "setarray %d %d", &v[0], &v[1]) == 2) {
-                cmd.type = SCRIPT_CMD_SETARRAY;
-                cmd.a[0] = v[0];
-                cmd.a[1] = 0; /* expression: literal */
-                cmd.a[2] = v[1];
-                script_add_command(block, cmd);
-            } else if (sscanf(token, "setlifes %d %d", &v[0], &v[1]) == 2) {
-                cmd.type = SCRIPT_CMD_SETLIFES;
-                cmd.a[0] = v[0];
-                cmd.a[1] = v[1];
-                script_add_command(block, cmd);
-            } else if (getenv("OPEN_RTS_DEBUG_SCRIPT")) {
-                fprintf(stderr, "[dark-colony script] block %d: unknown command: %s\n",
-                        block->id, token);
-            }
+        mobj_t *unit = (mobj_t *)th;
+        if (unit->hp > 0 && !unit->remove && ivec2_equal(DC_OccupiedPosition(unit), (ivec2_t){x, y})) {
+            return unit;
         }
-        line = next;
     }
-    free(text);
+    return NULL;
 }
 
-static void load_city_slot_data(ScriptState *script, const char *map_path) {
-    if (!script || !map_path) return;
-    char scn_path[1024];
-    replace_extension(scn_path, sizeof(scn_path), map_path, ".SCN");
-    FILE *fp = fopen(scn_path, "rb");
-    if (!fp) return;
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
-    if (size <= 0) { fclose(fp); return; }
-    fseek(fp, 0, SEEK_SET);
-    char *text = malloc((size_t)size + 1);
-    if (!text) { fclose(fp); return; }
-    if (fread(text, 1, (size_t)size, fp) != (size_t)size) {
-        free(text); fclose(fp); return;
+static void            reinforce(Context *ctx, const int *args, int count, bool ship) {
+    int             team = args[0];
+    ivec2_t         spot = {args[1], args[2]};
+    DropshipPayload payload[DROPSHIP_MAX_PAYLOAD_TYPES];
+    int             size = 0;
+    if ((unsigned)team > 8 || !L_Contains(ctx->map, spot.x, spot.y)) {
+        return;
     }
-    fclose(fp);
-    text[size] = '\0';
-
-    int current_team = -1;
-    int team_count = 0;
-    bool object_mode = false;
-    int trailing_blanks = 0;
-    char section[32] = { 0 };
-    /* Temporary storage for team data */
-    struct { int active; int race; int ai_slot_count; int ai_slots[2][2];
-             int city_values[12]; int city_value_count; } teams[8] = { 0 };
-
-    for (char *line = text; line && *line;) {
-        char *next = strpbrk(line, "\r\n");
-        if (next) {
-            char nl = *next; *next++ = '\0';
-            if (nl == '\r' && *next == '\n') next++;
-        }
-        char token[256] = { 0 };
-        trim_copy(token, sizeof(token), line);
-        if (line == text || (line == text + 1 && token[0] != '\0')) {
-            /* Skip header lines */
-            line = next;
+    for (int i = 3; i + 1 < count && size < DROPSHIP_MAX_PAYLOAD_TYPES; i += 2) {
+        int type = args[i];
+        int n    = args[i + 1];
+        if (n <= 0 || n > UINT8_MAX || !DC_ScenarioActor(type, DC_PlayerRace(team))) {
             continue;
         }
-        if (token[0] == '\0') {
-            if (team_count >= 8 && !object_mode && ++trailing_blanks >= 2) {
-                object_mode = true;
-                current_team = -1;
-                section[0] = '\0';
+        if (ship) {
+            payload[size++] = (DropshipPayload){type, n};
+        } else {
+            for (int j = 0; j < n; ++j) {
+                if (!DC_SpawnReinforcement(team, spot.x, spot.y, type)) {
+                    break;
+                }
             }
-            line = next;
-            continue;
         }
-        trailing_blanks = 0;
+    }
+    if (size) {
+        DC_StartDropship(team, spot, payload, size);
+    }
+}
 
-        int team = -1, active = 0;
-        if (sscanf(token, "TEAM %d %d", &team, &active) >= 1) {
-            if (team >= 0 && team < 8) {
-                current_team = team;
-                teams[team].active = active != 0;
-                if (team + 1 > team_count) team_count = team + 1;
+static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const int *args, int count) {
+    ScriptState *script = ctx->script;
+    Progress    *p      = &script->progress;
+    level_t     *map    = ctx->map;
+    int          a      = count > 0 ? args[0] : 0;
+    int          b      = count > 1 ? args[1] : 0;
+    int          c      = count > 2 ? args[2] : 0;
+    switch (op) {
+    case MSG: {
+        const char *text = script_message(script, c);
+        if (text && hud) {
+            HU_PushMessage(hud, text, -1);
+        }
+        break;
+    }
+    case BAIL:
+        if (count == 1) {
+            /* the multiplayer map uses a winning player, resolved locally by elimination */
+            break;
+        }
+        p->state = !a ? MISSION_WON : b == 3 ? MISSION_ALLY_LOST : MISSION_LOST;
+        if (getenv("OPEN_RTS_DEBUG_SCRIPT")) {
+            fprintf(stderr, "Dark Colony mission state -> %u (bail %d %d)\n", p->state, a, b);
+        }
+        break;
+    case REINFORCE:
+    case REINFORCE2:
+        reinforce(ctx, args, count, op == REINFORCE);
+        break;
+    case WAYPOINT: {
+        mobj_t *unit = unit_at(a, b);
+        if (unit && c > 0 && c <= MAXWAYPOINTS && count == 3 + c * 2) {
+            unit->waypoints = (waypoints_t){.count = c, .mode = WP_LOOP};
+            for (int i = 0; i < c; ++i) {
+                unit->waypoints.points[i] = (ivec2_t){args[3 + i * 2], args[4 + i * 2]};
+            }
+            unit->attack.target = NULL;
+            P_ClearMove(unit);
+            unit->movement.order_id      = 0;
+            unit->movement.order_arrived = false;
+        }
+        break;
+    }
+    case NEWTYPE: {
+        mobj_t *unit = unit_at(a, b);
+        if (unit) {
+            uint16_t type = DC_ScenarioActor(c, DC_PlayerRace(unit->team));
+            if (type && P_MorphMobj(unit, type)) {
+                unit->native_type_id = (uint16_t)c;
+            }
+        }
+        break;
+    }
+    case SETARRAY:
+        if ((unsigned)a < NATIVE_TYPES) {
+            p->variables[a] = (int16_t)b;
+        }
+        break;
+    case SETLIFES:
+        if ((unsigned)a < TRIGGERS) {
+            p->lives[a] = (uint8_t)b;
+        }
+        break;
+    case EXOMONEY:
+        if ((unsigned)a < 8) {
+            map->exo_income[a] = b;
+        }
+        break;
+    case SETMONEY:
+    case NEWRATE:
+    case NEWRATE2: {
+        resourcevent_t *vent = op == NEWRATE ? vent_at(map, b, c) : vent_at(map, a, b);
+        if (vent) {
+            const dc_skirmish_t *setup = DC_LevelSkirmish(map);
+            if (op == SETMONEY) {
+                vent->amount   = (int)((uint16_t)c * (setup ? setup->quantity : 4) / 4);
+                vent->depleted = false;
             } else {
-                current_team = -1;
+                vent->rate = (op == NEWRATE ? a : c) * (setup ? setup->flow : 4) / 4;
             }
-            object_mode = false;
-            section[0] = '\0';
-            line = next;
-            continue;
+            vent->active = vent->amount > 0 && vent->rate > 0;
         }
-
-        if (token[0] == '%') {
-            trim_copy(section, sizeof(section), token);
-            line = next;
-            continue;
-        }
-
-        if (!object_mode && current_team >= 0 && current_team < 8) {
-            int values[32] = { 0 };
-            int value_count = 0;
-            const char *p = token;
-            while (*p && value_count < 32) {
-                while (isspace((unsigned char)*p)) p++;
-                if (*p == '\0') break;
-                char *end = NULL;
-                long v = strtol(p, &end, 10);
-                if (end == p) break;
-                values[value_count++] = (int)v;
-                p = end;
-            }
-
-            if (strcmp(section, "%Race") == 0) {
-                if (value_count > 0) teams[current_team].race = values[0];
-            } else if (strcmp(section, "%AISlots") == 0) {
-                if (value_count >= 2 && teams[current_team].ai_slot_count < 2) {
-                    int s = teams[current_team].ai_slot_count++;
-                    teams[current_team].ai_slots[s][0] = values[0];
-                    teams[current_team].ai_slots[s][1] = values[1];
-                }
-            } else if (strcmp(section, "%City") == 0) {
-                if (teams[current_team].city_value_count == 0) {
-                    teams[current_team].city_value_count = value_count > 12 ? 12 : value_count;
-                    memcpy(teams[current_team].city_values, values,
-                           (size_t)teams[current_team].city_value_count * sizeof(int));
-                }
-            }
-            line = next;
-            continue;
-        }
-        if (object_mode) break;
-        line = next;
+        break;
     }
-    free(text);
-
-    /* Extract city slot info for each team */
-    script->city_slot_count = 0;
-    for (int t = 0; t < 8; ++t) {
-        if (!teams[t].active) continue;
-        int anchor_x = 0, anchor_y = 0;
-        if (teams[t].ai_slot_count >= 2) {
-            anchor_x = teams[t].ai_slots[1][0];
-            anchor_y = teams[t].ai_slots[1][1];
+    case ALLY:
+    case VISION:
+        DC_SetAlliance(a, b, op == VISION, c != 0);
+        DC_SetAlliance(b, a, op == VISION, c != 0);
+        break;
+    case AI:
+        if ((unsigned)a < 8 && (unsigned)b <= 4) {
+            p->ai[a] = (uint8_t)(b + 1);
         }
-        if (anchor_x == 0 && teams[t].ai_slot_count >= 1) {
-            anchor_x = teams[t].ai_slots[0][0];
-            anchor_y = teams[t].ai_slots[0][1];
+        break;
+    case AIMSG:
+        if ((unsigned)a < 8 && b == 2 && c >= 1 && c <= 4) {
+            if (!DC_ArmyWeights(map, a)) {
+                static const uint8_t defaults[] = {1, 1, 2, 4};
+                memcpy(p->weights[a], defaults, sizeof(defaults));
+            }
+            p->weights[a][c - 1] = (uint8_t)args[3];
         }
-        if (anchor_x == 0) continue;
-        for (int s = 0; s < 5 && script->city_slot_count < 32; ++s) {
-            if (s < teams[t].city_value_count && teams[t].city_values[s * 2] > 0) {
-                CitySlotInfo *info = &script->city_slots[script->city_slot_count++];
-                info->team = t;
-                info->slot = s;
-                info->anchor_x = anchor_x;
-                info->anchor_y = anchor_y;
-                info->race = teams[t].race;
+        break;
+    case DFIDDLE:
+        if ((unsigned)a < 8 && (unsigned)b < 110) {
+            p->dependency[a][b] = c ? 2 : 1;
+        }
+        break;
+    case NOUNDEPLOY:
+        p->no_undeploy = 1;
+        break;
+    case NOPICKUP:
+        if ((unsigned)a < 8) {
+            p->no_pickup |= 1u << a;
+        }
+        break;
+    case FUNKYTOWER:
+        if ((unsigned)a < 8) {
+            p->tower |= 1u << a;
+        }
+        break;
+    case ABDUCT:
+        if ((unsigned)a < 8 && !(p->no_pickup & (1u << a))) {
+            for (int i = 0; i < ctx->count; ++i) {
+                mobj_t *unit = ctx->units[i];
+                if (!unit->remove && unit->hp > 0 && unit->team == a && unit->native_type_id >= 69 && unit->native_type_id <= 76) {
+                    if (a != b && (unsigned)b < 8) {
+                        DC_AssignTeam(unit, b);
+                    } else {
+                        P_RemoveMobj(unit);
+                    }
+                    break;
+                }
             }
         }
+        break;
+    case ARTIFACT:
+        DC_SpawnReinforcement(8, a, b, 63 + P_DC_Random() % 5);
+        break;
+    default:
+        break;
     }
 }
 
-ScriptState *DC_LoadScript(const char *map_path) {
-    if (!map_path) return NULL;
+static void            run(Context *ctx, int id, hudtext_t *hud) {
+    const Trigger *block = &ctx->script->triggers[id];
+    Progress      *p     = &ctx->script->progress;
+    int            stack[STACK_LIMIT];
+    int            top   = 0;
+    if (!p->lives[id] || block->begin == block->end || block->trip != (ctx->entrant != NULL) || p->state != MISSION_ACTIVE) {
+        return;
+    }
+    for (int i = block->begin; i < block->end; ++i) {
+        Instruction ins = ctx->script->code[i];
+        if (top < ins.args) {
+            return;
+        }
+        top -= ins.args;
+        int *args = stack + top;
+        if (ins.op == TEST) {
+            if (!args[0]) {
+                return;
+            }
+            if (getenv("OPEN_RTS_DEBUG_SCRIPT")) {
+                fprintf(stderr, "Dark Colony script block %d fired (%u lives)\n", id, p->lives[id]);
+            }
+            continue;
+        }
+        if (ins.op > TEST) {
+            activate(ctx, hud, ins.op, args, ins.args);
+            continue;
+        }
+        if (top >= STACK_LIMIT) {
+            return;
+        }
+        int a     = ins.args ? args[0] : 0;
+        int b     = ins.args >= 2 ? args[1] : 0;
+        int value = 0;
+        switch (ins.op) {
+        case NUMBER:  value = ins.value; break;
+        case COUNTER: value = p->clock / (WORLD_CLOCK_MS * 16 * RTS_TICRATE); break;
+        case RANDOM:  value = P_DC_Random(); break;
+        case SIDE:    value = ctx->entrant ? ctx->entrant->team : -1; break;
+        case TYPE:    value = ctx->entrant ? ctx->entrant->native_type_id : -1; break;
+        case CITY:    value = (unsigned)a < 8 && (unsigned)b < 5 && (ctx->city[a] & (1u << b)); break;
+        case VENT: {
+            const resourcevent_t *vent = vent_at(ctx->map, a, b);
+            value = vent && vent->amount > 0;
+            break;
+        }
+        case STAT:    value = statistic(ctx, a, b); break;
+        case TSTAT:
+            if ((unsigned)a < 8 && (unsigned)args[2] < NATIVE_TYPES) {
+                value = b == 0 ? p->deaths[a][args[2]] : b == 2 && !a ? p->variables[args[2]] : 0;
+            }
+            break;
+        case OR:      value = a | b; break;
+        case AND:     value = a & b; break;
+        case EQ:      value = a == b; break;
+        case NE:      value = a != b; break;
+        case LT:      value = a < b; break;
+        case GT:      value = a > b; break;
+        case LE:      value = a <= b; break;
+        case GE:      value = a >= b; break;
+        case ADD:     value = a + b; break;
+        case SUB:     value = a - b; break;
+        case MUL:     value = a * b; break;
+        case DIV:
+        case MOD:
+            if (!b) {
+                return;
+            }
+            value = ins.op == DIV ? a / b : a % b;
+            break;
+        default: return;
+        }
+        stack[top++] = (int16_t)value;
+    }
+    if (p->lives[id]) {
+        --p->lives[id];
+    }
+}
+
+ScriptState           *DC_LoadScript(const char *map_path) {
+    if (!map_path) {
+        return NULL;
+    }
     ScriptState *script = calloc(1, sizeof(*script));
-    if (!script) return NULL;
-    script->council = DC_CouncilMap(map_path);
-    char msg_path[1024], tro_path[1024];
-    replace_extension(msg_path, sizeof(msg_path), map_path, ".MSG");
-    replace_extension(tro_path, sizeof(tro_path), map_path, ".TRO");
-    parse_messages(script, msg_path);
-    parse_tro(script, tro_path);
-    if (!script->council) load_city_slot_data(script, map_path);
+    if (!script) {
+        return NULL;
+    }
+    script->progress.version = MISSION_V2;
+    script->progress.council = DC_CouncilMap(map_path);
+    char path[1024];
+    replace_extension(path, sizeof(path), map_path, ".MSG");
+    parse_messages(script, path);
+    replace_extension(path, sizeof(path), map_path, ".TRO");
+    parse_tro(script, path);
+    for (int i = 1; i < TRIGGERS; ++i) {
+        if (!script->triggers[i].trip) {
+            continue;
+        }
+        replace_extension(path, sizeof(path), map_path, ".MTG");
+        blob_t *grid = &script->grid;
+        if (!W_ReadFile(path, grid) || grid->size < 2 || grid->size != 2u + grid->bytes[0] * grid->bytes[1]) {
+            W_FreeFile(grid);
+            ++script->errors;
+        }
+        break;
+    }
     if (getenv("OPEN_RTS_DEBUG_SCRIPT")) {
-        fprintf(stderr, "Dark Colony mission %s: %d messages, %d blocks, %d city slots\n",
-                map_path, script->message_count, script->block_count, script->city_slot_count);
+        fprintf(stderr, "Dark Colony mission %s: %u instructions, %u errors\n", map_path, script->length, script->errors);
     }
     return script;
 }
 
-/* City slot offsets from DC.EXE - same as in w_map.c */
-static const struct { int x; int z; } dc_city_slot_offsets[] = {
-    { -64, 15 }, { 0, 0 }, { 32, 64 }, { 64, 10 }, { -32, 65 }, { 0, 32 }, { 0, 0 },
-};
-
-static fixed2_t city_slot_cell_center(const CitySlotInfo *slot_info) {
-    if (!slot_info) return (fixed2_t){ 0, 0 };
-    int sx = 0, sz = 0;
-    if (slot_info->slot >= 0 && slot_info->slot < 7) {
-        sx = dc_city_slot_offsets[slot_info->slot].x;
-        sz = dc_city_slot_offsets[slot_info->slot].z;
-    }
-    /* anchor + sx * 8 / 256 cells, floored (arithmetic shift). */
-    int cell_x = slot_info->anchor_x + ((sx * 8) >> 8);
-    int cell_y = slot_info->anchor_y + ((sz * 8) >> 8);
-    return fixed2_cell_center((ivec2_t){ cell_x, cell_y });
+unsigned               DC_ScriptErrors(const ScriptState *script) {
+    return script ? script->errors : 1;
 }
 
-static bool building_alive_at_slot(const ScriptState *script, int team, int slot,
-                                    mobj_t *const *units, int unit_count) {
-    fixed2_t expected = (fixed2_t){ 0, 0 };
-    bool found_slot = false;
-    for (int i = 0; i < script->city_slot_count; ++i) {
-        const CitySlotInfo *info = &script->city_slots[i];
-        if (info->team == team && info->slot == slot) {
-            expected = city_slot_cell_center(info);
-            found_slot = true;
-            break;
-        }
+void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t *const *units, int *unit_count, hudtext_t *hud, int dt_ms) {
+    if (!script || !map || !unit_count || script->progress.state != MISSION_ACTIVE || dt_ms <= 0 || !script->length) {
+        return;
     }
-    if (!found_slot) return false;
-    for (int i = 0; i < unit_count; ++i) {
-        const mobj_t *unit = units[i];
-        if (unit->remove || unit->hp <= 0) continue;
-        if (unit->team != (uint8_t)team) continue;
-        fixed2_t pos = fixed3_xy(unit->core.position);
-        if (fixed2_near(pos, expected, FIXED_LIT(1.5))) return true;
+    Context   ctx = {.script = script, .map = map, .units = units, .count = *unit_count};
+    Progress *p   = &script->progress;
+    if (!p->started) {
+        for (int i = 0; i < 8; ++i) {
+            p->income[i] += map->player_resources[i][0];
+        }
+        p->started = 1;
     }
-    return false;
-}
-
-static bool evaluate_condition(const ScriptState *script, const ScriptBlock *block,
-                                mobj_t *const *units, int unit_count) {
-    const CouncilCondition *cond = &block->council_cond;
-    switch (block->condition_kind) {
-    case COND_CITY_SLOTS:
-        /* Each team has one city. Match its modules, including upgrades. */
-        for (int i = 0; i < unit_count; ++i) {
-            const mobj_t *unit = units[i];
-            if (unit->remove || unit->hp <= 0 || unit->team >= 8) continue;
-            unsigned slots = cond->city[unit->team];
-            for (int slot = 0; slots; ++slot, slots >>= 1)
-                if ((slots & 1) && DC_ProductActorMatches(unit->type_id, DC_CityActor(DC_PlayerRace(unit->team), slot)))
-                    return cond->value != 0;
+    p->clock += dt_ms == RTS_TICK_MS ? 1000u : (uint32_t)dt_ms * RTS_TICRATE;
+    const uint8_t *grid = script->grid.bytes;
+    for (int i = 0; i < ctx.count; ++i) {
+        mobj_t *unit = units[i];
+        if (unit->remove || unit->hp <= 0 || unit->team >= 8 || (unit->traits & MF_MISSILE)) {
+            continue;
         }
-        return cond->value == 0;
-    case COND_TYPE_LOSSES:
-        for (int i = 0; i < cond->count; ++i) {
-            int losses = script->state_arrays[cond->team][cond->indices[i]];
-            if (cond->greater ? losses > cond->value : losses == cond->value) return true;
-        }
-        return false;
-    case COND_FLAGS_SET:
-        for (int i = 0; i < cond->count; ++i)
-            if (script->variables[cond->indices[i]] != 1) return false;
-        return true;
-    case COND_TEAM_EMPTY:
-        for (int i = 0; i < unit_count; ++i)
-            if (units[i]->team == cond->team && !units[i]->remove && units[i]->hp > 0) return false;
-        return true;
-    case COND_ALL_BUILDINGS_DESTROYED: {
-        int team = block->building_cond.team;
-        for (int i = 0; i < block->building_cond.slot_count; ++i) {
-            if (building_alive_at_slot(script, team, block->building_cond.slots[i],
-                                       units, unit_count))
-                return false;
-        }
-        return block->building_cond.slot_count > 0;
-    }
-    case COND_UNIT_TYPE_EXISTS: {
-        int team = block->unit_state_cond.team;
-        int type = block->unit_state_cond.type;
-        (void)type;
-        for (int i = 0; i < unit_count; ++i) {
-            const mobj_t *unit = units[i];
-            if (unit->remove || unit->hp <= 0) continue;
-            if (team == 0 && unit->owner != 0) continue;
-            if (team != 0 && unit->owner == 0) continue;
-            if (unit->native_type_id == (uint16_t)type) return true;
-        }
-        return false;
-    }
-    case COND_COUNTER_GT:
-        return block->c_gt >= 0 &&
-               script->elapsed_ms > block->c_gt * SCRIPT_COUNTER_MS;
-    case COND_STATE_ARRAY_EQ:
-        if (block->cond_a >= 0 && block->cond_a < 8 &&
-            block->cond_d >= 0 && block->cond_d < 128)
-            return script->state_arrays[block->cond_a][block->cond_d] == block->cond_c;
-        return false;
-    case COND_COUNTER_GT_STATE:
-        if (script->council)
-            return (unsigned)block->cond_d < COUNCIL_VARIABLES &&
-                script->elapsed_ms > (int64_t)script->variables[block->cond_d] * SCRIPT_COUNTER_MS;
-        if (block->cond_a >= 0 && block->cond_a < 8 &&
-            block->cond_d >= 0 && block->cond_d < 128)
-            return script->elapsed_ms >
-                   script->state_arrays[block->cond_a][block->cond_d] * SCRIPT_COUNTER_MS;
-        return false;
-    case COND_TRIP_PLAYER_NEAR:
-        return true; /* trip is handled by caller before evaluate_condition */
-    case COND_UNSUPPORTED:
-        return false;
-    }
-    return false;
-}
-
-void DC_UpdateScript(ScriptState *script, level_t *map, mobj_t *const *units, int *unit_count, hudtext_t *hud, int dt_ms) {
-    if (!script || !unit_count) return;
-    if (script->state != MISSION_ACTIVE) return;
-    script->elapsed_ms += dt_ms;
-    bool debug_script = getenv("OPEN_RTS_DEBUG_SCRIPT") != NULL;
-    for (int i = 0; i < script->block_count; ++i) {
-        ScriptBlock *block = &script->blocks[i];
-        if (block->fired) continue;
-        if (script->state != MISSION_ACTIVE) break;
-        if (block->condition_kind == COND_UNSUPPORTED) continue;
-        bool fire = false;
-        if (block->trip) {
-            fire = block->trigger_x >= 0 &&
-                   player_near(map, units, *unit_count, block->trigger_x, block->trigger_y);
-        } else {
-            fire = evaluate_condition(script, block, units, *unit_count);
-        }
-        if (block->condition_negated) fire = !fire;
-        if (fire) {
-            if (debug_script) {
-                fprintf(stderr, "Dark Colony script block %d fired (%d commands)\n",
-                        block->id, block->command_count);
+        if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
+            for (int slot = 0; slot < 5; ++slot) {
+                if (DC_ProductActorMatches(unit->type_id, DC_CityActor(DC_PlayerRace(unit->team), slot))) {
+                    ctx.city[unit->team] |= 1u << slot;
+                }
             }
-            execute_script_block(script, block, map, hud);
+        } else if (unit->type_id != MT_CITY_TOWER && (G_UnitHoldsSide(unit) || unit->type_id == MT_VISION_SIGHT)) {
+            ++ctx.troops[unit->team];
+        }
+    }
+    if (grid && grid[0] == map->width && grid[1] == map->height) {
+        for (int i = 0; i < ctx.count; ++i) {
+            mobj_t *unit = units[i];
+            if (unit->remove || unit->hp <= 0 || unit->team >= 8 || !(unit->traits & MF_MOBILE) || (unit->traits & MF_MISSILE) || unit->type_id == MT_DROPSHIP) {
+                continue;
+            }
+            ivec2_t cell = DC_OccupiedPosition(unit);
+            if (!L_Contains(map, cell.x, cell.y)) {
+                continue;
+            }
+            unsigned at       = (map->height - 1 - cell.y) * map->width + cell.x;
+            unsigned previous = unit->trip_cell;
+            unit->trip_cell = (uint16_t)(at + 1);
+            if (previous && previous != unit->trip_cell && grid[at + 2] && grid[at + 2] < TRIGGERS) {
+                ctx.entrant = unit;
+                run(&ctx, grid[at + 2], hud);
+            }
+        }
+    }
+    ctx.entrant = NULL;
+    for (int id = 0; id < TRIGGERS; ++id) {
+        if (p->lives[id]) {
+            run(&ctx, id, hud);
         }
     }
 }
 
-MissionState DC_ScriptState(const ScriptState *script) {
-    return script ? script->state : MISSION_ACTIVE;
+MissionState           DC_ScriptState(const ScriptState *script) {
+    return script ? (MissionState)script->progress.state : MISSION_ACTIVE;
 }
 
-bool DC_ScriptDecidesOutcome(const ScriptState *script) {
-    for (int i = 0; script && i < script->block_count; ++i)
-        for (int j = 0; j < script->blocks[i].command_count; ++j) {
-            const ScriptCommand *cmd = &script->blocks[i].commands[j];
-            if (cmd->type == SCRIPT_CMD_BAIL && (unsigned)cmd->a[0] <= (script->council ? 3u : 1u)) return true;
-        }
-    return false;
+bool                   DC_ScriptDecidesOutcome(const ScriptState *script) {
+    return script && script->outcome;
 }
 
-void DC_FreeScript(ScriptState *script) {
-    free(script);
+void                   DC_FreeScript(ScriptState *script) {
+    if (script) {
+        W_FreeFile(&script->grid);
+        free(script->code);
+        free(script);
+    }
 }

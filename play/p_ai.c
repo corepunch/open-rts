@@ -192,7 +192,13 @@ static void ai_tick_harvesting(AiContext *ctx, AiTeamState *team, int owner,
 }
 
 bool P_AiIsAlly(const level_t *map, const AiTeamState *team, int owner, const mobj_t *other) {
+#ifdef RTS_MODULE_DARK_COLONY
+    if (!map->native_data && !map->player_teams) {
+        return P_AreAllegiancesAllied(other->allegiance, team->allegiance);
+    }
+#else
     if (!map->player_teams) return P_AreAllegiancesAllied(other->allegiance, team->allegiance);
+#endif
     const uint32_t *allies = G_AllianceMasks(map);
     return other->owner == owner || (other->team < 8 &&
         (allies[owner] & (UINT32_C(0x40000000) >> other->team)));

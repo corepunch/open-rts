@@ -13,6 +13,11 @@
 #include <limits.h>
 
 void P_AddResource(level_t *map, int owner, int resource, int amount) {
+#ifdef RTS_MODULE_DARK_COLONY
+    if (!resource) {
+        DC_RecordIncome(map, owner, amount);
+    }
+#endif
     int *slot = &map->player_resources[owner][resource];
     int64_t value = (int64_t)*slot + amount;
     *slot = value < 0 ? 0 : value > INT_MAX ? INT_MAX : (int)value;
@@ -591,6 +596,11 @@ static bool P_CanDamage(const mobj_t *attacker, const mobj_t *victim) {
     uint8_t reach = weapon ? weapon->targets : 0;
     if (reach && !(reach & ((victim->traits & MF_FLY) ? MOBJ_TARGET_AIR : MOBJ_TARGET_GROUND)))
         return false;
+#ifdef RTS_MODULE_DARK_COLONY
+    if (weapon && !weapon->projectile_type && !DC_DirectFactor(attacker, victim)) {
+        return false;
+    }
+#endif
     const mobjtype_t *shot = weapon ? mobj_type(weapon->projectile_type) : NULL;
     if (!shot) return true;
     unsigned armor = victim->info ? victim->info->armor_class : 0;
@@ -786,6 +796,12 @@ mobj_t *P_AttackTarget(const mobj_t *attacker) {
 /* Doom's damage source wakes the victim and becomes its target. Keep an
  * existing live enemy so repeated hits do not restart its pursuit. */
 void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
+#ifdef RTS_MODULE_DARK_COLONY
+    /* the move-only stance must survive damage en route (HTRAIN2) */
+    if (target->move_only && P_HasMoveOrder(target)) {
+        return;
+    }
+#endif
 #ifdef RTS_MODULE_WARCRAFT_2
     if ((target->move_only && target->w2.march != W2_ADVANCE && P_HasMoveOrder(target)) || target->harvest.phase != HARVEST_PHASE_NONE || target->w2.repair.target || target->w2.build_phase || target->w2.cast.spell || target->w2.ground.active || !P_CanTarget(target, source)) {
         return;
@@ -928,6 +944,11 @@ mobj_t *P_SpawnMissile(mobj_t *source, mobj_t *target, uint16_t type) {
 
 void P_ExplodeMissile(mobj_t *missile) {
     if (!missile || missile->remove) return;
+#ifdef RTS_MODULE_DARK_COLONY
+    if (DC_SecondaryImpact(missile)) {
+        return;
+    }
+#endif
     missile->core.momentum = fixed3_zero();
     if (!gameinfo || !gameinfo->mobjinfo || missile->type_id >= gameinfo->mobj_type_count) {
         P_RemoveMobj(missile);
@@ -987,6 +1008,14 @@ void A_Explode(mobj_t *actor) {
 /* A type that stands still by nature (a sieged tank) may deploy back; a
  * mobile one only while it still moves, so a deploy in progress holds. */
 bool P_Deploy(mobj_t *actor) {
+#ifdef RTS_MODULE_DARK_COLONY
+    if (actor && !actor->remove && actor->hp > 0 && actor->info && DC_UseAbility(actor)) {
+        return true;
+    }
+    if (!DC_CanDeploy(actor)) {
+        return false;
+    }
+#endif
     if (!actor || actor->remove || actor->hp <= 0 || !actor->info ||
         !actor->info->deploy.state || !actor->info->deploy.type ||
         actor->core.state_id == actor->info->deploy.state ||
@@ -1020,8 +1049,9 @@ static int weapon_hit(mobj_t *attacker, const weapondef_t *weapon, mobj_t *victi
     if (gameinfo->hit_damage && damage > 0) damage = gameinfo->hit_damage(attacker, weapon, victim, damage, divisor);
     else damage /= divisor;
 #ifdef RTS_MODULE_DARK_COLONY
-    /* The immediate fallback stands in for a native direct-impact shot. */
-    damage = DC_DefendedDamage(victim, damage);
+    /* DC.EXE 0x43df4c applies class, impact and armor in sequence */
+    damage = (int)(((int64_t)damage * DC_DirectFactor(attacker, victim)) >> 8);
+    damage = DC_DefendedDamage(victim, DC_ImpactDamage(attacker, damage));
     if (damage > 0) damage = DC_DaylightDamage(attacker, damage);
 #endif
     return damage;
@@ -1168,6 +1198,11 @@ void A_Attack(mobj_t *unit) {
 }
 
 void A_Look(mobj_t *unit) {
+#ifdef RTS_MODULE_DARK_COLONY
+    if (unit && unit->type_id != MT_DROPSHIP && unit->special.bombard) {
+        return;
+    }
+#endif
 #ifdef RTS_MODULE_WARCRAFT_2
     if (unit && (unit->w2.cast.spell || unit->w2.repair.target)) return;
 #endif
@@ -1206,6 +1241,11 @@ void A_Look(mobj_t *unit) {
     } else unit->core.angle = desired;
     int attack_state = gameinfo->mobjinfo[unit->type_id].missilestate;
     if (attack_state != gameinfo->null_state) P_SetMobjState(unit, attack_state);
+#ifdef RTS_MODULE_DARK_COLONY
+    else if (unit->type_id >= MT_VATO) {
+        P_Attack(unit);
+    }
+#endif
     else if ((unit->traits & MF_FLY) && unit->info->attack.projectile_type)
         P_Attack(unit); /* Native bombers have no FIRE animation. */
 }
@@ -1317,8 +1357,7 @@ static void tick_missile(mobj_t *missile) {
                 if (hit) {
                     int damage = missile_damage(missile, hit);
 #ifdef RTS_MODULE_DARK_COLONY
-                    damage = DC_DaylightDamage(missile->target,
-                                               DC_DefendedDamage(hit, damage));
+                    damage = DC_DaylightDamage(missile->target, DC_DefendedDamage(hit, DC_ImpactDamage(missile->target, damage)));
 #endif
                     P_DamageMobj(hit, missile->target, damage);
                     P_ExplodeMissile(missile);

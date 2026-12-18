@@ -29,7 +29,9 @@ int main(void) {
             assert(!guard->remove && guard->hp == guard->max_hp);
             ivec2_t cell = fixed2_cell(position);
             assert(L_Contains(&level, cell.x, cell.y));
-            if (tic >= RTS_TICRATE) assert(guard->waypoints.count == 2);
+            /* c > 0 becomes true at sixteen 66 ms ticks */
+            int clock = (tic + 1) * 1000 / (RTS_TICRATE * WORLD_CLOCK_MS);
+            assert(guard->waypoints.count == (clock >= 16 ? 2 : 0));
             assert(!guard->attack.target);
         }
     }

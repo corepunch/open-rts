@@ -215,6 +215,10 @@ static int test_feature_toggles(void) {
         REQUIRE(model, "skirmish loads");
         P_AiSetFeatures(rts_game_model_ai(model), cases[i].features);
         for (int owner = 0; owner < 8; ++owner) level.exo_income[owner] = 0; /* Only purchases move credits. */
+        /* production in isolation has no mining or passive income */
+        if (cases[i].features == AI_FEATURE_PRODUCTION) {
+            level.player_resources[1][0] = 30000;
+        }
         census_t before_h, before; census(0, &before_h); census(1, &before);
         log_t log; init_log(&log);
         REQUIRE(fast_forward(model, 15 * 60, &log), "fifteen simulated minutes run");
@@ -327,7 +331,7 @@ static int test_determinism(void) {
     return 0;
 }
 
-static int test_campaign_untouched(void) {
+static int test_campaign_roles(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN02.MAP"};
     REQUIRE(model && rts_game_model_load(model, &config), "campaign mission loads");
@@ -337,9 +341,12 @@ static int test_campaign_untouched(void) {
     REQUIRE(fast_forward(model, 4 * 60, &log), "four simulated minutes run");
     for (int o = 0; o < 8; ++o) {
         const AiStats *s = P_AiStats(rts_game_model_ai(model), o);
-        REQUIRE(s->thinks == 0 && s->purchases == 0 && s->waves == 0,
-                "scripted missions are not driven by the skirmish AI");
-        REQUIRE(log.ai_purchase[o] == 0 && log.ai_wave[o] == 0 && log.ai_defense[o] == 0, "no AI events in a mission");
+        if (o == 3 || o == 4) {
+            REQUIRE(s->thinks > 0, "HUMAN02 assigns strategic AI to teams 3 and 4");
+        } else {
+            REQUIRE(s->thinks == 0 && s->purchases == 0 && s->waves == 0, "passive guards keep their script");
+            REQUIRE(log.ai_purchase[o] == 0 && log.ai_wave[o] == 0 && log.ai_defense[o] == 0, "no AI events for passive teams");
+        }
     }
     rts_game_model_destroy(model);
     return 0;
@@ -396,7 +403,7 @@ int main(void) {
     rc |= test_defense();
     rc |= test_allies();
     rc |= test_determinism();
-    rc |= test_campaign_untouched();
+    rc |= test_campaign_roles();
     rc |= test_map_sweep();
     if (!rc) puts("PASS: skirmish AI builds, attacks, scales AI+ income, honors toggles and alliances");
     return rc;
