@@ -562,6 +562,10 @@ static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
         /* Stagger owners so one tick never thinks for every player. */
         bool think    = (ctx->think_counter + t) % interval == 0;
         bool scripted = game->script && game->script(ctx, map, t, units, unit_count, think);
+        bool produce = !scripted && (ctx->features & AI_FEATURE_PRODUCTION);
+        if (produce && game->production_tick && game->production_tick(ctx, map, t)) {
+            produce = false;
+        }
         if (!think) {
             continue;
         }
@@ -574,7 +578,7 @@ static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
         if (ctx->features & AI_FEATURE_ATTACK) P_AiSendScout(ctx, team, t, map, units, unit_count);
         if (ctx->features & AI_FEATURE_ECONOMY)
             ai_tick_harvesting(ctx, team, t, map, units, unit_count);
-        if (!scripted && (ctx->features & AI_FEATURE_PRODUCTION)) {
+        if (produce) {
             ai_tick_production(ctx, team, t, map, elapsed_ms);
         }
         if (ctx->features & AI_FEATURE_DEFENSE)

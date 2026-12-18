@@ -1734,8 +1734,10 @@ uint16_t read_u16_le(const uint8_t *p);
 int32_t read_i32_le(const uint8_t *p);
 uint32_t read_u32_le(const uint8_t *p);
 
-bool W_ReadFile(const char *path, blob_t *out);
-void W_FreeFile(blob_t *blob);
+/* optional read-only fallback for legacy file names */
+const char *W_AlternatePath(const char *path);
+bool        W_ReadFile(const char *path, blob_t *out);
+void        W_FreeFile(blob_t *blob);
 SDL_Surface *W_LoadImage(const char *path);
 /* Decode a BMP or PCX into one indexed spritesheet cell. Owns the lump pixels. */
 bool W_LoadIndexedSheet(const char *path, spritesheet_t *out);
@@ -2932,8 +2934,9 @@ bool R_CanAfford(int owner, const StaticProductDefinition *product);
 
 typedef struct AiGameInterface {
     const char *name;
-    uint32_t features; /* AiFeature mask the game enables. */
-    int think_interval_tics; /* Zero uses AI_THINK_INTERVAL_TICKS. */
+    uint32_t    features;            /* AiFeature mask the game enables. */
+    int         think_interval_tics; /* zero uses AI_THINK_INTERVAL_TICKS */
+    bool        after_mission;       /* use the interactive order for scenario-sensitive decisions */
     /* AiLevel of an owner; AI_LEVEL_NONE owners are skipped entirely. */
     int  (*player_level)(const level_t *map, int owner);
     /* Optional override of the owner's goal ladder. NULL builds it from
@@ -2993,6 +2996,8 @@ typedef struct AiGameInterface {
     /* Optional. The map's start locations, where enemy bases may stand;
      * fills up to cap and returns the count. Enables the doctrine's scout. */
     int  (*starts)(const level_t *map, fixed2_t *out, int cap);
+    /* true handles production for this tick, leaving wave timing independent */
+    bool (*production_tick)(struct AiContext *ctx, level_t *map, int owner);
     /* optional per-tic scenario program. True owns production and waves for this seat. */
     bool (*script)(struct AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 } AiGameInterface;

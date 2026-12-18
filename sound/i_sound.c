@@ -286,7 +286,14 @@ sfxsample_t *I_LoadPCM(const void *bytes, size_t size, int rate, int channels, i
 
 sfxsample_t *I_LoadSample(const char *path) {
     if (!mixbuffer) return NULL;
-    sfxsample_t *sample = load_sample(SDL_RWFromFile(path, "rb"));
+    SDL_RWops *file = SDL_RWFromFile(path, "rb");
+    if (!file) {
+        const char *found = W_AlternatePath(path);
+        if (found) {
+            file = SDL_RWFromFile(found, "rb");
+        }
+    }
+    sfxsample_t *sample = load_sample(file);
     if (!sample) fprintf(stderr, "warning: sound %s: %s\n", path, SDL_GetError());
     return sample;
 }
