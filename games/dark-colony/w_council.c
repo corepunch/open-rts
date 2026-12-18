@@ -5,7 +5,7 @@
 #include <strings.h>
 
 /* Keep the original table intact even in a combined installation. Only
- * expansion maps consume the additional rows of the 118-entry retail file. */
+ * expansion maps consume the additional rows of the DC_TYPE_COUNCIL_COUNT-entry retail file. */
 static const char *council_table(const char *path) {
     if (!path) return NULL;
     const char *dir = strstr(path, "/SCENARIO/AEROGEN/");
@@ -19,13 +19,13 @@ bool DC_CouncilMap(const char *path) {
     FILE *file = table ? fopen(table, "r") : NULL;
     if (!file) return false;
     int count;
-    bool ok = fscanf(file, "%d", &count) == 1 && count == 118;
+    bool ok = fscanf(file, "%d", &count) == 1 && count == DC_TYPE_COUNCIL_COUNT;
     fclose(file);
     return ok;
 }
 
 uint16_t DC_CouncilActor(int native_type) {
-    if (native_type < GAMESTAT_UNIT_COUNT || native_type >= 118 || !gameinfo || gameinfo->sprite_count != NUM_COUNCIL_SPRITES)
+    if (native_type < GAMESTAT_UNIT_COUNT || native_type >= DC_TYPE_COUNCIL_COUNT || !gameinfo || gameinfo->sprite_count != NUM_COUNCIL_SPRITES)
         return MT_NULL;
     for (int i = num_actor_types - 1; i >= 0 && actor_types[i].id >= MT_VATO; --i)
         if (actor_types[i].native_type_id == native_type) return actor_types[i].id;
@@ -41,14 +41,13 @@ bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors,
     FILE *file = fopen(table, "r");
     if (!file) return errno == ENOENT;
 
-    /* Only the campaign objects with known SCN or reinforcement semantics
-     * have actor rows. In particular CARA uses the shared CARR sheet, while
-     * the stationary transmitter and the mobile robot both name SCID. */
+    /* the last twelve actors follow the expansion table. Four prototypes
+     * share CARR, and the stationary transmitter shares SCID with the robot. */
     char line[256];
     int row = 0, expected = 0;
-    int index = count - (MT_HUMAN_COMMANDER - MT_VATO);
+    int index = count - (DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT);
     bool ok = index >= 0 && fgets(line, sizeof(line), file) &&
-              sscanf(line, "%d", &expected) == 1 && expected == 118;
+              sscanf(line, "%d", &expected) == 1 && expected == DC_TYPE_COUNCIL_COUNT;
     while (ok && fgets(line, sizeof(line), file)) {
         const char *start = line + strspn(line, " \t");
         if (!isalpha((unsigned char)*start)) continue;
@@ -70,7 +69,12 @@ bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors,
         actor->speed = DC_SPEED(speed);
         actor->traits = MF_RENDERABLE | MF_SELECTABLE;
         if (speed) actor->traits |= MF_MOBILE;
-        if (layer == 2) actor->traits |= MF_FLY;
+        if (layer == DC_ARMOR_AIR) {
+            actor->traits |= MF_FLY;
+        }
+        if (native_type == DC_TYPE_PIMP_TOWER) {
+            actor->traits = MF_RENDERABLE;
+        }
         actor->sight.day = day;
         actor->sight.night = night;
         DC_ConfigureWeapon(actor, weapon);

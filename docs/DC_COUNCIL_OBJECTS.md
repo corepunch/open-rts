@@ -41,11 +41,11 @@ the original delays 13, 13 and 6 give 5, 4 and 2 engine tics.
 
 The table calls 117 a transmitter but explicitly names SCID and gives zero
 speed. It gets that stationary pose. No link to TRAN.FIN is established.
-Eleven type 110 records in COUN04 have team −1 and a distinct final field 9.
-Their placement semantics remain unknown. Types 112 and 114–116 have no
+The eleven type 110 records in COUN04 register sources of 57 snakes.
+AERO08 selects type 112 through its tower flags. Types 114–116 have no
 verified initial placements or reinforcement payloads in these 16 missions.
-Special abilities, AI behaviour and combat stats for the new actors remain
-unverified. Animation labels alone do not establish those rules.
+See [wildlife and expansion objects](DC_EXE_FINDINGS.md#wildlife-and-expansion-objects)
+for the code paths and the additional actor definitions.
 
 ## Verification
 

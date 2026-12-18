@@ -519,6 +519,7 @@ const uint32_t dc_random_table[256] = {0};
 void A_Explode(mobj_t *unit) { (void)unit; }
 void A_Deploy(mobj_t *unit) { (void)unit; }
 void A_DC_ArtilleryExplode(mobj_t *unit) { (void)unit; }
+void A_DC_Artifact(mobj_t *unit)         { (void)unit; }
 void A_DC_ReaperDeath(mobj_t *unit) { (void)unit; }
 void A_DC_Arrive(mobj_t *unit) { (void)unit; }
 void A_DC_BuildingStand(mobj_t *unit) { (void)unit; }
@@ -582,19 +583,22 @@ static int assert_exploiter_16_direction_states(void) {
 }
 
 static int assert_generated_mobj_table_coverage(void) {
-    /* new scenario actors follow the legacy expansion IDs and use base sprites */
+    /* the saved type ranges include two groups of expansion-only objects */
     if (game_info.mobjinfo != mobjinfo || MT_SCOUT_BOMB + 1 != MT_VATO || game_info.mobj_type_count != NUMMOBJTYPES || game_info.sprite_count != NUMSPRITES || game_info.state_count != NUM_DC_STATES) {
         return fail("base game object, sprite and state boundaries");
     }
-    for (int type = MT_HUMAN_COMMANDER; type < NUMMOBJTYPES; ++type) {
+    for (int type = MT_HUMAN_COMMANDER; type < MT_SNAK; ++type) {
         int state = mobjinfo[type].spawnstate;
         if (state <= S_NULL || state >= NUM_DC_STATES || states[state].sprite >= NUMSPRITES) {
             return fail("scenario actor without a base sprite");
         }
     }
-    for (int type = MT_VATO; type < MT_HUMAN_COMMANDER; ++type) {
+    for (int type = MT_VATO; type < NUMMOBJTYPES; ++type) {
+        if (type >= MT_HUMAN_COMMANDER && type < MT_SNAK) {
+            continue;
+        }
         int state = mobjinfo[type].spawnstate;
-        if (state < NUMSTATES || state >= NUM_COUNCIL_STATES) {
+        if (type < MT_HUMAN_COMMANDER ? state < NUMSTATES || state >= NUM_COUNCIL_STATES : state < NUM_DC_V2_STATES || state >= NUM_DC_STATES) {
             return fail("Council Wars object without expansion spawn state");
         }
         int sprite = states[state].sprite;

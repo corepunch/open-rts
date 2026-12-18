@@ -60,7 +60,7 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
     if (!W_ReadFile(path, &file)) return false;
     uint32_t hash = checksum(file.bytes, file.size);
     W_FreeFile(&file);
-    const int count = version >= 2 ? NUM_DC_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
+    const int count = version >= 3 ? NUM_DC_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
     for (int i = 0; i < count; ++i) {
         const state_t *state = &states[i];
         int fields[] = {i, state->sprite, state->frame, state->count, state->tics,
@@ -80,7 +80,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version != 1 && save->version != 2) ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 3) ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -112,9 +112,9 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         if (!object->id || !type_info(object->type_id) || !G_SavedObjectValid(object) || object->info || object->target ||
             object->attack.target || object->harvest.base || object->production ||
             object->thinker.next || object->thinker.prev || object->thinker.function ||
-            object->owner >= 8 || object->team >= 16 || object->core.state_id < 0 ||
+            (object->owner >= DC_PLAYER_COUNT && (object->owner != DC_TEAM_WILDLIFE || object->team != DC_TEAM_WILDLIFE || object->type_id < MT_SALY || object->type_id > MT_SNAK)) || object->team >= 16 || object->core.state_id < 0 ||
             object->core.state_id >= NUM_DC_STATES ||
-            (!council && ((object->type_id >= MT_VATO && object->type_id < MT_HUMAN_COMMANDER) || (object->core.state_id >= NUMSTATES && object->core.state_id < NUM_COUNCIL_STATES))) || object->waypoints.count < 0 ||
+            (!council && (object->type_id >= MT_SNAK || (object->type_id >= MT_VATO && object->type_id < MT_HUMAN_COMMANDER) || (object->core.state_id >= NUMSTATES && object->core.state_id < NUM_COUNCIL_STATES))) || object->waypoints.count < 0 ||
             object->waypoints.count > MAXWAYPOINTS || object->movement.path.count < 0 ||
             object->movement.path.count > NAV_MAX_WAYPOINTS) goto fail;
         for (int j = 0; j < i; ++j) {
@@ -145,7 +145,7 @@ bool DC_SaveInfo(const char *path, dc_saveinfo_t *info) {
 bool DC_SaveGame(const char *path, const char *name, const app_t *app,
                  const AiContext *ai, const hudtext_t *hud) {
     if (netgame || !level.map_path[0] || !level.blocked || !level.sight.cells) return false;
-    save_t save = {.magic = "ORTSDC1", .version = 2, .header_size = sizeof(save),
+    save_t save = {.magic = "ORTSDC1", .version = 3, .header_size = sizeof(save),
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
@@ -235,16 +235,16 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
         mobj_t *unit = objects[i];
         if (save.version == 1) {
             unit->trip_cell  = 0;
-            unit->capturable = 0;
+            unit->capturable = DC_CAPTURE_NONE;
             if (unit->core.sprite_id >= SPR_ARTF) {
                 unit->core.sprite_id += NUMSPRITES - SPR_ARTF;
             }
         }
-        if (save.version == 1 && !save.info.skirmish && unit->team < 8 && unit->allegiance != ALLEGIANCE_NEUTRAL) {
+        if (save.version == 1 && !save.info.skirmish && unit->team < DC_PLAYER_COUNT && unit->allegiance != ALLEGIANCE_NEUTRAL) {
             unit->owner = unit->team;
         }
-        if (save.version == 1 && unit->native_type_id >= 69 && unit->native_type_id <= 76) {
-            unit->type_id = unit->native_type_id < 73 ? MT_HUMAN_COMMANDER : MT_GRAY_COMMANDER;
+        if (save.version == 1 && unit->native_type_id >= DC_TYPE_HUMAN_COMMANDER && unit->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
+            unit->type_id = unit->native_type_id < DC_TYPE_GRAY_COMMANDER ? MT_HUMAN_COMMANDER : MT_GRAY_COMMANDER;
             unit->speed   = type_info(unit->type_id)->speed;
         }
         unit->info = type_info(unit->type_id);

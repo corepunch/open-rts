@@ -8369,3 +8369,112 @@ The test orders a worker, waits beyond the deadline and verifies active
 play. It also checks the no-build defeat and rebuilds the destroyed Exo
 Center in HUMAN02 via the model interface. Neither path permits double
 charging. No repair of a damaged standing slot is asserted here.
+
+## Wildlife, artifacts and resource extraction (2026-12-18)
+
+This section uses the Russian DC.EXE and English EXP.EXE fingerprints
+under [combined campaigns](#combined-campaigns-combat-and-multiplayer-2026-12-18).
+The evidence comes from their supplied game files, the EXP Watcom symbols,
+the disassembly and local engine tests. The earlier limits on creature
+placement, tower selection, resource theft and artifact activation are
+superseded below. Original DirectPlay and CD save formats remain outside
+the open-rts save and LAN protocols.
+
+### Wildlife and expansion objects
+
+**Confirmed.** EXP `mobiles_init` at 0x42700a–0x42702b sends SCN records
+with side -1 to `renat_source_register` at 0x4586ba. ECX holds the fifth
+field. The last field is not the population. There are up to 25 records
+of 40 bytes, each with a count under ten. `Tick` at 0x42347c and 0x4234d3
+runs `renat_handle` at 0x4588d1 every eight native ticks. An uninitialized
+source fills every slot using side 9. `set_troop_around` at 0x425bcf calls
+`find_clear_spot` at 0x4259de, expanding by square, X then Y, checking the
+ground and flight layers separately. A surviving wild creature rolls for
+a destination with mask 3, then uses two low nibbles minus seven as
+relative coordinates. A source rolls for one replacement with mask 127.
+The replacement exits the whole handler. Recruitment preserves the
+source reference. EXP `Acquire_Target_Range` at 0x44a817 has a separate
+sight rule for side 9 and excludes sides 8 and 9 from automatic targeting.
+
+**Implementation.** The actor retains a source ID in the previous fixed
+dropship payload area. Restoring a game reconstructs counts from living
+actors. The engine uses its own path planner and the animal's sight range.
+It skips an out-of-bounds destination and preserves a current attack.
+These details differ from the original retry and guard state machines.
+COUN04 has 11 groups of 4, 3, 5, 8, 6, 5, 4, 4, 6, 7 and 5 snakes.
+The campaign test checks each group, removes one creature and exercises
+replacement across random table phases. A ground squad now has to cross
+the northern corridor while the snakes are present.
+
+All 12 extra GAMESTAT rows, 106 through 117, have engine types. EXP
+`activate` at 0x455b2d sets team +0x28 relative to game +0xb98.
+`Sync_Building` at 0x45f71a–0x45f72b replaces type 81 with 112 for those
+teams. AERO08 marks teams 3, 6 and 4. The port updates a standing tower
+when the script runs. The exact retail redraw boundary remains unknown.
+PIMPTOWRSTAND0 starts at FIN frame 0. CARR.FIN contains the four stand
+labels at 0, 16, 32, 48 and move labels at 64, 80, 96, 112. CARB.FIN
+has their death labels at 16, 37, 58, 79. The SCN survey found no
+original mission placing the final three variants.
+
+### Five deployable artifacts
+
+**Confirmed.** EXP `deploy_check` at 0x41f398 exempts types 63–65 from
+the city distance check. Types 66–67 still use it. `start_deploying` at
+0x41f551 and `object_deploying` at 0x420c84 dispatch these effects.
+
+| Native row | Original behavior and evidence |
+|---|---|
+| 63 LENS | Gun 46 has 8000 damage, class 6 and BOOMSTAT row 11. Its 7 by 7 percentages match the mine kernel. LENSDIE0 spans FIN frames 81–117. |
+| 64 MAKT | 0x41f22c lowers the source by twice the native speed before deployment. 0x41fb6e scans both layers within seven cells per axis. 0x41f819 and 0x41fa31 attract mobile objects using the 8.8 Manhattan norm. The step uses 65536 divided by the remaining distance capped at 1024, then divides the vector product by 512. Objects disappear below 256. |
+| 65 LUNA | 0x41fcd2 writes 25 plus five random bits to object +0xd0 within the same square. 0x44ad63 bypasses alliance filtering during acquisition. 0x422b3b–0x422b6c decrements +0xd0 and the inspiration timer +0xd6 every 16 native ticks. |
+| 66 HYYK | 0x42084e creates four copies alongside the source. 0x42058d descends before bouncing. Contact costs 400 HP, except for a city module with at most 600 HP. The next direction changes by 48–79 heading units after 4 or 12 steps or a collision. The 33rd bounce ends the flight. |
+| 67 TEKT | 0x4203cf visits the square of radius 128, in X then Y order, ground before air. Creatures on side 9 join the deploying team. The budget reads the troop ceiling at game +0x528 and stat 6. |
+
+**Port decisions.** The attack animation action fires on its first
+image only. In particular SARGFIREA0 previously hit on every image.
+The port uses standard damage and death processing for ricochets and
+the map's actual bounds for motion. Maktor excludes transport flights.
+LunaTek changes target acquisition. The exact native missile targeting,
+corpse effects, angular variants and sound timing still need runtime
+comparison. `test_support_combat` runs the five activations, checks allies,
+edge distances, both layers, the building damage threshold and expiry.
+
+### Extractors and siphons
+
+**Disproven.** SARGSTL and PSYCSTL are resource siphon modes.
+`get_close_mine` at 0x420a00 inspects offsets 0 through 11 and tangents
+-22 through 22. It requires a visible extractor of a different owner.
+`object_deploying` at 0x42107e–0x4210b3 binds types 77 and 78 to types
+47 and 48. A second siphon cannot take the occupied slot.
+`stealing_check` at 0x41bdc7 releases a missing or undeployed target.
+The snapshots use the original SARGSTLSTAND14 and PSYCSTLSTAND14 poses.
+
+`object_venting` at 0x41b86f scales the yield, splits it with integer
+division when tapped, and deducts the full scaled yield. Both recipients
+require their own city slot zero. At the final extraction threshold the
+worker takes 270 damage. The port uses its live harvest phase as the
+deployed indicator. The original passive attachment countdown in
+`vent_check` at 0x41b4ab and the exact deploy and retract transitions
+have not been matched frame for frame.
+
+The ALIEN11 test frees the two Gorrem, uses the enemy's extractors to
+finance the first Brozaar and then attacks the human base. The focused
+economy test covers an odd flow of 25, two shares of 12, refusal of a
+second link and restoration of production when the link is broken.
+
+### Reproduction
+
+Use the combined installation as `data/DCOLONY` and both SDL dummy drivers.
+The ordinary route tests use scenario knowledge for targeting. They issue
+movement, stance, deployment, harvesting, recruitment and purchase orders.
+They never inject resources, delete objectives, alter AI or force outcomes.
+The separate trigger fixtures inject events and stay out of the victory
+count. Save version 3 appends state IDs while keeping the actor stride.
+An original version 2 COUN04 snapshot at tick 150 loaded under version 3.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make test-dark-colony
+make test-dark-colony-campaign TEST_JOBS=4
+build/bin/tests/dark-colony/test_campaign --play=ALIEN11.MAP
+```

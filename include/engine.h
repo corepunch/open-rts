@@ -1293,6 +1293,10 @@ int G_WeaponCooldown(const mobj_t *unit, const weapondef_t *weapon, int cooldown
 /* False when a viewer (owner and ally row `team`, 8 for none) must not see
  * `target` whatever the fog says: units aboard a ship. */
 bool G_ViewerSees(const mobj_t *target, int owner, int team);
+/* sight for observers without a player fog plane */
+bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target);
+/* return true to handle the extraction cycle once a worker reaches its deposit */
+bool G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent);
 /* An order to harvest at a position over resolved units; true when the game
  * handles it itself (`*issued` says whether any unit took it). */
 bool G_GameHarvestAt(mobj_t *const *units, int count, fixed2_t position, bool *issued);

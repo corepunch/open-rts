@@ -41,6 +41,7 @@ enum {
     DARK_COLONY_SCN_CITY_SLOTS = 7,
     DARK_COLONY_SCN_CITY_VALUES = 12,
     DARK_COLONY_SCN_LIST_VALUES = 32,
+    HABITATS = 25,
 };
 
 typedef struct {
@@ -56,7 +57,7 @@ typedef struct {
     int                               race;
     int                               money;
     int                               ai;
-    uint8_t                           disabled[110];
+    uint8_t                           disabled[DC_DEPEND_ROWS];
     int                               allies_count;
     int                               allies[DARK_COLONY_SCN_LIST_VALUES];
     int                               ai_slot_count;
@@ -82,8 +83,10 @@ typedef struct {
     ScenarioTeam teams[DARK_COLONY_SCN_MAX_TEAMS];
     int team_count;
     ScenarioObject *objects;
-    int object_count;
-    bool skirmish;
+    int             object_count;
+    int             sources[HABITATS];
+    int             source_count;
+    bool            skirmish;
     dc_skirmish_t setup;
 } ScenarioFile;
 
@@ -116,7 +119,7 @@ static void scenario_free(void *ptr) {
 
 bool map_has_ai(const level_t *map, int owner) {
     const ScenarioFile *scenario = map ? map->native_data : NULL;
-    return scenario && owner > 0 && owner < 8 && owner < scenario->team_count && scenario->teams[owner].active && DC_ScriptAI(map, owner, scenario->teams[owner].ai) == 3;
+    return scenario && owner > 0 && owner < DC_PLAYER_COUNT && owner < scenario->team_count && scenario->teams[owner].active && DC_ScriptAI(map, owner, scenario->teams[owner].ai) == DC_AI_KRUSTY;
 }
 
 const dc_skirmish_t *DC_LevelSkirmish(const level_t *map) {
@@ -125,12 +128,12 @@ const dc_skirmish_t *DC_LevelSkirmish(const level_t *map) {
 }
 
 static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
-    ScenarioTeam starts[8];
+    ScenarioTeam starts[DC_PLAYER_COUNT];
     memcpy(starts, scenario->teams, sizeof(starts));
     int capacity = scenario->header_values[1], count = 0;
-    if (scenario->header_value_count < 2 || capacity < 1 || capacity > 8) return false;
-    int players[8] = {-1,-1,-1,-1,-1,-1,-1,-1};
-    for (int i = 0; i < 8; ++i)
+    if (scenario->header_value_count < 2 || capacity < 1 || capacity > DC_PLAYER_COUNT) return false;
+    int players[DC_PLAYER_COUNT] = {-1,-1,-1,-1,-1,-1,-1,-1};
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i)
         if (scenario->setup.players[i].type != DC_PLAYER_NONE) players[count++] = i;
     if (count > capacity) return false;
     map->player_teams = true;
@@ -144,24 +147,24 @@ static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
     memset(scenario->teams, 0, sizeof(starts));
     for (int i = 0; i < capacity; ++i)
         if (players[i] >= 0) scenario->teams[players[i]] = starts[i];
-    if (scenario->team_count < 8) scenario->team_count = 8;
+    if (scenario->team_count < DC_PLAYER_COUNT) scenario->team_count = DC_PLAYER_COUNT;
     map->random_index = scenario->setup.seed; /* Native SCN load resets RNG. */
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
         const dc_skirmish_player_t *player = &scenario->setup.players[i];
         ScenarioTeam *team = &scenario->teams[i];
         team->active = player->type != DC_PLAYER_NONE;
         team->number = i;
         team->race = player->race;
-        team->ai = player->type == DC_PLAYER_HUMAN ? 0 : 3;
+        team->ai = player->type == DC_PLAYER_HUMAN ? DC_AI_OFF : DC_AI_KRUSTY;
         team->allies_count = 8;
-        for (int j = 0; j < 8; ++j)
+        for (int j = 0; j < DC_PLAYER_COUNT; ++j)
             team->allies[j] = player->team == scenario->setup.players[j].team;
         map->player_colors[i] = player->color;
     }
     DC_ApplyAiIncome(map, &scenario->setup);
     for (int i = 0; i < scenario->object_count; ++i) {
         ScenarioObject *object = &scenario->objects[i];
-        if (object->type == OBJECT_TYPE_PETRA7_VENT || object->type == 37 || object->team < 0 || object->team >= 8) {
+        if (object->type == OBJECT_TYPE_PETRA7_VENT || object->type == DC_TYPE_RESEARCH_SITE || object->team < 0 || object->team >= DC_PLAYER_COUNT) {
             continue;
         }
         object->team = players[object->team];
@@ -170,12 +173,12 @@ static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
             const DcGamestatUnit *type = &dc_gamestat_units[object->type];
             /* 0x4385f8 loads column 30 into type +0x114;
              * 0x41b158 uses it when SCN and player races differ. */
-            if (type->value_count > 30 && type->values[GAMESTAT_UNIT_RACE] != scenario->teams[object->team].race &&
-                type->values[30] >= 0 && type->values[30] < GAMESTAT_UNIT_COUNT)
-                object->type = type->values[30];
+            if (type->value_count > DC_COLUMN_OTHER_RACE && type->values[GAMESTAT_UNIT_RACE] != scenario->teams[object->team].race &&
+                type->values[DC_COLUMN_OTHER_RACE] >= 0 && type->values[DC_COLUMN_OTHER_RACE] < GAMESTAT_UNIT_COUNT)
+                object->type = type->values[DC_COLUMN_OTHER_RACE];
         }
-        if (object->type >= 69 && object->type <= 76) {
-            object->type = (scenario->teams[object->team].race ? 73 : 69) + scenario->setup.rank;
+        if (object->type >= DC_TYPE_HUMAN_COMMANDER && object->type <= DC_TYPE_GRAY_COMMANDER_MAX) {
+            object->type = (scenario->teams[object->team].race ? DC_TYPE_GRAY_COMMANDER : DC_TYPE_HUMAN_COMMANDER) + scenario->setup.rank;
             object->status = -1;
         }
     }
@@ -190,13 +193,13 @@ int DC_PlayerRace(int owner) {
 
 bool DC_PlayerActive(int player) {
     const ScenarioFile *scenario = level.native_data;
-    return scenario && player >= 0 && player < 8 && player < scenario->team_count &&
+    return scenario && player >= 0 && player < DC_PLAYER_COUNT && player < scenario->team_count &&
         scenario->teams[player].active;
 }
 
 const char *DC_PlayerName(int player) {
     const dc_skirmish_t *setup = DC_LevelSkirmish(&level);
-    if (setup && player >= 0 && player < 8) {
+    if (setup && player >= 0 && player < DC_PLAYER_COUNT) {
         if (setup->players[player].type == DC_PLAYER_AI || setup->players[player].type == DC_PLAYER_AI_PLUS) {
             return setup->players[player].type == DC_PLAYER_AI ? "AI PLAYER" : "AI+ PLAYER";
         }
@@ -206,9 +209,9 @@ const char *DC_PlayerName(int player) {
 }
 
 static void alliances(level_t *map) {
-    for (int a = 0; a < 8; ++a) {
+    for (int a = 0; a < DC_PLAYER_COUNT; ++a) {
         map->peace[a] = map->sight.allies[a] = UINT32_C(0x40000000) >> a;
-        for (int b = 0; b < 8; ++b) {
+        for (int b = 0; b < DC_PLAYER_COUNT; ++b) {
             bool peace = (map->alliance_offers[0][a] & (1u << b)) &&
                          (map->alliance_offers[0][b] & (1u << a));
             bool vision = (map->alliance_offers[1][a] & (1u << b)) &&
@@ -220,16 +223,16 @@ static void alliances(level_t *map) {
 }
 
 void DC_InitAlliances(level_t *map) {
-    for (int a = 0; a < 8; ++a)
-        for (int b = 0; b < 8; ++b)
+    for (int a = 0; a < DC_PLAYER_COUNT; ++a)
+        for (int b = 0; b < DC_PLAYER_COUNT; ++b)
             if (map->sight.allies[a] & (UINT32_C(0x40000000) >> b))
                 map->alliance_offers[0][a] |= 1u << b;
-    for (int a = 0; a < 8; ++a) map->alliance_offers[1][a] = 1u << a;
+    for (int a = 0; a < DC_PLAYER_COUNT; ++a) map->alliance_offers[1][a] = 1u << a;
     alliances(map);
 }
 
 void DC_SetAlliance(int player, int other, int channel, bool offer) {
-    if (player < 0 || player >= 8 || other < 0 || other >= 8 || player == other ||
+    if (player < 0 || player >= DC_PLAYER_COUNT || other < 0 || other >= DC_PLAYER_COUNT || player == other ||
         channel < 0 || channel > 1 || !DC_PlayerActive(other)) return;
     if (offer) level.alliance_offers[channel][player] |= 1u << other;
     else level.alliance_offers[channel][player] &= ~(1u << other);
@@ -243,6 +246,9 @@ static bool scenario_append_object(ScenarioFile *scenario,
         scenario->objects, (size_t)(scenario->object_count + 1) * sizeof(*objects));
     if (!objects) return false;
     scenario->objects = objects;
+    if (object->team == DC_TEAM_SPAWNER && object->status > 0 && object->status < 10 && scenario->source_count < HABITATS) {
+        scenario->sources[scenario->source_count++] = scenario->object_count;
+    }
     scenario->objects[scenario->object_count++] = *object;
     return true;
 }
@@ -289,7 +295,7 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
         }
 
         if (token[0] == '\0') {
-            if (team_count >= 8 && !object_mode && ++trailing_blank_lines >= 2) {
+            if (team_count >= DC_PLAYER_COUNT && !object_mode && ++trailing_blank_lines >= 2) {
                 object_mode = true;
                 current_team = -1;
                 section[0] = '\0';
@@ -299,7 +305,7 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
         }
         trailing_blank_lines = 0;
 
-        int team = -1, active = 0;
+        int team = DC_TEAM_SPAWNER, active = 0;
         if (sscanf(token, "TEAM %d %d", &team, &active) >= 1) {
             if (team >= 0 && team < DARK_COLONY_SCN_MAX_TEAMS) {
                 current_team = team;
@@ -596,7 +602,7 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
                 .weight = scenario->header_values[2] ? 256 : 0,
             };
         }
-        for (int team = 0; team < scenario->team_count && team < 8; ++team) {
+        for (int team = 0; team < scenario->team_count && team < DC_PLAYER_COUNT; ++team) {
             const ScenarioTeam *info = &scenario->teams[team];
             /* 0x419bc0 maps the eight SCN troop rows to native types. */
             static const uint8_t types[2][8] = {{0,2,3,6,43,5,1,4},{8,10,11,14,44,13,9,12}};
@@ -605,14 +611,14 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
                 out->upgrades[type][team].weapon = info->upgrades[row].weapon;
                 out->upgrades[type][team].armor = info->upgrades[row].armor;
             }
-            for (int i = 0; i < info->allies_count && i < 8; ++i)
+            for (int i = 0; i < info->allies_count && i < DC_PLAYER_COUNT; ++i)
                 if (info->allies[i] == 1)
                     out->sight.allies[team] |= UINT32_C(0x40000000) >> i;
         }
-        for (int i = 0; i < scenario->team_count && i < 8; ++i)
+        for (int i = 0; i < scenario->team_count && i < DC_PLAYER_COUNT; ++i)
             out->player_resources[i][0] = scenario->teams[i].money;
         /* 0x41ae71: SCN load gives every team three credits of exo income. */
-        for (int i = 0; i < 8; ++i) out->exo_income[i] = 3;
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) out->exo_income[i] = 3;
     }
     if (!out->tileset_name[0]) {
         const char *tileset = "DESERT";
@@ -646,13 +652,13 @@ uint16_t   DC_ScenarioActor(int type, int race) {
     if (type < 0 || type == OBJECT_TYPE_PETRA7_VENT) {
         return MT_NULL;
     }
-    if (type >= 69 && type <= 76) {
+    if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
         return race == 1 ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER;
     }
-    if (type == 47 || type == 48) {
-        return type == 47 ? MT_EXPLOITER : MT_SLUG;
+    if (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED) {
+        return type == DC_TYPE_EXPLOITER_DEPLOYED ? MT_EXPLOITER : MT_SLUG;
     }
-    if (type == 0) {
+    if (type == DC_TYPE_TROOPER) {
         return race == 1 ? MT_GREY : MT_TROOPER;
     }
     for (int i = 0; i < num_actor_types; ++i) {
@@ -707,25 +713,31 @@ typedef struct {
  * objects and the non-producing factions before dividing by active cities. */
 bool        DC_TroopLimitReached(int owner) {
     const ScenarioFile *scenario = level.native_data;
-    if (!scenario || (unsigned)owner >= 8) {
+    if (!scenario || (unsigned)owner >= DC_PLAYER_COUNT) {
         return false;
     }
-    bool city[8]   = {0};
-    int  troops[8] = {0};
+    bool city[DC_PLAYER_COUNT]   = {0};
+    int  troops[DC_PLAYER_COUNT] = {0};
     int  reserve   = 100 + level.resource_vent_count;
     int  cities    = 0;
     for (int i = 0; i < scenario->object_count; ++i) {
         const ScenarioObject *entry = &scenario->objects[i];
-        if (entry->team == -1 && entry->status > 0 && entry->status <= MAX_OBJECTS) {
+        if (entry->team == DC_TEAM_SPAWNER && entry->status > 0 && entry->status <= MAX_OBJECTS) {
             reserve += entry->status;
         }
     }
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *unit = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || (unit->traits & MF_MISSILE) || unit->type_id == MT_VENT || unit->type_id == MT_CITY_TOWER || unit->type_id == MT_BLOOD || unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE) {
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || (unit->traits & MF_MISSILE) || unit->type_id == MT_VENT || unit->type_id == MT_CITY_TOWER || unit->type_id == MT_PIMPTOWR || unit->type_id == MT_BLOOD || unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE) {
             continue;
         }
-        if (unit->team >= 8 || unit->capturable == 2) {
+        if (unit->type_id >= MT_SALY && unit->type_id <= MT_SNAK && unit->special.habitat) {
+            if (unit->team < DC_PLAYER_COUNT) {
+                ++troops[unit->team];
+            }
+            continue;
+        }
+        if (unit->team >= DC_PLAYER_COUNT || unit->capturable == DC_CAPTURE_CREDIT) {
             ++reserve;
         } else if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
             if (!city[unit->team]) {
@@ -736,7 +748,7 @@ bool        DC_TroopLimitReached(int owner) {
             ++troops[unit->team];
         }
     }
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
         if (!city[i]) {
             reserve += troops[i];
         }
@@ -745,16 +757,16 @@ bool        DC_TroopLimitReached(int owner) {
     if (cities) {
         limit /= cities;
     }
-    return troops[owner] >= 150 || troops[owner] >= limit;
+    return troops[owner] >= DC_MAX_TROOPS || troops[owner] >= limit;
 }
 
 bool        DC_CanDeploy(const mobj_t *actor) {
     const ScenarioFile *scenario = level.native_data;
-    if (!scenario || !actor || actor->type_id == MT_CYBORG || actor->type_id == MT_GORREM || (actor->native_type_id >= 69 && actor->native_type_id <= 76)) {
+    if (!scenario || !actor || actor->type_id == MT_CYBORG || actor->type_id == MT_GORREM || (actor->native_type_id >= DC_TYPE_LENS && actor->native_type_id <= DC_TYPE_LUNATEK) || (actor->native_type_id >= DC_TYPE_HUMAN_COMMANDER && actor->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX)) {
         return true;
     }
     ivec2_t cell = DC_OccupiedPosition(actor);
-    for (int team = 0; team < 8; ++team) {
+    for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
         ivec2_t anchor;
         if (scenario->teams[team].active && team_city_anchor(&scenario->teams[team], &anchor) && anchor.y && abs(cell.x - anchor.x) + abs(cell.y - anchor.y) < 7) {
             return false;
@@ -767,7 +779,7 @@ bool        DC_CanDeploy(const mobj_t *actor) {
 bool        DC_BasePosition(int team, fixed3_t *out) {
     const ScenarioFile *scenario = level.native_data;
     ivec2_t             anchor   = {0};
-    if (!scenario || (unsigned)team >= 8 || !scenario->teams[team].active || !team_city_anchor(&scenario->teams[team], &anchor) || !L_Contains(&level, anchor.x, anchor.y)) {
+    if (!scenario || (unsigned)team >= DC_PLAYER_COUNT || !scenario->teams[team].active || !team_city_anchor(&scenario->teams[team], &anchor) || !L_Contains(&level, anchor.x, anchor.y)) {
         return false;
     }
     ivec2_t position = ivec2_add(ivec2_scale(anchor, 256), ivec2_scale(DC_CitySlotOffset(0), 8));
@@ -782,7 +794,7 @@ bool        DC_BasePosition(int team, fixed3_t *out) {
 
 bool        DC_InitialDependency(int team, int row) {
     const ScenarioFile *scenario = level.native_data;
-    return !scenario || scenario->skirmish || (unsigned)team >= 8 || (unsigned)row >= 110 || !scenario->teams[team].disabled[row];
+    return !scenario || scenario->skirmish || (unsigned)team >= DC_PLAYER_COUNT || (unsigned)row >= DC_DEPEND_ROWS || !scenario->teams[team].disabled[row];
 }
 
 static void spawn_object(InitialUnits *units, int type, int team, int race, ivec2_t position, int health, int city_slot, int capture) {
@@ -807,20 +819,20 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
     u->attack.target = NULL;
     u->harvest.target = -1;
     u->native_type_id = (uint16_t)type;
-    if (type == 0 && mobj_type == MT_GREY) {
-        u->native_type_id = 8;
-    } else if (type >= 69 && type <= 76) {
-        u->native_type_id = (race == 1 ? 73 : 69) + (type - 69) % 4;
+    if (type == DC_TYPE_TROOPER && mobj_type == MT_GREY) {
+        u->native_type_id = DC_TYPE_GRAY;
+    } else if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
+        u->native_type_id = (race == 1 ? DC_TYPE_GRAY_COMMANDER : DC_TYPE_HUMAN_COMMANDER) + (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
     }
-    u->ability_charge = 0x40; /* DC.EXE 0x419d44: object byte +0x0a. */
+    u->ability_charge = DC_INITIAL_CHARGE; /* DC.EXE 0x419d44: object byte +0x0a. */
     DC_AssignTeam(u, team);
     u->hp = health < 0 ? u->max_hp : health;
     if (mobj_type == MT_RESEARCH_SITE) {
         u->allegiance = ALLEGIANCE_NEUTRAL;
         u->owner      = 0;
-        u->team       = 8;
+        u->team       = DC_TEAM_RESEARCH;
     }
-    if (capture == 1 || capture == 2) {
+    if (capture == DC_CAPTURE_UNIT || capture == DC_CAPTURE_CREDIT) {
         u->capturable = (uint8_t)capture;
         u->traits    &= ~(MF_ATTACK | MF_SELECTABLE);
     }
@@ -837,17 +849,17 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
 }
 
 static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, ScenarioObject object) {
-    if (object.cell.x < 0 || object.cell.y < 0 || object.team < 0 || object.team >= 8 ||
+    if (object.cell.x < 0 || object.cell.y < 0 || object.team < 0 || object.team >= DC_PLAYER_COUNT ||
         object.type < 0 || object.type > 255 ||
         units->dynamic_count >= MAX_OBJECTS - DYNAMIC_OBJECT_FIRST) return;
     units->dynamic_count++;
-    if (object.type == 37 && scenario->skirmish && !scenario->setup.artifacts) {
+    if (object.type == DC_TYPE_RESEARCH_SITE && scenario->skirmish && !scenario->setup.artifacts) {
         return;
     }
-    if (object.type >= 63 && object.type <= 68 && DC_StoreArtifact(object.cell, object.type)) {
+    if (object.type >= DC_TYPE_LENS && object.type <= DC_TYPE_TOXX && DC_StoreArtifact(object.cell, object.type)) {
         return;
     }
-    if (object.type != 37 && scenario->skirmish && !scenario->teams[object.team].active) {
+    if (object.type != DC_TYPE_RESEARCH_SITE && scenario->skirmish && !scenario->teams[object.team].active) {
         return;
     }
     int race = scenario->teams[object.team].race;
@@ -855,8 +867,8 @@ static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, Sce
                                (ivec2_t){ FIXED_TILE_CENTER, FIXED_TILE_CENTER });
     int health = object.status;
     if (health < 0 && object.type < GAMESTAT_UNIT_COUNT) health = default_health_for_type(object.type);
-    if (race != 1 && object.type == 16)
-        spawn_object(units, 81, object.team, race, position, health, -1, 0);
+    if (race != 1 && object.type == DC_TYPE_EXO_CENTER)
+        spawn_object(units, DC_TYPE_CITY_TOWER, object.team, race, position, health, -1, 0);
     spawn_object(units, object.type, object.team, race, position, health, -1, object.capture);
 }
 
@@ -865,7 +877,7 @@ int load_dark_colony_initial_units(void) {
     const ScenarioFile *scenario = level.native_data;
     if (!scenario) return 0;
     InitialUnits units = {0};
-    for (int team = 0; team < scenario->team_count && team < 8; ++team) {
+    for (int team = 0; team < scenario->team_count && team < DC_PLAYER_COUNT; ++team) {
         const ScenarioTeam *info = &scenario->teams[team];
         if (!info->active) continue;
         ivec2_t anchor;
@@ -906,17 +918,17 @@ int load_dark_colony_initial_units(void) {
     }
     /* EXP.EXE mobiles_init registers one group of storage caches per start */
     if (scenario->skirmish && scenario->setup.storage > 0) {
-        for (int team = 0; team < 8; ++team) {
+        for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
             if (!scenario->teams[team].active) {
                 continue;
             }
             for (int j = 0; j < scenario->setup.storage && j < 3; ++j) {
-                int type = P_DC_Random() % 2 ? 85 : 90;
+                int type = P_DC_Random() % 2 ? DC_TYPE_FUEL : DC_TYPE_ENERGY_STORE;
                 for (int left = level.width * level.height; left > 0; --left) {
                     int x = P_DC_Random() % level.width;
                     int y = P_DC_Random() % level.height;
                     if (L_IsWalkable(&level, x, y) && !DC_Occupant((ivec2_t){x, y}, false, false)) {
-                        spawn_dynamic(&units, scenario, (ScenarioObject){.cell = {x, y}, .type = type, .team = team, .status = -1, .capture = 2});
+                        spawn_dynamic(&units, scenario, (ScenarioObject){.cell = {x, y}, .type = type, .team = team, .status = -1, .capture = DC_CAPTURE_CREDIT});
                         break;
                     }
                 }
@@ -924,4 +936,82 @@ int load_dark_colony_initial_units(void) {
         }
     }
     return units.count;
+}
+
+/* find_clear_spot (EXP 0x4259de) scans squares in X-major order. Cells
+ * inside the previous square were already tested at the smaller radius. */
+static bool spawn_animal(const ScenarioObject *source, int habitat) {
+    uint16_t type = DC_ScenarioActor(source->type, 0);
+    if (type < MT_SALY || type > MT_SNAK || !L_Contains(&level, source->cell.x, source->cell.y)) {
+        return false;
+    }
+    bool air = type == MT_AVII;
+    for (int r = 0; r < level.width || r < level.height; ++r) {
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dy = -r; dy <= r; ++dy) {
+                if (abs(dx) < r && abs(dy) < r) {
+                    continue;
+                }
+                ivec2_t cell = {source->cell.x + dx, source->cell.y + dy};
+                if (!L_Contains(&level, cell.x, cell.y) || (!air && !L_IsWalkable(&level, cell.x, cell.y)) || DC_Occupant(cell, air, false)) {
+                    continue;
+                }
+                mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center(cell), 0), type);
+                if (!unit) {
+                    return false;
+                }
+                unit->owner           = DC_TEAM_WILDLIFE;
+                unit->team            = DC_TEAM_WILDLIFE;
+                unit->allegiance      = ALLEGIANCE_NEUTRAL;
+                unit->special.habitat = (uint8_t)habitat;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* EXP renat_handle (0x4588d1) keeps recruited animals in their original
+ * source until death. Rebuild the live counts from the archived actors. */
+void        DC_TickWildlife(bool first) {
+    const ScenarioFile *scenario = level.native_data;
+    if (!scenario || !scenario->source_count) {
+        return;
+    }
+    int counts[HABITATS] = {0};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *unit = (const mobj_t *)th;
+        if (th->function == P_MobjThinker && !unit->remove && unit->hp > 0 && unit->type_id >= MT_SALY && unit->type_id <= MT_SNAK && unit->special.habitat && unit->special.habitat <= scenario->source_count) {
+            ++counts[unit->special.habitat - 1];
+        }
+    }
+    for (int i = 0; i < scenario->source_count; ++i) {
+        const ScenarioObject *source = &scenario->objects[scenario->sources[i]];
+        if (!L_Contains(&level, source->cell.x, source->cell.y)) {
+            continue;
+        }
+        if (first) {
+            for (int j = counts[i]; j < source->status; ++j) {
+                if (!spawn_animal(source, i + 1)) {
+                    break;
+                }
+                ++counts[i];
+            }
+        }
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *unit = (mobj_t *)th;
+            if (th->function != P_MobjThinker || unit->remove || unit->team != DC_TEAM_WILDLIFE || unit->hp <= 0 || unit->special.habitat != i + 1 || unit->special.distance || (P_DC_Random() & 3)) {
+                continue;
+            }
+            int x = source->cell.x + (int)(P_DC_Random() & 15) - 7;
+            int y = source->cell.y + (int)(P_DC_Random() & 15) - 7;
+            if (L_Contains(&level, x, y) && !unit->attack.target) {
+                P_MoveUnitTo(&level, unit, fixed2_cell_center((ivec2_t){x, y}));
+            }
+        }
+        if (!(P_DC_Random() & 127) && counts[i] < source->status) {
+            spawn_animal(source, i + 1);
+            return;
+        }
+    }
 }

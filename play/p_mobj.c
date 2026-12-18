@@ -23,22 +23,6 @@ void P_AddResource(level_t *map, int owner, int resource, int amount) {
     *slot = value < 0 ? 0 : value > INT_MAX ? INT_MAX : (int)value;
 }
 
-bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
-    if (!a || !b) return false;
-#ifdef RTS_MODULE_DARK_COLONY
-    if (level.native_data && a->team < 8 && b->team < 8 && level.peace[a->team]) {
-        if (a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL) return false;
-        return (level.peace[a->team] & (UINT32_C(0x40000000) >> b->team)) != 0;
-    }
-#endif
-    if (!netgame && !level.player_teams) return P_AreAllegiancesAllied(a->allegiance, b->allegiance);
-    if (a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL)
-        return false;
-    const uint32_t *allies = G_AllianceMasks(&level);
-    return a->owner == b->owner || (a->team < 8 && b->team < 8 &&
-        (allies[a->team] & (UINT32_C(0x40000000) >> b->team)));
-}
-
 mobj_t *P_MobjById(uint32_t id) {
     if (!id || !thinkercap.next) return NULL;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -527,7 +511,7 @@ mobj_t *P_SpawnMobj(fixed3_t position, uint16_t type) {
     mobj->type_id = type;
     mobj->id = ++level.next_mobj_id;
 #ifdef RTS_MODULE_DARK_COLONY
-    mobj->ability_charge = 64; /* DC.EXE object +0x0a at creation. */
+    mobj->ability_charge = DC_INITIAL_CHARGE; /* DC.EXE object +0x0a at creation. */
 #endif
     P_ApplyActorTypeDefaults(mobj, mobj_type(type));
     P_InitMobj(gameinfo, mobj);
@@ -1685,6 +1669,9 @@ static bool update_unit_harvest(level_t *map,
         unit->harvest.phase != HARVEST_PHASE_TURNING) {
         unit->harvest.phase = HARVEST_PHASE_TURNING;
         unit->movement.turn_timer_ms = RTS_TURN_STEP_MS;
+    }
+    if (G_GameMining(map, unit, vent)) {
+        return true;
     }
     int interval = unit->info->harvest.resources[unit->harvest.resource_type].interval_ms;
     if (interval > 0 && unit->harvest.phase != HARVEST_PHASE_MINING) return true;

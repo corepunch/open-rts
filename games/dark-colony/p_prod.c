@@ -100,7 +100,7 @@ static const StaticProductDefinition DARK_COLONY_PRODUCTS[] = {
 };
 
 static uint8_t *upgrade_value(int owner, const StaticProductDefinition *product, int *tier) {
-    if (owner < 0 || owner >= 8 || !product || product->product_class != RTS_PRODUCT_UPGRADE) return NULL;
+    if (owner < 0 || owner >= DC_PLAYER_COUNT || !product || product->product_class != RTS_PRODUCT_UPGRADE) return NULL;
     static const struct { int row, type; } groups[] = {
         {30,8},{37,42},{41,10},{45,13},{49,11},{53,12},
         {59,0},{63,5},{67,2},{71,41},{75,3},{79,4}
@@ -594,7 +594,7 @@ bool        G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition
     if (producer) {
         return build_product(producer, product, false);
     }
-    if (!product || (product->row_id != 0 && product->row_id != 14) || (unsigned)consoleplayer >= 8 || level.player_resources[consoleplayer][0] < product->cost || !build_base(consoleplayer, product)) {
+    if (!product || (product->row_id != DC_DEPEND_EXO_CENTER && product->row_id != DC_DEPEND_MIND_HIVE) || (unsigned)consoleplayer >= DC_PLAYER_COUNT || level.player_resources[consoleplayer][0] < product->cost || !build_base(consoleplayer, product)) {
         return false;
     }
     level.player_resources[consoleplayer][0] -= product->cost;
@@ -603,7 +603,7 @@ bool        G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition
 
 void        DC_SelectPurchase(int owner, int ui_id, bool refund) {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
-    if ((unsigned)owner >= 8 || !product || product->faction != DC_PlayerRace(owner) || (unsigned)product->row_id >= 110) {
+    if ((unsigned)owner >= DC_PLAYER_COUNT || !product || product->faction != DC_PlayerRace(owner) || (unsigned)product->row_id >= DC_DEPEND_ROWS) {
         return;
     }
     uint8_t *quantity = &level.purchases[owner][product->row_id].selected;
@@ -633,10 +633,10 @@ void        DC_SelectPurchase(int owner, int ui_id, bool refund) {
 }
 
 void        DC_SubmitPurchases(int owner) {
-    if ((unsigned)owner >= 8) {
+    if ((unsigned)owner >= DC_PLAYER_COUNT) {
         return;
     }
-    for (int row = 0; row < 110; ++row) {
+    for (int row = 0; row < DC_DEPEND_ROWS; ++row) {
         unsigned quantity = level.purchases[owner][row].selected;
         if (quantity + level.purchases[owner][row].queued > 50) {
             continue;
@@ -650,8 +650,8 @@ void        DC_SubmitPurchases(int owner) {
 void        DC_RunPurchases(void) {
     /* 0x434c64 consumes queued products in DEPEND row order. Most
      * ticks have no pending purchases, so skip empty rows before lookup. */
-    for (int owner = 0; owner < 8; ++owner) {
-        for (int row = 0; row < 110; ++row) {
+    for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
+        for (int row = 0; row < DC_DEPEND_ROWS; ++row) {
             uint8_t *quantity = &level.purchases[owner][row].queued;
             if (!*quantity) {
                 continue;
@@ -660,7 +660,7 @@ void        DC_RunPurchases(void) {
             if (!product) {
                 continue;
             }
-            if (row == 0 || row == 14) {
+            if (row == DC_DEPEND_EXO_CENTER || row == DC_DEPEND_MIND_HIVE) {
                 /* a paid order from a save can already have a matching city */
                 if (!build_base(owner, product)) {
                     int *money = &level.player_resources[owner][0];
