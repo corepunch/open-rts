@@ -38,10 +38,10 @@ mobj_t *DC_StoreArtifact(ivec2_t cell, int type) {
 }
 
 mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type) {
-    if (team == 8 && type >= 63 && type <= 68) {
+    if (team == DC_TEAM_RESEARCH && type >= DC_TYPE_LENS && type <= DC_TYPE_TOXX) {
         return DC_StoreArtifact((ivec2_t){gx, gy}, type);
     }
-    if ((unsigned)team >= 8) {
+    if ((unsigned)team >= DC_PLAYER_COUNT) {
         return NULL;
     }
     const level_t *map     = &level;
@@ -74,12 +74,12 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type) {
         P_MobjSetSelected(unit, !has_selected_player);
     }
     unit->core.angle = dc_direction_to_angle(unit->owner == 0 ? 6 : 14);
-    if (type >= 69 && type <= 76) {
-        unit->native_type_id += (type - 69) % 4;
-    } else if (type == 47 || type == 48) {
+    if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
+        unit->native_type_id += (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
+    } else if (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED) {
         unit->native_type_id = (uint16_t)type;
     }
-    unit->ability_charge = 0x40;
+    unit->ability_charge = DC_INITIAL_CHARGE;
     return unit;
 }
 
@@ -173,7 +173,7 @@ bool DC_StartDropship(int team, ivec2_t origin, const DropshipPayload *payload, 
     if (!payload || payload_count <= 0 || payload_count > DROPSHIP_MAX_PAYLOAD_TYPES) {
         return false;
     }
-    if ((unsigned)team >= 8) {
+    if ((unsigned)team >= DC_PLAYER_COUNT) {
         return false;
     }
     for (int i = 0; i < payload_count; ++i) {

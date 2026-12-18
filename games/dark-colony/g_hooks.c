@@ -9,19 +9,67 @@
 
 uint32_t G_ConsistencyExtra(uint32_t hash) {
 #define HASH(v) hash = G_HashValue(hash, (uint32_t)(v))
-    for (int p = 0; p < 8; ++p) {
+    for (int p = 0; p < DC_PLAYER_COUNT; ++p) {
         HASH(level.peace[p]);
         HASH(level.alliance_offers[0][p]); HASH(level.alliance_offers[1][p]);
         HASH(level.exo_income[p]);
     }
-    for (int owner = 0; owner < 8; ++owner) {
-        for (int row = 0; row < 110; ++row) {
+    for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
+        for (int row = 0; row < DC_DEPEND_ROWS; ++row) {
             HASH(level.purchases[owner][row].selected);
             HASH(level.purchases[owner][row].queued);
         }
     }
 #undef HASH
     return DC_MissionHash(hash);
+}
+
+bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
+    if (!a || !b) {
+        return false;
+    }
+    if (a->team == DC_TEAM_WILDLIFE || b->team == DC_TEAM_WILDLIFE) {
+        return a->team == b->team;
+    }
+    /* EXP Acquire_Target_Range ignores the attacker's alliance matrix during LunaTek */
+    if ((a != b && a->type_id != MT_DROPSHIP && a->special.confused && b->team < DC_PLAYER_COUNT) || a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL) {
+        return false;
+    }
+    if (level.native_data && a->team < DC_PLAYER_COUNT && b->team < DC_PLAYER_COUNT && level.peace[a->team]) {
+        return (level.peace[a->team] & (UINT32_C(0x40000000) >> b->team)) != 0;
+    }
+    if (!netgame && !level.player_teams) {
+        return P_AreAllegiancesAllied(a->allegiance, b->allegiance);
+    }
+    return a->owner == b->owner || (a->team < DC_PLAYER_COUNT && b->team < DC_PLAYER_COUNT && (level.peace[a->team] & (UINT32_C(0x40000000) >> b->team)));
+}
+
+bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
+    if (observer->team != DC_TEAM_WILDLIFE || !observer->info || target->team >= DC_PLAYER_COUNT) {
+        return false;
+    }
+    int range = level.daylight.phase ? observer->info->sight.night : observer->info->sight.day;
+    return fixed2_distance_squared64(fixed3_xy(observer->core.position), fixed3_xy(target->core.position)) <= fixed_sq64(FIXED_FROM_INT(range));
+}
+
+bool G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
+    if (!map->native_data) {
+        return false;
+    }
+    /* EXP 0x41b86f exhausts the vent before the next full extraction */
+    if (unit->harvest.phase == HARVEST_PHASE_MINING && vent->active && vent->rate > 0 && vent->amount <= vent->rate) {
+        vent->amount           = 0;
+        vent->active           = false;
+        unit->harvest.target   = -1;
+        unit->harvest.phase    = HARVEST_PHASE_NONE;
+        unit->harvest.timer_ms = 0;
+        P_DamageMobj(unit, NULL, DC_VENT_DAMAGE);
+        if (!unit->remove && unit->hp > 0) {
+            P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
+        }
+    }
+    /* DC_TickIncome credits all active extractors on a shared native clock */
+    return true;
 }
 
 bool G_UnitCommandable(const mobj_t *unit) {
@@ -101,13 +149,20 @@ void G_ProductionBegin(int elapsed_ms) { (void)elapsed_ms; DC_RunPurchases(); }
 
 const uint32_t *G_AllianceMasks(const level_t *map) { return map->peace; }
 
-void G_ClockBegin(int64_t clock) { DC_TickSupport(clock); }
+void G_ClockBegin(int64_t clock) {
+    DC_TickSupport(clock);
+    if (!(clock % DC_FAUNA_PERIOD)) {
+        DC_TickWildlife(clock == DC_FAUNA_PERIOD);
+    }
+}
 
 void G_ClockEnd(int64_t before, int64_t clock) {
     /* Requested fog refresh: 10 Hz on the unchanged 30 Hz simulation clock. */
     if ((leveltime + 1) % (RTS_TICRATE / 10) == 0) P_UpdateSight();
     /* DC.EXE 0x418c52: base income retains its sixteen-native-tic cadence. */
-    if (clock != before && (clock & 15) == 0) DC_TickIncome();
+    if (clock != before && !(clock % DC_EFFECT_PERIOD)) {
+        DC_TickIncome();
+    }
 }
 
 bool G_GameSave(const char *path, const char *name, const app_t *app,

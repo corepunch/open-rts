@@ -7,7 +7,7 @@
  * path. Passive guards must keep their authored waypoints until activated. */
 static int dc_ai_level(const level_t *map, int owner) {
     const dc_skirmish_t *setup = DC_LevelSkirmish(map);
-    if ((unsigned)owner >= 8 || D_PlayerIsHuman(owner)) {
+    if ((unsigned)owner >= DC_PLAYER_COUNT || D_PlayerIsHuman(owner)) {
         return AI_LEVEL_NONE;
     }
     if (!setup) {
@@ -22,7 +22,7 @@ static int dc_ai_level(const level_t *map, int owner) {
 
 static int dc_ai_owned(int owner, int ui_id) {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
-    if (!product || owner < 0 || owner >= 8) return 0;
+    if (!product || owner < 0 || owner >= DC_PLAYER_COUNT) return 0;
     int actor_id = G_ModelActorIdForProduct(product);
     int count = 0;
     if (product->row_id >= 0 && product->row_id < 110)
@@ -45,7 +45,10 @@ static int dc_ai_owned(int owner, int ui_id) {
 /* EXP.EXE done_troops, 0x4775f3. A high weight makes a class reach
  * saturation sooner. The first minimum in dependency order wins ties. */
 static int dc_ai_preferred(int owner, const uint8_t *weights) {
-    static const int rows[2][4] = {{89, 91, 93, 94}, {48, 50, 51, 52}};
+    static const int rows[2][4] = {
+        {DC_UI_TROOPER, DC_UI_REAPER,  DC_UI_BARRAGER, DC_UI_SARGE},
+        {DC_UI_GRAY,    DC_UI_SYDEMON, DC_UI_ATRIL,    DC_UI_GORREM}
+    };
     int race  = DC_PlayerRace(owner) == 1;
     int best  = -1;
     int score = INT_MAX;
@@ -93,7 +96,7 @@ static bool dc_ai_purchase(level_t *map, int owner, int ui_id) {
 
 static bool dc_ai_is_base(const mobj_t *unit) {
     return unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE &&
-           (unit->traits & MF_MOBILE) == 0 && unit->owner < 8;
+           (unit->traits & MF_MOBILE) == 0 && unit->owner < DC_PLAYER_COUNT;
 }
 
 /* scripted forces can be activated without a city. They have no
@@ -115,7 +118,7 @@ static void dc_ai_raid(level_t *map, int owner, mobj_t *const *units, int count)
         if (unit->owner || !G_UnitHoldsSide(unit) || unit->capturable || (map->peace[owner] & UINT32_C(0x40000000))) {
             continue;
         }
-        if (!target || unit->native_type_id == 47 || unit->native_type_id == 48) {
+        if (!target || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED) {
             target = unit;
         }
     }
@@ -150,6 +153,6 @@ const AiGameInterface *G_AiInterface(void) {
  * 0x100 for AI; 0x412daa scales non-human owners' credits by it. */
 void DC_ApplyAiIncome(level_t *map, const dc_skirmish_t *setup) {
     if (!map || !setup) return;
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i)
         map->income_scale[i] = setup->players[i].type == DC_PLAYER_AI_PLUS ? 0x200 : 0;
 }

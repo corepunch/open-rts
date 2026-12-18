@@ -19,6 +19,34 @@ WEAK void G_EncodeText(char *out, size_t size, const char *utf8) {
 
 WEAK uint32_t G_ConsistencyExtra(uint32_t hash) { return hash; }
 WEAK bool G_GameCommand(int player, const ticcmd_t *cmd) { (void)player; (void)cmd; return false; }
+
+WEAK bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
+    if (!a || !b) {
+        return false;
+    }
+    if (!netgame && !level.player_teams) {
+        return P_AreAllegiancesAllied(a->allegiance, b->allegiance);
+    }
+    if (a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL) {
+        return false;
+    }
+    const uint32_t *allies = G_AllianceMasks(&level);
+    return a->owner == b->owner || (a->team < MAXPLAYERS && b->team < MAXPLAYERS && (allies[a->team] & (UINT32_C(0x40000000) >> b->team)));
+}
+
+WEAK bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
+    (void)observer;
+    (void)target;
+    return false;
+}
+
+WEAK bool G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
+    (void)map;
+    (void)unit;
+    (void)vent;
+    return false;
+}
+
 WEAK bool G_UnitCommandable(const mobj_t *unit) { (void)unit; return true; }
 WEAK bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units,
                             int count, mobj_t *target) {

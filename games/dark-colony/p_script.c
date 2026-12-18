@@ -93,17 +93,17 @@ typedef struct {
     uint32_t council;
     uint8_t  lives[TRIGGERS];
     int16_t  variables[NATIVE_TYPES];
-    uint16_t deaths[8][NATIVE_TYPES];
-    uint16_t lost[8];
-    uint16_t kills[8];
-    uint32_t income[8];
-    uint8_t  ai[8];
-    uint8_t  weights[8][4];
+    uint16_t deaths[DC_PLAYER_COUNT][NATIVE_TYPES];
+    uint16_t lost[DC_PLAYER_COUNT];
+    uint16_t kills[DC_PLAYER_COUNT];
+    uint32_t income[DC_PLAYER_COUNT];
+    uint8_t  ai[DC_PLAYER_COUNT];
+    uint8_t  weights[DC_PLAYER_COUNT][4];
     uint8_t  no_pickup;
     uint8_t  tower;
     uint8_t  no_undeploy;
     uint8_t  started;
-    uint8_t  dependency[8][110];
+    uint8_t  dependency[DC_PLAYER_COUNT][DC_DEPEND_ROWS];
 } Progress;
 
 typedef struct {
@@ -136,8 +136,8 @@ typedef struct {
     mobj_t *const  *units;
     int             count;
     const mobj_t   *entrant;
-    uint8_t         city[8];
-    int             troops[8];
+    uint8_t         city[DC_PLAYER_COUNT];
+    int             troops[DC_PLAYER_COUNT];
 } Context;
 
 static ScriptState *active_script(const level_t *map) {
@@ -147,13 +147,13 @@ static ScriptState *active_script(const level_t *map) {
 
 void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
     ScriptState *script = active_script(&level);
-    if (!script || !victim || victim->team >= 8 || victim->native_type_id >= NATIVE_TYPES) {
+    if (!script || !victim || victim->team >= DC_PLAYER_COUNT || victim->native_type_id >= NATIVE_TYPES) {
         return;
     }
     Progress *progress = &script->progress;
     ++progress->deaths[victim->team][victim->native_type_id];
     ++progress->lost[victim->team];
-    if (killer && killer->team < 8 && killer->team != victim->team) {
+    if (killer && killer->team < DC_PLAYER_COUNT && killer->team != victim->team) {
         ++progress->kills[killer->team];
     }
 }
@@ -161,7 +161,7 @@ void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
 void                DC_BeginScript(level_t *map) {
     ScriptState *script = active_script(map);
     if (script && !script->progress.started) {
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
             script->progress.income[i] = map->player_resources[i][0];
         }
         script->progress.started = 1;
@@ -170,19 +170,19 @@ void                DC_BeginScript(level_t *map) {
 
 void                DC_RecordIncome(level_t *map, int owner, int amount) {
     ScriptState *script = active_script(map);
-    if (script && (unsigned)owner < 8 && amount > 0) {
+    if (script && (unsigned)owner < DC_PLAYER_COUNT && amount > 0) {
         script->progress.income[owner] += (uint32_t)amount;
     }
 }
 
 int                 DC_ScriptAI(const level_t *map, int owner, int initial) {
     const ScriptState *script = active_script(map);
-    return script && (unsigned)owner < 8 && script->progress.ai[owner] ? script->progress.ai[owner] - 1 : initial;
+    return script && (unsigned)owner < DC_PLAYER_COUNT && script->progress.ai[owner] ? script->progress.ai[owner] - 1 : initial;
 }
 
 const uint8_t      *DC_ArmyWeights(const level_t *map, int owner) {
     const ScriptState *script = active_script(map);
-    if (!script || (unsigned)owner >= 8) {
+    if (!script || (unsigned)owner >= DC_PLAYER_COUNT) {
         return NULL;
     }
     const uint8_t *weights = script->progress.weights[owner];
@@ -195,11 +195,11 @@ bool                DC_CanUndeploy(void) {
 }
 
 bool                DC_DependencyAllowed(int team, int row) {
-    if ((row == 0 || row == 14) && !DC_BasePosition(team, NULL)) {
+    if ((row == DC_DEPEND_EXO_CENTER || row == DC_DEPEND_MIND_HIVE) && !DC_BasePosition(team, NULL)) {
         return false;
     }
     const ScriptState *script = active_script(&level);
-    if (script && (unsigned)team < 8 && (unsigned)row < 110 && script->progress.dependency[team][row]) {
+    if (script && (unsigned)team < DC_PLAYER_COUNT && (unsigned)row < DC_DEPEND_ROWS && script->progress.dependency[team][row]) {
         return script->progress.dependency[team][row] == 2;
     }
     return !script || DC_InitialDependency(team, row);
@@ -318,7 +318,7 @@ bool           DC_RestoreMission(const void *data, size_t size) {
         p->variables[i] = (int16_t)legacy_value(data, variables + i * 4);
     }
     if (p->council) {
-        for (int team = 0; team < 8; ++team) {
+        for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
             for (int i = 0; i < NATIVE_TYPES; ++i) {
                 unsigned n = legacy_value(data, offsetof(LegacyMission, arrays) + (team * 128 + i) * 4);
                 p->deaths[team][i]  = (uint16_t)n;
@@ -575,7 +575,7 @@ static resourcevent_t *vent_at(level_t *map, int x, int y) {
 }
 
 static int             statistic(const Context *ctx, int team, int stat) {
-    if ((unsigned)team >= 8) {
+    if ((unsigned)team >= DC_PLAYER_COUNT) {
         return 0;
     }
     const Progress      *p     = &ctx->script->progress;
@@ -621,7 +621,7 @@ static void            reinforce(Context *ctx, const int *args, int count, bool 
     ivec2_t         spot = {args[1], args[2]};
     DropshipPayload payload[DROPSHIP_MAX_PAYLOAD_TYPES];
     int             size = 0;
-    if ((unsigned)team > 8 || !L_Contains(ctx->map, spot.x, spot.y)) {
+    if ((unsigned)team > DC_TEAM_RESEARCH || !L_Contains(ctx->map, spot.x, spot.y)) {
         return;
     }
     for (int i = 3; i + 1 < count && size < DROPSHIP_MAX_PAYLOAD_TYPES; i += 2) {
@@ -709,7 +709,7 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         }
         break;
     case EXOMONEY:
-        if ((unsigned)a < 8) {
+        if ((unsigned)a < DC_PLAYER_COUNT) {
             map->exo_income[a] = b;
         }
         break;
@@ -735,12 +735,12 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         DC_SetAlliance(b, a, op == VISION, c != 0);
         break;
     case AI:
-        if ((unsigned)a < 8 && (unsigned)b <= 4) {
+        if ((unsigned)a < DC_PLAYER_COUNT && (unsigned)b <= DC_AI_GUARD) {
             p->ai[a] = (uint8_t)(b + 1);
         }
         break;
     case AIMSG:
-        if ((unsigned)a < 8 && b == 2 && c >= 1 && c <= 4) {
+        if ((unsigned)a < DC_PLAYER_COUNT && b == 2 && c >= 1 && c <= 4) {
             if (!DC_ArmyWeights(map, a)) {
                 static const uint8_t defaults[] = {1, 1, 2, 4};
                 memcpy(p->weights[a], defaults, sizeof(defaults));
@@ -749,7 +749,7 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         }
         break;
     case DFIDDLE:
-        if ((unsigned)a < 8 && (unsigned)b < 110) {
+        if ((unsigned)a < DC_PLAYER_COUNT && (unsigned)b < 110) {
             p->dependency[a][b] = c ? 2 : 1;
         }
         break;
@@ -757,20 +757,32 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         p->no_undeploy = 1;
         break;
     case NOPICKUP:
-        if ((unsigned)a < 8) {
+        if ((unsigned)a < DC_PLAYER_COUNT) {
             p->no_pickup |= 1u << a;
         }
         break;
     case FUNKYTOWER:
-        if ((unsigned)a < 8) {
+        if ((unsigned)a < DC_PLAYER_COUNT) {
             p->tower |= 1u << a;
+            /* EXP Sync_Building replaces type 81 with 112 for this team */
+            if (DC_CouncilActor(DC_TYPE_PIMP_TOWER)) {
+                for (int i = 0; i < ctx->count; ++i) {
+                    mobj_t *tower = ctx->units[i];
+                    if (!tower->remove && tower->team == a && tower->type_id == MT_CITY_TOWER && tower->hp > 0) {
+                        tower->type_id        = MT_PIMPTOWR;
+                        tower->native_type_id = DC_TYPE_PIMP_TOWER;
+                        tower->info           = actor_type_by_id(MT_PIMPTOWR);
+                        P_SetMobjState(tower, S_PIMPTOWR_STAND);
+                    }
+                }
+            }
         }
         break;
     case ABDUCT:
-        if ((unsigned)a < 8 && !(p->no_pickup & (1u << a))) {
+        if ((unsigned)a < DC_PLAYER_COUNT && !(p->no_pickup & (1u << a))) {
             for (int i = 0; i < ctx->count; ++i) {
                 mobj_t *unit = ctx->units[i];
-                if (!unit->remove && unit->hp > 0 && unit->team == a && unit->native_type_id >= 69 && unit->native_type_id <= 76) {
+                if (!unit->remove && unit->hp > 0 && unit->team == a && unit->native_type_id >= DC_TYPE_HUMAN_COMMANDER && unit->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
                     DropshipPayload pickup = {DC_PICKUP, (int)unit->id};
                     DC_StartDropship(b, DC_OccupiedPosition(unit), &pickup, 1);
                     break;
@@ -779,7 +791,7 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         }
         break;
     case ARTIFACT:
-        DC_SpawnReinforcement(8, a, b, 63 + P_DC_Random() % 5);
+        DC_SpawnReinforcement(DC_TEAM_RESEARCH, a, b, DC_TYPE_LENS + P_DC_Random() % (DC_TYPE_TEKTARA - DC_TYPE_LENS + 1));
         break;
     default:
         break;
@@ -826,7 +838,7 @@ static void            run(Context *ctx, int id, hudtext_t *hud) {
         case RANDOM:  value = P_DC_Random(); break;
         case SIDE:    value = ctx->entrant ? ctx->entrant->team : -1; break;
         case TYPE:    value = ctx->entrant ? ctx->entrant->native_type_id : -1; break;
-        case CITY:    value = (unsigned)a < 8 && (unsigned)b < 5 && (ctx->city[a] & (1u << b)); break;
+        case CITY:    value = (unsigned)a < DC_PLAYER_COUNT && (unsigned)b < 5 && (ctx->city[a] & (1u << b)); break;
         case VENT: {
             const resourcevent_t *vent = vent_at(ctx->map, a, b);
             value = vent && vent->amount > 0;
@@ -834,7 +846,7 @@ static void            run(Context *ctx, int id, hudtext_t *hud) {
         }
         case STAT:    value = statistic(ctx, a, b); break;
         case TSTAT:
-            if ((unsigned)a < 8 && (unsigned)args[2] < NATIVE_TYPES) {
+            if ((unsigned)a < DC_PLAYER_COUNT && (unsigned)args[2] < NATIVE_TYPES) {
                 value = b == 0 ? p->deaths[a][args[2]] : b == 2 && !a ? p->variables[args[2]] : 0;
             }
             break;
@@ -909,7 +921,7 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
     Context   ctx = {.script = script, .map = map, .units = units, .count = *unit_count};
     Progress *p   = &script->progress;
     if (!p->started) {
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
             p->income[i] += map->player_resources[i][0];
         }
         p->started = 1;
@@ -918,7 +930,7 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
     const uint8_t *grid = script->grid.bytes;
     for (int i = 0; i < ctx.count; ++i) {
         mobj_t *unit = units[i];
-        if (unit->remove || unit->hp <= 0 || unit->team >= 8 || (unit->traits & MF_MISSILE)) {
+        if (unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || (unit->traits & MF_MISSILE)) {
             continue;
         }
         if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
@@ -927,14 +939,14 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
                     ctx.city[unit->team] |= 1u << slot;
                 }
             }
-        } else if (unit->type_id != MT_CITY_TOWER && (G_UnitHoldsSide(unit) || unit->type_id == MT_VISION_SIGHT)) {
+        } else if (unit->type_id != MT_CITY_TOWER && unit->type_id != MT_PIMPTOWR && (G_UnitHoldsSide(unit) || unit->type_id == MT_VISION_SIGHT)) {
             ++ctx.troops[unit->team];
         }
     }
     if (grid && grid[0] == map->width && grid[1] == map->height) {
         for (int i = 0; i < ctx.count; ++i) {
             mobj_t *unit = units[i];
-            if (unit->remove || unit->hp <= 0 || unit->team >= 8 || !(unit->traits & MF_MOBILE) || (unit->traits & MF_MISSILE) || unit->type_id == MT_DROPSHIP) {
+            if (unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || !(unit->traits & MF_MOBILE) || (unit->traits & MF_MISSILE) || unit->type_id == MT_DROPSHIP) {
                 continue;
             }
             ivec2_t cell = DC_OccupiedPosition(unit);

@@ -50,10 +50,95 @@ static void secondary(int type, int button, int field_type) {
     P_FreeThinkers();
 }
 
+static void artifacts(void) {
+    P_FreeThinkers();
+    mobj_t *lens = spawn(MT_LENS,    10, 10, 0);
+    mobj_t *near = spawn(MT_TROOPER, 10, 10, 1);
+    mobj_t *far  = spawn(MT_TROOPER, 14, 10, 1);
+    assert(P_Deploy(lens) && !P_Deploy(lens) && near->hp == 800);
+    for (int i = 0; i < 40; ++i) {
+        P_TickMobjState(lens);
+    }
+    assert(lens->core.state_id == S_LENS_BURST && near->hp == 0 && far->hp == 800);
+
+    P_FreeThinkers();
+    mobj_t *maktor = spawn(MT_MAKT,    15, 15, 0);
+    mobj_t *enemy  = spawn(MT_GREY,    22, 22, 1);
+    mobj_t *air    = spawn(MT_SCOUT,   22, 22, 0);
+    mobj_t *base   = spawn(MT_EXCOPOD, 15, 15, 1);
+    far = spawn(MT_GREY, 23, 15, 1);
+    assert(P_Deploy(maktor));
+    for (int i = 1; i <= 80; ++i) {
+        if (!maktor->remove) {
+            P_TickMobjState(maktor);
+        }
+        DC_TickSupport(i);
+    }
+    assert(maktor->remove && enemy->special.distance && air->special.distance);
+    for (int i = 81; i <= 260; ++i) {
+        DC_TickSupport(i);
+    }
+    assert(enemy->remove && air->remove && !base->remove && !far->remove);
+
+    P_FreeThinkers();
+    mobj_t *luna   = spawn(MT_LUNA,    10, 10, 0);
+    mobj_t *gunner = spawn(MT_TROOPER, 17, 17, 1);
+    mobj_t *friend = spawn(MT_GREY,    18, 17, 1);
+    gunner->traits |= MF_ATTACK;
+    assert(P_IsAlly(gunner, friend) && P_Deploy(luna));
+    for (int i = 0; i < 50 && !luna->remove; ++i) {
+        P_TickMobjState(luna);
+    }
+    int duration = gunner->special.confused;
+    assert(duration >= 25 && duration <= 56 && !friend->special.confused);
+    assert(P_CanTarget(gunner, friend) && P_IsAlly(friend, gunner));
+    gunner->attack.target = friend;
+    DC_TickSupport(15);
+    assert(gunner->special.confused == duration);
+    for (int i = 1; i <= duration; ++i) {
+        DC_TickSupport(16 * i);
+    }
+    assert(P_IsAlly(gunner, friend) && !gunner->attack.target);
+
+    P_FreeThinkers();
+    mobj_t *tektara = spawn(MT_TEKT,  14, 14, 1);
+    mobj_t *animal  = spawn(MT_GRUB,  15, 15, DC_TEAM_WILDLIFE);
+    mobj_t *bird    = spawn(MT_AVII,  15, 15, DC_TEAM_WILDLIFE);
+    animal->allegiance = bird->allegiance = ALLEGIANCE_NEUTRAL;
+    assert(P_Deploy(tektara));
+    for (int i = 0; i < 40 && !tektara->remove; ++i) {
+        P_TickMobjState(tektara);
+    }
+    assert(animal->team == 1 && bird->team == 1 && bird->owner == 1 && animal->allegiance == ALLEGIANCE_ENEMY);
+
+    P_FreeThinkers();
+    mobj_t *hy = spawn(MT_HYYK,    15, 15, 0);
+    base       = spawn(MT_EXCOPOD, 15, 15, 1);
+    base->hp   = 1000;
+    assert(P_Deploy(hy));
+    for (int i = 0; i < 60; ++i) {
+        P_TickMobjState(hy);
+    }
+    int balls = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (((mobj_t *)th)->core.state_id == S_HYYK_BOUNCE) {
+            ++balls;
+        }
+    }
+    assert(balls == 5);
+    for (int i = 1; i <= 500; ++i) {
+        DC_TickSupport(i);
+    }
+    assert(base->hp == 600 && hy->remove);
+    P_FreeThinkers();
+    puts("PASS: five artifact activations, both layers, expiration, recruitment and ricochets");
+}
+
 int main(void) {
     G_InitGame();
     level = (level_t){.width=40,.height=40};
     P_InitThinkers();
+    artifacts();
     const int healers[] = {MT_MEDI_CRAFT,MT_ZISP};
     for (int i = 0; i < 2; ++i) {
         mobj_t *healer = spawn(healers[i],10,10,0);
@@ -207,13 +292,37 @@ int main(void) {
     CHECK(!P_Deploy(commander));
     DC_TickSupport(32);
     CHECK(commander->ability_charge == 1);
-    for (int i = 33; i <= 67; ++i) {
+    int expiry = 32 + 16 * soldier->special.inspired;
+    for (int i = 33; i < expiry; ++i) {
         DC_TickSupport(i);
     }
+    CHECK(DC_ImpactDamage(soldier, 100) == 129);
+    DC_TickSupport(expiry);
     CHECK(DC_ImpactDamage(soldier, 100) == 100);
     mobj_t *scout = spawn(MT_CYBORG, 15, 15, 0);
-    CHECK(P_Deploy(scout) && (scout->traits & MF_CLOAKED) && !(scout->traits & MF_ATTACK));
-    CHECK(P_Deploy(scout) && !(scout->traits & MF_CLOAKED) && (scout->traits & MF_ATTACK));
+    CHECK(!P_Deploy(scout) && !scout->special.link);
+    resourcevent_t vent = {.active = true, .amount = 5000, .rate = 25};
+    level.resource_vents      = &vent;
+    level.resource_vent_count = 1;
+    spawn(MT_EXCOPOD, 5, 5, 0);
+    spawn(MT_ALIEN_MINDHIVE, 28, 28, 1);
+    mobj_t *worker = spawn(MT_SLUG, 18, 19, 1);
+    mobj_t *rival  = spawn(MT_GORREM, 15, 16, 0);
+    worker->harvest.target = 0;
+    worker->harvest.phase  = HARVEST_PHASE_MINING;
+    CHECK(P_Deploy(scout) && !(scout->traits & MF_ATTACK) && scout->special.link == worker->id);
+    CHECK(!P_Deploy(rival));
+    DC_TickIncome();
+    CHECK(vent.amount == 4975 && level.player_resources[0][0] == 12 && level.player_resources[1][0] == 12);
+    CHECK(P_Deploy(scout) && !worker->special.link && (scout->traits & MF_ATTACK));
+    DC_TickIncome();
+    CHECK(vent.amount == 4950 && level.player_resources[0][0] == 12 && level.player_resources[1][0] == 37);
+    CHECK(P_Deploy(rival) && rival->native_type_id == DC_TYPE_GORREM_SIPHON);
+    worker->harvest.phase = HARVEST_PHASE_NONE;
+    DC_TickSupport(1);
+    CHECK(!rival->special.link && rival->native_type_id == DC_TYPE_GORREM && (rival->traits & MF_MOBILE));
+    level.resource_vents      = NULL;
+    level.resource_vent_count = 0;
     P_FreeThinkers();
     mobj_t *gun = spawn(MT_THUNDERBOLT, 12, 12, 0);
     gun->traits |= MF_ATTACK;
@@ -233,10 +342,14 @@ int main(void) {
         P_Ticker();
     }
     CHECK(scout->core.state_id == S_SARG_ATK1 && opponent->hp == opponent->max_hp - 200);
+    for (int i = 0; i < 6; ++i) {
+        P_Ticker();
+    }
+    CHECK(opponent->hp == opponent->max_hp - 200);
     secondary(MT_CYBORG, 144, MT_NAPALM);
     secondary(MT_GORREM, 145, MT_DISEASE);
     commander = spawn(MT_HUMAN_COMMANDER, 12, 12, 0);
-    commander->native_type_id = 72;
+    commander->native_type_id = DC_TYPE_HUMAN_COMMANDER_MAX;
     commander->ability_charge = 255;
     commander->traits |= MF_ATTACK;
     ticcmd_t call = {.order = TC_SPELL, .count = 1, .units = {commander->id}, .target = 197, .position = fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0)};
@@ -249,7 +362,7 @@ int main(void) {
     CHECK(ship->type_id == MT_DROPSHIP && ship->drop.payload_count == 3 && ship->drop.payload[0].count == 2);
     P_FreeThinkers();
     commander = spawn(MT_GRAY_COMMANDER, 12, 12, 0);
-    commander->native_type_id = 74;
+    commander->native_type_id = DC_TYPE_GRAY_COMMANDER + 1;
     commander->ability_charge = 255;
     commander->traits |= MF_ATTACK;
     opponent = spawn(MT_TROOPER, 14, 14, 1);

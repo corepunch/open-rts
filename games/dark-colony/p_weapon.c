@@ -111,19 +111,19 @@ mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
  * except for the two artillery units that aim their usual weapon. */
 bool DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell) {
     int type = unit->native_type_id;
-    if (type >= GAMESTAT_UNIT_COUNT || unit->ability_charge != 255 || !(unit->traits & MF_ATTACK)) {
+    if (type >= GAMESTAT_UNIT_COUNT || unit->ability_charge != DC_MAX_CHARGE || !(unit->traits & MF_ATTACK)) {
         return false;
     }
     const int *row = dc_gamestat_units[type].values;
-    int        gun = row[29];
-    if ((type == 4 || type == 12) && DC_WeaponLevel(unit) != 2) {
+    int        gun = row[DC_COLUMN_SECONDARY_GUN];
+    if ((type == DC_TYPE_SARGE || type == DC_TYPE_GORREM) && DC_WeaponLevel(unit) != 2) {
         return false;
     }
-    if (gun != 50 && gun != 51 && (gun < 57 || gun > 60) && gun != 63 && gun != 64) {
+    if (gun != DC_GUN_NAPALM && gun != DC_GUN_DISEASE && (gun < DC_GUN_DROP_TROOPERS || gun > DC_GUN_ABDUCT_FOUR) && gun != DC_GUN_ABDUCT_SIX && gun != DC_GUN_ABDUCT_EIGHT) {
         return false;
     }
-    unsigned action = gun == 50 ? 144 : gun == 51 ? 145 : gun <= 59 ? 197 : 198;
-    if (button != 143 && button != action) {
+    unsigned action = gun == DC_GUN_NAPALM ? DC_ACTION_NAPALM : gun == DC_GUN_DISEASE ? DC_ACTION_DISEASE : gun <= DC_GUN_DROP_BARRAGER ? DC_ACTION_DROP : DC_ACTION_ABDUCT;
+    if (button != DC_ACTION_SECONDARY && button != action) {
         return false;
     }
     P_ClearMove(unit);
@@ -138,7 +138,7 @@ bool DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell) {
  * values count overlapping fields so expiration cannot open a cliff. */
 void DC_TickField(mobj_t *field) {
     bool                  done   = field->missile.age > 0x348;
-    const DcGamestatBoom *blast  = &dc_gamestat_booms[field->type_id == MT_NAPALM ? 10 : 12];
+    const DcGamestatBoom *blast  = &dc_gamestat_booms[field->type_id == MT_NAPALM ? DC_BOOM_NAPALM : DC_BOOM_DISEASE];
     ivec2_t               center = DC_OccupiedPosition(field);
     for (int x = 0; x < blast->size; ++x) {
         for (int y = 0; y < blast->size; ++y) {
@@ -186,27 +186,27 @@ bool DC_SecondaryImpact(mobj_t *shot) {
     }
     int     gun  = shot->special.bombard;
     ivec2_t cell = fixed2_cell(shot->special.ground);
-    if (gun == 50 || gun == 51) {
-        mobj_t *field = P_SpawnMobj(fixed3_from_fixed2(shot->special.ground, 0), gun == 50 ? MT_NAPALM : MT_DISEASE);
+    if (gun == DC_GUN_NAPALM || gun == DC_GUN_DISEASE) {
+        mobj_t *field = P_SpawnMobj(fixed3_from_fixed2(shot->special.ground, 0), gun == DC_GUN_NAPALM ? MT_NAPALM : MT_DISEASE);
         if (field) {
             DC_AssignTeam(field, shot->team);
             field->target         = shot->target;
             field->missile.damage = shot->missile.damage;
         }
-    } else if (gun >= 57 && gun <= 59) {
-        const DropshipPayload payload[] = {{0, 2}, {2, 1}, {3, 1}};
-        DC_StartDropship(shot->team, cell, payload, gun - 56);
-    } else if (gun == 60 || gun == 63 || gun == 64) {
+    } else if (gun >= DC_GUN_DROP_TROOPERS && gun <= DC_GUN_DROP_BARRAGER) {
+        const DropshipPayload payload[] = {{DC_TYPE_TROOPER, 2}, {DC_TYPE_REAPER, 1}, {DC_TYPE_BARRAGER, 1}};
+        DC_StartDropship(shot->team, cell, payload, gun - DC_GUN_DROP_TROOPERS + 1);
+    } else if (gun == DC_GUN_ABDUCT_FOUR || gun == DC_GUN_ABDUCT_SIX || gun == DC_GUN_ABDUCT_EIGHT) {
         mobj_t *targets[8] = {0};
         int     selected   = 0;
-        int     remaining  = gun == 60 ? 4 : gun == 63 ? 6 : 8;
+        int     remaining  = gun == DC_GUN_ABDUCT_FOUR ? 4 : gun == DC_GUN_ABDUCT_SIX ? 6 : 8;
         for (int r = 0; r <= 9 && remaining; ++r) {
             for (int d = -18; d <= 18 && remaining; ++d) {
                 const ivec2_t cells[] = {{cell.x - r, cell.y + d}, {cell.x + r, cell.y + d}, {cell.x + d, cell.y - r}, {cell.x + d, cell.y + r}};
                 for (int i = 0; i < 4 && remaining; ++i) {
                     for (int layer = 0; layer < 2 && remaining; ++layer) {
                         mobj_t *unit = DC_Occupant(cells[i], layer == 0, false);
-                        if (!unit || !(unit->traits & MF_MOBILE) || unit->team >= 8 || unit->type_id == MT_DROPSHIP || (unit->native_type_id >= 69 && unit->native_type_id <= 76) || P_IsAlly(shot, unit)) {
+                        if (!unit || !(unit->traits & MF_MOBILE) || unit->team >= DC_PLAYER_COUNT || unit->type_id == MT_DROPSHIP || (unit->native_type_id >= DC_TYPE_HUMAN_COMMANDER && unit->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) || P_IsAlly(shot, unit)) {
                             continue;
                         }
                         int n = 0;
@@ -236,7 +236,7 @@ bool DC_SecondaryImpact(mobj_t *shot) {
 }
 
 int DC_WeaponLevel(const mobj_t *actor) {
-    if (!actor || actor->native_type_id >= 106 || actor->owner >= 8) return 0;
+    if (!actor || actor->native_type_id >= GAMESTAT_UNIT_COUNT || actor->owner >= DC_PLAYER_COUNT) return 0;
     int upgrade = level.upgrades[actor->native_type_id][actor->owner].weapon;
     return upgrade <= 2 ? upgrade : 0;
 }
@@ -249,7 +249,7 @@ int DC_ImpactDamage(const mobj_t *actor, int damage) {
 }
 
 int DC_DefendedDamage(const mobj_t *victim, int damage) {
-    if (!victim->info || victim->native_type_id >= 106 || victim->owner >= 8) return damage;
+    if (!victim->info || victim->native_type_id >= GAMESTAT_UNIT_COUNT || victim->owner >= DC_PLAYER_COUNT) return damage;
     int upgrade = level.upgrades[victim->native_type_id][victim->owner].armor;
     int factor = upgrade <= 2 ? victim->info->defense[upgrade] : 0;
     return factor ? damage * factor / 256 : damage;
@@ -267,7 +267,20 @@ int DC_DaylightDamage(const mobj_t *shooter, int damage) {
     return damage;
 }
 
-void DC_AimMissile(mobj_t *missile, fixed3_t destination) {
+ivec2_t DC_Direction(uint8_t heading) {
+    int quarter = heading / 64, index = heading % 64;
+    int sine = dc_sine[index], cosine = dc_sine[64 - index];
+    ivec2_t direction;
+    switch (quarter) {
+        case 0: direction = (ivec2_t){cosine,sine}; break;
+        case 1: direction = (ivec2_t){-sine,cosine}; break;
+        case 2: direction = (ivec2_t){-cosine,-sine}; break;
+        default: direction = (ivec2_t){sine,-cosine}; break;
+    }
+    return direction;
+}
+
+void    DC_AimMissile(mobj_t *missile, fixed3_t destination) {
     /* 0x43d930 / 0x411614: atan ratio, quadrant, then 256 headings. */
     fixed3_t delta = fixed3_sub(destination, missile->core.position);
     int x = delta.x / 256, y = delta.y / 256;
@@ -278,15 +291,7 @@ void DC_AimMissile(mobj_t *missile, fixed3_t destination) {
         if (y < 0) angle = (8192 - angle) & 8191;
     }
     int heading = angle / 32;
-    int quarter = heading / 64, index = heading % 64;
-    int sine = dc_sine[index], cosine = dc_sine[64 - index];
-    ivec2_t direction;
-    switch (quarter) {
-        case 0: direction = (ivec2_t){cosine,sine}; break;
-        case 1: direction = (ivec2_t){-sine,cosine}; break;
-        case 2: direction = (ivec2_t){-cosine,-sine}; break;
-        default: direction = (ivec2_t){sine,-cosine}; break;
-    }
+    ivec2_t direction = DC_Direction((uint8_t)heading);
     int speed = missile->info->missile.step / 256;
     ivec2_t velocity = {direction.x * speed / 2048, direction.y * speed / 2048};
     int duration = abs(velocity.x) > abs(velocity.y) ? x / velocity.x :
@@ -297,7 +302,7 @@ void DC_AimMissile(mobj_t *missile, fixed3_t destination) {
     missile->core.angle = (angle_t)heading << 24;
 }
 
-void DC_ScatterMissile(mobj_t *missile, fixed3_t destination) {
+void    DC_ScatterMissile(mobj_t *missile, fixed3_t destination) {
     if (!missile->info->blast.size) return;
     if (missile->target && missile->target->type_id != MT_DROPSHIP && missile->target->special.inspired) {
         DC_AimMissile(missile, destination);
@@ -321,7 +326,7 @@ void DC_ScatterMissile(mobj_t *missile, fixed3_t destination) {
     DC_AimMissile(missile, destination);
 }
 
-void A_DC_ArtilleryExplode(mobj_t *actor) {
+void    A_DC_ArtilleryExplode(mobj_t *actor) {
     /* 0x43e501..0x43e521 selects one BOOMSTAT animation, not both. */
     int state = P_DC_Random() % 2 ? S_GASY1 : S_NUKE1;
     A_Explode(actor);

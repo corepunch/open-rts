@@ -398,6 +398,8 @@ bool P_VisibleTo(const mobj_t *observer, const mobj_t *target) {
     if (!G_ViewerSees(target, observer ? observer->owner : -1, observer ? observer->team : 8)) return false;
     if (observer && cloaked_from(target, observer->owner, observer->team)) return false;
     if (!level.sight.cells) return true;
-    return observer && observer->team < 8 &&
-        (object_sight(target) & level.sight.allies[observer->team]) != 0;
+    if (!observer || observer->team >= MAXPLAYERS) {
+        return observer && G_NonPlayerSight(observer, target);
+    }
+    return (object_sight(target) & level.sight.allies[observer->team]) != 0;
 }

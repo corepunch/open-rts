@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 
 const char *const sprnames[NUM_COUNCIL_SPRITES] = {
     "DROP3", "DROP4", "ACAR", "ACOM", "AIRD", "ALBU", "ALIEN1", "ARTILER2",
@@ -28,8 +29,15 @@ const char *const sprnames[NUM_COUNCIL_SPRITES] = {
     "VENT2", "WATC", "WEATH", "WINA", "WINB", "WINC", "WIND", "WINE", "WINF",
     "XENO", "YABA", "ZISP", "BURN", "BURN2", "PART2", "PART4", "ROBO", "SAUC2", "SAUC4",
     "ARTF", "N1", "HAZE",
-    "VATO", "URUR", "PIMP", "SCID", "HORN", "CARR", "CARB",
+    "VATO", "URUR", "PIMP", "SCID", "HORN", "CARR", "CARB", "SNAK", "PIMPTOWR",
 };
+
+/* a FIN firing sequence represents one attack across several images */
+static void fire_once(mobj_t *unit) {
+    if (!unit->core.state_frame) {
+        A_Attack(unit);
+    }
+}
 
 /* sprite, first logical frame, frames, tics per frame, action, next state, group,
  * then TICS(...) where the frames' durations differ. Logical frames are the
@@ -332,7 +340,7 @@ const state_t states[NUM_DC_STATES] = {
     /* SARG */
     [S_SARG_STND] = { SPR_SARG, 663, 1, 1, A_Look, S_SARG_STND, 1, NULL },
     [S_SARG_RUN1] = { SPR_SARG, 198, 8, 3, A_Chase, S_SARG_RUN1, 2, NULL },
-    [S_SARG_ATK1] = { SPR_SARG, 270, 3, 2, A_Attack, S_SARG_STND, 3, NULL },
+    [S_SARG_ATK1] = { SPR_SARG, 270, 3, 2, fire_once, S_SARG_STND, 3, NULL },
     [S_SARG_DIE1] = { SPR_SARG, 390, 37, 0, NULL, S_SARG_CORPSE, 4, TICS(9,8,8,10,9,10,9,10,9,10,9,10,9,9,10,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,75,76) },
     [S_SARG_CORPSE] = { SPR_SARG, 426, 1, -1, NULL, S_NULL, 4, NULL },
     [S_SARGBLOODA0_338] = { SPR_SARG, 536, 10, 4, NULL, S_NULL, 0, NULL },
@@ -486,6 +494,10 @@ const state_t states[NUM_DC_STATES] = {
     /* first poses of the original FIN stand and move labels, including
      * BEEKSTAND2 on the last pair of frames on the BEAC sheet */
 #define POSE(id, sprite, first, group) [S_##id] = { SPR_##sprite, first, 1, -1, NULL, S_##id, group, NULL }
+    POSE(PIMPTOWR_STAND, PIMPTOWR, 1, 1),
+    POSE(CARB_STAND, CARR, 52, 1), POSE(CARB_MOVE, CARR, 116, 2),
+    POSE(CARC_STAND, CARR, 68, 1), POSE(CARC_MOVE, CARR, 132, 2),
+    POSE(CARD_STAND, CARR, 84, 1), POSE(CARD_MOVE, CARR, 148, 2),
     POSE(GRND_IDLE, GRND, 25, 1), POSE(GRND_MOVE, GRND,   9, 2),
     POSE(AIRD_IDLE, AIRD, 17, 1), POSE(AIRD_MOVE, AIRD,  25, 2),
     POSE(DROA_IDLE, DROA, 14, 1), POSE(DROA_MOVE, DROA,  38, 2),
@@ -511,6 +523,31 @@ const state_t states[NUM_DC_STATES] = {
     [S_RESEARCH_SITE] = { SPR_ARTF,   0,   4, 0, NULL, S_RESEARCH_SITE, 1, TICS(5,4,5,5) },
     [S_NAPALM]        = { SPR_N1,   100, 111, 4, NULL, S_NAPALM,        1, NULL },
     [S_DISEASE]       = { SPR_HAZE,  46, 134, 4, NULL, S_DISEASE,       1, NULL },
+    /* the movement, fire and death ranges start at the FIN label plus the SPR count */
+#define WILD(id, stand, move, frames, t, fire, burst, die, decay, timing) \
+    [S_##id##_STAND] = { SPR_##id, stand, 1,      -1, NULL,     S_##id##_STAND, 1, NULL }, \
+    [S_##id##_MOVE]  = { SPR_##id, move,  frames,  0, NULL,     S_##id##_MOVE,  2, t }, \
+    [S_##id##_FIRE]  = { SPR_##id, fire,  burst,   0, fire_once, S_##id##_STAND, 3, TICS(5,4,5,5,5,4,5) }, \
+    [S_##id##_DIE]   = { SPR_##id, die,   decay,   0, NULL,      S_NULL,         4, timing }
+    WILD(SALY,  80,  96, 10, TICS(2,1,2,1,2,1,2,2,1,2), 176, 5, 216, 11, TICS(5,4,5,5,5,4,5,76,76,76,75)),
+    WILD(AVII, 248, 150,  7, TICS(5,4,5,5,5,4,5),       208, 1, 217,  6, TICS(5,4,5,5,5,4)),
+    WILD(RNAT,  70,  86,  3, TICS(5,4,5),               110, 4, 141, 10, TICS(5,4,5,5,5,4,5,5,5,4)),
+    WILD(SPID,  66,  82,  4, TICS(5,4,5,5),             114, 7, 169,  8, TICS(5,4,5,5,76,76,42,30)),
+    WILD(GRUB,  66,  82,  8, TICS(2,1,2,1,2,1,2,2),     171, 4, 158,  6, TICS(5,4,5,5,5,4)),
+    WILD(SNAK, 224, 225,  8, TICS(5,4,5,5,5,4,5,5),     107, 4, 138, 11, TICS(5,4,5,5,5,4,5,5,5,4,5)),
+#undef WILD
+    /* deploy labels end at a single action. The Maktor descends before opening. */
+    [S_SARG_SIPHON]      = { SPR_SARG, 361,  2,  0, NULL,          S_SARG_SIPHON,      1, TICS(5,4) },
+    [S_PSYC_SIPHON]      = { SPR_PSYC, 444, 12,  0, NULL,          S_PSYC_SIPHON,      1, TICS(5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_LENS_ARM]         = { SPR_LENS,  27,  7,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(5,4,5,5,5,4,5) },
+    [S_MAKT_LOWER]       = { SPR_MAKT,  20,  1, -1, NULL,          S_MAKT_LOWER,       5, NULL },
+    [S_MAKT_ARM]         = { SPR_MAKT, 125, 13,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5) },
+    [S_LUNA_ARM]         = { SPR_LUNA,  95, 24,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(2,1,2,1,2,1,2,2,1,2,1,2,2,1,2,1,2,1,2,2,1,2,1,2) },
+    [S_HYYK_ARM]         = { SPR_HYYK,  28, 11,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(5,4,5,5,5,4,5,5,5,4,5) },
+    [S_TEKT_ARM]         = { SPR_TEKT,  89, 17,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(2,1,2,1,2,1,2,2,1,2,1,2,2,1,2,1,2) },
+    [S_ARTIFACT_RELEASE] = { SPR_LENS,  33,  1,  0, A_DC_Artifact, S_NULL,             5, NULL },
+    [S_HYYK_BOUNCE]      = { SPR_HYYK,  39,  8,  0, NULL,          S_HYYK_BOUNCE,      5, TICS(5,4,5,5,5,4,5,5) },
+    [S_LENS_BURST]       = { SPR_LENS, 100, 37,  0, NULL,          S_NULL,             4, TICS(13,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5) },
     [S_VATO_STAND] = { SPR_VATO, 9, 1, -1, NULL, S_VATO_STAND, 1, NULL },
     [S_VATO_MOVE] = { SPR_VATO, 133, 1, -1, NULL, S_VATO_MOVE, 2, NULL },
     [S_VATO_DIE] = { SPR_VATO, 96, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
@@ -526,7 +563,9 @@ const state_t states[NUM_DC_STATES] = {
     [S_HORN_DIE] = { SPR_HORN, 2, 24, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5) },
     [S_CARA_STAND] = { SPR_CARR, 36, 1, -1, NULL, S_CARA_STAND, 1, NULL },
     [S_CARA_MOVE] = { SPR_CARR, 100, 1, -1, NULL, S_CARA_MOVE, 2, NULL },
-    [S_CARA_DIE] = { SPR_CARB, 16, 21, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4) },
+#define CAR_DIE(id, first) [S_##id##_DIE] = { SPR_CARB, first, 21, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4) }
+    CAR_DIE(CARA, 16), CAR_DIE(CARB, 37), CAR_DIE(CARC, 58), CAR_DIE(CARD, 79),
+#undef CAR_DIE
 };
 
 const dc_building_sequence_t dc_building_sequences[MT_RSCHPOD - MT_EXCOPOD + 1][3] = {
@@ -944,6 +983,14 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     [MT_RESEARCH_SITE] = { .spawnstate = S_RESEARCH_SITE },
     [MT_NAPALM]        = { .spawnstate = S_NAPALM },
     [MT_DISEASE]       = { .spawnstate = S_DISEASE },
+#define WILD(id, height) [MT_##id] = {.spawnstate = S_##id##_STAND, .seestate = S_##id##_MOVE, .missilestate = S_##id##_FIRE, .deathstate = S_##id##_DIE, .spawnz = height}
+    WILD(SALY, 0), WILD(AVII, 50 * FIXED_ONE / 32), WILD(RNAT, 0),
+    WILD(SPID, 0), WILD(GRUB, 0),                   WILD(SNAK, 0),
+#undef WILD
+    [MT_PIMPTOWR] = {.spawnstate = S_PIMPTOWR_STAND},
+    [MT_CARB]     = {.spawnstate = S_CARB_STAND, .seestate = S_CARB_MOVE, .deathstate = S_CARB_DIE},
+    [MT_CARC]     = {.spawnstate = S_CARC_STAND, .seestate = S_CARC_MOVE, .deathstate = S_CARC_DIE},
+    [MT_CARD]     = {.spawnstate = S_CARD_STAND, .seestate = S_CARD_MOVE, .deathstate = S_CARD_DIE},
     [MT_VATO] = { .spawnstate = S_VATO_STAND, .seestate = S_VATO_MOVE, .deathstate = S_VATO_DIE },
     [MT_URUR] = { .spawnstate = S_URUR_STAND, .seestate = S_URUR_MOVE, .deathstate = S_URUR_DIE },
     [MT_PIMP] = { .spawnstate = S_PIMP_STAND, .deathstate = S_PIMP_DIE },

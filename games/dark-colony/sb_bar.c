@@ -146,16 +146,16 @@ static int dc_commands(mobj_t *const *units, int count, int ids[6]) {
         if (!P_MobjIsSelected(actor) || actor->owner != consoleplayer || actor->remove ||
             actor->hp <= 0 || actor->native_type_id >= GAMESTAT_UNIT_COUNT) continue;
         const DcGamestatUnit *type = &dc_gamestat_units[actor->native_type_id];
-        unsigned flags = type->values[27]; /* DC type +0x104. */
-        if (!(flags & 0x80) || ((flags & 0x40) && actor->ability_charge > 32) || actor->ability_charge == 255) {
+        unsigned flags = type->values[DC_COLUMN_PRIMARY]; /* DC type +0x104. */
+        if (!(flags & 0x80) || ((flags & 0x40) && actor->ability_charge > DC_INSPIRATION_COST) || actor->ability_charge == DC_MAX_CHARGE) {
             int ability = flags & 0x3f;
             if (ability) first = !first || first == ability ? ability : 7;
         }
-        flags = type->values[28]; /* DC type +0x108. */
-        if ((actor->native_type_id == 4 || actor->native_type_id == 12) && (actor->ability_charge != 255 || DC_WeaponLevel(actor) != 2)) {
+        flags = type->values[DC_COLUMN_SECONDARY]; /* DC type +0x108. */
+        if ((actor->native_type_id == DC_TYPE_SARGE || actor->native_type_id == DC_TYPE_GORREM) && (actor->ability_charge != DC_MAX_CHARGE || DC_WeaponLevel(actor) != 2)) {
             continue;
         }
-        if (!(flags & 0x80) || actor->ability_charge == 255) {
+        if (!(flags & 0x80) || actor->ability_charge == DC_MAX_CHARGE) {
             int ability = flags & 0x3f;
             if (ability) second = !second || second == ability ? ability : 5;
         }

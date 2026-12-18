@@ -46,11 +46,11 @@ unsigned G_LevelObjectives(mobj_t *const *units, int count) {
 
 /* Units and structures; not vents, beacons, mines, projectiles or effects. */
 bool G_UnitHoldsSide(const mobj_t *unit) {
-    if (unit->capturable == 2) {
+    if (unit->capturable == DC_CAPTURE_CREDIT) {
         return false;
     }
     switch (unit->type_id) {
-    case MT_NAPALM: case MT_DISEASE: case MT_RESEARCH_SITE:
+    case MT_PIMPTOWR: case MT_NAPALM: case MT_DISEASE: case MT_RESEARCH_SITE:
     case MT_NULL: case MT_VISION_SIGHT: case MT_DROPSHIP: case MT_BLOOD: case MT_VENT:
     case MT_BEACON: case MT_COMMS_DISH: case MT_PRODUCTION_RELEASE: case MT_CANNONBALL:
     case MT_PUS_BOMB: case MT_TOWER_ROCKET: case MT_XENO_BOLT: case MT_MINE_BLAST:
@@ -91,30 +91,116 @@ static void repair(mobj_t *healer) {
                 }
 }
 
-void DC_TickIncome(void) {
-    /* Team +0xbd4 is city slot 0 (Exo-Ctr / Mind-Hive), cleared when it dies
-     * (0x41554a); the credit is added directly, without the AI+ multiplier. */
-    bool base[8] = {false};
+/* EXP 0x420a00 scans the edges in this order. The first visible
+ * deployed extractor has one slot for a siphon, even across alliances. */
+static bool mining(const mobj_t *unit) {
+    return unit && !unit->remove && unit->hp > 0 && unit->team < DC_PLAYER_COUNT && (unit->traits & MF_HARVESTER) && unit->harvest.phase == HARVEST_PHASE_MINING && (unsigned)unit->harvest.target < (unsigned)level.resource_vent_count && level.resource_vents[unit->harvest.target].active;
+}
+
+static void detach(mobj_t *unit) {
+    mobj_t *worker = P_MobjById(unit->special.link);
+    if (worker && worker->special.link == unit->id) {
+        worker->special.link = 0;
+    }
+    unit->special.link   = 0;
+    unit->native_type_id = unit->info->native_type_id;
+    unit->traits         = unit->info->traits | (unit->traits & MF_SELECTED);
+    P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
+}
+
+static bool siphon(mobj_t *unit) {
+    if (unit->special.link) {
+        detach(unit);
+        return true;
+    }
+    enum { RADIUS = 11, SPAN = 2 * RADIUS };
+    ivec2_t origin = DC_OccupiedPosition(unit);
+    mobj_t *worker = NULL;
+    int     best   = INT_MAX;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *other = (mobj_t *)th;
+        if (th->function != P_MobjThinker || other->team == unit->team || !mining(other) || !P_VisibleTo(unit, other)) {
+            continue;
+        }
+        ivec2_t offset = ivec2_sub(DC_OccupiedPosition(other), origin);
+        for (int axis = 0; axis < 2; ++axis) {
+            int side = axis ? offset.y : offset.x;
+            int edge = axis ? offset.x : offset.y;
+            if (abs(side) > RADIUS || abs(edge) > SPAN) {
+                continue;
+            }
+            int rank = (abs(side) * (2 * SPAN + 1) + edge + SPAN) * 4 + 2 * axis + (side > 0);
+            if (rank < best) {
+                best   = rank;
+                worker = other;
+            }
+        }
+    }
+    if (!worker || (worker->special.link && P_MobjById(worker->special.link))) {
+        return false;
+    }
+    P_ClearMove(unit);
+    bool human = unit->type_id == MT_CYBORG;
+    unit->waypoints      = (waypoints_t){0};
+    unit->attack.target  = NULL;
+    unit->native_type_id = human ? DC_TYPE_SARGE_SIPHON : DC_TYPE_GORREM_SIPHON;
+    unit->special.link   = worker->id;
+    worker->special.link = unit->id;
+    unit->traits        &= ~(MF_ATTACK | MF_MOBILE);
+    P_SetMobjState(unit, human ? S_SARG_SIPHON : S_PSYC_SIPHON);
+    return true;
+}
+
+/* EXP 0x41b86f consumes scaled yield on a common 16-tick boundary.
+ * Only a living slot zero can receive the owner's or thief's share. */
+void        DC_TickIncome(void) {
+    bool base[DC_PLAYER_COUNT] = {false};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *actor = (mobj_t *)th;
-        if (!actor->remove && actor->hp > 0 && actor->owner < 8 &&
-            (actor->type_id == MT_EXCOPOD || actor->type_id == MT_ALIEN_MINDHIVE)) base[actor->owner] = true;
+        if (th->function && !actor->remove && actor->hp > 0 && actor->owner < DC_PLAYER_COUNT && (actor->type_id == MT_EXCOPOD || actor->type_id == MT_ALIEN_MINDHIVE)) {
+            base[actor->owner] = true;
+        }
     }
-    for (int owner = 0; owner < 8; ++owner) {
+    for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
         if (base[owner]) {
             P_AddResource(&level, owner, 0, level.exo_income[owner]);
         }
+    }
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *worker = (mobj_t *)th;
+        if (th->function != P_MobjThinker || !mining(worker)) {
+            continue;
+        }
+        resourcevent_t *vent = &level.resource_vents[worker->harvest.target];
+        if (vent->rate <= 0 || vent->amount <= 0 || (vent->occupant && vent->occupant != worker->id)) {
+            continue;
+        }
+        int      take  = P_ScaleIncome(&level, worker->team, vent->rate);
+        int      share = take;
+        mobj_t  *thief = worker->special.link ? P_MobjById(worker->special.link) : NULL;
+        if (thief && !thief->remove && thief->hp > 0 && thief->team < DC_PLAYER_COUNT && thief->special.link == worker->id && (thief->native_type_id == DC_TYPE_SARGE_SIPHON || thief->native_type_id == DC_TYPE_GORREM_SIPHON)) {
+            share /= 2;
+            if (base[thief->team]) {
+                P_AddResource(&level, thief->team, 0, share);
+            }
+        } else {
+            worker->special.link = 0;
+        }
+        if (base[worker->team]) {
+            P_AddResource(&level, worker->team, 0, share);
+        }
+        vent->amount = vent->amount > take ? vent->amount - take : 0;
     }
 }
 
 /* EXP.EXE 0x42014c. Native search order matters when the commander
  * reaches the recipient limit before exhausting the rectangle. */
 static bool inspire(mobj_t *commander) {
-    if (commander->ability_charge <= 32) {
+    if (commander->ability_charge <= DC_INSPIRATION_COST) {
         return false;
     }
     const int *row       = dc_gamestat_units[commander->native_type_id].values;
-    int        remaining = row[26];
+    int        remaining = row[DC_COLUMN_RECIPIENTS];
     ivec2_t    at        = DC_OccupiedPosition(commander);
     commander->ability_charge = 0;
     for (int r = 0; r <= 10; ++r) {
@@ -130,11 +216,11 @@ static bool inspire(mobj_t *commander) {
                         continue;
                     }
                     const int *type = dc_gamestat_units[unit->native_type_id].values;
-                    if (type[25] || type[GAMESTAT_UNIT_WEAPON0] < 0) {
+                    if (type[DC_COLUMN_INSPIRATION] || type[GAMESTAT_UNIT_WEAPON0] < 0) {
                         continue;
                     }
                     unit->special.inspired = (P_DC_Random() & 15) + 20;
-                    unit->special.factor   = (uint16_t)(row[25] * 256 / 100);
+                    unit->special.factor   = (uint16_t)(row[DC_COLUMN_INSPIRATION] * 256 / 100);
                     if (!--remaining) {
                         return true;
                     }
@@ -146,19 +232,14 @@ static bool inspire(mobj_t *commander) {
 }
 
 bool        DC_UseAbility(mobj_t *unit) {
-    if (unit->native_type_id >= 69 && unit->native_type_id <= 76) {
+    if (unit->native_type_id >= DC_TYPE_LENS && unit->native_type_id <= DC_TYPE_TEKTARA) {
+        return DC_StartArtifact(unit);
+    }
+    if (unit->native_type_id >= DC_TYPE_HUMAN_COMMANDER && unit->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
         return inspire(unit);
     }
     if (unit->type_id == MT_CYBORG || unit->type_id == MT_GORREM) {
-        bool hidden = unit->native_type_id == 77 || unit->native_type_id == 78;
-        P_ClearMove(unit);
-        unit->attack.target  = NULL;
-        unit->native_type_id = hidden ? unit->info->native_type_id : unit->type_id == MT_CYBORG ? 77 : 78;
-        unit->traits         = (unit->traits & MF_SELECTED) | unit->info->traits;
-        if (!hidden) {
-            unit->traits = (unit->traits & ~(MF_ATTACK | MF_MOBILE)) | MF_CLOAKED;
-        }
-        return true;
+        return siphon(unit);
     }
     return false;
 }
@@ -177,7 +258,7 @@ static void bombard(mobj_t *unit) {
                 break;
             }
         }
-        if (!secondary || unit->ability_charge != 255) {
+        if (!secondary || unit->ability_charge != DC_MAX_CHARGE) {
             unit->special.bombard = 0;
             return;
         }
@@ -218,15 +299,15 @@ static void capture(mobj_t *actor) {
         for (int y = at.y - 2; y <= at.y + 2; ++y) {
             for (int layer = 0; layer < 2; ++layer) {
                 const mobj_t *unit = DC_Occupant((ivec2_t){x, y}, !layer, false);
-                if (!unit || unit->capturable || unit->team >= 8 || unit->allegiance == ALLEGIANCE_NEUTRAL) {
+                if (!unit || unit->capturable || unit->team >= DC_PLAYER_COUNT || unit->allegiance == ALLEGIANCE_NEUTRAL) {
                     continue;
                 }
-                if (actor->capturable == 1) {
+                if (actor->capturable == DC_CAPTURE_UNIT) {
                     if (unit->team) {
                         continue;
                     }
                     DC_AssignTeam(actor, 0);
-                    actor->capturable = 0;
+                    actor->capturable = DC_CAPTURE_NONE;
                     actor->traits     = actor->info->traits;
                 } else {
                     int *money = &level.player_resources[unit->team][0];
@@ -248,11 +329,11 @@ static void research(mobj_t *site) {
     }
     ivec2_t cell   = DC_OccupiedPosition(site);
     mobj_t *worker = DC_Occupant(cell, false, false);
-    if (!worker || (worker->native_type_id != 6 && worker->native_type_id != 14) || worker->team >= 8 || P_HasMoveOrder(worker) || !DC_PrerequisiteMet(worker->owner, DC_PlayerRace(worker->owner) ? 20 : 6)) {
+    if (!worker || (worker->native_type_id != DC_TYPE_EXPLOITER && worker->native_type_id != DC_TYPE_BROZAAR) || worker->team >= DC_PLAYER_COUNT || P_HasMoveOrder(worker) || !DC_PrerequisiteMet(worker->owner, DC_PlayerRace(worker->owner) ? DC_DEPEND_NEUR_HIVE : DC_DEPEND_RESEARCH)) {
         state->research_ticks = 0;
         return;
     }
-    if (++state->research_ticks < 450) {
+    if (++state->research_ticks < DC_RESEARCH_TICKS) {
         return;
     }
     state->research_ticks = 0;
@@ -272,8 +353,19 @@ void        DC_TickSupport(int64_t clock) {
             DC_TickField(actor);
             continue;
         }
+        if (actor->native_type_id == DC_TYPE_SARGE_SIPHON || actor->native_type_id == DC_TYPE_GORREM_SIPHON) {
+            mobj_t *worker = P_MobjById(actor->special.link);
+            if (!mining(worker) || worker->special.link != actor->id) {
+                detach(actor);
+            }
+            continue;
+        }
         if (actor->type_id == MT_RESEARCH_SITE) {
             research(actor);
+            continue;
+        }
+        if (actor->type_id != MT_DROPSHIP && (actor->special.distance || actor->core.state_id == S_MAKT_LOWER || actor->core.state_id == S_HYYK_BOUNCE)) {
+            DC_TickArtifact(actor);
             continue;
         }
         if (actor->capturable && !(clock & 3)) {
@@ -282,13 +374,17 @@ void        DC_TickSupport(int64_t clock) {
         if (actor->remove || actor->type_id == MT_DROPSHIP) {
             continue;
         }
-        if (actor->special.inspired && !--actor->special.inspired) {
+        if (!(clock % DC_EFFECT_PERIOD) && actor->special.confused && !--actor->special.confused && actor->attack.target && P_IsAlly(actor, actor->attack.target)) {
+            actor->attack.target = NULL;
+            P_ClearMove(actor);
+        }
+        if (!(clock % DC_EFFECT_PERIOD) && actor->special.inspired && !--actor->special.inspired) {
             actor->special.factor = 0;
         }
-        if (!(clock & 31) && actor->native_type_id < GAMESTAT_UNIT_COUNT && actor->ability_charge < 255) {
-            int recharge = dc_gamestat_units[actor->native_type_id].values[24];
+        if (!(clock % DC_CHARGE_PERIOD) && actor->native_type_id < GAMESTAT_UNIT_COUNT && actor->ability_charge < DC_MAX_CHARGE) {
+            int recharge = dc_gamestat_units[actor->native_type_id].values[DC_COLUMN_RECHARGE];
             int charge   = actor->ability_charge + recharge;
-            actor->ability_charge = charge > 255 ? 255 : (uint8_t)charge;
+            actor->ability_charge = charge > DC_MAX_CHARGE ? DC_MAX_CHARGE : (uint8_t)charge;
         }
         if (actor->special.bombard && (actor->traits & MF_ATTACK) && !(actor->traits & MF_MISSILE)) {
             bombard(actor);
