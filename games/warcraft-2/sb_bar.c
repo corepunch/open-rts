@@ -990,24 +990,43 @@ static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t rec
         }
     }
     R_DrawMinimapFog(&level, rect);
-    for (int i = 0; i < hudview.unit_count; ++i) {
-        const mobj_t *unit = hudview.units[i];
-        int pud;
-        if (!unit || unit->remove || unit->hp <= 0 || (!P_VisibleToPlayer(unit) && !W2_Revealed(unit))) {
+    /* last seen buildings go below live units. Never inspect a hidden
+     * actor to decide whether it is still standing. */
+    const sightmemory_t *memory = NULL;
+    int                  known  = P_SightMemory(&memory);
+    for (int i = -known; i < hudview.unit_count; ++i) {
+        fixed3_t at;
+        int      type;
+        int      owner;
+        if (i < 0) {
+            const sightmemory_t *seen = &memory[i + known];
+            at    = seen->core.position;
+            type  = seen->type_id;
+            owner = seen->owner;
+            if (P_SightBrightness(&level, fixed2_cell(fixed3_xy(at))) != 10) {
+                continue;
+            }
+        } else {
+            const mobj_t *unit = hudview.units[i];
+            if (!unit || unit->remove || unit->hp <= 0 || (!P_VisibleToPlayer(unit) && !W2_Revealed(unit))) {
+                continue;
+            }
+            at    = unit->core.position;
+            type  = unit->type_id;
+            owner = unit->owner;
+        }
+        if (type <= 0 || type > W2_TYPE_COUNT || (mobjinfo[type].w2.flags & W2_CRITTER)) {
             continue;
         }
-        pud = (int)unit->type_id - 1;
-        if (pud >= 0 && pud < W2_TYPE_COUNT && (mobjinfo[pud + 1].w2.flags & W2_CRITTER)) continue;
-        if (pud < 0 || pud >= W2_TYPE_COUNT) continue;
-        isize2_t footprint = mobjinfo[pud + 1].w2.footprint;
-        fvec2_t pos = fvec2_sub(fixed3_xy_to_fvec2(unit->core.position),
-                              (fvec2_t){footprint.w * 0.5f, footprint.h * 0.5f});
-        int x = rect.x + (int)(pos.x * (float)rect.w / (float)level.width);
-        int y = rect.y + (int)(L_ScreenYF(&level, pos.y) * (float)rect.h / (float)level.height);
-        uint8_t color = unit->owner == consoleplayer ? own : unit->owner >= 8 ? neutral : 208 + unit->owner * 4;
-        if (pud == 92) color = V_NearestIndex(0xffffff00u);
-        V_FillRect((irect_t){ x + 1, y + 1, footprint.w * rect.w / level.width + 1,
-                            footprint.h * rect.h / level.height + 1 }, color);
+        isize2_t footprint = mobjinfo[type].w2.footprint;
+        fvec2_t  pos       = fvec2_sub(fixed3_xy_to_fvec2(at), (fvec2_t){footprint.w * 0.5f, footprint.h * 0.5f});
+        int      x         = rect.x + (int)(pos.x * (float)rect.w / (float)level.width);
+        int      y         = rect.y + (int)(L_ScreenYF(&level, pos.y) * (float)rect.h / (float)level.height);
+        uint8_t  color     = owner == consoleplayer ? own : owner >= 8 ? neutral : 208 + owner * 4;
+        if (type == MT_GOLD_MINE) {
+            color = V_NearestIndex(0xffffff00u);
+        }
+        V_FillRect((irect_t){x + 1, y + 1, footprint.w * rect.w / level.width + 1, footprint.h * rect.h / level.height + 1}, color);
     }
     irect_t world = G_WorldViewport(menu->app);
     cell_t tl = R_ScreenToGrid(menu->app, world.x, world.y);

@@ -57,6 +57,14 @@ static int full_resync(void) {
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SHARE_SIGHT, .target = 1, .product = 1});
     CHECK((level.sight.allies[1] & seat) && !(G_AllianceMasks(&level)[1] & seat));
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SHARE_SIGHT, .target = 1, .product = 0});
+    /* only the host has explored the mine at (42,39) */
+    mobj_t *scout = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(43.5, 40.5), 0), MT_FLYING_MACHINE);
+    CHECK(scout);
+    scout->owner = scout->team = 0;
+    P_UpdateSight();
+    scout->core.position = fixed3_from_fixed2(FIXED2_LIT(14.5, 65.5), 0);
+    P_UpdateSight();
+    CHECK(W2_Explored(0, 43, 40) && !W2_Explored(1, 43, 40) && P_SightMemory(NULL));
     level.sight.cells[0] = SIGHT_EXPLORED | 0x8000;
     level.sight.cells[1] = 0x4000;
     app_t     app = {0};
@@ -66,6 +74,7 @@ static int full_resync(void) {
     void     *buf = NULL;
     CHECK(G_ResyncSave(&buf, &len, &app, &ai, &hud));
     consoleplayer = 1;
+    CHECK(P_InitSight());
     app.cam.x = 83;
     P_MobjSetSelected(P_MobjById(worker), true);
     CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_MOVE, .count = 1, .units = {worker}, .position = fixed3_from_fixed2(FIXED2_LIT(28.5, 20.5), 0)}));
@@ -75,6 +84,11 @@ static int full_resync(void) {
     CHECK(W2_Explored(1, 1, 0) && !W2_Explored(1, 0, 0) && W2_Explored(0, 0, 0));
     CHECK(level.player_colors[1] == 1);
     CHECK(app.cam.x == 83 && P_MobjIsSelected(P_MobjById(worker)));
+    const sightmemory_t *images = NULL;
+    int                  count  = P_SightMemory(&images);
+    for (int i = 0; i < count; ++i) {
+        CHECK(images[i].type_id != MT_GOLD_MINE || fixed_floor_int(images[i].core.position.x) != 43);
+    }
     ticcmd_t cmd;
     G_BuildTiccmd(&cmd);
     CHECK(cmd.order == TC_MOVE && cmd.units[0] == worker);

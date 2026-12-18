@@ -367,7 +367,8 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     }
     next += (size_t)save.objects * sizeof(savedmobj_t);
 #ifdef RTS_MODULE_WARCRAFT_2
-    bool old_sight = save.extra_size < 4 || memcmp(next, "W2M2", 4);
+    bool old_memory = save.extra_size < 4 || memcmp(next, "W2M3", 4);
+    bool old_sight  = old_memory && (save.extra_size < 4 || memcmp(next, "W2M2", 4));
     if (!W2_LoadMatch(next, save.extra_size)) {
         goto done;
     }
@@ -403,6 +404,9 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     memcpy(level.player_resources, save.resources, sizeof(save.resources));
     memcpy(level.income_scale, save.income_scale, sizeof(save.income_scale));
     memcpy(level.sight.allies, save.vision, sizeof(save.vision));
+#ifdef RTS_MODULE_WARCRAFT_2
+    w2_refresh_memory(old_memory);
+#endif
     memcpy(level.upgrades, save.upgrades, sizeof(save.upgrades));
     level.outcome = save.outcome;
     level.sides = save.sides;

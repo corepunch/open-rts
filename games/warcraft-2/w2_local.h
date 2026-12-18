@@ -12,6 +12,9 @@
 enum { W2_ORDER_LIMIT = 127 };
 bool     W2_AutoCast(mobj_t *unit, int spell, bool computer);
 uint32_t w2_order_hash(uint32_t hash);
+size_t   w2_save_memory(uint8_t *out);
+bool     w2_load_memory(const uint8_t *in, size_t bytes, bool apply);
+void     w2_refresh_memory(bool old);
 bool     w2_load_extra(const void *data, size_t size, bool migrate);
 bool     w2_restore_session(const void *data, size_t size, const void *extra, size_t extra_size);
 void     w2_apply_rally(mobj_t *unit, const mobj_t *producer);
