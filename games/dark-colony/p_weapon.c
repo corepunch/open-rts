@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "gamestat.h"
 #include <stdlib.h>
 #include <string.h>
@@ -106,10 +107,128 @@ mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
     return first;
 }
 
+/* EXP.EXE 0x421194 chooses the secondary weapon at type +0x110,
+ * except for the two artillery units that aim their usual weapon. */
+bool DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell) {
+    int type = unit->native_type_id;
+    if (type >= GAMESTAT_UNIT_COUNT || unit->ability_charge != 255 || !(unit->traits & MF_ATTACK)) {
+        return false;
+    }
+    const int *row = dc_gamestat_units[type].values;
+    int        gun = row[29];
+    if ((type == 4 || type == 12) && DC_WeaponLevel(unit) != 2) {
+        return false;
+    }
+    if (gun != 50 && gun != 51 && (gun < 57 || gun > 60) && gun != 63 && gun != 64) {
+        return false;
+    }
+    unsigned action = gun == 50 ? 144 : gun == 51 ? 145 : gun <= 59 ? 197 : 198;
+    if (button != 143 && button != action) {
+        return false;
+    }
+    P_ClearMove(unit);
+    unit->attack.target   = NULL;
+    unit->waypoints       = (waypoints_t){0};
+    unit->special.ground  = fixed2_cell_center(cell);
+    unit->special.bombard = (uint8_t)gun;
+    return true;
+}
+
+/* ground occupancy uses 0 for walkable and 1 for permanent terrain. Higher
+ * values count overlapping fields so expiration cannot open a cliff. */
+void DC_TickField(mobj_t *field) {
+    bool                  done   = field->missile.age > 0x348;
+    const DcGamestatBoom *blast  = &dc_gamestat_booms[field->type_id == MT_NAPALM ? 10 : 12];
+    ivec2_t               center = DC_OccupiedPosition(field);
+    for (int x = 0; x < blast->size; ++x) {
+        for (int y = 0; y < blast->size; ++y) {
+            ivec2_t cell = {center.x + x - blast->size / 2, center.y + y - blast->size / 2};
+            if (!L_Contains(&level, cell.x, cell.y)) {
+                continue;
+            }
+            int       bit     = y * blast->size + x;
+            uint32_t *mask    = &field->special.blocked[bit / 32];
+            uint32_t  flag    = 1u << (bit % 32);
+            uint8_t  *blocked = level.blocked ? &level.blocked[L_Index(&level, cell.x, cell.y)] : NULL;
+            if (done) {
+                if ((*mask & flag) && blocked && *blocked > 1) {
+                    *blocked = *blocked == 2 ? 0 : *blocked - 1;
+                }
+                continue;
+            }
+            if (*mask & flag) {
+                continue;
+            }
+            mobj_t *unit = DC_Occupant(cell, false, false);
+            if (!unit) {
+                if (blocked && *blocked != 1 && *blocked != UINT8_MAX) {
+                    *blocked = *blocked ? *blocked + 1 : 2;
+                    *mask |= flag;
+                }
+            } else if (!(field->missile.age & 63) && unit->info && unit->info->armor_class < GAMESTAT_MBULLET_COLS) {
+                int factor = dc_gamestat_mbullet.values[6][unit->info->armor_class] * 256 / 100;
+                int impact = blast->damage[y][x] * 256 / 100;
+                int damage = ((field->missile.damage * factor >> 8) * impact) >> 8;
+                P_DamageMobj(unit, field->target, DC_DefendedDamage(unit, damage));
+            }
+        }
+    }
+    if (done) {
+        P_RemoveMobj(field);
+    } else {
+        field->missile.age += 4;
+    }
+}
+
+bool DC_SecondaryImpact(mobj_t *shot) {
+    if (shot->type_id != MT_CANNONBALL || !shot->special.bombard) {
+        return false;
+    }
+    int     gun  = shot->special.bombard;
+    ivec2_t cell = fixed2_cell(shot->special.ground);
+    if (gun == 50 || gun == 51) {
+        mobj_t *field = P_SpawnMobj(fixed3_from_fixed2(shot->special.ground, 0), gun == 50 ? MT_NAPALM : MT_DISEASE);
+        if (field) {
+            DC_AssignTeam(field, shot->team);
+            field->target         = shot->target;
+            field->missile.damage = shot->missile.damage;
+        }
+    } else if (gun >= 57 && gun <= 59) {
+        const DropshipPayload payload[] = {{0, 2}, {2, 1}, {3, 1}};
+        DC_StartDropship(shot->team, cell, payload, gun - 56);
+    } else if (gun == 60 || gun == 63 || gun == 64) {
+        int remaining = gun == 60 ? 4 : gun == 63 ? 6 : 8;
+        for (int r = 0; r <= 9 && remaining; ++r) {
+            for (int d = -18; d <= 18 && remaining; ++d) {
+                const ivec2_t cells[] = {{cell.x - r, cell.y + d}, {cell.x + r, cell.y + d}, {cell.x + d, cell.y - r}, {cell.x + d, cell.y + r}};
+                for (int i = 0; i < 4 && remaining; ++i) {
+                    for (int layer = 0; layer < 2 && remaining; ++layer) {
+                        mobj_t *unit = DC_Occupant(cells[i], layer == 0, false);
+                        if (!unit || !(unit->traits & MF_MOBILE) || unit->team >= 8 || unit->type_id == MT_DROPSHIP || (unit->native_type_id >= 69 && unit->native_type_id <= 76) || P_IsAlly(shot, unit)) {
+                            continue;
+                        }
+                        P_RemoveMobj(unit);
+                        --remaining;
+                    }
+                }
+            }
+        }
+    }
+    P_RemoveMobj(shot);
+    return true;
+}
+
 int DC_WeaponLevel(const mobj_t *actor) {
     if (!actor || actor->native_type_id >= 106 || actor->owner >= 8) return 0;
     int upgrade = level.upgrades[actor->native_type_id][actor->owner].weapon;
     return upgrade <= 2 ? upgrade : 0;
+}
+
+int DC_ImpactDamage(const mobj_t *actor, int damage) {
+    if (actor && actor->type_id != MT_DROPSHIP && actor->special.inspired) {
+        return (int)(((int64_t)damage * actor->special.factor) >> 8);
+    }
+    return damage;
 }
 
 int DC_DefendedDamage(const mobj_t *victim, int damage) {
@@ -163,6 +282,10 @@ void DC_AimMissile(mobj_t *missile, fixed3_t destination) {
 
 void DC_ScatterMissile(mobj_t *missile, fixed3_t destination) {
     if (!missile->info->blast.size) return;
+    if (missile->target && missile->target->type_id != MT_DROPSHIP && missile->target->special.inspired) {
+        DC_AimMissile(missile, destination);
+        return;
+    }
     /* Fire consumes a random byte even for center-only BOOMSTAT rows. */
     unsigned value = P_DC_Random() & 255;
     if (missile->type_id == MT_CANNONBALL || missile->type_id == MT_PUS_BOMB) {

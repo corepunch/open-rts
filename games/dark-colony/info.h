@@ -1,6 +1,6 @@
 /* Authored gameplay tables; FIN animation extraction lives in tools/dc_info_conv/. */
-#ifndef __INFO__
-#define __INFO__
+#ifndef OPEN_RTS_GAMES_DARK_COLONY_INFO_H
+#define OPEN_RTS_GAMES_DARK_COLONY_INFO_H
 
 #include "engine.h"
 
@@ -230,6 +230,7 @@ typedef enum {
     SPR_ROBO,
     SPR_SAUC2,
     SPR_SAUC4,
+    SPR_ARTF, SPR_N1, SPR_HAZE,
     NUMSPRITES,
     /* The original sprite and state counts are also compatibility boundaries. */
     SPR_VATO = NUMSPRITES, SPR_URUR, SPR_PIMP, SPR_SCID, SPR_HORN, SPR_CARR, SPR_CARB,
@@ -642,7 +643,17 @@ typedef enum {
     S_SCID_STAND, S_SCID_MOVE, S_SCID_DIE,
     S_HORN_STAND, S_HORN_DIE,
     S_CARA_STAND, S_CARA_MOVE, S_CARA_DIE,
-    NUM_COUNCIL_STATES
+    NUM_COUNCIL_STATES,
+    /* keep all legacy state and actor numbers stable in existing saves */
+    S_SCENARIO_FIRST = NUM_COUNCIL_STATES,
+    S_GRND_IDLE = S_SCENARIO_FIRST, S_GRND_MOVE,
+    S_AIRD_IDLE, S_AIRD_MOVE, S_DROA_IDLE, S_DROA_MOVE, S_SHRI_IDLE, S_SHRI_MOVE,
+    S_SALA_IDLE, S_CRYO_IDLE, S_FUEL_IDLE, S_FETU_IDLE, S_TORT_IDLE, S_FILL_IDLE,
+    S_BEEK_IDLE, S_WATC_IDLE, S_CAM_IDLE,
+    S_LENS_IDLE, S_LENS_MOVE, S_MAKT_IDLE, S_MAKT_MOVE, S_LUNA_IDLE, S_LUNA_MOVE,
+    S_HYYK_IDLE, S_HYYK_MOVE, S_TEKT_IDLE, S_TEKT_MOVE, S_TOXX_IDLE, S_TOXX_MOVE,
+    S_PORT_IDLE, S_PORT_MOVE, S_RESEARCH_SITE, S_NAPALM, S_DISEASE,
+    NUM_DC_STATES
 } statenum_t;
 
 enum {
@@ -701,6 +712,10 @@ enum {
     MT_ROCKET_SMOKE,
     MT_SCOUT_BOMB,
     MT_VATO, MT_URUR, MT_PIMP, MT_SCID, MT_HORN, MT_CARA, MT_TRANSMITTER,
+    MT_HUMAN_COMMANDER, MT_GRAY_COMMANDER,
+    MT_GRND, MT_AIRD, MT_DROA, MT_SHRI, MT_SALA, MT_CRYO, MT_FUEL, MT_FETU, MT_TORT, MT_FILL,
+    MT_BEEK, MT_WATC, MT_CAM, MT_FUEL_DEPOT,
+    MT_LENS, MT_MAKT, MT_LUNA, MT_HYYK, MT_TEKT, MT_TOXX, MT_PORT, MT_RESEARCH_SITE, MT_NAPALM, MT_DISEASE,
     NUMMOBJTYPES,
 };
 
@@ -709,7 +724,7 @@ typedef struct { const char *name; int state; } dc_building_sequence_t;
 extern const dc_building_sequence_t dc_building_sequences[MT_RSCHPOD - MT_EXCOPOD + 1][3];
 
 extern const char *const sprnames[NUM_COUNCIL_SPRITES];
-extern const state_t states[NUM_COUNCIL_STATES];
+extern const state_t states[NUM_DC_STATES];
 extern const mobjinfo_t mobjinfo[NUMMOBJTYPES];
 extern const gameinfo_t game_info;
 
@@ -723,4 +738,4 @@ void A_DC_ReaperDeath(mobj_t *unit);
 void A_DC_Drop(mobj_t *unit);
 void A_DC_Arrive(mobj_t *unit);
 
-#endif
+#endif // OPEN_RTS_GAMES_DARK_COLONY_INFO_H

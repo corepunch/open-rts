@@ -16,8 +16,42 @@ static mobj_t *spawn(int type, int x, int y, int owner) {
     return actor;
 }
 
+static void secondary(int type, int button, int field_type) {
+    P_FreeThinkers();
+    memset(level.upgrades, 0, sizeof(level.upgrades));
+    level.blocked = calloc((size_t)level.width * level.height, 1);
+    assert(level.blocked);
+    level.blocked[L_Index(&level, 14, 14)] = 1;
+    mobj_t *caster = spawn(type,       10, 10, 0);
+    mobj_t *victim = spawn(MT_TROOPER, 15, 15, 1);
+    caster->traits        |= MF_ATTACK;
+    caster->ability_charge = 255;
+    ticcmd_t cmd = {.order = TC_SPELL, .count = 1, .units = {caster->id}, .target = button, .position = fixed3_from_fixed2(FIXED2_LIT(15.5, 15.5), 0)};
+    G_RunTiccmd(0, &cmd);
+    assert(!caster->special.bombard);
+    level.upgrades[caster->native_type_id][0].weapon = 2;
+    G_RunTiccmd(0, &cmd);
+    assert(caster->special.bombard);
+    DC_TickSupport(1);
+    assert(!caster->special.bombard && !caster->ability_charge);
+    mobj_t *shot = (mobj_t *)thinkercap.prev;
+    assert(shot->type_id == MT_CANNONBALL);
+    P_ExplodeMissile(shot);
+    mobj_t *field = (mobj_t *)thinkercap.prev;
+    assert(field->type_id == field_type);
+    DC_TickSupport(2);
+    assert(victim->hp < victim->max_hp && level.blocked[L_Index(&level, 16, 16)] == 2);
+    for (int tick = 3; tick <= 214; ++tick) {
+        DC_TickSupport(tick);
+    }
+    assert(field->remove && level.blocked[L_Index(&level, 16, 16)] == 0 && level.blocked[L_Index(&level, 14, 14)] == 1);
+    free(level.blocked);
+    level.blocked = NULL;
+    P_FreeThinkers();
+}
+
 int main(void) {
-    gameinfo = &game_info;
+    G_InitGame();
     level = (level_t){.width=40,.height=40};
     P_InitThinkers();
     const int healers[] = {MT_MEDI_CRAFT,MT_ZISP};
@@ -95,7 +129,8 @@ int main(void) {
             level.daylight.phase =
                 dc_gamestat_units[attacker->native_type_id].values[GAMESTAT_UNIT_RACE];
             CHECK(P_Attack(attacker));
-            CHECK(victim->hp == victim->max_hp - damages[i][tier] * victim->info->defense[tier] / 256);
+            int hit = damages[i][tier] * (i < 4 ? 25 : 50) / 100;
+            CHECK(victim->hp == victim->max_hp - hit * victim->info->defense[tier] / 256);
             CHECK(level.upgrades[victim->native_type_id][1].weapon == 0);
             P_FreeThinkers();
             memset(level.upgrades,0,sizeof(level.upgrades));
@@ -112,7 +147,7 @@ int main(void) {
         level.daylight.phase = daylight[i].phase;
         CHECK(DC_DaylightDamage(attacker,100) == daylight[i].damage);
         CHECK(P_Attack(attacker));
-        CHECK(victim->hp == victim->max_hp - attacker->info->attack.damage * daylight[i].damage / 100);
+        CHECK(victim->hp == victim->max_hp - 25 * daylight[i].damage / 100);
         P_FreeThinkers();
     }
     level.daylight.phase = 0;
@@ -157,10 +192,66 @@ int main(void) {
     infantry->attack.target = target;
     int hp = target->hp;
     CHECK(P_Attack(infantry));
-    CHECK(target->hp == hp - infantry->info->attack.damage * 170 / 256);
+    CHECK(target->hp == hp - 25 * 170 / 256);
     /* A projectile cannot reserve the ground layer or hide its occupant. */
     mobj_t *empty_shot = P_SpawnMobj((fixed3_t){12*FIXED_ONE,12*FIXED_ONE,0},MT_SCOUT_BOMB);
     CHECK(empty_shot && !DC_Occupant((ivec2_t){12,12},false,false));
+    P_FreeThinkers();
+    mobj_t *commander = spawn(MT_HUMAN_COMMANDER, 12, 12, 0);
+    mobj_t *soldier   = spawn(MT_TROOPER,         12, 13, 0);
+    mobj_t *opponent  = spawn(MT_GREY,            13, 12, 1);
+    CHECK(commander->info->attack.range == FIXED_FROM_INT(6) && commander->info->attack.damage == 160);
+    CHECK(P_Deploy(commander) && commander->ability_charge == 0);
+    CHECK(soldier->special.inspired >= 20 && soldier->special.inspired <= 35);
+    CHECK(DC_ImpactDamage(soldier, 100) == 129 && !opponent->special.inspired);
+    CHECK(!P_Deploy(commander));
+    DC_TickSupport(32);
+    CHECK(commander->ability_charge == 1);
+    for (int i = 33; i <= 67; ++i) {
+        DC_TickSupport(i);
+    }
+    CHECK(DC_ImpactDamage(soldier, 100) == 100);
+    mobj_t *scout = spawn(MT_CYBORG, 15, 15, 0);
+    CHECK(P_Deploy(scout) && (scout->traits & MF_CLOAKED) && !(scout->traits & MF_ATTACK));
+    CHECK(P_Deploy(scout) && !(scout->traits & MF_CLOAKED) && (scout->traits & MF_ATTACK));
+    P_FreeThinkers();
+    mobj_t *gun = spawn(MT_THUNDERBOLT, 12, 12, 0);
+    gun->traits |= MF_ATTACK;
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_ATTACK_GROUND, .count = 1, .units = {gun->id}, .position = fixed3_from_fixed2(FIXED2_LIT(14.5, 12.5), 0)});
+    CHECK(gun->special.bombard);
+    DC_TickSupport(1);
+    CHECK(gun->attack.cooldown_left_ms > 0 && ((mobj_t *)thinkercap.prev)->type_id == MT_CANNONBALL);
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_STOP, .count = 1, .units = {gun->id}});
+    CHECK(!gun->special.bombard);
+    P_FreeThinkers();
+    secondary(MT_CYBORG, 144, MT_NAPALM);
+    secondary(MT_GORREM, 145, MT_DISEASE);
+    commander = spawn(MT_HUMAN_COMMANDER, 12, 12, 0);
+    commander->native_type_id = 72;
+    commander->ability_charge = 255;
+    commander->traits |= MF_ATTACK;
+    ticcmd_t call = {.order = TC_SPELL, .count = 1, .units = {commander->id}, .target = 197, .position = fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0)};
+    G_RunTiccmd(0, &call);
+    DC_TickSupport(1);
+    mobj_t *signal = (mobj_t *)thinkercap.prev;
+    CHECK(signal->type_id == MT_CANNONBALL);
+    P_ExplodeMissile(signal);
+    mobj_t *ship = (mobj_t *)thinkercap.prev;
+    CHECK(ship->type_id == MT_DROPSHIP && ship->drop.payload_count == 3 && ship->drop.payload[0].count == 2);
+    P_FreeThinkers();
+    commander = spawn(MT_GRAY_COMMANDER, 12, 12, 0);
+    commander->native_type_id = 74;
+    commander->ability_charge = 255;
+    commander->traits |= MF_ATTACK;
+    opponent = spawn(MT_TROOPER, 14, 14, 1);
+    call.target   = 198;
+    call.units[0] = commander->id;
+    G_RunTiccmd(0, &call);
+    DC_TickSupport(1);
+    signal = (mobj_t *)thinkercap.prev;
+    CHECK(signal->type_id == MT_CANNONBALL);
+    P_ExplodeMissile(signal);
+    CHECK(opponent->remove && !commander->remove);
     P_FreeThinkers();
     puts("PASS: healer priority/recharge/caps, detector concealment, quantized launch and reserved blast cells");
     return 0;

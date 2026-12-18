@@ -152,6 +152,9 @@ static int dc_commands(mobj_t *const *units, int count, int ids[6]) {
             if (ability) first = !first || first == ability ? ability : 7;
         }
         flags = type->values[28]; /* DC type +0x108. */
+        if ((actor->native_type_id == 4 || actor->native_type_id == 12) && (actor->ability_charge != 255 || DC_WeaponLevel(actor) != 2)) {
+            continue;
+        }
         if (!(flags & 0x80) || actor->ability_charge == 255) {
             int ability = flags & 0x3f;
             if (ability) second = !second || second == ability ? ability : 5;
@@ -181,7 +184,12 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (action == MA_TARGET) {
         /* Waypoints: seven at most; clicking the first or last again ends
          * the route. Other orders keep waiting until the right button. */
-        if (id == 36) {
+        if ((id >= 143 && id <= 146) || id == 197 || id == 198) {
+            cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
+            if (L_Contains(&level, cell.x, cell.y) && G_SelectedTiccmd(id == 146 ? TC_ATTACK_GROUND : TC_SPELL, hudview.units, hudview.unit_count, fixed2_cell_center(cell), id == 146 ? 0 : (uint32_t)id)) {
+                return;
+            }
+        } else if (id == 36) {
             cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
             int count = h->waypoints.count;
             if (count == 7 || (count && (ivec2_equal(cell, h->waypoints.points[0]) ||
@@ -222,7 +230,7 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     case 33: case 35:
         G_SelectedTiccmd(TC_MODE, hudview.units, hudview.unit_count, (fixed2_t){0}, id == 33);
         break;
-    case 139: case 140: case 37:
+    case 139: case 140: case 141: case 142: case 37:
         G_SelectedTiccmd(TC_DEPLOY, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
         break;
     default:

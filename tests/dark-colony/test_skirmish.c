@@ -1,8 +1,72 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include <assert.h>
 #include <stdio.h>
+
+static void economy(RtsGameModel *model) {
+    const char        *map    = "SCENARIO/MPLAYER/D2PLAY01.MAP";
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = map};
+    dc_skirmish_t      setup  = {.quantity = 8, .flow = 4, .storage = 1, .artifacts = 2, .erupting = 1, .renewable = 1};
+    for (int i = 0; i < 8; ++i) {
+        setup.players[i] = (dc_skirmish_player_t){.type = i < 2 ? DC_PLAYER_HUMAN : DC_PLAYER_NONE, .race = i & 1, .color = i, .team = i};
+    }
+    DC_RequestSkirmish(map, &setup);
+    assert(rts_game_model_load(model, &config));
+    int             caches = 0;
+    mobj_t         *site   = NULL;
+    resourcevent_t *vent   = NULL;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        caches += unit->capturable == 2;
+        if (unit->type_id == MT_RESEARCH_SITE) {
+            site = unit;
+        }
+    }
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        if (ivec2_equal(level.resource_vents[i].cell, (ivec2_t){81, 77})) {
+            vent = &level.resource_vents[i];
+        }
+    }
+    assert(caches == 2 && site && vent);
+    assert(vent->rate == 15 && vent->amount == 30000);
+    vent->amount = 0;
+    vent->active = false;
+    Mission *mission = level.mission;
+    int      count   = 0;
+    DC_UpdateScript(mission->script, &level, NULL, &count, NULL, RTS_TICK_MS);
+    assert(site->special.artifact_count == 5 && site->special.artifacts[0] == 63);
+    DC_UpdateScript(mission->script, &level, NULL, &count, NULL, 300 * 16 * WORLD_CLOCK_MS);
+    assert(vent->active && vent->amount == 30000 && vent->rate == 15);
+    assert(P_SpawnMobj(site->core.position, MT_EXPLOITER));
+    DC_TickSupport(1);
+    assert(site->special.research_ticks == 0);
+    assert(P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(64, 76), 0), MT_RSCHPOD));
+    for (int t = 0; t < 449; ++t) {
+        DC_TickSupport(t + 2);
+    }
+    assert(site->special.artifact_count == 5 && site->special.research_ticks == 449);
+    DC_TickSupport(451);
+    assert(site->special.artifact_count == 4 && site->special.artifacts[0] == 64);
+    assert(((mobj_t *)thinkercap.prev)->type_id == MT_LENS);
+
+    mobj_t *carrier = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(67, 68), 0), MT_TURRET_CARRIER);
+    assert(carrier && !P_Deploy(carrier));
+    carrier->core.position = fixed3_from_fixed2(FIXED2_LIT(67, 67), 0);
+    assert(P_Deploy(carrier));
+    assert(!DC_TroopLimitReached(0));
+    for (int i = 0; i < 150; ++i) {
+        assert(P_SpawnMobj(fixed3_zero(), MT_TROOPER));
+    }
+    assert(DC_TroopLimitReached(0) && !DC_TroopLimitReached(1));
+    int balance = level.player_resources[0][0];
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 87});
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
+    assert(level.player_resources[0][0] == balance - 1500);
+    G_ProductionTicker(5000);
+    assert(level.player_resources[0][0] == balance);
+}
 
 int main(void) {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
@@ -41,7 +105,7 @@ int main(void) {
         if (actor->native_type_id >= 69 && actor->native_type_id <= 76) {
             commanders[actor->owner] = actor;
             assert(actor->native_type_id == (setup.players[actor->owner].race ? 76 : 72));
-            assert(actor->type_id == (setup.players[actor->owner].race ? MT_GREY : MT_TROOPER));
+            assert(actor->type_id == (setup.players[actor->owner].race ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER));
         }
     }
     assert(commanders[0] && commanders[1] && commanders[2] && commanders[7]);
@@ -56,21 +120,29 @@ int main(void) {
     setup.players[1].type = setup.players[2].type = DC_PLAYER_NONE;
     DC_RequestSkirmish(config.map_path, &setup);
     assert(rts_game_model_load(model, &config));
-    int ortu = 0, atril = 0, last_player = 0;
+    int ortu = 0, atril = 0, last_player = 0, gray = 0;
     objects = P_ListMobjs();
     for (int i = 0; i < objects.count; ++i) {
         mobj_t *actor = objects.items[i];
         if (actor->owner == 0) {
+            gray += actor->type_id == MT_GREY;
             ortu += actor->type_id == MT_ORTU;
             atril += actor->type_id == MT_ATRIL;
         }
         last_player += actor->owner == 7;
     }
-    assert(ortu == 1 && atril == 1 && last_player > 0);
+    /* the Russian two-player map has infantry instead of the air group */
+    assert(last_player > 0);
+    if (!ortu && !atril) {
+        assert(gray == 1 && last_player == 4 && objects.count == 16);
+    } else {
+        assert(ortu == 1 && atril == 1);
+    }
     P_FreeMobjList(&objects);
     config.map_path = "SCENARIO/HUMAN/HUMAN01.MAP";
     assert(rts_game_model_load(model, &config));
     assert(!level.player_teams && !DC_LevelSkirmish(&level));
+    economy(model);
     rts_game_model_destroy(model);
     puts("PASS: skirmish ownership, races, colors, alliances, commander rank, resources and campaign isolation");
     return 0;

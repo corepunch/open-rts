@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "engine.h"
 #include "info.h"
+#include "dc_local.h"
 #include "gamestat.h"
 #include "dark-colony.h"
 
@@ -42,12 +43,6 @@ enum {
     DARK_COLONY_SCN_LIST_VALUES = 32,
 };
 
-enum {
-    DC_ALLEGIANCE_PLAYER,
-    DC_ALLEGIANCE_ENEMY,
-    DC_ALLEGIANCE_ALLIED,
-};
-
 typedef struct {
     blob_t file;
     char path[1024];
@@ -56,26 +51,28 @@ typedef struct {
 } MapFile;
 
 typedef struct {
-    int number;
-    int active;
-    int race;
-    int money;
-    int ai;
-    int allies_count;
-    int allies[DARK_COLONY_SCN_LIST_VALUES];
-    int ai_slot_count;
-    ivec2_t ai_slots[DARK_COLONY_SCN_AI_SLOTS];
-    int city_value_count;
-    int city_values[DARK_COLONY_SCN_CITY_VALUES];
-    int upgrade_count;
+    int                               number;
+    int                               active;
+    int                               race;
+    int                               money;
+    int                               ai;
+    uint8_t                           disabled[110];
+    int                               allies_count;
+    int                               allies[DARK_COLONY_SCN_LIST_VALUES];
+    int                               ai_slot_count;
+    ivec2_t                           ai_slots[DARK_COLONY_SCN_AI_SLOTS];
+    int                               city_value_count;
+    int                               city_values[DARK_COLONY_SCN_CITY_VALUES];
+    int                               upgrade_count;
     struct { uint8_t weapon, armor; } upgrades[8];
 } ScenarioTeam;
 
 typedef struct {
     ivec2_t cell;
-    int type;
-    int team;
-    int status;
+    int     type;
+    int     team;
+    int     status;
+    int     capture;
 } ScenarioObject;
 
 typedef struct {
@@ -118,14 +115,8 @@ static void scenario_free(void *ptr) {
 }
 
 bool map_has_ai(const level_t *map, int owner) {
-    if (!map || owner == 0 || !map->native_data) return false;
-    const ScenarioFile *scenario = map->native_data;
-    for (int i = 0; i < scenario->team_count; ++i) {
-        const ScenarioTeam *team = &scenario->teams[i];
-        if (scenario->skirmish && i != owner) continue;
-        if (team->active && team->number != 0 && team->ai > 0) return true;
-    }
-    return false;
+    const ScenarioFile *scenario = map ? map->native_data : NULL;
+    return scenario && owner > 0 && owner < 8 && owner < scenario->team_count && scenario->teams[owner].active && DC_ScriptAI(map, owner, scenario->teams[owner].ai) == 3;
 }
 
 const dc_skirmish_t *DC_LevelSkirmish(const level_t *map) {
@@ -170,7 +161,9 @@ static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
     DC_ApplyAiIncome(map, &scenario->setup);
     for (int i = 0; i < scenario->object_count; ++i) {
         ScenarioObject *object = &scenario->objects[i];
-        if (object->type == OBJECT_TYPE_PETRA7_VENT || object->team < 0 || object->team >= 8) continue;
+        if (object->type == OBJECT_TYPE_PETRA7_VENT || object->type == 37 || object->team < 0 || object->team >= 8) {
+            continue;
+        }
         object->team = players[object->team];
         if (object->team < 0) continue;
         if (object->type >= 0 && object->type < GAMESTAT_UNIT_COUNT) {
@@ -204,7 +197,9 @@ bool DC_PlayerActive(int player) {
 const char *DC_PlayerName(int player) {
     const dc_skirmish_t *setup = DC_LevelSkirmish(&level);
     if (setup && player >= 0 && player < 8) {
-        if (setup->players[player].type == DC_PLAYER_AI) return "AI PLAYER";
+        if (setup->players[player].type == DC_PLAYER_AI || setup->players[player].type == DC_PLAYER_AI_PLUS) {
+            return setup->players[player].type == DC_PLAYER_AI ? "AI PLAYER" : "AI+ PLAYER";
+        }
         return setup->players[player].name;
     }
     return player == consoleplayer ? "PLAYER" : "AI PLAYER";
@@ -339,6 +334,13 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
                 if (value_count > 0) team_info->money = values[0];
             } else if (strcmp(section, "%Money") == 0) {
                 if (value_count > 0) team_info->ai = values[0];
+            } else if (strcmp(section, "%TeamColour") == 0) {
+                /* like %Money, %Depend follows the values it identifies */
+                for (int i = 0; i < value_count && values[i] >= 0; ++i) {
+                    if (values[i] < 110) {
+                        team_info->disabled[values[i]] = 1;
+                    }
+                }
             } else if (strcmp(section, "%Depend") == 0) {
                 team_info->allies_count = value_count;
                 memcpy(team_info->allies, values, (size_t)value_count * sizeof(values[0]));
@@ -368,10 +370,11 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
         int parsed = parse_dark_colony_int_list(token, values, 6);
         if (parsed >= 5) {
             ScenarioObject object = {
-                .cell = { values[0], values[1] },
-                .type = values[2],
-                .team = values[3],
-                .status = values[4],
+                .cell    = { values[0], values[1] },
+                .type    = values[2],
+                .team    = values[3],
+                .status  = values[4],
+                .capture = values[5],
             };
             if (!scenario_append_object(out, &object)) {
                 scenario_destroy(out);
@@ -636,58 +639,28 @@ static int default_health_for_type(int type) {
     return 1;
 }
 
-static int mobj_type_for_type(int type, int race) {
-    switch (type) {
-        case 16: return MT_EXCOPOD;
-        case 17: return MT_BRRKPOD;
-        case 18: return MT_ROBOPOD;
-        case 19: return MT_ROBOPOD2;
-        case 20: return MT_SCNCPOD;
-        case 21: return MT_SCNCPOD2;
-        case 22: return MT_RSCHPOD;
-        case 28: return MT_ALIEN_MINDHIVE;
-        case 29: return MT_ALIEN_WARHIVE;
-        case 30: return MT_ALIEN_BRDRHIVE;
-        case 31: return MT_ALIEN_BRDRHIVE2;
-        case 32: return MT_ALIEN_MINDHIVE2;
-        case 33: return MT_ALIEN_MINDHIVE3;
-        case 34: return MT_ALIEN_RSCHIVE;
-        case 41: return MT_MOBILE_TOWER;
-        case 1: return MT_TURRET_CARRIER;
-        case 42: return MT_XENO_TOWER;
-        case 45: return MT_HUMAN_MINE;
-        case 46: return MT_ALIEN_MINE;
-        case 81: return MT_CITY_TOWER;
-        case 84: return MT_BEACON;
-        case 86: return MT_COMMS_DISH;
-        case 89: return MT_DROP_LINK;
-        case 91: return MT_ALIEN_COM;
-        case 94: return MT_VISION_SIGHT;
-        default: break;
+uint16_t   DC_ScenarioActor(int type, int race) {
+    if (type >= GAMESTAT_UNIT_COUNT) {
+        return DC_CouncilActor(type);
     }
-
-    if (race == 1) {
-        if (type == 0 || type == 8 || (type >= 69 && type <= 76)) return MT_GREY;
-        if (type == 13) return MT_ORTU;
-        if (type == 14) return MT_SLUG;
-        if (type == 9) return MT_XENOWORT;
-        if (type == 10) return MT_SY_DEMON;
-        if (type == 11) return MT_ATRIL;
-        if (type == 12) return MT_GORREM;
-        if (type == 44) return MT_SLOM;
-        if (type == 50) return MT_ZISP;
-        return 0;
+    if (type < 0 || type == OBJECT_TYPE_PETRA7_VENT) {
+        return MT_NULL;
     }
-
-    if (type == 0 || (type >= 69 && type <= 72)) return MT_TROOPER;
-    switch (type) {
-        case 2: return MT_REAPER;
-        case 3: return MT_THUNDERBOLT;
-        case 4: return MT_CYBORG;
-        case 5: return MT_SCOUT;
-        case 6: return MT_EXPLOITER;
-        default: return 0;
+    if (type >= 69 && type <= 76) {
+        return race == 1 ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER;
     }
+    if (type == 47 || type == 48) {
+        return type == 47 ? MT_EXPLOITER : MT_SLUG;
+    }
+    if (type == 0) {
+        return race == 1 ? MT_GREY : MT_TROOPER;
+    }
+    for (int i = 0; i < num_actor_types; ++i) {
+        if (actor_types[i].native_type_id == type) {
+            return actor_types[i].id;
+        }
+    }
+    return MT_NULL;
 }
 
 static int city_unit_type_for_slot(int race, int slot) {
@@ -701,7 +674,7 @@ static int city_unit_type_for_slot(int race, int slot) {
 
 int DC_CityActor(int race, int slot) {
     int type = city_unit_type_for_slot(race, slot);
-    return type ? mobj_type_for_type(type, race) : MT_NULL;
+    return type ? DC_ScenarioActor(type, race) : MT_NULL;
 }
 
 ivec2_t DC_CitySlotOffset(int slot) {
@@ -718,30 +691,10 @@ static bool team_city_anchor(const ScenarioTeam *team, ivec2_t *anchor) {
     return anchor->x != 0;
 }
 
-static void compute_team_allegiances(const ScenarioFile *scenario,
-                                     int allegiances[DARK_COLONY_SCN_MAX_TEAMS]) {
-    for (int i = 0; i < DARK_COLONY_SCN_MAX_TEAMS; ++i)
-        allegiances[i] = DC_ALLEGIANCE_ENEMY;
-    for (int i = 0; i < scenario->team_count; ++i) {
-        const ScenarioTeam *team = &scenario->teams[i];
-        if (!team->active) continue;
-        if (i == 0) {
-            allegiances[i] = DC_ALLEGIANCE_PLAYER;
-            continue;
-        }
-        if (team->race == 1) {
-            allegiances[i] = DC_ALLEGIANCE_ENEMY;
-            continue;
-        }
-        bool depends_on_player = false;
-        for (int j = 0; j < team->allies_count && j < DARK_COLONY_SCN_MAX_TEAMS; ++j) {
-            if (j == 0 && team->allies[j] == 1) {
-                depends_on_player = true;
-                break;
-            }
-        }
-        allegiances[i] = depends_on_player ? DC_ALLEGIANCE_ALLIED : DC_ALLEGIANCE_ENEMY;
-    }
+void DC_AssignTeam(mobj_t *unit, int team) {
+    unit->owner      = (uint8_t)team;
+    unit->team       = (uint8_t)team;
+    unit->allegiance = !team ? ALLEGIANCE_PLAYER : (level.peace[0] & (UINT32_C(0x40000000) >> team)) ? ALLEGIANCE_ALLIED : ALLEGIANCE_ENEMY;
 }
 
 typedef struct {
@@ -750,11 +703,76 @@ typedef struct {
     bool player_selected;
 } InitialUnits;
 
-static void spawn_object(InitialUnits *units, int type, int team, int race,
-                         int allegiance, ivec2_t position, int health, int city_slot) {
-    int mobj_type = mobj_type_for_type(type, race);
-    if (!mobj_type) mobj_type = DC_CouncilActor(type);
-    if (!mobj_type || !actor_type_by_id((uint16_t)mobj_type)) return;
+/* EXP.EXE 0x42a258 reserves space for the registered fauna, neutral
+ * objects and the non-producing factions before dividing by active cities. */
+bool        DC_TroopLimitReached(int owner) {
+    const ScenarioFile *scenario = level.native_data;
+    if (!scenario || (unsigned)owner >= 8) {
+        return false;
+    }
+    bool city[8]   = {0};
+    int  troops[8] = {0};
+    int  reserve   = 100 + level.resource_vent_count;
+    int  cities    = 0;
+    for (int i = 0; i < scenario->object_count; ++i) {
+        const ScenarioObject *entry = &scenario->objects[i];
+        if (entry->team == -1 && entry->status > 0 && entry->status <= MAX_OBJECTS) {
+            reserve += entry->status;
+        }
+    }
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        const mobj_t *unit = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || (unit->traits & MF_MISSILE) || unit->type_id == MT_VENT || unit->type_id == MT_CITY_TOWER || unit->type_id == MT_BLOOD || unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE) {
+            continue;
+        }
+        if (unit->team >= 8 || unit->capturable == 2) {
+            ++reserve;
+        } else if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
+            if (!city[unit->team]) {
+                ++cities;
+                city[unit->team] = true;
+            }
+        } else {
+            ++troops[unit->team];
+        }
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (!city[i]) {
+            reserve += troops[i];
+        }
+    }
+    int limit = MAX_OBJECTS - DYNAMIC_OBJECT_FIRST - reserve;
+    if (cities) {
+        limit /= cities;
+    }
+    return troops[owner] >= 150 || troops[owner] >= limit;
+}
+
+bool        DC_CanDeploy(const mobj_t *actor) {
+    const ScenarioFile *scenario = level.native_data;
+    if (!scenario || !actor || actor->type_id == MT_CYBORG || actor->type_id == MT_GORREM || (actor->native_type_id >= 69 && actor->native_type_id <= 76)) {
+        return true;
+    }
+    ivec2_t cell = DC_OccupiedPosition(actor);
+    for (int team = 0; team < 8; ++team) {
+        ivec2_t anchor;
+        if (scenario->teams[team].active && team_city_anchor(&scenario->teams[team], &anchor) && anchor.y && abs(cell.x - anchor.x) + abs(cell.y - anchor.y) < 7) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool        DC_InitialDependency(int team, int row) {
+    const ScenarioFile *scenario = level.native_data;
+    return !scenario || scenario->skirmish || (unsigned)team >= 8 || (unsigned)row >= 110 || !scenario->teams[team].disabled[row];
+}
+
+static void spawn_object(InitialUnits *units, int type, int team, int race, ivec2_t position, int health, int city_slot, int capture) {
+    uint16_t mobj_type = DC_ScenarioActor(type, race);
+    if (!mobj_type || !actor_type_by_id(mobj_type)) {
+        return;
+    }
     mobj_t *u = P_SpawnMobj(fixed3_zero(), (uint16_t)mobj_type);
     if (!u) return;
     /* Preserve native signed 8.8 gameplay positions, including city slots.
@@ -772,14 +790,23 @@ static void spawn_object(InitialUnits *units, int type, int team, int race,
     u->attack.target = NULL;
     u->harvest.target = -1;
     u->native_type_id = (uint16_t)type;
+    if (type == 0 && mobj_type == MT_GREY) {
+        u->native_type_id = 8;
+    } else if (type >= 69 && type <= 76) {
+        u->native_type_id = (race == 1 ? 73 : 69) + (type - 69) % 4;
+    }
     u->ability_charge = 0x40; /* DC.EXE 0x419d44: object byte +0x0a. */
-    u->owner = (allegiance == DC_ALLEGIANCE_PLAYER || mobj_type == MT_COMMS_DISH) ? 0 :
-               (allegiance == DC_ALLEGIANCE_ALLIED ? 2 : 1);
-    if (netgame || level.player_teams || (mobj_type >= MT_VATO && team < 8)) u->owner = (uint8_t)team;
-    u->team = (uint8_t)team;
-    u->allegiance = allegiance == DC_ALLEGIANCE_PLAYER ? ALLEGIANCE_PLAYER :
-                    allegiance == DC_ALLEGIANCE_ALLIED ? ALLEGIANCE_ALLIED : ALLEGIANCE_ENEMY;
+    DC_AssignTeam(u, team);
     u->hp = health < 0 ? u->max_hp : health;
+    if (mobj_type == MT_RESEARCH_SITE) {
+        u->allegiance = ALLEGIANCE_NEUTRAL;
+        u->owner      = 0;
+        u->team       = 8;
+    }
+    if (capture == 1 || capture == 2) {
+        u->capturable = (uint8_t)capture;
+        u->traits    &= ~(MF_ATTACK | MF_SELECTABLE);
+    }
     P_MobjSetSelected(u, u->owner == 0 && (u->traits & MF_SELECTABLE) &&
                       (u->traits & MF_MOBILE) && !units->player_selected);
     if (P_MobjIsSelected(u)) units->player_selected = true;
@@ -792,22 +819,28 @@ static void spawn_object(InitialUnits *units, int type, int team, int race,
     units->count++;
 }
 
-static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario,
-                          const int *allegiances, ScenarioObject object) {
-    if (object.cell.x < 0 || object.cell.y < 0 || object.team < 0 || object.team >= 10 ||
+static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, ScenarioObject object) {
+    if (object.cell.x < 0 || object.cell.y < 0 || object.team < 0 || object.team >= 8 ||
         object.type < 0 || object.type > 255 ||
         units->dynamic_count >= MAX_OBJECTS - DYNAMIC_OBJECT_FIRST) return;
     units->dynamic_count++;
-    if (scenario->skirmish && object.team < 8 && !scenario->teams[object.team].active) return;
+    if (object.type == 37 && scenario->skirmish && !scenario->setup.artifacts) {
+        return;
+    }
+    if (object.type >= 63 && object.type <= 68 && DC_StoreArtifact(object.cell, object.type)) {
+        return;
+    }
+    if (object.type != 37 && scenario->skirmish && !scenario->teams[object.team].active) {
+        return;
+    }
     int race = scenario->teams[object.team].race;
-    int allegiance = allegiances[object.team];
     ivec2_t position = ivec2_add(ivec2_scale(object.cell, 256),
                                (ivec2_t){ FIXED_TILE_CENTER, FIXED_TILE_CENTER });
     int health = object.status;
     if (health < 0 && object.type < GAMESTAT_UNIT_COUNT) health = default_health_for_type(object.type);
     if (race != 1 && object.type == 16)
-        spawn_object(units, 81, object.team, race, allegiance, position, health, -1);
-    spawn_object(units, object.type, object.team, race, allegiance, position, health, -1);
+        spawn_object(units, 81, object.team, race, position, health, -1, 0);
+    spawn_object(units, object.type, object.team, race, position, health, -1, object.capture);
 }
 
 int load_dark_colony_initial_units(void) {
@@ -815,12 +848,6 @@ int load_dark_colony_initial_units(void) {
     const ScenarioFile *scenario = level.native_data;
     if (!scenario) return 0;
     InitialUnits units = {0};
-    int allegiances[DARK_COLONY_SCN_MAX_TEAMS];
-    compute_team_allegiances(scenario, allegiances);
-    if (scenario->skirmish)
-        for (int i = 0; i < 8; ++i)
-            allegiances[i] = i == 0 ? DC_ALLEGIANCE_PLAYER :
-                scenario->teams[0].allies[i] ? DC_ALLEGIANCE_ALLIED : DC_ALLEGIANCE_ENEMY;
     for (int team = 0; team < scenario->team_count && team < 8; ++team) {
         const ScenarioTeam *info = &scenario->teams[team];
         if (!info->active) continue;
@@ -831,18 +858,21 @@ int load_dark_colony_initial_units(void) {
                          info->city_values[10] <= 0;
             if (!tower && (slot * 2 >= info->city_value_count || info->city_values[slot * 2] <= 0)) continue;
             int type = city_unit_type_for_slot(info->race, slot);
+            if ((slot == 2 || slot == 3) && info->city_values[slot * 2] == 2) {
+                ++type;
+            }
             /* DC.EXE 0x4412d4: city anchor * 256 + authored slot offset * 8. */
             ivec2_t position = ivec2_add(ivec2_scale(anchor, 256), ivec2_scale(DC_CitySlotOffset(slot), 8));
             if (position.x < 0 || position.y < 0 || type <= 0) continue;
-            int health = default_health_for_type(type);
-            spawn_object(&units, type, team, info->race, allegiances[team], position, health, slot);
+            int health = slot < 5 && slot * 2 + 1 < info->city_value_count ? info->city_values[slot * 2 + 1] : -1;
+            spawn_object(&units, type, team, info->race, position, health < 0 ? default_health_for_type(type) : health, slot, 0);
         }
     }
     int vent_index = 0;
     for (int i = 0; i < scenario->object_count; ++i) {
         const ScenarioObject *object = &scenario->objects[i];
         if (object->type != OBJECT_TYPE_PETRA7_VENT) {
-            spawn_dynamic(&units, scenario, allegiances, *object);
+            spawn_dynamic(&units, scenario, *object);
         } else if (vent_index < level.resource_vent_count &&
                    ivec2_equal(object->cell, level.resource_vents[vent_index].cell)) {
             const resourcevent_t *vent = &level.resource_vents[vent_index];
@@ -855,6 +885,25 @@ int load_dark_colony_initial_units(void) {
                 units.count++;
             }
             vent_index++;
+        }
+    }
+    /* EXP.EXE mobiles_init registers one group of storage caches per start */
+    if (scenario->skirmish && scenario->setup.storage > 0) {
+        for (int team = 0; team < 8; ++team) {
+            if (!scenario->teams[team].active) {
+                continue;
+            }
+            for (int j = 0; j < scenario->setup.storage && j < 3; ++j) {
+                int type = P_DC_Random() % 2 ? 85 : 90;
+                for (int left = level.width * level.height; left > 0; --left) {
+                    int x = P_DC_Random() % level.width;
+                    int y = P_DC_Random() % level.height;
+                    if (L_IsWalkable(&level, x, y) && !DC_Occupant((ivec2_t){x, y}, false, false)) {
+                        spawn_dynamic(&units, scenario, (ScenarioObject){.cell = {x, y}, .type = type, .team = team, .status = -1, .capture = 2});
+                        break;
+                    }
+                }
+            }
         }
     }
     return units.count;

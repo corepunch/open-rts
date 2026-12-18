@@ -27,13 +27,14 @@ const char *const sprnames[NUM_COUNCIL_SPRITES] = {
     "TROOPER1", "TROOPER2", "TRSC", "TRUK", "TURR", "VCAL", "VCEA", "VENT",
     "VENT2", "WATC", "WEATH", "WINA", "WINB", "WINC", "WIND", "WINE", "WINF",
     "XENO", "YABA", "ZISP", "BURN", "BURN2", "PART2", "PART4", "ROBO", "SAUC2", "SAUC4",
+    "ARTF", "N1", "HAZE",
     "VATO", "URUR", "PIMP", "SCID", "HORN", "CARR", "CARB",
 };
 
 /* sprite, first logical frame, frames, tics per frame, action, next state, group,
  * then TICS(...) where the frames' durations differ. Logical frames are the
  * SPR cell count plus the native FIN frame. */
-const state_t states[NUM_COUNCIL_STATES] = {
+const state_t states[NUM_DC_STATES] = {
     { 0, 0, 0, -1, NULL, S_NULL, 0, NULL },
     /* ALBU */
     [S_ALIEN_MINDHIVE_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE_STND, 1, NULL },
@@ -482,6 +483,34 @@ const state_t states[NUM_COUNCIL_STATES] = {
     [S_XDEPLOY_ATTACK] = { SPR_XENO, 289, 1, 0, A_Attack, S_XDEPLOY_STND1, 3, NULL },
     [S_XDEPLOY_DIE1] = { SPR_XENO, 326, 12, 0, NULL, S_NULL, 4, TICS(4,4,4,4,4,4,4,4,4,4,4,73) },
     /* The Council Wars. See docs/DC_COUNCIL_OBJECTS.md for FIN label ranges. */
+    /* first poses of the original FIN stand and move labels, including
+     * BEEKSTAND2 on the last pair of frames on the BEAC sheet */
+#define POSE(id, sprite, first, group) [S_##id] = { SPR_##sprite, first, 1, -1, NULL, S_##id, group, NULL }
+    POSE(GRND_IDLE, GRND, 25, 1), POSE(GRND_MOVE, GRND,   9, 2),
+    POSE(AIRD_IDLE, AIRD, 17, 1), POSE(AIRD_MOVE, AIRD,  25, 2),
+    POSE(DROA_IDLE, DROA, 14, 1), POSE(DROA_MOVE, DROA,  38, 2),
+    POSE(SHRI_IDLE, SHRI, 28, 1), POSE(SHRI_MOVE, SHRI,  68, 2),
+    POSE(SALA_IDLE, SALA, 18, 1),
+    POSE(CRYO_IDLE, CRYO, 26, 1),
+    POSE(FUEL_IDLE, FUEL, 47, 1),
+    POSE(FETU_IDLE, FETU,  2, 1),
+    POSE(TORT_IDLE, TORT, 10, 1),
+    POSE(FILL_IDLE, FILL, 26, 1),
+    POSE(BEEK_IDLE, BEAC, 66, 1),
+    POSE(WATC_IDLE, WATC, 13, 1),
+    POSE(CAM_IDLE,  CAMM, 17, 1),
+    POSE(LENS_IDLE, LENS, 23, 1), POSE(LENS_MOVE, LENS,  19, 2),
+    POSE(MAKT_IDLE, MAKT, 20, 1), POSE(MAKT_MOVE, MAKT,  52, 2),
+    POSE(LUNA_IDLE, LUNA, 62, 1), POSE(LUNA_MOVE, LUNA,  21, 2),
+    POSE(HYYK_IDLE, HYYK, 92, 1), POSE(HYYK_MOVE, HYYK,  56, 2),
+    POSE(TEKT_IDLE, TEKT, 49, 1), POSE(TEKT_MOVE, TEKT,   9, 2),
+    POSE(TOXX_IDLE, TOXX,  9, 1), POSE(TOXX_MOVE, TOXX,  21, 2),
+    POSE(PORT_IDLE, PORT,  1, 1), POSE(PORT_MOVE, PORT,  13, 2),
+#undef POSE
+    /* ARTF.FIN POOPSTAND0 borrows cells 10..13 of LEFT.SPR */
+    [S_RESEARCH_SITE] = { SPR_ARTF,   0,   4, 0, NULL, S_RESEARCH_SITE, 1, TICS(5,4,5,5) },
+    [S_NAPALM]        = { SPR_N1,   100, 111, 4, NULL, S_NAPALM,        1, NULL },
+    [S_DISEASE]       = { SPR_HAZE,  46, 134, 4, NULL, S_DISEASE,       1, NULL },
     [S_VATO_STAND] = { SPR_VATO, 9, 1, -1, NULL, S_VATO_STAND, 1, NULL },
     [S_VATO_MOVE] = { SPR_VATO, 133, 1, -1, NULL, S_VATO_MOVE, 2, NULL },
     [S_VATO_DIE] = { SPR_VATO, 96, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
@@ -794,7 +823,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     { // MT_COMMS_DISH
         .doomednum = 86,
         .spawnstate = S_DISH_STND1,
-        .spawnhealth = 1200,
+        .spawnhealth = 800,
         .flags = MF_SELECTABLE|MF_RENDERABLE,
     },
     { // MT_CITY_TOWER
@@ -894,6 +923,26 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .flags = MF_SELECTABLE | MF_RENDERABLE | MF_ATTACK | MF_LANDMINE },
     [MT_SCOUT_BOMB] = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1,
         .deathstate = S_SCOUT_BOMB_IMPACT, .damage = 100, .flags = MF_MISSILE },
+    [MT_HUMAN_COMMANDER] = { .spawnstate = S_TRSC_STND, .seestate = S_TRSC_RUN1, .missilestate = S_TRSC_ATK1, .deathstate = S_TRSC_DIE1 },
+    [MT_GRAY_COMMANDER]  = { .spawnstate = S_GRAY_STND, .seestate = S_GRAY_RUN1, .missilestate = S_GRAY_ATK1, .deathstate = S_GRAY_DIE1 },
+    [MT_GRND]            = { .spawnstate = S_GRND_IDLE, .seestate = S_GRND_MOVE },
+    [MT_DROA]            = { .spawnstate = S_DROA_IDLE, .seestate = S_DROA_MOVE },
+    [MT_SALA]            = { .spawnstate = S_SALA_IDLE },
+    [MT_CRYO]            = { .spawnstate = S_CRYO_IDLE },
+    [MT_FUEL]            = { .spawnstate = S_FUEL_IDLE },
+    [MT_FUEL_DEPOT]      = { .spawnstate = S_FUEL_IDLE },
+    [MT_FETU]            = { .spawnstate = S_FETU_IDLE },
+    [MT_TORT]            = { .spawnstate = S_TORT_IDLE },
+    [MT_FILL]            = { .spawnstate = S_FILL_IDLE },
+    [MT_BEEK]            = { .spawnstate = S_BEEK_IDLE },
+    [MT_WATC]            = { .spawnstate = S_WATC_IDLE },
+    [MT_CAM]             = { .spawnstate = S_CAM_IDLE },
+#define AIR(id) [MT_##id] = { .spawnstate = S_##id##_IDLE, .seestate = S_##id##_MOVE, .spawnz = 50 * FIXED_ONE / 32 }
+    AIR(AIRD), AIR(SHRI), AIR(LENS), AIR(MAKT), AIR(LUNA), AIR(HYYK), AIR(TEKT), AIR(TOXX), AIR(PORT),
+#undef AIR
+    [MT_RESEARCH_SITE] = { .spawnstate = S_RESEARCH_SITE },
+    [MT_NAPALM]        = { .spawnstate = S_NAPALM },
+    [MT_DISEASE]       = { .spawnstate = S_DISEASE },
     [MT_VATO] = { .spawnstate = S_VATO_STAND, .seestate = S_VATO_MOVE, .deathstate = S_VATO_DIE },
     [MT_URUR] = { .spawnstate = S_URUR_STAND, .seestate = S_URUR_MOVE, .deathstate = S_URUR_DIE },
     [MT_PIMP] = { .spawnstate = S_PIMP_STAND, .deathstate = S_PIMP_DIE },
@@ -908,9 +957,9 @@ const gameinfo_t game_info = {
     sprnames,
     NUMSPRITES,
     states,
-    NUMSTATES,
+    NUM_DC_STATES,
     mobjinfo,
-    MT_VATO, /* End of the original object table. */
+    NUMMOBJTYPES,
     S_NULL,
     RTS_STATE_COORDS_FIN_TOP_LEFT,
     { .style = SELECTION_STYLE_SPRITE, .image = "INTRFACE/CLIENT.SPR" },

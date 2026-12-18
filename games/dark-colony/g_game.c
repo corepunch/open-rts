@@ -4,6 +4,7 @@
 #include "dark-colony.h"
 #include "info.h"
 #include "gamestat.h"
+#include "dc_local.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -142,7 +143,7 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
         .traits = MF_SELECTABLE | MF_MOBILE | MF_DETECTOR |
                   MF_RENDERABLE | MF_ATTACK,
         .speed = DC_SPEED(45),
-        .max_hp = 1200,
+        .max_hp = 800,
         .attack = { .range = FIXED_FROM_INT(8), .damage = 200, .upgrade_damage = {250,250}, .cooldown_ms = 15 * 66 },
     },
     {
@@ -324,12 +325,14 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
         .name = "Communication Dish",
         .sprite_name = "SPRITES/DISH.SPR",
         .traits = MF_SELECTABLE | MF_RENDERABLE,
-        .max_hp = 1200,
+        .armor_class = 6,
+        .max_hp = 800,
     },
     {
         .id = MT_CITY_TOWER,
         .sight = { 9, 6, true },
         .native_type_id = 81,
+        .armor_class = 8,
         .damage_action = A_DC_Damage,
         .name = "City Tower",
         .sprite_name = "SPRITES/TOWR.SPR",
@@ -561,6 +564,34 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
       .attack = { .range = FIXED_FROM_INT(1), .damage = 1300, .cooldown_ms = 150 * 66,
                   .projectile_type = MT_MINE_BLAST, .health_cost = 300 } },
     /* Only these rows acquire their stats from EXP/GAMESTAT/GAMESTAT.TXT. */
+#define SCENARIO(id_, row_, sheet_) { .id = MT_##id_, .native_type_id = row_, .name = #id_, .sprite_name = "SPRITES/" #sheet_ ".SPR" }
+    SCENARIO(HUMAN_COMMANDER, 69, TRSC),
+    SCENARIO(GRAY_COMMANDER,  73, GRAY),
+    { .id = MT_RESEARCH_SITE, .native_type_id = 37,  .name = "Research site", .sprite_name = "ANIMATE/ARTF.FIN" },
+    { .id = MT_NAPALM,        .native_type_id = 255, .name = "Napalm",        .sprite_name = "ANIMATE/N1.FIN",   .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1 },
+    { .id = MT_DISEASE,       .native_type_id = 255, .name = "Disease",       .sprite_name = "ANIMATE/HAZE.FIN", .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1 },
+    SCENARIO(GRND,            79, GRND),
+    SCENARIO(AIRD,            80, AIRD),
+    SCENARIO(SALA,            82, SALA),
+    SCENARIO(CRYO,            83, CRYO),
+    SCENARIO(FUEL,            85, FUEL),
+    SCENARIO(FETU,            87, FETU),
+    SCENARIO(TORT,            88, TORT),
+    SCENARIO(FILL,            90, FILL),
+    SCENARIO(BEEK,            95, BEAC),
+    SCENARIO(WATC,            97, WATC),
+    SCENARIO(CAM,             98, CAMM),
+    SCENARIO(FUEL_DEPOT,     100, FUEL),
+    SCENARIO(DROA,           103, DROA),
+    SCENARIO(SHRI,           104, SHRI),
+    SCENARIO(LENS,            63, LENS),
+    SCENARIO(MAKT,            64, MAKT),
+    SCENARIO(LUNA,            65, LUNA),
+    SCENARIO(HYYK,            66, HYYK),
+    SCENARIO(TEKT,            67, TEKT),
+    SCENARIO(TOXX,            68, TOXX),
+    SCENARIO(PORT,           105, PORT),
+#undef SCENARIO
     { .id = MT_VATO, .native_type_id = 106, .name = "VATO", .sprite_name = "SPRITES/VATO.SPR" },
     { .id = MT_URUR, .native_type_id = 107, .name = "URUR", .sprite_name = "SPRITES/URUR.SPR" },
     { .id = MT_PIMP, .native_type_id = 108, .name = "PIMP", .sprite_name = "SPRITES/PIMP.SPR" },
@@ -616,7 +647,8 @@ const char *const g_game_default_sprite = "SPRITES/TROOPER1.SPR";
 const int g_cell_w = 32;
 const int g_cell_h = 32;
 const uint16_t g_debug_enemy_type = MT_GREY;
-static state_t runtime_states[NUM_COUNCIL_STATES];
+static state_t runtime_states[NUM_DC_STATES];
+static uint8_t direct_class[NUMMOBJTYPES];
 static gameinfo_t runtime_info;
 
 const gameinfo_t *gameinfo = &runtime_info;
@@ -647,11 +679,65 @@ static void dc_draw_fog(app_t *app, const level_t *map, const tileset_t *tileset
     R_DrawFog(app, map);
 }
 
+/* weapon IDs are sparse and not in file order. Keep projectile damage
+ * on its existing impact path, which already applies the class factor. */
+void DC_ConfigureWeapon(mobjtype_t *actor, int id) {
+    for (int i = 0; i < GAMESTAT_WEAPON_COUNT; ++i) {
+        const DcGamestatWeapon *weapon = &dc_gamestat_weapons[i];
+        if (weapon->id != id || weapon->range <= 0 || weapon->weapon_class < 0 || weapon->weapon_class >= GAMESTAT_MBULLET_ROWS) {
+            continue;
+        }
+        actor->traits             |= MF_ATTACK;
+        actor->attack.range        = FIXED_FROM_INT(weapon->range);
+        actor->attack.damage       = weapon->damage;
+        actor->attack.cooldown_ms  = weapon->rate_of_fire * WORLD_CLOCK_MS;
+        direct_class[actor->id]    = weapon->weapon_class + 1;
+        break;
+    }
+}
+
+int  DC_DirectFactor(const mobj_t *attacker, const mobj_t *victim) {
+    unsigned type  = attacker->type_id;
+    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    if (type >= NUMMOBJTYPES || !direct_class[type] || armor >= GAMESTAT_MBULLET_COLS) {
+        return 256;
+    }
+    return dc_gamestat_mbullet.values[direct_class[type] - 1][armor] * 256 / 100;
+}
+
 void G_InitGame(void) {
     static bool initialized;
     gameinfo = &runtime_info;
     if (initialized) return;
 
+    for (int i = 0; i < num_actor_types; ++i) {
+        mobjtype_t *actor = &DARK_COLONY_ACTOR_TYPES[i];
+        if (actor->native_type_id >= GAMESTAT_UNIT_COUNT) {
+            continue;
+        }
+        const int *row = dc_gamestat_units[actor->native_type_id].values;
+        int        gun = row[GAMESTAT_UNIT_WEAPON0];
+        if (actor->id < MT_HUMAN_COMMANDER) {
+            if ((actor->traits & MF_ATTACK) && !actor->attack.projectile_type) {
+                DC_ConfigureWeapon(actor, gun);
+            }
+            continue;
+        }
+        actor->damage_action = A_DC_Damage;
+        actor->max_hp        = row[GAMESTAT_UNIT_HEALTH];
+        actor->armor_class   = row[GAMESTAT_UNIT_FLY];
+        actor->speed         = DC_SPEED(row[GAMESTAT_UNIT_SPEED]);
+        actor->sight.day     = row[GAMESTAT_UNIT_OBS_DAY];
+        actor->sight.night   = row[GAMESTAT_UNIT_OBS_NIGHT];
+        actor->traits        = MF_RENDERABLE | (actor->id == MT_BEEK || actor->id == MT_RESEARCH_SITE ? MF_NOBLOCKMAP : MF_SELECTABLE);
+        if (actor->speed) {
+            actor->traits |= MF_MOBILE;
+        }
+        if (actor->armor_class == 2) {
+            actor->traits |= MF_FLY;
+        }
+        DC_ConfigureWeapon(actor, gun);
+    }
     memcpy(runtime_states, states, sizeof(runtime_states));
     runtime_info = game_info;
     runtime_info.states = runtime_states;
@@ -694,6 +780,7 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
     }
     out->mission = load_mission(path);
     out->destroy_mission = destroy_mission;
+    DC_BeginScript(out);
     return true;
 }
 

@@ -1,58 +1,18 @@
 #include "dark-colony.h"
 #include "engine.h"
 #include "info.h"
-#include <math.h>
-#include <string.h>
+#include "dc_local.h"
 
-static int ai_nearest_vent(const level_t *map, fixed2_t position) {
-    int best = -1;
-    int64_t best_distance2 = INT64_MAX;
-    if (!map || !map->resource_vents) return best;
-    for (int i = 0; i < map->resource_vent_count; ++i) {
-        const resourcevent_t *vent = &map->resource_vents[i];
-        if (!vent->active || vent->amount <= 0 || vent->rate <= 0) continue;
-        int64_t distance2 = fixed2_distance_squared64(position, vent->attachment);
-        if (distance2 < best_distance2) {
-            best_distance2 = distance2;
-            best = i;
-        }
-    }
-    return best;
-}
-
-static void update_ai_economy(const level_t *map, mobj_t *const *units,
-                                          int unit_count) {
-    if (!map || !units) return;
-    for (int i = 0; i < unit_count; ++i) {
-        mobj_t *unit = units[i];
-        if (unit->remove || unit->hp <= 0 || D_PlayerIsHuman(unit->owner) ||
-            (unit->traits & (MF_MOBILE | MF_HARVESTER)) !=
-                (MF_MOBILE | MF_HARVESTER) || unit->harvest.target >= 0) continue;
-        int vent_index = ai_nearest_vent(
-            map, fixed3_xy(unit->core.position));
-        if (vent_index >= 0)
-            P_HarvestUnitTo(map, unit, map->resource_vents[vent_index].attachment);
-    }
-}
-
-void DC_UpdateAI(const level_t *map, mobj_t *const *units, int unit_count) {
-    if (!map || !units) return;
-    if (map_has_ai(map, 1)) update_ai_economy(map, units, unit_count);
-}
-
-/* ── universal AI interface for skirmish ─────────────────────────────────
- *
- * DC.EXE dispatches each AI player through per-type tables (0x474360 ->
- * list at 0x47630c for AI/AI+: a single score/action pair, 0x447670 and
- * 0x447854, which drives four squad objects per think). Its decision code is
- * not ported; this ladder reproduces the observable structure (think cadence,
- * economy first, tech up, steady army, waves) through the retail purchase
- * path, DC_SelectPurchase/DC_SubmitPurchases. The only verified AI versus
- * AI+ difference is the credit multiplier (see DC_ApplyAiIncome). */
-
+/* both campaign and skirmish use the shared economy, combat and production
+ * path. Passive guards must keep their authored waypoints until activated. */
 static int dc_ai_level(const level_t *map, int owner) {
     const dc_skirmish_t *setup = DC_LevelSkirmish(map);
-    if (!setup || owner < 0 || owner >= 8 || D_PlayerIsHuman(owner)) return AI_LEVEL_NONE;
+    if ((unsigned)owner >= 8 || D_PlayerIsHuman(owner)) {
+        return AI_LEVEL_NONE;
+    }
+    if (!setup) {
+        return map_has_ai(map, owner) ? AI_LEVEL_NORMAL : AI_LEVEL_NONE;
+    }
     switch (setup->players[owner].type) {
     case DC_PLAYER_AI: return AI_LEVEL_NORMAL;
     case DC_PLAYER_AI_PLUS: return AI_LEVEL_PLUS;
@@ -82,12 +42,41 @@ static int dc_ai_owned(int owner, int ui_id) {
     return count;
 }
 
+/* EXP.EXE done_troops, 0x4775f3. A high weight makes a class reach
+ * saturation sooner. The first minimum in dependency order wins ties. */
+static int dc_ai_preferred(int owner, const uint8_t *weights) {
+    static const int rows[2][4] = {{89, 91, 93, 94}, {48, 50, 51, 52}};
+    int race  = DC_PlayerRace(owner) == 1;
+    int best  = -1;
+    int score = INT_MAX;
+    for (int i = 0; i < 4; ++i) {
+        int                            id      = rows[race][i];
+        const StaticProductDefinition *product = G_ModelProductByUIId(NULL, id);
+        if (!product || !G_ModelProductAvailable(NULL, owner, product) || !G_FindProducer(owner, product)) {
+            continue;
+        }
+        int value = dc_ai_owned(owner, id) * weights[i];
+        if (value < score) {
+            score = value;
+            best  = id;
+        }
+    }
+    return best;
+}
+
 static int dc_ai_can_purchase(const level_t *map, int owner, int ui_id) {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
     if (!product || product->faction != DC_PlayerRace(owner) ||
         !G_ModelProductAvailable(NULL, owner, product)) return AI_BUY_BLOCKED;
     if (product->product_class != RTS_PRODUCT_UPGRADE && !G_FindProducer(owner, product))
         return AI_BUY_BLOCKED;
+    const uint8_t *weights = DC_ArmyWeights(map, owner);
+    if (weights && product->product_class == RTS_PRODUCT_UNIT && product->product_type >= 0 && product->product_type < 16) {
+        int type = product->product_type % 8;
+        if ((type == 0 || (type >= 2 && type <= 4)) && dc_ai_preferred(owner, weights) != ui_id) {
+            return AI_BUY_BLOCKED;
+        }
+    }
     return map->player_resources[owner][0] < product->cost ?
         AI_BUY_NEED_CREDITS : AI_BUY_OK;
 }
@@ -107,6 +96,41 @@ static bool dc_ai_is_base(const mobj_t *unit) {
            (unit->traits & MF_MOBILE) == 0 && unit->owner < 8;
 }
 
+/* scripted forces can be activated without a city. They have no
+ * production rally or base for the ordinary wave planner. Leave patrols
+ * intact and give unassigned attackers an objective. */
+static void dc_ai_raid(level_t *map, int owner, mobj_t *const *units, int count) {
+    if (DC_LevelSkirmish(map)) {
+        return;
+    }
+    const mobj_t *target = NULL;
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *unit = units[i];
+        if (unit->remove || unit->hp <= 0) {
+            continue;
+        }
+        if (unit->owner == owner && dc_ai_is_base(unit)) {
+            return;
+        }
+        if (unit->owner || !G_UnitHoldsSide(unit) || unit->capturable || (map->peace[owner] & UINT32_C(0x40000000))) {
+            continue;
+        }
+        if (!target || unit->native_type_id == 47 || unit->native_type_id == 48) {
+            target = unit;
+        }
+    }
+    if (!target) {
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        mobj_t *unit = units[i];
+        if (unit->owner != owner || unit->remove || unit->hp <= 0 || unit->waypoints.count || unit->attack.target || P_HasMoveOrder(unit) || (unit->traits & (MF_MOBILE | MF_ATTACK)) != (MF_MOBILE | MF_ATTACK)) {
+            continue;
+        }
+        P_MoveUnitTo(map, unit, fixed3_xy(target->core.position));
+    }
+}
+
 static const AiGameInterface dc_ai_interface = {
     .name = "dark-colony",
     .features = AI_FEATURE_ALL,
@@ -115,6 +139,7 @@ static const AiGameInterface dc_ai_interface = {
     .can_purchase = dc_ai_can_purchase,
     .purchase = dc_ai_purchase,
     .is_base = dc_ai_is_base,
+    .tactics = dc_ai_raid,
 };
 
 const AiGameInterface *G_AiInterface(void) {
