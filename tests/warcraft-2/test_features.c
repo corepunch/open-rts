@@ -127,14 +127,13 @@ static int projectiles(void) {
     A_W2_Attack(archer);
     CHECK(enemy->hp == hp && effect(W2_FX_ARROW));
     archer->attack.target = NULL;
-    int damage = effect(W2_FX_ARROW)->missile.damage;
-    CHECK(damage > 0);
+    CHECK(effect(W2_FX_ARROW)->w2.fx.subject == enemy->id);
     enemy->core.position.y += FIXED_FROM_INT(2);
     level.upgrades[MT_GRUNT][1].armor = 2;
-    tick(12);
+    tick(3);
     CHECK(enemy->hp == hp && effect(W2_FX_ARROW));
     tick(1);
-    CHECK(enemy->hp == hp - damage && !effect(W2_FX_ARROW));
+    CHECK(hp - enemy->hp >= 4 && hp - enemy->hp <= 7 && !effect(W2_FX_ARROW));
     mobj_t *ballista = spawn(MT_BALLISTA, FIXED2_LIT(4.5, 12.5), 0);
     mobj_t *farm = spawn(MT_FARM, FIXED2_LIT(10, 12), 1);
     ballista->attack.target = farm;
@@ -184,18 +183,18 @@ static int upgrades(void) {
     CHECK(archer->id == id && archer->type_id == MT_RANGER);
     W2_ApplyUpgrade(0, W2_UPGRADE_LONGBOW); W2_ApplyUpgrade(0, W2_UPGRADE_RANGER_SCOUTING);
     W2_ApplyUpgrade(0, W2_UPGRADE_MARKSMANSHIP);
-    CHECK(W2_AttackRange(archer) == 5 * FIXED_ONE && W2_SightRange(archer) == 9 && !W2_BasicDamage(archer) && W2_PiercingDamage(archer) == 9);
+    CHECK(W2_AttackRange(archer) == 5 * FIXED_ONE && W2_SightRange(archer) == 10 && W2_BasicDamage(archer) == 3 && W2_PiercingDamage(archer) == 9);
     mobj_t *next = spawn(MT_ARCHER, FIXED2_LIT(5, 3), 0); tick(1);
     CHECK(next->type_id == MT_RANGER);
     mobj_t *ship = spawn(MT_BATTLESHIP, FIXED2_LIT(10, 10), 0);
-    int damage = W2_BasicDamage(ship), armor = W2_Armor(ship);
+    int damage = W2_PiercingDamage(ship), armor = W2_Armor(ship);
     W2_ApplyUpgrade(0, W2_UPGRADE_HUMAN_CANNON1); W2_ApplyUpgrade(0, W2_UPGRADE_HUMAN_CANNON2);
     W2_ApplyUpgrade(0, W2_UPGRADE_HUMAN_SHIP_ARMOR1);
-    CHECK(W2_BasicDamage(ship) == damage + 10 && W2_Armor(ship) == armor + 5);
+    CHECK(W2_PiercingDamage(ship) == damage + 10 && W2_Armor(ship) == armor + 5);
     mobj_t *hero = spawn(MT_TURALYON, FIXED2_LIT(20, 20), 0);
-    damage = W2_BasicDamage(hero);
+    damage = W2_PiercingDamage(hero);
     W2_ApplyUpgrade(0, W2_UPGRADE_SWORD1);
-    CHECK(W2_BasicDamage(hero) == damage + 2);
+    CHECK(W2_PiercingDamage(hero) == damage + 2);
     mobj_t *smith = spawn(MT_HUMAN_BLACKSMITH, FIXED2_LIT(20, 4), 0);
     const StaticProductDefinition *upgrade = G_ModelProductByClassType(NULL, RTS_PRODUCT_UPGRADE, W2_UPGRADE_SWORD2);
     int gold = level.player_resources[0][0];
@@ -268,7 +267,7 @@ static int spells(void) {
     RTS_RUN(cast(ogre, W2_SPELL_BLOODLUST, friend));
     CHECK(friend->w2.buffs[W2_BUFF_BLOODLUST] > 980);
     mobj_t *enemy = spawn(MT_GRUNT, FIXED2_LIT(6.5, 13.5), 1);
-    CHECK(W2_AttackDamage(friend, enemy, 0) == 8 && W2_AttackDamage(friend, enemy, 8) == 16);
+    CHECK(W2_AttackDamage(friend, enemy, 0) == 16 && W2_AttackDamage(friend, enemy, 8) == 8);
     W2_ApplyUpgrade(0, W2_UPGRADE_RUNES); ogre->w2.mana = 255;
     mobj_t *point = w2_spawn_effect(ogre, W2_FX_SPELL, fixed3_from_fixed2(FIXED2_LIT(6, 13), 0));
     CHECK(point && W2_Distance(point, enemy) == 0);
@@ -441,6 +440,9 @@ static int spell_effects(void) {
     mobj_t *neutral = spawn(MT_GRUNT, FIXED2_LIT(6.5, 6.5), 3);
     ally->allegiance    = ALLEGIANCE_ALLIED;
     neutral->allegiance = ALLEGIANCE_NEUTRAL;
+    mobj_t *truce = spawn(MT_GRUNT, FIXED2_LIT(7.5, 6.5), 4);
+    level.w2_match.neutral[0] = UINT32_C(0x40000000) >> truce->team;
+    CHECK(!W2_SpellEnemy(dk, truce));
     first->hp           = 10;
     second->hp          = 30;
     CHECK(W2_CastOrder(dk, W2_SPELL_DEATH_COIL, NULL, first->core.position));
@@ -453,7 +455,7 @@ static int spell_effects(void) {
     for (int i = 0; i < 60 && first->hp; ++i) {
         tick(1);
     }
-    CHECK(!first->hp && dk->hp == 60 && ally->hp == ally->max_hp && neutral->hp == neutral->max_hp);
+    CHECK(!first->hp && dk->hp == 60 && ally->hp == ally->max_hp && neutral->hp == neutral->max_hp && truce->hp == truce->max_hp);
     W2_ApplyUpgrade(0, W2_UPGRADE_RAISE_DEAD);
     dk->w2.mana = 150;
     mobj_t *distant = spawn(MT_GRUNT, FIXED2_LIT(10.5, 5.5), 1);

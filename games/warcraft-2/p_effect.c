@@ -106,7 +106,7 @@ static bool launch(mobj_t *source, fixed3_t end, mobj_t *target, int drain) {
         shot->w2.fx.end      = end;
         return true;
     }
-    if (def->bounces || !def->speed) {
+    if (!W2_Legacy() || def->bounces || !def->speed) {
         shot->w2.fx.end = end;
         return true;
     }
@@ -257,15 +257,14 @@ static void hit(mobj_t *shot, mobj_t *victim, int divisor) {
 }
 
 /* spells and bouncing shots use the older radial wall effect */
-static void hit_walls(mobj_t *shot) {
-    const w2_effect_t *def    = &w2_effects[shot->w2.fx.kind];
-    int                spell  = shot->w2.cast.spell;
-    bool               rolled = spell == W2_SPELL_BLIZZARD || spell == W2_SPELL_DECAY;
-    if ((!def->range && shot->w2.fx.subject) || (spell && !rolled && !shot->missile.damage)) {
+static void hit_walls(mobj_t *shot, int range, int splash) {
+    int  spell  = shot->w2.cast.spell;
+    bool rolled = spell == W2_SPELL_BLIZZARD || spell == W2_SPELL_DECAY;
+    if ((!range && shot->w2.fx.subject) || (spell && !rolled && !shot->missile.damage)) {
         return;
     }
     ivec2_t at    = fixed2_cell(fixed3_xy(shot->core.position));
-    int     reach = def->range > 0 ? def->range - 1 : 0;
+    int     reach = range > 0 ? range - 1 : 0;
     for (int dx = -reach; dx <= reach; ++dx) {
         for (int dy = -reach; dy <= reach; ++dy) {
             ivec2_t cell = {at.x + dx, at.y + dy};
@@ -276,14 +275,15 @@ static void hit_walls(mobj_t *shot) {
             while ((d + 1) * (d + 1) <= dx * dx + dy * dy) {
                 ++d;
             }
-            d = d ? d * def->splash : 1;
+            d = d ? d * splash : 1;
             int damage;
             if (rolled) {
                 damage = (int)(W2_SyncRand() % 10);
             } else if (shot->missile.damage) {
                 damage = shot->missile.damage;
             } else {
-                damage = w2_hit_damage(shot->w2.fx.basic, shot->w2.fx.piercing, 0, W2_ROLL_HIT);
+                int type = W2_WallRace(cell) == 1 ? MT_HUMAN_WALL : MT_ORC_WALL;
+                damage = w2_hit_damage(shot->w2.fx.basic, shot->w2.fx.piercing, W2_Legacy() ? 0 : mobjinfo[type].w2.armor, W2_ROLL_HIT);
             }
             W2_HitWall(cell, damage / d);
         }
@@ -314,7 +314,10 @@ static void impact(mobj_t *shot) {
             w2_strike_wall(at, shot->missile.damage);
         }
     } else {
-        if (!def->range) {
+        bool tile   = kind == W2_FX_LIGHTNING || kind == W2_FX_TOUCH || kind == W2_FX_DAEMON || kind == W2_FX_SUB || kind == W2_FX_TURTLE;
+        int  range  = !W2_Legacy() && tile ? 1 : def->range;
+        int  splash = !W2_Legacy() && kind == W2_FX_CANNON ? 3 : def->splash;
+        if (!range) {
             hit(shot, P_MobjById(shot->w2.fx.subject), 1);
         } else {
             for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -330,12 +333,12 @@ static void impact(mobj_t *shot) {
                     continue;
                 }
                 int distance = W2_Distance(shot, victim);
-                if (distance < def->range) {
-                    hit(shot, victim, distance ? distance * def->splash : 1);
+                if (distance < range) {
+                    hit(shot, victim, distance ? distance * splash : 1);
                 }
             }
         }
-        hit_walls(shot);
+        hit_walls(shot, range, splash);
     }
     if (def->impact >= 0) {
         w2_spawn_effect(shot->target, def->impact, shot->core.position);
@@ -438,14 +441,23 @@ void        A_W2_Effect(mobj_t *effect) {
         fixed2_t delta = fixed2_sub(fixed3_xy(effect->w2.fx.end),
                                     fixed3_xy(effect->core.position));
         fixed_t distance = fixed2_length(delta);
-        fixed_t step = def->speed * FIXED_ONE / TILE_W;
+        int speed = def->speed;
+        if (!W2_Legacy()) {
+            switch (kind) {
+            case W2_FX_ARROW:  case W2_FX_AXE:                          speed = 32; break;
+            case W2_FX_CANNON:                                          speed = 22; break;
+            case W2_FX_TOUCH:  case W2_FX_DAEMON: case W2_FX_BIG_CANNON: speed = 16; break;
+            default: break;
+            }
+        }
+        fixed_t step = speed * FIXED_ONE / TILE_W;
         if (distance <= step) {
             effect->core.position = effect->w2.fx.end;
             if ((kind == W2_FX_LIGHTNING || kind == W2_FX_TOUCH || kind == W2_FX_BLIZZARD) &&
                 ++effect->w2.fx.clock < def->frames) { pose(effect); return; }
             if (effect->w2.cast.spell == W2_SPELL_DEATH_COIL) {
                 mobj_t *victim = P_MobjById(effect->w2.fx.subject);
-                bool hostile = W2_Legacy() || (effect->target && victim && victim->allegiance != ALLEGIANCE_NEUTRAL && !P_IsAlly(effect->target, victim));
+                bool hostile = W2_Legacy() || W2_SpellEnemy(effect->target, victim);
                 if (hostile && victim && (mobjinfo[victim->type_id].w2.attributes & W2_ORGANIC)) {
                     P_DamageMobj(victim, effect->target, effect->missile.damage);
                     if (effect->target && effect->target->hp > 0) {

@@ -124,7 +124,8 @@ static int test_no_unit_target_while_pending(void) {
 static int test_stop_cancels(void) {
     fixture();
     mobj_t *ballista = spawn(MT_BALLISTA, 2, 4, 0);
-    spawn(MT_FOOTMAN, 9, 4, 1);
+    mobj_t *guard = spawn(MT_FOOTMAN, 9, 4, 1);
+    guard->w2.stand_ground = true;
     ground_order(ballista, cell_point(9, 4));
     CHECK(ballista->w2.ground.active);
     ticcmd_t stop = {.order = TC_STOP, .count = 1, .units = {ballista->id}};
@@ -134,6 +135,28 @@ static int test_stop_cancels(void) {
     for (int t = 0; t < 600; ++t) {
         tick(1);
         CHECK(ground_shots(ballista) == 0);
+    }
+    return 0;
+}
+
+/* a stationary adjacent enemy is inside both siege engines' dead zone */
+static int test_minimum_range(void) {
+    for (int ground = 0; ground < 2; ++ground) {
+        fixture();
+        mobj_t *siege  = spawn(MT_BALLISTA + ground, 8, 8, 0);
+        mobj_t *victim = spawn(MT_GRUNT,             9, 8, 1);
+        victim->w2.stand_ground = true;
+        CHECK(!P_InAttackRange(siege, victim));
+        if (ground) {
+            ground_order(siege, victim->core.position);
+        } else {
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_ATTACK, .count = 1, .units = {siege->id}, .target = victim->id, .position = victim->core.position});
+        }
+        int hp = victim->hp;
+        for (int t = 0; t < 300 && victim->hp == hp; ++t) {
+            tick(1);
+        }
+        CHECK(victim->hp < hp && W2_Distance(siege, victim) >= 2);
     }
     return 0;
 }
@@ -179,6 +202,9 @@ static int test_salvos(void) {
                         continue;
                     }
                     int expected = cases[i].first + hits * cases[i].period;
+                    if (!W2_Legacy() && cases[i].type == MT_BALLISTA) {
+                        --expected;
+                    }
                     if (t != expected) {
                         fprintf(stderr, "type %d wall %d shot %d tic %d expected %d\n", unit->type_id, wall, hits, t, expected);
                     }
@@ -202,9 +228,13 @@ static int test_salvos(void) {
 int        main(void) {
     RTS_RUN(test_capability());
     RTS_RUN(test_approach());
+    W2_SetLegacy(true);
+    RTS_RUN(test_salvos());
+    W2_SetLegacy(false);
     RTS_RUN(test_salvos());
     RTS_RUN(test_no_unit_target_while_pending());
     RTS_RUN(test_stop_cancels());
+    RTS_RUN(test_minimum_range());
     P_FreeLevel(&level);
     puts("PASS: CD ground fire repeats, wall attacks end at the breach, stop and move cancel");
     return 0;

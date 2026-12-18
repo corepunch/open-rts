@@ -29,13 +29,13 @@ static bool     bow(int type) {
 /* CD 0x21050, 0x21134 and 0x211f8. Marksmanship moves a ranger's entire
  * basic component past armor. Bloodlust doubles the two components before armor. */
 int             W2_BasicDamage(const mobj_t *unit) {
-    if (!unit || !unit->type_id || unit->type_id > W2_TYPE_COUNT || (unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_MARKSMANSHIP))) {
+    if (!unit || !unit->type_id || unit->type_id > W2_TYPE_COUNT || (W2_Legacy() && unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_MARKSMANSHIP))) {
         return 0;
     }
     const w2_stats_t *s      = &mobjinfo[unit->type_id].w2;
     bool              siege  = unit->type_id == MT_BALLISTA || unit->type_id == MT_CATAPULT;
     int               bonus  = (s->flags & W2_SEA) ? 5 : siege ? 15 : bow(unit->type_id) ? 0 : 2;
-    int               damage = s->basic_damage + bonus * research_level(unit, false);
+    int               damage = s->basic_damage + (W2_Legacy() ? bonus * research_level(unit, false) : 0);
     return unit->w2.buffs[W2_BUFF_BLOODLUST] ? 2 * damage : damage;
 }
 
@@ -45,7 +45,15 @@ int             W2_PiercingDamage(const mobj_t *unit) {
     }
     const w2_stats_t *s      = &mobjinfo[unit->type_id].w2;
     int               damage = s->piercing_damage;
-    if (bow(unit->type_id)) {
+    if (!W2_Legacy()) {
+        bool ranged = bow(unit->type_id) || unit->type_id == MT_ALLERIA || unit->type_id == MT_ZULJIN;
+        bool siege  = unit->type_id == MT_BALLISTA || unit->type_id == MT_CATAPULT;
+        int  bonus  = (s->flags & W2_SEA) ? 5 : siege ? 15 : ranged ? 1 : 2;
+        damage += bonus * research_level(unit, false);
+        if (unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_MARKSMANSHIP)) {
+            damage += 3;
+        }
+    } else if (bow(unit->type_id)) {
         damage += research_level(unit, false);
         if (unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_MARKSMANSHIP)) {
             damage += s->basic_damage;
@@ -64,6 +72,15 @@ int             W2_Armor(const mobj_t *unit) {
 
 /* CD 0x21260 draws from [ceil(total/2), 2*ceil(total/2)] inclusive */
 int             w2_hit_damage(int basic, int piercing, int armor, uint32_t roll) {
+    if (!W2_Legacy()) {
+        /* Stratagus CalculateDamageStats always keeps one point before
+         * piercing, then subtracts a synchronized roll from the total. */
+        int total = (basic > armor ? basic - armor : 1) + piercing;
+        if (roll == W2_ROLL_HIT) {
+            roll = W2_SyncRand();
+        }
+        return total - (int)(roll % (uint32_t)((total + 2) / 2));
+    }
     int half = ((basic > armor ? basic - armor : 0) + piercing + 1) / 2;
     if (half <= 0) {
         return 0;
@@ -137,12 +154,37 @@ static bool     in_box(irect_t from, irect_t to, int range) {
 }
 
 bool            W2_InAttackRange(const mobj_t *unit, const mobj_t *target, int reach) {
-    irect_t from = w2_target_area(unit);
-    irect_t to   = w2_target_area(target);
+    irect_t from    = w2_target_area(unit);
+    irect_t to      = w2_target_area(target);
+    int     minimum = mobjinfo[unit->type_id].w2.min_attack_range;
+    if (minimum && !W2_Legacy() && W2_Distance(unit, target) < minimum) {
+        return false;
+    }
     if (mobjinfo[unit->type_id].w2.flags & W2_STRUCTURE) {
         return in_box(from, to, reach);
     }
     return w2_target_distance(from, to) <= reach;
+}
+
+/* a siege engine must reach a legal firing cell even if a melee unit
+ * has already closed the distance. Expand the target's footprint by
+ * the dead zone and reuse the normal walkable perimeter search. */
+fixed2_t        W2_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal) {
+    int minimum = mobjinfo[unit->type_id].w2.min_attack_range;
+    if (!minimum || W2_Legacy()) {
+        return goal;
+    }
+    ivec2_t cell = fixed2_cell(goal);
+    irect_t box  = target ? P_MobjCells(target) : (irect_t){cell.x, cell.y, 1, 1};
+    if (!in_box(P_MobjCells(unit), box, minimum - 1)) {
+        return goal;
+    }
+    int      gap    = minimum - 1;
+    fixed2_t result = fixed3_xy(unit->core.position);
+    ivec2_t  corner = {box.x - gap, box.y - gap};
+    isize2_t area   = {box.w + gap * 2, box.h + gap * 2};
+    P_ApproachFootprint(unit, corner, area, &result);
+    return result;
 }
 
 /* 0x1931c records the first hostile source. 0x18e88 calls idle fighters
@@ -203,7 +245,7 @@ mobj_t         *W2_AcquireTarget(const mobj_t *attacker, bool react) {
     }
     irect_t from    = w2_target_area(attacker);
     int     kind    = stats->projectile;
-    int     minimum = kind == W2_FX_ROCK || kind == W2_FX_BOLT ? 2 : kind == W2_FX_CANNON || kind == W2_FX_BIG_CANNON ? 1 : 0;
+    int     minimum = W2_Legacy() ? (kind == W2_FX_ROCK || kind == W2_FX_BOLT ? 2 : kind == W2_FX_CANNON || kind == W2_FX_BIG_CANNON ? 1 : 0) : stats->min_attack_range;
     mobj_t *best    = NULL;
     int     high    = 0;
     /* the query uses centres, the exact box test uses footprint corners */
@@ -221,7 +263,7 @@ mobj_t         *W2_AcquireTarget(const mobj_t *attacker, bool react) {
             continue;
         }
         int distance = w2_target_distance(from, to);
-        if (distance < minimum || !P_VisibleTo(attacker, candidate)) {
+        if ((minimum && (W2_Legacy() ? distance : W2_Distance(attacker, candidate)) < minimum) || !P_VisibleTo(attacker, candidate)) {
             continue;
         }
         bool armed = (candidate->traits & MF_ATTACK) != 0;
@@ -298,7 +340,12 @@ static void     fire_ground(mobj_t *unit) {
     if (!w2_fire_ground(unit, point)) {
         ivec2_t cell = fixed2_cell(fixed3_xy(point));
         if (W2_WallAt(cell)) {
-            w2_strike_wall(cell, W2_AttackDamage(unit, NULL, W2_ROLL_HIT));
+            if (W2_Legacy()) {
+                w2_strike_wall(cell, W2_AttackDamage(unit, NULL, W2_ROLL_HIT));
+            } else {
+                int type = W2_WallRace(cell) == 1 ? MT_HUMAN_WALL : MT_ORC_WALL;
+                W2_HitWall(cell, w2_hit_damage(W2_BasicDamage(unit), W2_PiercingDamage(unit), mobjinfo[type].w2.armor, W2_ROLL_HIT));
+            }
         }
     }
 }
@@ -320,6 +367,17 @@ void            W2_TickGroundAttack(mobj_t *unit) {
     }
     if (states[unit->core.state_id].group == W2_GROUP_ATTACK) {
         return;
+    }
+    int minimum = mobjinfo[unit->type_id].w2.min_attack_range;
+    if (minimum && !W2_Legacy()) {
+        fixed2_t goal = fixed3_xy(point);
+        fixed2_t bay  = W2_AttackApproach(unit, NULL, goal);
+        if (!fixed2_equal(bay, goal)) {
+            if (!P_HasMoveOrder(unit) && !fixed2_equal(bay, fixed3_xy(unit->core.position))) {
+                P_MoveUnitTo(&level, unit, bay);
+            }
+            return;
+        }
     }
     if (ground_in_reach(unit, point)) {
         int attack = mobjinfo[unit->type_id].missilestate;

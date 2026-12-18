@@ -110,6 +110,8 @@ int      W2_BasicDamage(const mobj_t *unit);
 int      W2_PiercingDamage(const mobj_t *unit);
 int      W2_Armor(const mobj_t *unit);
 int      W2_AttackDamage(const mobj_t *attacker, const mobj_t *target, uint32_t roll);
+fixed2_t W2_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal);
+bool     W2_SpellEnemy(const mobj_t *caster, const mobj_t *target);
 angle_t  W2_AttackAngle(const mobj_t *unit, const mobj_t *target, bool hull);
 bool     W2_InAttackRange(const mobj_t *unit, const mobj_t *target, int reach);
 fixed2_t W2_FlightGoal(const mobj_t *unit, fixed2_t goal);

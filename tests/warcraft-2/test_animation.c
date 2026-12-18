@@ -394,6 +394,56 @@ static int     spells(void) {
     return 0;
 }
 
+static int     wargus_attacks(void) {
+    static const struct {
+        int type;
+        int duration;
+        int release;
+    } attacks[] = {
+        {MT_FOOTMAN,             25,  9}, {MT_GRUNT,               25,  9},
+        {MT_PEASANT,             25,  9}, {MT_PEON,                25,  9},
+        {MT_KNIGHT,              25,  9}, {MT_OGRE,                25,  9},
+        {MT_PALADIN,             25,  9}, {MT_OGRE_MAGE,           25,  9},
+        {MT_ARCHER,              65, 10}, {MT_AXETHROWER,          74,  9},
+        {MT_RANGER,              65, 10}, {MT_BERSERKER,           74,  9},
+        {MT_MAGE,                40, 10}, {MT_DEATH_KNIGHT,        40, 10},
+        {MT_BALLISTA,           200, 25}, {MT_CATAPULT,           200,  0},
+        {MT_GNOMISH_SUBMARINE,  115, 35}, {MT_GIANT_TURTLE,       115, 35},
+        {MT_HUMAN_DESTROYER,    120,  0}, {MT_ORC_DESTROYER,      120,  0},
+        {MT_BATTLESHIP,         230,  0}, {MT_OGRE_JUGGERNAUGHT,  230,  0},
+        {MT_GRYPHON_RIDER,      190, 37}, {MT_DRAGON,             190, 25},
+        {MT_HUMAN_GUARD_TOWER,   60,  0}, {MT_ORC_GUARD_TOWER,     60,  0},
+        {MT_HUMAN_CANNON_TOWER, 151,  0}, {MT_ORC_CANNON_TOWER,   151,  0},
+        {MT_SKELETON,            35,  8}, {MT_DAEMON,              42, 33}
+    };
+    W2_SetLegacy(false);
+    G_InitGame();
+    P_InitThinkers();
+    CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));
+    for (size_t i = 0; i < sizeof(attacks) / sizeof(*attacks); ++i) {
+        const mobjinfo_t *info    = &mobjinfo[attacks[i].type];
+        const state_t    *attack  = &states[info->missilestate];
+        int               elapsed = 0;
+        int               release = -1;
+        CHECK(attack->steps);
+        for (int j = 0; j < attack->count; ++j) {
+            const w2_step_t *step = &attack->steps[j];
+            if ((step->flags & W2_STEP_RELEASE) || ((info->w2.flags & W2_STRUCTURE) && !(step->flags & W2_STEP_WAIT))) {
+                CHECK(release == -1);
+                release = elapsed;
+            }
+            elapsed += step->wait;
+        }
+        if (elapsed != attacks[i].duration || release != attacks[i].release) {
+            fprintf(stderr, "type %d releases on %d of %d cycles\n", attacks[i].type, release, elapsed);
+            return 1;
+        }
+    }
+    P_FreeLevel(&level);
+    puts("PASS: 30 Wargus attack clocks and release frames on ALAMO.PUD");
+    return 0;
+}
+
 int            main(void) {
     /* these digests describe the CD programs embedded in ORTSDEMO1 */
     W2_SetLegacy(true);
@@ -427,5 +477,6 @@ int            main(void) {
     RTS_RUN(spells());
     P_FreeLevel(&level);
     CHECK(!states[mobjinfo[MT_FOOTMAN].seestate].steps);
+    RTS_RUN(wargus_attacks());
     return 0;
 }
