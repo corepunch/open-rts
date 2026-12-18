@@ -51,7 +51,7 @@ static void    select_one(mobj_t *unit) {
 }
 
 static void    event(SDL_Event e) {
-    if (!t_hud_event(hud, &app, actors.items, actors.count, &e)) {
+    if (!W2_SessionEvent(&e) && !t_hud_event(hud, &app, actors.items, actors.count, &e)) {
         G_Responder(&app, &level, actors.items, actors.count, NULL, NULL, gameinfo, &e);
     }
 }
@@ -154,6 +154,49 @@ static int     model_selection(void) {
     CHECK(P_MobjIsSelected(actors.items[worker]) && !P_MobjIsSelected(actors.items[hall]));
     P_FreeMobjList(&actors);
     rts_game_model_destroy(model);
+    return 0;
+}
+
+/* sample the held state for six frames after the same HUD dispatch
+ * as the driver. Sending just a keydown misses the camera conflict. */
+static void    hold(SDL_Keycode code, SDL_Scancode scan, SDL_Keymod mod) {
+    Uint8     keys[SDL_NUM_SCANCODES] = {0};
+    SDL_Event e                        = {.key = {.type = SDL_KEYDOWN, .keysym = {.sym = code, .scancode = scan, .mod = mod}}};
+    keys[scan] = 1;
+    event(e);
+    for (int i = 0; i < 6; ++i) {
+        w2_camera_move(&app, 1.0f / 60.0f, keys);
+    }
+    e.type = SDL_KEYUP;
+    event(e);
+}
+
+static int     camera(void) {
+    field();
+    mobj_t *barracks = spawn(MT_HUMAN_BARRACKS, 8, 4);
+    mobj_t *soldier  = spawn(MT_FOOTMAN,       12, 4);
+    mobj_t *worker   = spawn(MT_PEASANT,       16, 4);
+    select_one(barracks);
+    hold(SDLK_a, SDL_SCANCODE_A, KMOD_CTRL);
+    CHECK(P_MobjIsSelected(soldier) && P_MobjIsSelected(worker) && !P_MobjIsSelected(barracks));
+    CHECK(!app.cam.x && !app.cam.y);
+    select_one(soldier);
+    netactive = true;
+    hold(SDLK_s, SDL_SCANCODE_S, KMOD_NONE);
+    ticcmd_t cmd;
+    G_BuildTiccmd(&cmd);
+    netactive = false;
+    CHECK(cmd.order == TC_STOP && !app.cam.x && !app.cam.y);
+    hold(SDLK_a, SDL_SCANCODE_A, KMOD_NONE);
+    CHECK(hud->target && !app.cam.x && !app.cam.y);
+    press(SDLK_ESCAPE, KMOD_NONE);
+    select_one(NULL);
+    hold(SDLK_a,     SDL_SCANCODE_A,     KMOD_NONE);
+    hold(SDLK_DOWN,  SDL_SCANCODE_DOWN,  KMOD_NONE);
+    CHECK(fabsf(app.cam.x - 60) < 0.001f && fabsf(app.cam.y + 60) < 0.001f);
+    hold(SDLK_RIGHT, SDL_SCANCODE_RIGHT, KMOD_NONE);
+    hold(SDLK_w,     SDL_SCANCODE_W,     KMOD_NONE);
+    CHECK(fabsf(app.cam.x) < 0.001f && fabsf(app.cam.y) < 0.001f);
     return 0;
 }
 
@@ -443,6 +486,7 @@ int            main(void) {
     CHECK(SDL_Init(SDL_INIT_EVENTS) == 0);
     hud = G_InitHUD(&app, "data/WAR2");
     CHECK(hud);
+    RTS_RUN(camera());
     RTS_RUN(selection());
     RTS_RUN(mixed_selection());
     RTS_RUN(model_selection());

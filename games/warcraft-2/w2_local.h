@@ -20,6 +20,8 @@ bool     w2_idle(const mobj_t *unit);
 bool     w2_producer(const mobj_t *unit);
 int      w2_destinations(const mobj_t *unit, fixed2_t points[W2_ORDER_LIMIT]);
 void     w2_ready_event(const mobj_t *unit);
+void     w2_camera_event(const SDL_Event *event);
+void     w2_camera_move(app_t *app, float dt, const Uint8 *keys);
 bool     w2_control_key(app_t *app, mobj_t *const *units, int count, const SDL_KeyboardEvent *key);
 mobj_t  *w2_selection_base(mobj_t *const *units, int count);
 void     w2_filter_selection(mobj_t *const *units, int count, const mobj_t *base);
