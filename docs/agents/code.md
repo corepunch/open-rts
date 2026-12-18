@@ -28,6 +28,12 @@ helpers, and delete intermediate representations and needless indirection.
   future uses. A helper should simplify its callers or centralize a real rule.
 - Keep one owner and one representation for each piece of data. Decode only
   what needs conversion; avoid copying whole tables just to rename fields.
+- Prefer named enum constants for numeric IDs, states, modes, and flags.
+  Reuse the game's existing definitions. Write `observer->team == DC_TEAM_WILDLIFE`
+  in place of `observer->team == 9`. Preserve the original numeric values in
+  data files, saves, and network messages. When the meaning of an ID is
+  unknown, use a domain-specific name such as `DC_TYPE_UNKNOWN_96` until the
+  evidence supports a more precise name.
 - Use native dimensions, ranges, names, and flags directly. Do not reconstruct
   information already present in the asset or scan pixels to guess metadata.
 - Build sprite frame/rotation definitions from native assets at load time. Do
