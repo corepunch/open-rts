@@ -93,15 +93,15 @@ static int shipyard_platforms(void) {
     return 0;
 }
 
-/* mission 6 requires Cho'gall inside the circle */
+/* mission 6 includes the tile beside the circle */
 static int chogall(void) {
     fixture(6);
     mobj_t *hero = spawn(MT_CHOGALL, 20, 20, 0);
     spawn(MT_CIRCLE_OF_POWER, 10, 10, 0);
     CHECK(check_now() == OUTCOME_NONE);
-    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(12.5, 10.5), 0);
+    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(13.5, 10.5), 0);
     CHECK(check_now() == OUTCOME_NONE);
-    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(11.5, 10.5), 0);
+    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(12.5, 10.5), 0);
     CHECK(check_now() == OUTCOME_VICTORY);
 
     fixture(6);
@@ -126,7 +126,7 @@ static int zuljin(void) {
     hero->owner = hero->team = 0;
     hero->allegiance = ALLEGIANCE_PLAYER;
     CHECK(check_now() == OUTCOME_NONE);
-    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(12.5, 10.5), 0);
+    hero->core.position = fixed3_from_fixed2(FIXED2_LIT(13.5, 10.5), 0);
     CHECK(check_now() == OUTCOME_NONE);
     hero->core.position = fixed3_from_fixed2(FIXED2_LIT(11.5, 10.5), 0);
     CHECK(check_now() == OUTCOME_VICTORY);
@@ -154,7 +154,7 @@ static int runestone_castle(void) {
 
     fixture(8);
     spawn(MT_GRUNT, 4, 4, 0);
-    CHECK(check_now() == OUTCOME_DEFEAT);
+    CHECK(check_now() == OUTCOME_VICTORY);
     return 0;
 }
 
@@ -182,13 +182,48 @@ static int fortress_shipyard(void) {
     return 0;
 }
 
+static int portal_goals(void) {
+    fixture(W2_CAMPAIGN_LEVELS + 7);
+    for (int i = 0; i < 5; ++i) {
+        spawn(MT_ORC_SHIPYARD, 2 + i * 4, 4, 0);
+    }
+    spawn(MT_HUMAN_OIL_TANKER, 12, 12, 1);
+    spawn(MT_HUMAN_SHIPYARD,   18, 19, 2);
+    mobj_t *last = spawn(MT_HUMAN_TRANSPORT, 8, 8, 2);
+    CHECK(check_now() == OUTCOME_NONE);
+    last->hp = 0;
+    CHECK(check_now() == OUTCOME_VICTORY);
+
+    fixture(W2_CAMPAIGN_LEVELS + 11);
+    spawn(MT_GRUNT, 4, 4, 0);
+    mobj_t *tower = spawn(MT_MAGE_TOWER, 20, 20, 6);
+    mobj_t *scout = spawn(MT_FLYING_MACHINE, 22, 8, 3);
+    CHECK(check_now() == OUTCOME_NONE);
+    scout->hp = 0;
+    CHECK(check_now() == OUTCOME_NONE);
+    tower->hp = 0;
+    CHECK(check_now() == OUTCOME_VICTORY);
+
+    fixture(W2_LAST_LEVEL);
+    spawn(MT_GRUNT,        4,  4,  0);
+    spawn(MT_DARK_PORTAL, 10, 10, 15);
+    mobj_t *knight = spawn(MT_KNIGHT, 20, 20, 1);
+    CHECK(check_now() == OUTCOME_NONE);
+    knight->hp = 0;
+    CHECK(check_now() == OUTCOME_VICTORY);
+    return 0;
+}
+
 int main(void) {
     RTS_RUN(destroy_all());
     RTS_RUN(shipyard_platforms());
     RTS_RUN(chogall());
     RTS_RUN(zuljin());
     RTS_RUN(runestone_castle());
+    RTS_RUN(portal_goals());
+    W2_SetLegacy(true);
     RTS_RUN(fortress_shipyard());
+    W2_SetLegacy(false);
     level.native_data = NULL;
     P_FreeLevel(&level);
     puts("PASS: Orc campaign missions 2-14 victory and defeat objectives");

@@ -90,15 +90,21 @@ static int      mission2(void) {
     CHECK(level.outcome == OUTCOME_NONE);
     archer->owner         = 0;
     archer->core.position = fixed3_from_fixed2(FIXED2_LIT(10.5, 9.5), 0);
+    mobj_t *last = spawn(MT_ARCHER, FIXED2_LIT(15.5, 15.5), 6);
+    ((w2_mission_t *)level.mission)->prisoners[1] = last->id;
     check();
-    CHECK(level.outcome == OUTCOME_NONE && !archer->w2.escorted);
-    archer->core.position     = fixed3_from_fixed2(FIXED2_LIT(10.5, 11.5), 0);
+    CHECK(level.outcome == OUTCOME_NONE && !((w2_mission_t *)level.mission)->progress.escorted);
+    last->owner = 0;
     archer->transport.boarded = true;
     check();
-    CHECK(level.outcome == OUTCOME_NONE && !archer->w2.escorted);
+    CHECK(level.outcome == OUTCOME_NONE && !((w2_mission_t *)level.mission)->progress.escorted);
     archer->transport.boarded = false;
+    for (int t = 0; t < 119; ++t) {
+        check();
+        CHECK(level.outcome == OUTCOME_NONE);
+    }
     check();
-    CHECK(level.outcome == OUTCOME_VICTORY && archer->w2.escorted && !archer->remove);
+    CHECK(level.outcome == OUTCOME_VICTORY && !archer->remove);
     return 0;
 }
 
@@ -189,11 +195,14 @@ static int      mission9(void) {
     check();
     CHECK(level.outcome == OUTCOME_VICTORY);
 
-    /* a second arrival preserves the first */
+    /* IfNearUnit requires exactly one Uther */
     fixture(9, false, 0);
     spawn(MT_CIRCLE_OF_POWER, FIXED2_LIT(11.5, 10.5), 15);
     spawn(MT_UTHER_LIGHTBRINGER, FIXED2_LIT(10.5, 10.5), 0);
-    spawn(MT_UTHER_LIGHTBRINGER, FIXED2_LIT(10.5, 9.5), 0);
+    mobj_t *duplicate = spawn(MT_UTHER_LIGHTBRINGER, FIXED2_LIT(10.5, 9.5), 0);
+    check();
+    CHECK(level.outcome == OUTCOME_NONE);
+    kill(duplicate);
     check();
     CHECK(level.outcome == OUTCOME_VICTORY);
 
@@ -224,11 +233,15 @@ static int      mission10(void) {
         last->core.position = fixed3_from_fixed2(FIXED2_LIT(10.5, 10.5), 0);
         if (i < 3) {
             check();
-            CHECK(last->w2.escorted && !last->remove && level.outcome == OUTCOME_NONE);
+            CHECK(!last->remove && level.outcome == OUTCOME_NONE);
             last->core.position = fixed3_from_fixed2(FIXED2_LIT(5.5 + i, 4.5), 0);
         }
     }
-    CHECK(mission->progress.escorted == 3);
+    check();
+    CHECK(level.outcome == OUTCOME_NONE && mission->progress.escorted == 1);
+    for (int i = 0; i < 3; ++i) {
+        P_MobjById(mission->prisoners[i])->core.position = fixed3_from_fixed2(FIXED2_LIT(9.5 + i, 9.5), 0);
+    }
     check();
     CHECK(level.outcome == OUTCOME_VICTORY && mission->progress.escorted == 4);
 
@@ -252,8 +265,6 @@ static int      mission11(void) {
     p3->owner = p3->team = 0;
     p3->allegiance = ALLEGIANCE_PLAYER;
     ((w2_mission_t *)level.mission)->progress.rescued = 1;
-    check();
-    CHECK(level.outcome == OUTCOME_NONE);
     check();
     CHECK(level.outcome == OUTCOME_VICTORY);
     return 0;
@@ -533,6 +544,49 @@ static int      campaigns(bool fleet) {
     return 0;
 }
 
+static int      portal_goals(void) {
+    /* human 3 and 6 use different slots and simultaneous arrivals */
+    for (int ep = 3; ep <= 6; ep += 3) {
+        fixture(W2_CAMPAIGN_LEVELS + ep, false, 1);
+        mobj_t *turalyon = spawn(MT_TURALYON,        FIXED2_LIT( 9.5,  9.5), 1);
+        mobj_t *danath   = spawn(MT_DANATH,          FIXED2_LIT(12.5, 10.5), 1);
+        mobj_t *target   = spawn(ep == 3 ? MT_STRONGHOLD : MT_ORC_TRANSPORT, FIXED2_LIT(22.5, 16.5), ep == 3 ? 4 : 5);
+        spawn(MT_CIRCLE_OF_POWER, FIXED2_LIT(11, 11), 15);
+        spawn(MT_FORTRESS,        FIXED2_LIT(24, 24), ep == 3 ? 5 : 4);
+        turalyon->w2.escorted = 1;
+        danath->w2.escorted   = 1;
+        check();
+        CHECK(!level.outcome);
+        kill(target);
+        turalyon->core.position = fixed3_from_fixed2(FIXED2_LIT(8.5, 9.5), 0);
+        check();
+        CHECK(!level.outcome);
+        turalyon->core.position = fixed3_from_fixed2(FIXED2_LIT(9.5, 9.5), 0);
+        check();
+        CHECK(level.outcome == OUTCOME_VICTORY);
+    }
+
+    fixture(W2_CAMPAIGN_LEVELS + 10, false, 1);
+    static const int heroes[] = {MT_TURALYON, MT_DANATH, MT_ALLERIA, MT_KHADGAR, MT_KURDRAN};
+    mobj_t *hero = NULL;
+    for (size_t i = 0; i < sizeof(heroes) / sizeof(*heroes); ++i) {
+        hero = spawn(heroes[i], FIXED2_LIT(3.5 + i, 4.5), 1);
+    }
+    mobj_t *enemy = spawn(MT_GRUNT, FIXED2_LIT(20.5, 18.5), 6);
+    check();
+    CHECK(!level.outcome);
+    int hp = hero->hp;
+    kill(hero);
+    check();
+    CHECK(level.outcome == OUTCOME_DEFEAT);
+    W2_VictoryReset();
+    hero->hp = hp;
+    kill(enemy);
+    check();
+    CHECK(level.outcome == OUTCOME_VICTORY);
+    return 0;
+}
+
 static int      cadence(void) {
     fixture(4, false, 0);
     mobj_t *ours  = spawn(MT_FOOTMAN, FIXED2_LIT( 4.5,  4.5), 0);
@@ -554,17 +608,20 @@ int             main(int argc, char **argv) {
         P_FreeLevel(&level);
         return 0;
     }
+    W2_SetLegacy(true);
     RTS_RUN(balance());
     RTS_RUN(cadence());
     RTS_RUN(contacts());
     RTS_RUN(campaigns(false));
+    W2_SetLegacy(false);
     RTS_RUN(mission1());
     RTS_RUN(mission2()); RTS_RUN(mission2_needs_circle()); RTS_RUN(mission3());
     RTS_RUN(no_opponents()); RTS_RUN(mission7()); RTS_RUN(mission8()); RTS_RUN(mission9());
     RTS_RUN(mission10()); RTS_RUN(mission11()); RTS_RUN(mission12()); RTS_RUN(mission14());
+    RTS_RUN(portal_goals());
     RTS_RUN(lordaeron());
     RTS_RUN(orc_and_defaults());
     P_FreeLevel(&level);
-    puts("PASS: CD objectives 2-14, prisoner identity, unique arrivals, naval and elimination rules");
+    puts("PASS: Wargus escorts, naval targets, surviving heroes and CD recording compatibility");
     return 0;
 }
