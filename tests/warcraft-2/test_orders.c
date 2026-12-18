@@ -1,0 +1,362 @@
+#include "t_local.h"
+#include "w2_local.h"
+
+#define CHECK(c) RTS_CHECK(c, "Warcraft II orders", #c)
+
+static app_t      app;
+static menu_t    *hud;
+static mobjlist_t actors;
+
+static void    field(void) {
+    P_FreeMobjList(&actors);
+    P_FreeLevel(&level);
+    P_InitThinkers();
+    G_InitGame();
+    W2_ControlsReset();
+    G_ClearTiccmds();
+    app                      = (app_t){.win = {640, 480}, .cell = {32, 32}};
+    consoleplayer            = 0;
+    level.width              = 32;
+    level.height             = 32;
+    level.tile_ids           = calloc(1024, sizeof(*level.tile_ids));
+    level.blocked            = calloc(1024, 1);
+    level.cell_solid         = calloc(1024, 1);
+    level.cell_terrain       = calloc(1024, 1);
+    level.speeds             = calloc(1, sizeof(*level.speeds));
+    level.resource_vents     = calloc(1, sizeof(*level.resource_vents));
+    level.speeds->class_count   = 4;
+    level.speeds->terrain[1][0] = 100;
+    for (int i = 0; i < 3; ++i) {
+        level.player_resources[0][i] = 10000;
+    }
+}
+
+static mobj_t *spawn(int type, int x, int y) {
+    mobj_t *actor = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x, y}), 0), type);
+    assert(actor);
+    actor->owner      = 0;
+    actor->team       = 0;
+    actor->allegiance = ALLEGIANCE_PLAYER;
+    return actor;
+}
+
+static void    select_one(mobj_t *unit) {
+    P_FreeMobjList(&actors);
+    actors = P_ListMobjs();
+    for (int i = 0; i < actors.count; ++i) {
+        P_MobjSetSelected(actors.items[i], actors.items[i] == unit);
+    }
+    hudview = (hudview_t){.units = actors.items, .unit_count = actors.count};
+    hud->refresh(hud);
+}
+
+static void    event(SDL_Event e) {
+    if (!t_hud_event(hud, &app, actors.items, actors.count, &e)) {
+        G_Responder(&app, &level, actors.items, actors.count, NULL, NULL, gameinfo, &e);
+    }
+}
+
+static void    mouse(int x, int y, int button, int clicks) {
+    SDL_Event e = {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = button, .clicks = clicks, .x = x, .y = y}};
+    event(e);
+    e.type = SDL_MOUSEBUTTONUP;
+    event(e);
+}
+
+static void    press(SDL_Keycode code, SDL_Keymod mod) {
+    event((SDL_Event){.key = {.type = SDL_KEYDOWN, .keysym = {.sym = code, .mod = mod}}});
+}
+
+static int     selection(void) {
+    field();
+    mobj_t *first  = spawn(MT_FOOTMAN,  8, 4);
+    mobj_t *second = spawn(MT_FOOTMAN, 11, 4);
+    mobj_t *other  = spawn(MT_FOOTMAN, 22, 4);
+    mobj_t *worker = spawn(MT_PEASANT,  9, 6);
+    mobj_t *next   = spawn(MT_PEASANT, 12, 6);
+    mobj_t *enemy  = spawn(MT_FOOTMAN, 14, 4);
+    enemy->owner      = 1;
+    enemy->team       = 1;
+    enemy->allegiance = ALLEGIANCE_ENEMY;
+    select_one(worker);
+    uint32_t hash = G_Consistency();
+    mouse(272, 144, SDL_BUTTON_LEFT, 2);
+    CHECK(P_MobjIsSelected(first) && P_MobjIsSelected(second) && !P_MobjIsSelected(other) && !P_MobjIsSelected(worker) && !P_MobjIsSelected(enemy));
+    SDL_SetModState(KMOD_SHIFT);
+    mouse(368, 144, SDL_BUTTON_LEFT, 1);
+    SDL_SetModState(KMOD_NONE);
+    CHECK(P_MobjIsSelected(first) && !P_MobjIsSelected(second));
+    press(SDLK_3, KMOD_CTRL);
+    select_one(second);
+    press(SDLK_3, KMOD_SHIFT);
+    press(SDLK_3, KMOD_SHIFT);
+    CHECK(app.groups[3].count == 2);
+    select_one(worker);
+    press(SDLK_3, KMOD_NONE);
+    CHECK(P_MobjIsSelected(first) && P_MobjIsSelected(second));
+    press(SDLK_i, KMOD_ALT);
+    CHECK(P_MobjIsSelected(worker) && !P_MobjIsSelected(first));
+    press(SDLK_i, KMOD_ALT);
+    CHECK(P_MobjIsSelected(next));
+    press(SDLK_F3, KMOD_SHIFT);
+    fvec2_t saved = app.cam;
+    app.cam = (fvec2_t){0};
+    press(SDLK_F3, KMOD_NONE);
+    CHECK(app.cam.x == saved.x && app.cam.y == saved.y);
+    W2_LastEvent(first);
+    press(SDLK_SPACE, KMOD_NONE);
+    CHECK(app.cam.x != saved.x);
+    press(SDLK_c, KMOD_ALT);
+    CHECK(app.cam.x == saved.x);
+    press(SDLK_t, KMOD_CTRL);
+    next->core.position.x += FIXED_ONE;
+    W2_UpdateTracking(&app);
+    CHECK(app.cam.x == saved.x - app.cell.w);
+    press(SDLK_t, KMOD_CTRL);
+    next->core.position.x -= FIXED_ONE;
+    W2_UpdateTracking(&app);
+    CHECK(app.cam.x == saved.x - app.cell.w && G_Consistency() == hash);
+    app.cam = (fvec2_t){0};
+    for (int i = 0; i < 6; ++i) {
+        spawn(MT_FOOTMAN, 6 + i, 9);
+    }
+    select_one(first);
+    press(SDLK_a, KMOD_CTRL);
+    event((SDL_Event){.motion = {.type = SDL_MOUSEMOTION, .x = 30, .y = 190}});
+    event((SDL_Event){.wheel = {.type = SDL_MOUSEWHEEL, .y = -1}});
+    hud->refresh(hud);
+    netactive = true;
+    mouse(24 + 4 * 13, 26 + 4 * 10, SDL_BUTTON_RIGHT, 1);
+    ticcmd_t cmd;
+    G_BuildTiccmd(&cmd);
+    CHECK(cmd.count == 11 && cmd.order == TC_ORDER && fixed2_equal(fixed3_xy(cmd.position), FIXED2_LIT(13.5, 10.5)));
+    CHECK(!app.cam.x && !app.cam.y);
+    mouse(30, 190, SDL_BUTTON_LEFT, 1);
+    CHECK(P_MobjIsSelected(actors.items[10]) && !P_MobjIsSelected(first));
+    press(SDLK_m, KMOD_NONE);
+    mouse(24 + 4 * 25, 26 + 4 * 23, SDL_BUTTON_LEFT, 1);
+    G_BuildTiccmd(&cmd);
+    CHECK(!hud->target && !app.cam.x && !app.cam.y && cmd.count == 1 && cmd.order == TC_MOVE && fixed2_equal(fixed3_xy(cmd.position), FIXED2_LIT(25.5, 23.5)));
+    mouse(24 + 4 * 25, 26 + 4 * 23, SDL_BUTTON_LEFT, 1);
+    CHECK(app.cam.x && app.cam.y);
+    netactive = false;
+    return 0;
+}
+
+static int     queue(void) {
+    field();
+    mobj_t *one = spawn(MT_FOOTMAN, 8, 4);
+    mobj_t *two = spawn(MT_GRUNT,  11, 7);
+    select_one(one);
+    netactive = true;
+    mouse(400, 144, SDL_BUTTON_RIGHT, 1);
+    SDL_SetModState(KMOD_SHIFT);
+    mouse(400, 304, SDL_BUTTON_RIGHT, 1);
+    SDL_SetModState(KMOD_NONE);
+    select_one(two);
+    netactive = false;
+    for (int i = 0; i < 2; ++i) {
+        ticcmd_t cmd;
+        uint8_t  wire[TICCMD_WIRE_MAX];
+        G_BuildTiccmd(&cmd);
+        size_t bytes = G_EncodeTiccmd(wire, &cmd);
+        CHECK(G_DecodeTiccmd(wire, bytes, &cmd) == bytes && cmd.queued == (i == 1));
+        G_RunTiccmd(0, &cmd);
+    }
+    fixed2_t points[W2_ORDER_LIMIT];
+    CHECK(w2_destinations(one, points) == 2 && !P_HasMoveOrder(two));
+    CHECK(fixed2_equal(points[0], FIXED2_LIT(12.5, 4.5)) && fixed2_equal(points[1], FIXED2_LIT(12.5, 9.5)));
+    size_t   bytes = W2_OrdersSize();
+    uint8_t *saved = malloc(bytes);
+    uint32_t hash  = G_Consistency();
+    CHECK(saved && bytes);
+    W2_SaveOrders(saved);
+    CHECK(!W2_LoadOrders(saved, bytes - 1) && G_Consistency() == hash);
+    W2_ClearOrders();
+    CHECK(G_Consistency() != hash && W2_LoadOrders(saved, bytes) && G_Consistency() == hash);
+    free(saved);
+    bool reached = false;
+    for (int tick = 0; tick < 600 && P_HasMoveOrder(one); ++tick) {
+        P_Ticker();
+        reached |= fixed2_equal(fixed3_xy(one->core.position), points[0]);
+    }
+    CHECK(reached && fixed2_equal(fixed3_xy(one->core.position), points[1]) && !W2_OrdersSize());
+    ticcmd_t go = {.order = TC_MOVE, .count = 1, .units = {one->id}, .position = fixed3_from_fixed2(points[0], 0)};
+    G_RunTiccmd(0, &go);
+    go.queued = true;
+    G_RunTiccmd(0, &go);
+    CHECK(W2_OrdersSize());
+    go.order = TC_STOP;
+    G_RunTiccmd(0, &go);
+    P_Ticker();
+    CHECK(!W2_OrdersSize() && !P_HasMoveOrder(one));
+    return 0;
+}
+
+static int     buildings(void) {
+    field();
+    mobj_t *worker = spawn(MT_PEASANT, 6, 6);
+    select_one(worker);
+    press(SDLK_b, KMOD_NONE);
+    press(SDLK_f, KMOD_NONE);
+    SDL_SetModState(KMOD_ALT | KMOD_SHIFT);
+    mouse(272, 208, SDL_BUTTON_LEFT, 1);
+    CHECK(hud->target && worker->w2.build_phase == W2_BUILD_TO_SITE);
+    for (int tick = 0; tick < 600 && worker->w2.build_phase == W2_BUILD_TO_SITE; ++tick) {
+        P_Ticker();
+    }
+    CHECK(worker->w2.build_phase == W2_BUILD_WORKING && !P_MobjIsSelected(worker));
+    mouse(400, 208, SDL_BUTTON_LEFT, 1);
+    SDL_SetModState(KMOD_NONE);
+    CHECK(hud->target && W2_OrdersSize());
+    press(SDLK_ESCAPE, KMOD_NONE);
+    CHECK(!hud->target);
+    for (int tick = 0; tick < 5000 && worker->w2.build_phase; ++tick) {
+        P_Ticker();
+    }
+    CHECK(!worker->w2.build_phase && !W2_OrdersSize() && w2_food(0).buildings == 2);
+    CHECK(level.player_resources[0][0] == 9000 && level.player_resources[0][1] == 9500);
+    mobj_t *barracks = spawn(MT_HUMAN_BARRACKS, 8, 10);
+    spawn(MT_ELVEN_LUMBER_MILL, 18, 19);
+    select_one(barracks);
+    CHECK(G_BuildOrder(barracks, 1) && G_BuildOrder(barracks, 5) && G_BuildOrder(barracks, 1));
+    int gold = level.player_resources[0][0];
+    int left = barracks->production->time_left_ms;
+    mouse(84, 191, SDL_BUTTON_LEFT, 1);
+    CHECK(barracks->production->queue_count == 2 && P_ProductionItem(barracks->production, 1).actor_id == MT_FOOTMAN);
+    CHECK(barracks->production->time_left_ms == left && level.player_resources[0][0] == gold + G_ModelProductByUIId(NULL, 5)->cost);
+    /* a stale slot now refers to a different unit, so a duplicate is harmless */
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_CANCEL_PRODUCTION, .count = 1, .units = {barracks->id}, .product = 1, .target = 5});
+    CHECK(barracks->production->queue_count == 2);
+    mouse(496, 304, SDL_BUTTON_RIGHT, 1);
+    barracks->production->time_left_ms = 1;
+    CHECK(G_ProductionTicker(RTS_TICK_MS));
+    mobj_t *recruit = (mobj_t *)thinkercap.prev;
+    CHECK(recruit->type_id == MT_FOOTMAN && fixed2_equal(recruit->movement.goal, FIXED2_LIT(15.5, 9.5)));
+    press(SDLK_z, KMOD_NONE);
+    barracks->production->time_left_ms = 1;
+    CHECK(G_ProductionTicker(RTS_TICK_MS) && !P_HasMoveOrder((mobj_t *)thinkercap.prev));
+    return 0;
+}
+
+static int     rally_and_automation(void) {
+    field();
+    mobj_t *hall   = spawn(MT_TOWN_HALL,  7,  6);
+    mobj_t *worker = spawn(MT_PEASANT,   10,  6);
+    mobj_t *mine   = spawn(MT_GOLD_MINE, 14,  6);
+    mobj_t *mage   = spawn(MT_MAGE,       8, 10);
+    mine->owner                    = 15;
+    mine->team                     = 8;
+    mine->allegiance               = ALLEGIANCE_NEUTRAL;
+    level.resource_vent_count      = 1;
+    level.resource_vents[0]        = (resourcevent_t){.cell = {13, 5}, .attachment = FIXED2_LIT(14.5, 6.5), .footprint = {3, 3}, .amount = 5000, .rate = 100, .active = true, .source_id = mine->id};
+    select_one(hall);
+    press(SDLK_h, KMOD_NONE);
+    mouse(464, 208, SDL_BUTTON_LEFT, 1);
+    G_UnitProduced(worker, hall);
+    CHECK(worker->harvest.phase == HARVEST_PHASE_TO_MINE);
+    select_one(worker);
+    SDL_SetModState(KMOD_CTRL);
+    mouse(30, 400, SDL_BUTTON_LEFT, 1);
+    CHECK(!hud->target && W2_AutoEnabled(worker, 0));
+    hud->refresh(hud);
+    CHECK(M_MenuHover(hud) && M_MenuHover(hud)->border);
+    mouse(30, 400, SDL_BUTTON_LEFT, 1);
+    CHECK(!W2_AutoEnabled(worker, 0));
+    SDL_SetModState(KMOD_NONE);
+    select_one(mage);
+    press(SDLK_c, KMOD_NONE);
+    SDL_SetModState(KMOD_CTRL);
+    mouse(30, 355, SDL_BUTTON_LEFT, 1);
+    SDL_SetModState(KMOD_NONE);
+    CHECK(!hud->target && W2_AutoEnabled(mage, W2_SPELL_FIREBALL));
+    mobj_t *enemy = spawn(MT_GRUNT, 17, 7);
+    enemy->owner      = 1;
+    enemy->team       = 1;
+    enemy->allegiance = ALLEGIANCE_ENEMY;
+    select_one(hall);
+    press(SDLK_e, KMOD_NONE);
+    mouse(560, 240, SDL_BUTTON_LEFT, 1);
+    mobj_t *soldier = spawn(MT_FOOTMAN, 10, 9);
+    G_UnitProduced(soldier, hall);
+    CHECK(soldier->attack.target == enemy);
+    return 0;
+}
+
+static int     explore(void) {
+    field();
+    mobj_t *scout = spawn(MT_ZEPPELIN, 8, 6);
+    select_one(scout);
+    press(SDLK_x, KMOD_NONE);
+    CHECK(P_HasMoveOrder(scout) && W2_OrdersSize());
+    fixed2_t first = scout->movement.goal;
+    for (int i = 0; i < 2000 && fixed2_equal(scout->movement.goal, first); ++i) {
+        P_Ticker();
+    }
+    CHECK(P_HasMoveOrder(scout) && !fixed2_equal(scout->movement.goal, first));
+    press(SDLK_s, KMOD_NONE);
+    P_Ticker();
+    CHECK(!P_HasMoveOrder(scout) && !W2_OrdersSize());
+    W2_SetLegacy(true);
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_EXPLORE, .count = 1, .units = {scout->id}});
+    CHECK(!P_HasMoveOrder(scout) && !W2_OrdersSize());
+    W2_SetLegacy(false);
+    return 0;
+}
+
+/* a checkpoint replaces every pointer. Recover an active scout and
+ * a queued waypoint by their IDs and run both to the same checksum. */
+static int     resume(void) {
+    field();
+    P_FreeLevel(&level);
+    P_InitThinkers();
+    CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));
+    CHECK(P_LoadThings(NULL) == 64 && P_InitSight());
+    mobj_t    *scout  = spawn(MT_FLYING_MACHINE, 10, 10);
+    uint32_t   id     = scout->id;
+    ticcmd_t   cmd    = {.order = TC_EXPLORE, .count = 1, .units = {id}};
+    AiContext  ai     = {0};
+    hudtext_t  log    = {0};
+    size_t     length = 0;
+    void      *backup = NULL;
+    P_AiInit(&ai);
+    P_AiAttachGame(&ai, G_AiInterface());
+    G_RunTiccmd(0, &cmd);
+    cmd.order    = TC_MOVE;
+    cmd.position = fixed3_from_fixed2(FIXED2_LIT(14.5, 15.5), 0);
+    cmd.queued   = true;
+    G_RunTiccmd(0, &cmd);
+    uint32_t start = G_Consistency();
+    CHECK(W2_OrdersSize() && G_SaveGameBlob(&backup, &length, "Scout", &app, &ai, &log));
+    for (int i = 0; i < 80; ++i) {
+        P_Ticker();
+    }
+    uint32_t end = G_Consistency();
+    W2_ClearOrders();
+    CHECK(G_LoadGameBlob(backup, length, &app, &ai, &log));
+    free(backup);
+    CHECK(P_MobjById(id) && W2_OrdersSize() && G_Consistency() == start);
+    for (int i = 0; i < 80; ++i) {
+        P_Ticker();
+    }
+    CHECK(G_Consistency() == end);
+    return 0;
+}
+
+int            main(void) {
+    CHECK(SDL_Init(SDL_INIT_EVENTS) == 0);
+    hud = G_InitHUD(&app, "data/WAR2");
+    CHECK(hud);
+    RTS_RUN(selection());
+    RTS_RUN(queue());
+    RTS_RUN(buildings());
+    RTS_RUN(rally_and_automation());
+    RTS_RUN(explore());
+    RTS_RUN(resume());
+    G_ShutdownHUD();
+    P_FreeMobjList(&actors);
+    P_FreeLevel(&level);
+    SDL_Quit();
+    puts("PASS: Shift queues, worker sites, training slots, rally points, automatic actions, scouts, groups, portraits and minimap");
+    return 0;
+}

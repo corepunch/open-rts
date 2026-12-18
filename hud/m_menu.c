@@ -322,6 +322,11 @@ static void activate(menu_t *menu, menuitem_t *item) {
 /* A hotkey works on an enabled item even while it is not shown. */
 static bool hotkey(menu_t *menu, const SDL_Event *event) {
     if (event->key.repeat || (event->key.keysym.mod & (KMOD_CTRL | KMOD_ALT))) return false;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (!menu->modal && (event->key.keysym.mod & KMOD_SHIFT) && event->key.keysym.sym >= SDLK_0 && event->key.keysym.sym <= SDLK_9) {
+        return false;
+    }
+#endif
     for (int i = 0; i < menu->numitems; ++i) {
         menuitem_t *item = &menu->items[i];
         if (!item->enabled || !item->hotkey || item->hotkey != event->key.keysym.sym) continue;
@@ -473,6 +478,13 @@ static bool mouse(menu_t *menu, const app_t *app, const SDL_Event *event) {
         if (!down) {
             return true;
         }
+    }
+    if (!menu->modal && left && down && menu->target && hit && hit->kind == MI_MINIMAP) {
+        menuitem_t *item = menu->target;
+        menu->target = NULL;
+        menu->lifted = true;
+        call_routine(menu, item, MA_TARGET);
+        return true;
     }
 #endif
     if (!menu->modal && left && !visible_at(menu, menu->cursor)) {

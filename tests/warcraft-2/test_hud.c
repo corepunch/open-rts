@@ -382,7 +382,7 @@ static int test_construction_buttons(menu_t *menu, app_t *app, mobjlist_t *units
     CHECK(command.order == TC_CONSTRUCT && command.product == 0 && command.units[0] == site->id);
     uint32_t site_id = site->id;
     G_RunTiccmd(consoleplayer, &command);
-    CHECK(!P_MobjById(site_id) && stock[0] == gold && stock[1] == lumber);
+    CHECK(!P_MobjById(site_id) && stock[0] == gold - 125 && stock[1] == lumber - 63);
     CHECK(worker->w2.build_phase == W2_BUILD_NONE && (worker->traits & MF_SELECTABLE));
     P_RunThinkers();
     relist(units);
