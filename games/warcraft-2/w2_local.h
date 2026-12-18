@@ -240,6 +240,7 @@ typedef struct {
     bool          done;
     bool          victory;
     bool          waiting_for_result; /* local HUD only, recomputed at the elimination check */
+    uint8_t       difficulty;
 } w2_mission_t;
 
 irect_t   w2_target_area(const mobj_t *unit);
