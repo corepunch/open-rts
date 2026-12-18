@@ -275,7 +275,7 @@ $(BIN_DIR)/tests/$(1)/%: $(BUILD_DIR)/model-test-$(1)/tests/shared/%.o $$($(1)_T
 	@mkdir -p $$(dir $$@)
 	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
 test-$(1): $(TEST_RUNNER) $$(filter-out %/test_ai_skirmish %/test_ai $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu)
-	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $$(filter-out %/test_ai_skirmish %/test_ai %/test_balance $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu@--quick) $(if $(filter rustfront,$(1)),$(BIN_DIR)/tests/rustfront/test_balance@--quick)
+	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $$(filter-out %/test_ai_skirmish %/test_ai %/test_balance $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu %/test_campaign) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick) $(if $(filter rustfront,$(1)),$(BIN_DIR)/tests/rustfront/test_balance@--quick)
 -include $$($(1)_TEST_OBJS:.o=.d) $$($(1)_TEST_ENGINE_OBJS:.o=.d)
 endef
 
@@ -307,6 +307,7 @@ $(BIN_DIR)/test_video_lifecycle: $(VIDEO_TEST_OBJS) $(dark-colony_TEST_ENGINE_OB
 # ── DC layout test ───────────────────────────────────────────────────────────
 DC_LAYOUT_TEST_OBJ := $(BUILD_DIR)/dc-test/$(DC_LAYOUT_TEST_SOURCE:.c=.o)
 DC_LAYOUT_DC_INFO_OBJ := $(BUILD_DIR)/dc-test/games/dark-colony/info.o
+-include $(DC_LAYOUT_TEST_OBJ:.o=.d) $(DC_LAYOUT_DC_INFO_OBJ:.o=.d)
 
 $(BUILD_DIR)/dc-test/%.o: %.c Makefile
 	@mkdir -p $(dir $@)
@@ -715,9 +716,9 @@ QUICK_TEST_BINS := $(filter-out %/test_ai_skirmish %/test_ai_factions %/test_men
     $(filter-out %/test_ai,$(z_TEST_BINS)) $(rustfront_TEST_BINS) $(BIN_DIR)/tests/dark-colony/test_menu \
     $(BIN_DIR)/test_network $(BIN_DIR)/test_model_commands_dark-colony \
     $(BIN_DIR)/test_model_commands_dark-reign $(DC_LAYOUT_TEST_TARGET)
-QUICK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network $(BIN_DIR)/tests/dark-colony/test_menu,$(QUICK_TEST_BINS)) \
-    $(BIN_DIR)/tests/dark-colony/test_menu@--quick $(QUICK_NETWORK_TEST_CASES)
-SOAK_TEST_BINS := $(BIN_DIR)/tests/dark-colony/test_ai_skirmish \
+QUICK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network $(BIN_DIR)/tests/dark-colony/test_menu $(BIN_DIR)/tests/dark-colony/test_campaign,$(QUICK_TEST_BINS)) \
+    $(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick $(QUICK_NETWORK_TEST_CASES)
+SOAK_TEST_BINS := $(BIN_DIR)/tests/dark-colony/test_ai_skirmish $(BIN_DIR)/tests/dark-colony/test_campaign \
     $(BIN_DIR)/tests/dark-colony/test_ai_factions $(BIN_DIR)/tests/dark-colony/test_menu \
     $(BIN_DIR)/tests/starcraft/test_ai $(BIN_DIR)/tests/warcraft-2/test_ai \
     $(BIN_DIR)/tests/warcraft-2/test_ai_game $(BIN_DIR)/tests/z/test_ai $(BIN_DIR)/test_network

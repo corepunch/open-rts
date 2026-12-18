@@ -605,6 +605,12 @@ plugin-specific behavior.
 
 ## Dark Colony
 
+- Local Russian installation `DC.EXE` (SHA-256 `1d626eb67245aafe4f3bdb76f5ae806715db780472b97a3e6458b7a340810161`), its `README.TXT`, and the English Council Wars disc `EXPENG/EXP/EXP.EXE` (`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`).
+  The local Ghidra export with Watcom symbols was checked against instructions,
+  resource tables, SCN records and TRO/MTG pairs. See
+  [combined campaign evidence and commands](docs/DC_EXE_FINDINGS.md#combined-campaigns-combat-and-multiplayer-2026-12-18)
+  for addresses, data hashes, observations in Wine and unresolved behavior.
+
 - [PacketVideo MPEG-4 decoder from the Android Open Source Project](https://android.googlesource.com/platform/frameworks/av/+/e2f098935447ca4945946de5cb69db843fe3f003/media/module/codecs/m4v_h263/dec/)
   supplies the MPEG-4 Part 2 decoder under Apache-2.0. The `include`, `src`,
   `MODULE_LICENSE_APACHE2` and `NOTICE` entries at that revision are in
