@@ -1,5 +1,8 @@
 #include "engine.h"
 #include "p_sight_data.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "w2_local.h"
+#endif
 #include <stdlib.h>
 
 /* MEMORY_STRUCTURES: the local player's picture of fogged enemy structures. */
@@ -13,6 +16,11 @@ int P_SightMemory(const sightmemory_t **out) {
 }
 
 static bool is_structure(const mobj_t *mobj) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (mobj->type_id > W2_TYPE_COUNT || !(mobjinfo[mobj->type_id].w2.attributes & W2_VISIBLE_UNDER_FOG)) {
+        return false;
+    }
+#endif
     return mobj->info && mobj->info->footprint.w > 0 && !(mobj->traits & (MF_MOBILE | MF_MISSILE | MF_NOBLOCKMAP));
 }
 
@@ -40,7 +48,9 @@ static void update_memory(void) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *mobj = (const mobj_t *)th;
         if (mobj->remove || mobj->hp <= 0 || !is_structure(mobj) || mobj->owner == consoleplayer ||
+#ifndef RTS_MODULE_WARCRAFT_2
             (mobj->team < 8 && (level.sight.allies[consoleplayer] & (UINT32_C(0x40000000) >> mobj->team))) ||
+#endif
             !P_VisibleToPlayer(mobj) || memory_count >= SIGHT_MEMORY_MAX) continue;
         memory[memory_count++] = (sightmemory_t){
             .id = mobj->id, .type_id = mobj->type_id, .owner = mobj->owner, .team = mobj->team,
@@ -49,6 +59,86 @@ static void update_memory(void) {
 }
 
 #ifdef RTS_MODULE_WARCRAFT_2
+/* only the last observed picture belongs to this viewer. No pointer,
+ * live production state or amount of gold is part of the picture. */
+typedef struct {
+    fixed2_t position;
+    uint32_t id;
+    uint16_t type, sprite, frame;
+    uint8_t  owner, team;
+} remembered_t;
+
+size_t w2_save_memory(uint8_t *out) {
+    if (out) {
+        for (int i = 0; i < memory_count; ++i) {
+            const sightmemory_t *m    = &memory[i];
+            remembered_t         item = {fixed3_xy(m->core.position), m->id, m->type_id, m->core.sprite_id, m->core.frame, m->owner, m->team};
+            memcpy(out + i * sizeof(item), &item, sizeof(item));
+        }
+    }
+    return memory_count * sizeof(remembered_t);
+}
+
+bool   w2_load_memory(const uint8_t *in, size_t bytes, bool apply) {
+    if (bytes % sizeof(remembered_t) || bytes / sizeof(remembered_t) > SIGHT_MEMORY_MAX) {
+        return false;
+    }
+    int count = (int)(bytes / sizeof(remembered_t));
+    for (int i = 0; i < count; ++i) {
+        remembered_t item;
+        memcpy(&item, in + i * sizeof(item), sizeof(item));
+        if (!item.id || !item.type || item.type > W2_TYPE_COUNT || !(mobjinfo[item.type].w2.attributes & W2_VISIBLE_UNDER_FOG) || item.owner >= 16 || item.team >= 16 || item.sprite >= W2_SPRITE_COUNT) {
+            return false;
+        }
+        ivec2_t cell = fixed2_cell(item.position);
+        if (!L_Contains(&level, cell.x, cell.y)) {
+            return false;
+        }
+        if (apply) {
+            memory[i] = (sightmemory_t){.id = item.id, .type_id = item.type, .owner = item.owner, .team = item.team,
+                .core = {.position = fixed3_from_fixed2(item.position, 0), .sprite_id = item.sprite, .frame = item.frame, .angle = ANG270, .render_intensity = 16}};
+        }
+    }
+    if (apply) {
+        memory_count = count;
+    }
+    return true;
+}
+
+void   w2_refresh_memory(bool old) {
+    if (old && !G_Resyncing()) {
+        memory_count = 0;
+        /* old saves have explored tiles but no enemy history. Restore only
+         * known natural mines using the idle frame, never guess enemy bases. */
+        if (!level.w2_match.setup.reveal && !W2_Legacy()) {
+            for (thinker_t *th = thinkercap.next; th != &thinkercap && memory_count < SIGHT_MEMORY_MAX; th = th->next) {
+                const mobj_t *unit = (const mobj_t *)th;
+                if (th->function != P_MobjThinker || unit->type_id != MT_GOLD_MINE || unit->remove || unit->hp <= 0) {
+                    continue;
+                }
+                ivec2_t cell = fixed2_cell(fixed3_xy(unit->core.position));
+                if (P_SightBrightness(&level, cell) == 10) {
+                    sightmemory_t *mine = &memory[memory_count++];
+                    *mine = (sightmemory_t){.id = unit->id, .type_id = MT_GOLD_MINE, .owner = unit->owner, .team = unit->team, .core = unit->core};
+                    mine->core.frame = 0;
+                }
+            }
+        }
+    }
+    if (G_Resyncing() && !net_checkpoint) {
+        int kept = 0;
+        for (int i = 0; i < memory_count; ++i) {
+            if (P_SightBrightness(&level, fixed2_cell(fixed3_xy(memory[i].core.position))) > 0) {
+                memory[kept++] = memory[i];
+            }
+        }
+        memory_count = kept;
+    }
+    if (old) {
+        update_memory();
+    }
+}
+
 static uint32_t known_by[8];
 #endif
 

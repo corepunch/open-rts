@@ -961,6 +961,8 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
                              mobj_t *const *units, int unit_count, spritecache_t *cache) {
     /* training a second unit of the same type already has every sheet.
      * The shared sprites follow the PUD types in the bound state table. */
+    const sightmemory_t *memory = NULL;
+    int                  known  = P_SightMemory(&memory);
     if (cache->sprites && cache->numsprites == W2_SPRITE_COUNT && cache->turrets) {
         bool ready = true;
         for (int i = W2_TYPE_COUNT; i < W2_SPRITE_COUNT && ready; ++i) {
@@ -970,6 +972,12 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
             int type = units[i] ? units[i]->type_id : 0;
             if (type > 0 && type <= W2_TYPE_COUNT && type != MT_HUMAN_WALL && type != MT_ORC_WALL && mobjinfo[type].name) {
                 ready = cache->sprites[type - 1] != NULL;
+            }
+        }
+        for (int i = 0; i < known && ready; ++i) {
+            int sprite = memory[i].core.sprite_id;
+            if ((unsigned)sprite < W2_TYPE_COUNT) {
+                ready = cache->sprites[sprite] != NULL;
             }
         }
         if (ready) {
@@ -990,14 +998,13 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
     }
     w2_blob_free(&pal);
     bool ok = true;
-    for (int i = 0; i < unit_count; ++i) {
-        const mobj_t *unit = units[i];
-        if (!unit || unit->type_id == 0 || unit->type_id > W2_TYPE_COUNT) continue;
-        if (unit->type_id == MT_HUMAN_WALL || unit->type_id == MT_ORC_WALL) {
+    /* a remembered building can be absent from the restored world */
+    for (int i = 0; i < unit_count + known; ++i) {
+        int type = i >= unit_count ? memory[i - unit_count].core.sprite_id : units[i] ? (int)units[i]->type_id - 1 : -1;
+        if ((unsigned)type >= W2_TYPE_COUNT || type == MT_HUMAN_WALL - 1 || type == MT_ORC_WALL - 1) {
             continue;
         }
-        int type = unit->type_id - 1;
-        const char *name = mobjinfo[unit->type_id].name;
+        const char *name = mobjinfo[type + 1].name;
         if (!name || R_CacheFind(cache, name)) continue;
         if (cache->count >= MAX_DECORATION_SPRITES) { ok = false; break; }
         cachedsprite_t *slot = &cache->entries[cache->count];
