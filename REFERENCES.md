@@ -605,6 +605,15 @@ plugin-specific behavior.
 
 ## Dark Colony
 
+- Local player-supplied media, identified by SHA-256. The UK CD image
+  (`747d0120ece93a67282c5a6829ed7d855266baa4bcd5ccbe9cb13d81738f9efa`),
+  Council Wars NRG (`26459340e3b10f610420eed71ee37955cd911c7dfd8ec261f7a84d98f347246a`)
+  and ReBuild 09.07.24 Inno archive
+  (`ada2483027d483ca3aeda83a5348cc8178b11d6df383a6e155d0de240f53d454`)
+  provided the [edition comparison](docs/DC_EXE_FINDINGS.md#edition-comparison-and-reproduction-2026-12-19).
+  Only the original retail programs were launched for observation. ReBuild
+  was read as an archive. All commercial data stays outside this repository.
+
 - Local Russian installation `DC.EXE` (SHA-256 `1d626eb67245aafe4f3bdb76f5ae806715db780472b97a3e6458b7a340810161`), its `README.TXT`, and the English Council Wars disc `EXPENG/EXP/EXP.EXE` (`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`).
   The local Ghidra export with Watcom symbols was checked against instructions,
   resource tables, SCN records and TRO/MTG pairs. See

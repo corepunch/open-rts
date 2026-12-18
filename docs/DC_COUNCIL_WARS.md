@@ -3,7 +3,10 @@
 The expansion disc's README requires a full installation of Dark Colony.
 Keep that installation, including the base menu, voices and object table.
 The DC directory on the expansion disc has only part of the original data.
-Use uppercase names on case-sensitive filesystems.
+The reader prefers an exact path and accepts a unique case-insensitive
+match. An extracted base game containing a nested `EXP` folder can keep
+its expansion terrain, animation and scenario files there. A missing
+lookup never resolves an ambiguous pair of case variants.
 
 ## Combined data layout
 
@@ -45,7 +48,22 @@ The combined menu and direct mission selection are engine features.
 [Native order tests](DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
 reach victory on each of the 16 expansion maps. Separate tests check the
 debrief transitions, retries, saves and restoration. An uninterrupted
-interactive playthrough and the original CD runtime remain unverified.
+interactive playthrough remains unverified. Original UK and Russian DC
+reached the HUMAN01 landing in Wine. The English expansion reached AERO01
+using the supplied disc data. See the [edition results](DC_EXE_FINDINGS.md#edition-comparison-and-reproduction-2026-12-19).
+
+## Economy and campaign continuity
+
+The race selection screen has a campaign economy switch. **AI OPEN-RTS**
+retains the tested campaign opening plans. **AI KRUSTY** uses the original
+economic goals, troop priorities and owner clock. The latter is also the
+default for skirmish and LAN AI seats. AI+ keeps the double income rule.
+Scouting, defense and coordinated attacks still differ from the original.
+The campaign setting, rank, experience and medals follow the commander
+into the next briefing and into new open-rts saves. Loading a previous
+save starts with an empty service record. Standalone maps start fresh.
+Packaged editions use their own save prefixes, with `classic` retaining
+the original unprefixed filenames.
 
 ## Movies
 

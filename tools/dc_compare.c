@@ -1,0 +1,196 @@
+/* headless observations only. Keep the synthetic media clock out of the game. */
+#include "engine.h"
+#include "dark-colony.h"
+#include "i_platform.h"
+#include "info.h"
+#include "../interface/movie/avi.h"
+#include <inttypes.h>
+
+enum { VIDEO_HZ = 15, PCM_HZ = 22050 };
+
+typedef struct {
+    uint64_t now;
+    uint64_t frames;
+    uint64_t samples;
+    uint64_t clock_error;
+    uint64_t audio_error;
+    uint64_t audio_length;
+    uint64_t pictures;
+    uint32_t source_hash;
+    uint32_t output_hash;
+    bool     invalid;
+} Capture;
+
+static uint64_t stamp(void *data)                                                              {
+    return ((Capture *)data)->now;
+}
+
+static void     delay(void *data, uint32_t ms)                                                 {
+    ((Capture *)data)->now += (uint64_t)ms * 1000;
+}
+
+static bool     poll(void *data, RtsEvent *event)                                              {
+    (void)data;
+    (void)event;
+    return false;
+}
+
+static void     audio(void *data, const RtsAudio *block)                                       {
+    Capture *c = data;
+    if (block->sample_rate != PCM_HZ || !block->samples) {
+        c->invalid = true;
+    }
+    if (!block->samples || block->frames % 2) {
+        c->invalid = true;
+        return;
+    }
+    for (size_t i = 0; i < block->frames * 2; i += 4) {
+        const int16_t *p = block->samples + i;
+        if (p[0] != p[1] || p[0] != p[2] || p[0] != p[3] || p[0] % 256) {
+            c->invalid = true;
+        }
+        c->output_hash = c->output_hash * 31 + (uint8_t)(128 + p[0] / 256);
+    }
+    c->samples += block->frames;
+}
+
+static void     video(void *data, const uint8_t *rgba, uint32_t w, uint32_t h, uint32_t pitch) {
+    Capture *c = data;
+    if (w != 320 || h != 180 || !rgba || pitch < 4 * w) {
+        c->invalid = true;
+    }
+    uint64_t elapsed = c->now - 1000000;
+    uint64_t due     = c->frames * 1000000 / VIDEO_HZ;
+    uint64_t error   = elapsed > due ? elapsed - due : due - elapsed;
+    if (error > c->clock_error) {
+        c->clock_error = error;
+    }
+    ++c->frames;
+    uint64_t expected = c->frames * PCM_HZ / VIDEO_HZ;
+    if (expected > c->audio_length) {
+        expected = c->audio_length;
+    }
+    uint64_t delta = c->samples > expected ? c->samples - expected : expected - c->samples;
+    if (delta > c->audio_error) {
+        c->audio_error = delta;
+    }
+}
+
+static int      probe(Capture *c, const char *path)                                            {
+    *c = (Capture){.now = 1000000};
+    const char *ext = strrchr(path, '.');
+    bool        ok  = false;
+    if (ext && !SDL_strcasecmp(ext, ".wav")) {
+        sfxsample_t *sample = I_LoadSample(path);
+        ok = sample != NULL;
+        I_FreeSample(sample);
+    } else {
+        // measure against the actual PCM. Some dubs end early or continue over the last still.
+        avi_codec_t  codec;
+        avi_t       *avi = AVI_Open(path, &codec);
+        avi_packet_t packet;
+        do {
+            const uint8_t *data;
+            size_t         size;
+            packet = AVI_Next(avi, &data, &size);
+            if (packet == AVI_VIDEO) {
+                ++c->pictures;
+            } else if (packet == AVI_AUDIO) {
+                c->audio_length += size * 2;
+                for (size_t i = 0; i < size; ++i) {
+                    c->source_hash = c->source_hash * 31 + data[i];
+                }
+            }
+        } while (packet == AVI_VIDEO || packet == AVI_AUDIO);
+        AVI_Close(avi);
+        app_t app = {0};
+        ok = packet == AVI_END && I_PlayMovie(&app, path, 100) == 1 && c->frames && c->samples && !c->invalid;
+        ok = ok && c->frames == c->pictures && c->samples == c->audio_length && c->source_hash == c->output_hash && !c->audio_error && c->clock_error <= 1000;
+    }
+    printf("%s\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%s\n", ok ? "ok" : "failed", c->frames, c->samples, c->clock_error, c->audio_error, path);
+    return !ok;
+}
+
+static bool     emit(FILE *reference, const char *line)                                        {
+    if (!reference) {
+        return fputs(line, stdout) >= 0;
+    }
+    char expected[512] = {0};
+    if (!fgets(expected, sizeof(expected), reference) || strcmp(line, expected)) {
+        fprintf(stderr, "first difference at %d\nexpected %sactual %s", leveltime, feof(reference) ? "end of trace\n" : expected, line);
+        return false;
+    }
+    return true;
+}
+
+/* output canonical integer fields. No addresses, graphics state or wall time. */
+static bool     snapshot(FILE *reference)                                                      {
+    char line[512];
+    snprintf(line, sizeof(line), "tick %d %u %u %u %08x\n", leveltime, level.random_index, level.daylight.phase, G_LevelOutcome(), G_Consistency());
+    if (!emit(reference, line)) {
+        return false;
+    }
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+        snprintf(line, sizeof(line), "team %d %d %d %d\n", i, level.player_resources[i][0], G_SideStats(i)->kills, G_SideStats(i)->losses);
+        if (!emit(reference, line)) {
+            return false;
+        }
+    }
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *u = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || u->remove) {
+            continue;
+        }
+        snprintf(line, sizeof(line), "actor %u %u %u %d %d %d %u %d %d %d %u %u\n", u->id, u->team, u->native_type_id, u->core.position.x, u->core.position.y, u->core.position.z, u->core.angle, u->hp, u->core.state_id, u->core.state_frame, u->attack.target ? u->attack.target->id : 0, u->ability_charge);
+        if (!emit(reference, line)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int             main(int argc, char **argv) {
+    Capture         capture = {.now = 1000000};
+    const RtsConfig config  = {.data_directory = argc > 2 ? argv[2] : ".", .user_directory = "."};
+    const RtsHost   host    = {.version = RTS_HOST_VERSION, .size = sizeof(host), .userdata = &capture, .poll_event = poll, .time_us = stamp, .sleep_ms = delay, .video_rgba = video, .audio = audio};
+    rts_config = &config;
+    rts_host   = &host;
+    if (argc > 2 && !strcmp(argv[1], "--media")) {
+        if (!I_InitSoundCapture()) {
+            return 1;
+        }
+        int failures = 0;
+        for (int i = 2; i < argc; ++i) {
+            failures += probe(&capture, argv[i]);
+        }
+        I_ShutdownSound();
+        return failures != 0;
+    }
+    if ((argc != 5 && argc != 6) || strcmp(argv[1], "--trace")) {
+        fputs("dc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
+        return 2;
+    }
+    char *end   = NULL;
+    long  ticks = strtol(argv[4], &end, 10);
+    if (!*argv[4] || *end || ticks < 0 || ticks > INT_MAX) {
+        return 2;
+    }
+    FILE *reference = argc == 6 ? fopen(argv[5], "rb") : NULL;
+    if (argc == 6 && !reference) {
+        return 2;
+    }
+    RtsGameModelConfig options = {.data_root = argv[2], .map_path = argv[3]};
+    RtsGameModel      *model   = rts_game_model_create();
+    bool               ok      = model && rts_game_model_load(model, &options) && snapshot(reference);
+    for (long i = 0; ok && i < ticks; ++i) {
+        capture.now = 1000000 + (uint64_t)(i + 1) * 1000000 / RTS_TICRATE;
+        ok = rts_game_model_tick(model, RTS_TICK_MS) && snapshot(reference);
+    }
+    if (reference) {
+        ok = ok && fgetc(reference) == EOF && !ferror(reference);
+        fclose(reference);
+    }
+    rts_game_model_destroy(model);
+    return !ok;
+}
+
