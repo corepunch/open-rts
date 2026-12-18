@@ -38,7 +38,8 @@ cases require further comparison.
 
 The current `test_campaign` checks all 16 expansion outcome rules through
 isolated casualty injection. These fixtures exercise trigger logic only.
-A complete expansion playthrough has not been established.
+A separate route wins COUN04 with normal movement and combat orders.
+The other 15 expansion missions still require complete playthroughs.
 
 ## Verification
 

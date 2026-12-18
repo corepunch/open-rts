@@ -195,6 +195,9 @@ bool                DC_CanUndeploy(void) {
 }
 
 bool                DC_DependencyAllowed(int team, int row) {
+    if ((row == 0 || row == 14) && !DC_BasePosition(team, NULL)) {
+        return false;
+    }
     const ScriptState *script = active_script(&level);
     if (script && (unsigned)team < 8 && (unsigned)row < 110 && script->progress.dependency[team][row]) {
         return script->progress.dependency[team][row] == 2;

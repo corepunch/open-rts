@@ -8284,14 +8284,18 @@ state remain part of the engine save. Cross-platform original CD saves
 and original network sessions are outside this compatibility path.
 
 Run from the repository root with combined resources under data/DCOLONY.
-Set both SDL drivers to dummy. The quick suite checks starts and both
-introductory tutorials for each race. The full campaign test also issues
+Set both SDL drivers to dummy. The quick suite checks starts, one defeat
+condition per mission and both introductory tutorials for each race.
+The full campaign test also issues
 normal purchases, movement, deployment, harvest and attack commands
 through victory on all 14 tutorials, HUMAN01, HUMAN02, HUMAN06, HUMAN11,
-HUMAN14, ALIEN01, ALIEN02, ALIEN05, ALIEN09, ALIEN14 and COUN04. The 16
-expansion end conditions use injected losses in a separate function. Those
-fixtures do not count as played victories. Trial orders on AERO01 lost the
-commander. The remaining 35 missions still require playthroughs.
+HUMAN14, ALIEN01, ALIEN02, ALIEN05, ALIEN09, ALIEN14 and COUN04.
+
+A separate test injects events for the 20 other base missions and all
+16 expansion missions. It checks losses, final city slots, disabled blocks,
+timers and entry into MTG regions. COUN04 runs in both sets. These fixtures
+do not count as played victories. Trial orders on AERO01 lost the commander.
+The remaining 35 missions still require playthroughs.
 
 ```sh
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
@@ -8337,3 +8341,31 @@ the attack pose but had neither a transition to it nor a hit action.
 `test_support_combat` now runs the ordinary ticker against a Gray at
 range two. It checks the firing state and 200 damage. The exact muzzle
 frame in the retail sequence remains unverified.
+
+### Establishing the first base on ALIEN10
+
+**Confirmed.** In ALIEN10.SCN (SHA-256
+`8055810eaa2db00c6f07b64e806540f054514dfb616afad886d89f71ed8c00b7`),
+team zero has an empty city at (119,6), a type 89 link and five type 90
+energy stores with capture mode 2. ALIEN10.TRO (SHA-256
+`fb00f5b2c26ae45cc3beacb86958b67161c6f5f215c6e0f4ccd86c03a32acda2`)
+sends the commander after counter 20. Block 0 loses the mission if the
+city is still empty after counter 180. DEPEND rows 0 and 14 each cost
+2000, have no prerequisite and use controls 206 and 205 respectively.
+
+EXP `make_building 0x427586` reads the building slot, level and team.
+At 0x42760a–0x42763f it refunds a matching full-health slot. Otherwise
+it updates the hit points and level, then calls `Sync_Building` at
+0x4276ac. At 0x45f814–0x45f855 the slot location uses the team's
+origin at +0x30/+0x34 and the offsets at 0x4a05d8. No producer object
+is required for slot zero. See the base city constructor above for
+the corresponding DC.EXE calculation.
+
+**Reproduced.** After moving the commander to (124,6) the balance rose
+from 1500 to 5500. Buying the hive left 3500 and one queued order, with
+no producer to consume it. The game lost at the deadline. The purchase
+now uses the scenario's own site and starts BIOHIVBUILD0 at (117,6.46875).
+The test orders a worker, waits beyond the deadline and verifies active
+play. It also checks the no-build defeat and rebuilds the destroyed Exo
+Center in HUMAN02 via the model interface. Neither path permits double
+charging. No repair of a damaged standing slot is asserted here.
