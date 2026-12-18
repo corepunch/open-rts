@@ -21,6 +21,10 @@ bool     w2_producer(const mobj_t *unit);
 int      w2_destinations(const mobj_t *unit, fixed2_t points[W2_ORDER_LIMIT]);
 void     w2_ready_event(const mobj_t *unit);
 bool     w2_control_key(app_t *app, mobj_t *const *units, int count, const SDL_KeyboardEvent *key);
+mobj_t  *w2_selection_base(mobj_t *const *units, int count);
+void     w2_filter_selection(mobj_t *const *units, int count, const mobj_t *base);
+void     w2_select_all(mobj_t *const *units, int count);
+bool     w2_additive_click(mobj_t *const *units, int count, const mobj_t *picked);
 void     w2_select_type(app_t *app, mobj_t *const *units, int count, const mobj_t *picked, bool toggle);
 /* contextual orders from the CD selection dispatcher */
 void     w2_order_slots(mobj_t *const *units, int count, ivec2_t goal, bool wall, ivec2_t *slots);

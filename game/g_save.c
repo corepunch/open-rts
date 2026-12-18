@@ -1,6 +1,6 @@
 #include "engine.h"
 #ifdef RTS_MODULE_WARCRAFT_2
-#include "warcraft-2.h"
+#include "w2_local.h"
 #endif
 
 #include <stdio.h>
@@ -416,6 +416,10 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         && !G_Resyncing()
 #endif
     ) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* older saves can contain a mixed selection */
+        w2_filter_selection(objects, save.objects, NULL);
+#endif
         G_ClearTiccmds();
     }
     ok = true;

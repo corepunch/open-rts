@@ -67,6 +67,96 @@ static void    press(SDL_Keycode code, SDL_Keymod mod) {
     event((SDL_Event){.key = {.type = SDL_KEYDOWN, .keysym = {.sym = code, .mod = mod}}});
 }
 
+static void    drag(int x0, int y0, int x1, int y1) {
+    event((SDL_Event){.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT, .x = x0, .y = y0}});
+    event((SDL_Event){.motion = {.type = SDL_MOUSEMOTION, .x = x1, .y = y1}});
+    event((SDL_Event){.button = {.type = SDL_MOUSEBUTTONUP, .button = SDL_BUTTON_LEFT, .x = x1, .y = y1}});
+}
+
+static int     mixed_selection(void) {
+    field();
+    mobj_t *barracks = spawn(MT_HUMAN_BARRACKS,  8,  4);
+    mobj_t *soldier  = spawn(MT_FOOTMAN,        12,  4);
+    mobj_t *worker   = spawn(MT_PEASANT,        16,  4);
+    mobj_t *second   = spawn(MT_HUMAN_BARRACKS,  8, 10);
+    mobj_t *farm     = spawn(MT_FARM,           12, 10);
+    mobj_t *another  = spawn(MT_FARM,           16, 10);
+    select_one(barracks);
+    uint32_t hash = G_Consistency();
+    drag(221, 88, 578, 200);
+    CHECK(P_MobjIsSelected(soldier) && P_MobjIsSelected(worker) && !P_MobjIsSelected(barracks));
+    /* a move across the map must not set the barracks rally point */
+    netactive = true;
+    mouse(584, 240, SDL_BUTTON_RIGHT, 1);
+    ticcmd_t cmd;
+    G_BuildTiccmd(&cmd);
+    netactive = false;
+    CHECK(cmd.order == TC_ORDER && cmd.count == 2 && cmd.units[0] == soldier->id && cmd.units[1] == worker->id);
+    drag(574, 390, 350, 97);
+    CHECK(P_MobjIsSelected(soldier) && P_MobjIsSelected(worker) && !P_MobjIsSelected(farm) && !P_MobjIsSelected(another));
+    press(SDLK_1, KMOD_CTRL);
+    SDL_SetModState(KMOD_SHIFT);
+    drag(212, 280, 573, 387);
+    CHECK(P_MobjIsSelected(soldier) && P_MobjIsSelected(worker) && !P_MobjIsSelected(second) && !P_MobjIsSelected(farm));
+    mouse(272, 144, SDL_BUTTON_LEFT, 1);
+    CHECK(P_MobjIsSelected(barracks) && !P_MobjIsSelected(soldier) && !P_MobjIsSelected(worker));
+    press(SDLK_1, KMOD_SHIFT);
+    CHECK(app.groups[1].count == 2);
+    drag(220, 86, 579, 199);
+    CHECK(P_MobjIsSelected(barracks) && !P_MobjIsSelected(soldier) && !P_MobjIsSelected(worker));
+    SDL_SetModState(KMOD_CTRL | KMOD_SHIFT);
+    mouse(400, 144, SDL_BUTTON_LEFT, 1);
+    CHECK(P_MobjIsSelected(barracks) && !P_MobjIsSelected(soldier));
+    SDL_SetModState(KMOD_SHIFT);
+    mouse(400, 144, SDL_BUTTON_LEFT, 1);
+    CHECK(!P_MobjIsSelected(barracks) && P_MobjIsSelected(soldier) && !P_MobjIsSelected(worker));
+    SDL_SetModState(KMOD_NONE);
+    drag(210, 80, 331, 391);
+    CHECK(P_MobjIsSelected(barracks) && P_MobjIsSelected(second) && !P_MobjIsSelected(soldier));
+    drag(354, 290, 576, 390);
+    CHECK(P_MobjIsSelected(farm) != P_MobjIsSelected(another));
+    mouse(400, 336, SDL_BUTTON_LEFT, 2);
+    CHECK(P_MobjIsSelected(farm) && !P_MobjIsSelected(another));
+    mouse(272, 144, SDL_BUTTON_LEFT, 2);
+    CHECK(P_MobjIsSelected(barracks) && P_MobjIsSelected(second) && !P_MobjIsSelected(farm));
+    press(SDLK_a, KMOD_CTRL);
+    CHECK(P_MobjIsSelected(soldier) && P_MobjIsSelected(worker) && !P_MobjIsSelected(barracks) && !P_MobjIsSelected(second) && !P_MobjIsSelected(farm) && !P_MobjIsSelected(another));
+    CHECK(G_Consistency() == hash);
+    return 0;
+}
+
+static int     model_selection(void) {
+    field();
+    RtsGameModel       *model  = rts_game_model_create();
+    RtsGameModelConfig  config = {.data_root = "data/WAR2", .map_path = "EARS.PUD"};
+    CHECK(model && rts_game_model_load(model, &config));
+    actors = P_ListMobjs();
+    int worker = -1, hall = -1;
+    for (int i = 0; i < actors.count; ++i) {
+        const mobj_t *unit = actors.items[i];
+        if (unit->owner == consoleplayer) {
+            if (unit->traits & MF_HARVESTER) {
+                worker = i;
+            }
+            if (mobjinfo[unit->type_id].w2.flags & W2_HALL) {
+                hall = i;
+            }
+        }
+    }
+    CHECK(worker >= 0 && hall >= 0);
+    CHECK(rts_game_model_command(model, &(RtsGameCommand){.kind = RTS_GAME_COMMAND_SELECT_ALL_PLAYER_UNITS}));
+    CHECK(P_MobjIsSelected(actors.items[worker]) && !P_MobjIsSelected(actors.items[hall]));
+    RtsGameCommand cmd = {.kind = RTS_GAME_COMMAND_SELECT_UNIT_INDEX, .data.select_unit_index = {.unit_index = hall, .additive = true}};
+    CHECK(rts_game_model_command(model, &cmd));
+    CHECK(!P_MobjIsSelected(actors.items[worker]) && P_MobjIsSelected(actors.items[hall]));
+    cmd.data.select_unit_index.unit_index = worker;
+    CHECK(rts_game_model_command(model, &cmd));
+    CHECK(P_MobjIsSelected(actors.items[worker]) && !P_MobjIsSelected(actors.items[hall]));
+    P_FreeMobjList(&actors);
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 static int     selection(void) {
     field();
     mobj_t *first  = spawn(MT_FOOTMAN,  8, 4);
@@ -326,6 +416,11 @@ static int     resume(void) {
     cmd.position = fixed3_from_fixed2(FIXED2_LIT(14.5, 15.5), 0);
     cmd.queued   = true;
     G_RunTiccmd(0, &cmd);
+    /* an older save could contain both the scout and a production building */
+    mobj_t  *barracks = spawn(MT_HUMAN_BARRACKS, 20, 20);
+    uint32_t producer = barracks->id;
+    P_MobjSetSelected(barracks, true);
+    P_MobjSetSelected(scout,    true);
     uint32_t start = G_Consistency();
     CHECK(W2_OrdersSize() && G_SaveGameBlob(&backup, &length, "Scout", &app, &ai, &log));
     for (int i = 0; i < 80; ++i) {
@@ -336,6 +431,7 @@ static int     resume(void) {
     CHECK(G_LoadGameBlob(backup, length, &app, &ai, &log));
     free(backup);
     CHECK(P_MobjById(id) && W2_OrdersSize() && G_Consistency() == start);
+    CHECK(P_MobjIsSelected(P_MobjById(id)) && P_MobjById(producer) && !P_MobjIsSelected(P_MobjById(producer)));
     for (int i = 0; i < 80; ++i) {
         P_Ticker();
     }
@@ -348,6 +444,8 @@ int            main(void) {
     hud = G_InitHUD(&app, "data/WAR2");
     CHECK(hud);
     RTS_RUN(selection());
+    RTS_RUN(mixed_selection());
+    RTS_RUN(model_selection());
     RTS_RUN(queue());
     RTS_RUN(buildings());
     RTS_RUN(rally_and_automation());
@@ -357,6 +455,6 @@ int            main(void) {
     P_FreeMobjList(&actors);
     P_FreeLevel(&level);
     SDL_Quit();
-    puts("PASS: Shift queues, worker sites, training slots, rally points, automatic actions, scouts, groups, portraits and minimap");
+    puts("PASS: Shift queues, worker sites, training slots, rally points, automatic actions, scouts, separate building and troop selections, groups, portraits and minimap");
     return 0;
 }

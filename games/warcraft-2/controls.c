@@ -61,7 +61,64 @@ static bool selectable(const mobj_t *unit) {
     return unit && unit->owner == consoleplayer && unit->hp > 0 && !unit->remove && (unit->traits & MF_SELECTABLE) && P_VisibleToPlayer(unit);
 }
 
+/* Wargus permits the two barracks types to be selected by rectangle.
+ * Each can be grouped with its own type, never with soldiers or workers. */
+static bool groupable(const mobj_t *unit) {
+    return unit->owner == consoleplayer && unit->type_id <= W2_TYPE_COUNT && (mobjinfo[unit->type_id].w2.attributes & W2_RECT_SELECT);
+}
+
+static bool compatible(const mobj_t *base, const mobj_t *unit) {
+    return groupable(base) && groupable(unit) && (base->type_id == unit->type_id || (base->traits & unit->traits & MF_MOBILE));
+}
+
+mobj_t     *w2_selection_base(mobj_t *const *units, int count) {
+    mobj_t *first = NULL;
+    for (int i = 0; i < count; ++i) {
+        mobj_t *unit = units[i];
+        if (!P_MobjIsSelected(unit)) {
+            continue;
+        }
+        if (unit->traits & MF_MOBILE) {
+            return unit;
+        }
+        if (!first) {
+            first = unit;
+        }
+    }
+    return first;
+}
+
+/* a new box prefers troops in either hit order. Shift keeps the old
+ * selection's category even when only the other kind is inside the box. */
+void        w2_filter_selection(mobj_t *const *units, int count, const mobj_t *base) {
+    if (!base) {
+        base = w2_selection_base(units, count);
+    }
+    for (int i = 0; base && i < count; ++i) {
+        mobj_t *unit = units[i];
+        if (unit != base && P_MobjIsSelected(unit) && !compatible(base, unit)) {
+            P_MobjSetSelected(unit, false);
+        }
+    }
+}
+
+void        w2_select_all(mobj_t *const *units, int count) {
+    for (int i = 0; i < count; ++i) {
+        mobj_t *unit = units[i];
+        P_MobjSetSelected(unit, (unit->traits & MF_MOBILE) && selectable(unit));
+    }
+}
+
+bool        w2_additive_click(mobj_t *const *units, int count, const mobj_t *picked) {
+    const mobj_t *base = w2_selection_base(units, count);
+    return !base || ((picked->traits & MF_MOBILE) && compatible(base, picked));
+}
+
 void        w2_select_type(app_t *app, mobj_t *const *units, int count, const mobj_t *picked, bool toggle) {
+    const mobj_t *base = toggle ? w2_selection_base(units, count) : NULL;
+    if (toggle && (!groupable(picked) || (base && !compatible(base, picked)))) {
+        return;
+    }
     irect_t screen = G_WorldViewport(app);
     bool    add    = !toggle || !P_MobjIsSelected(picked);
     for (int i = 0; i < count; ++i) {
@@ -69,7 +126,7 @@ void        w2_select_type(app_t *app, mobj_t *const *units, int count, const mo
         if (!toggle) {
             P_MobjSetSelected(unit, false);
         }
-        if (unit->type_id != picked->type_id || !selectable(unit)) {
+        if (unit->type_id != picked->type_id || !selectable(unit) || (unit != picked && !groupable(unit))) {
             continue;
         }
         fvec2_t pos;
@@ -88,9 +145,13 @@ bool        w2_control_key(app_t *app, mobj_t *const *units, int count, const SD
     bool        alt   = (mods & KMOD_ALT) != 0;
     if (shift && !alt && code >= SDLK_0 && code <= SDLK_9) {
         controlgroup_t *group = &app->groups[code - SDLK_0];
+        const mobj_t   *base  = NULL;
+        for (int i = 0; !base && i < group->count; ++i) {
+            base = P_MobjById(group->ids[i]);
+        }
         for (int i = 0; i < count && group->count < MAXCOMMANDUNITS; ++i) {
             mobj_t *unit = units[i];
-            if (!selectable(unit) || !P_MobjIsSelected(unit)) {
+            if (!P_MobjIsSelected(unit) || !selectable(unit) || (base && !compatible(base, unit))) {
                 continue;
             }
             int j = 0;
@@ -99,6 +160,7 @@ bool        w2_control_key(app_t *app, mobj_t *const *units, int count, const SD
             }
             if (j == group->count) {
                 group->ids[group->count++] = unit->id;
+                base                       = unit;
             }
         }
         return true;
