@@ -32,14 +32,14 @@ The earlier interpretation of trip locations as distances to reinforcement
 and message positions was incorrect. AERO04 block 1 and COUN04 block 6
 have regions in their MTG files. COUN08 blocks 7 and 9 evaluate the day
 phase. Scripted AI activation, alliances and shared sight now use the same
-state as the simulation. The `funkytower` flag is retained, but its full
-effect is still unknown. The abduction animation and remaining special
+state as the simulation. The `funkytower` flag selects the PIMPTOWR
+presentation for the three marked teams on AERO08. The abduction animation and remaining special
 cases require further comparison.
 
 The current `test_campaign` checks all 16 expansion outcome rules through
 isolated casualty injection. These fixtures exercise trigger logic only.
-A separate route wins COUN04 with normal movement and combat orders.
-The other 15 expansion missions still require complete playthroughs.
+The separate order-driven tests run COUN04 and the additional expansion
+missions listed in the `test-dark-colony-campaign` target.
 
 ## Verification
 

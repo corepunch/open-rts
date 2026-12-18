@@ -298,6 +298,12 @@ RF_CAMPAIGN_MISSIONS := $(foreach f,directorate clans concord,$(foreach n,1 2 3 
 test-rustfront-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/rustfront/test_campaign_clans
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(foreach m,$(RF_CAMPAIGN_MISSIONS),$(BIN_DIR)/tests/rustfront/test_campaign_clans@--play=$(m))
 
+# play campaign missions with ordinary orders, one process per route
+DC_CAMPAIGN_MISSIONS := HUMAN03 HUMAN05 HUMAN07 HUMAN09 HUMAN10 HUMAN13 ALIEN03 ALIEN04 ALIEN06 ALIEN07 ALIEN08 ALIEN11 ALIEN13 ALIEN15 AERO02 AERO05 AERO06 AERO07 COUN01 COUN02 COUN03 COUN05 COUN06
+.PHONY: test-dark-colony-campaign
+test-dark-colony-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/dark-colony/test_campaign
+	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(BIN_DIR)/tests/dark-colony/test_campaign $(foreach m,$(DC_CAMPAIGN_MISSIONS),$(BIN_DIR)/tests/dark-colony/test_campaign@--play=$(m).MAP)
+
 # The graphics lifecycle suite links the real SDL interface; model suites do not.
 VIDEO_TEST_SOURCES := $(sort $(shell find tests/video interface -name '*.c'))
 VIDEO_TEST_OBJS := $(patsubst %.c,$(BUILD_DIR)/model-test-dark-colony/%.o,$(VIDEO_TEST_SOURCES))
