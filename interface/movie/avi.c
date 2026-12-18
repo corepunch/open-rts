@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The two retail layouts use video stream 00 and mono PCM stream 01.
+/* the retail layouts use video stream 00 and mono PCM stream 01.
  * Read in file order, including the empty 00dc chunks omitted by some indexes. */
 enum { MAX_PACKET = 65536, PADDING = 64 };
 
@@ -65,7 +65,12 @@ static bool stream(avi_t *avi, uint32_t left, bool video, avi_codec_t *codec) {
                 fread(data, 1, part.size, avi->file) != part.size) return false;
             if (le32(data + 20) != 1 || le32(data + 24) != (video ? 15u : 11025u)) return false;
             if (video) {
-                if (!tag(data, "vids") || le32(data + 32) != avi->frames) return false;
+                // some localizations count an audio tail in avih. strh counts actual pictures.
+                uint32_t pictures = le32(data + 32);
+                if (!tag(data, "vids") || !pictures || pictures > avi->frames) {
+                    return false;
+                }
+                avi->frames = pictures;
                 if (tag(data + 4, "cvid")) *codec = AVI_CINEPAK;
                 else if (tag(data + 4, "xvid")) *codec = AVI_XVID;
                 else return false;
@@ -176,7 +181,7 @@ avi_packet_t AVI_Next(avi_t *avi, const uint8_t **data, size_t *size) {
             if (!skip(avi->file, &part)) return AVI_ERROR;
             continue;
         }
-        bool video = tag(part.id, "00dc");
+        bool video = tag(part.id, "00dc") || tag(part.id, "00db");
         if (video ? !avi->frames : (!tag(part.id, "01wb") || part.size > avi->samples)) return AVI_ERROR;
         if (part.size > MAX_PACKET || fread(avi->bytes, 1, part.size, avi->file) != part.size ||
             ((part.size & 1u) && fgetc(avi->file) == EOF)) return AVI_ERROR;

@@ -10,10 +10,10 @@ enum { WIDTH = 320, HEIGHT = 180, STRIPS = 2, STRIDE = WIDTH * 4 };
 
 typedef struct {
     uint8_t pixel[4][4];
-} quad_t;
+} cinepak_quad_t;
 
 typedef struct {
-    quad_t v4[256], v1[256];
+    cinepak_quad_t v4[256], v1[256];
 } books_t;
 
 struct cinepak_s {
@@ -50,7 +50,7 @@ static uint8_t component(int n) {
     return (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n);
 }
 
-static bool codebook(span_t src, quad_t *book, bool selective) {
+static bool codebook(span_t src, cinepak_quad_t *book, bool selective) {
     uint32_t mask = UINT32_MAX;
     for (int i = 0; i < 256; ++i) {
         if (selective && !(i % 32)) {
@@ -109,7 +109,7 @@ static bool blocks(span_t src, unsigned tag, const books_t *books, uint8_t *rgba
             for (int q = 0; q < 4; ++q) {
                 uint8_t *dst = block + (q / 2) * 2 * STRIDE + (q % 2) * 8;
                 if (detail) {
-                    const quad_t *tile = &books->v4[src.data[q]];
+                    const cinepak_quad_t *tile = &books->v4[src.data[q]];
                     if (!tile->pixel[0][3]) return false;
                     memcpy(dst, tile->pixel, 8);
                     memcpy(dst + STRIDE, tile->pixel + 2, 8);
@@ -141,6 +141,14 @@ bool Cinepak_Decode(cinepak_t *decoder, const uint8_t *data, size_t size, uint8_
         (be32(data) & 0xffffffu) != size || be16(data + 4) != WIDTH ||
         be16(data + 6) != HEIGHT || be16(data + 8) != STRIPS) return false;
     span_t frame = {data + 10, size - 10};
+    // some localized encoders insert a 24-byte metadata record before the two strips.
+    if (frame.left && frame.data[0] == 0xfd) {
+        span_t   metadata;
+        unsigned tag;
+        if (!record(&frame, &tag, &metadata) || metadata.left != 20) {
+            return false;
+        }
+    }
     unsigned top = 0;
     for (int i = 0; i < STRIPS; ++i) {
         unsigned kind;
