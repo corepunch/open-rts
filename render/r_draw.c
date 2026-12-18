@@ -1648,32 +1648,31 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             }
             break;
         case SDL_MOUSEBUTTONDOWN:
-            if (e->button.button == SDL_BUTTON_LEFT) {
-                R_WindowToRenderPt(app, e->button.x, e->button.y,
-                                   &app->mouse_down.x, &app->mouse_down.y);
+        case SDL_MOUSEBUTTONUP: {
+            bool down   = e->type == SDL_MOUSEBUTTONDOWN;
+            bool left   = e->button.button == SDL_BUTTON_LEFT;
+            bool right  = down && e->button.button == SDL_BUTTON_RIGHT;
+            bool select = left && !down;
+            if (left && down) {
+                R_WindowToRenderPt(app, e->button.x, e->button.y, &app->mouse_down.x, &app->mouse_down.y);
                 app->dragging_select = true;
-                app->selection_rect = (irect_t){ app->mouse_down.x, app->mouse_down.y, 0, 0 };
-            } else if (e->button.button == SDL_BUTTON_RIGHT) {
-                if (R_Policy()->input == INPUT_RIGHT_CLICK_ORDERS) {
-                    ivec2_t mouse;
-                    R_WindowToRenderPt(app, e->button.x, e->button.y, &mouse.x, &mouse.y);
-                    order_selected_at(app, map, units, unit_count, fallback_sprite, cache,
-                                      game_info, mouse);
-                } else {
-                    app->dragging_select = false;
-                    app->selection_rect = (irect_t){0};
-                    for (int i = 0; i < unit_count; ++i)
-                        P_MobjSetSelected(units[i], false);
-                }
+                app->selection_rect  = (irect_t){app->mouse_down.x, app->mouse_down.y, 0, 0};
             } else if (e->button.button == SDL_BUTTON_MIDDLE) {
-                app->panning = true;
+                app->panning = down;
             }
-            break;
-        case SDL_MOUSEBUTTONUP:
-            if (e->button.button == SDL_BUTTON_LEFT && app->dragging_select) {
-                int bx = 0, by = 0;
-                R_WindowToRenderPt(app, e->button.x, e->button.y, &bx, &by);
-                irect_t rect = irect_from_points(app->mouse_down, (ivec2_t){ bx, by });
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* an order can arrive before the left button comes up. Finish
+             * the pending click or box without using the order's coordinates. */
+            select |= right;
+#endif
+            if (select && app->dragging_select) {
+                int     bx   = app->mouse_down.x;
+                int     by   = app->mouse_down.y;
+                irect_t rect = app->selection_rect;
+                if (left) {
+                    R_WindowToRenderPt(app, e->button.x, e->button.y, &bx, &by);
+                    rect = irect_from_points(app->mouse_down, (ivec2_t){bx, by});
+                }
                 bool box = rect.w >= 10 && rect.h >= 10;
                 bool additive = (I_GetModState() & KMOD_SHIFT) != 0;
                 app->dragging_select = false;
@@ -1730,10 +1729,22 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                     }
                 }
                 S_Bark(units, unit_count, SE_SELECT, true);
-            } else if (e->button.button == SDL_BUTTON_MIDDLE) {
-                app->panning = false;
+            }
+            if (right) {
+                if (R_Policy()->input == INPUT_RIGHT_CLICK_ORDERS) {
+                    ivec2_t mouse;
+                    R_WindowToRenderPt(app, e->button.x, e->button.y, &mouse.x, &mouse.y);
+                    order_selected_at(app, map, units, unit_count, fallback_sprite, cache, game_info, mouse);
+                } else {
+                    app->dragging_select = false;
+                    app->selection_rect  = (irect_t){0};
+                    for (int i = 0; i < unit_count; ++i) {
+                        P_MobjSetSelected(units[i], false);
+                    }
+                }
             }
             break;
+        }
         case SDL_MOUSEWHEEL:
             app->cam.y += (float)e->wheel.y * 48.0f;
             app->cam.x += (float)e->wheel.x * 48.0f;
