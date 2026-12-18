@@ -84,10 +84,16 @@ static bool init_sound(const char *data_root, bool capture) {
         return false;
     }
     for (int i = 1; i <= numsfx; ++i) {
-        if (!sfxtable[i].name[0] || sfxtable[i].data) continue;
-        char path[1024];
-        M_PathJoin(path, sizeof(path), data_root, sfxtable[i].name);
-        sfxtable[i].data = I_LoadSample(path);
+        if (sfxtable[i].name[0] && !sfxtable[i].data) {
+            char path[1024];
+            M_PathJoin(path, sizeof(path), data_root, sfxtable[i].name);
+            sfxtable[i].data = I_LoadSample(path);
+        }
+#ifdef RTS_EMBEDDED
+        if (50 * i / numsfx != 50 * (i - 1) / numsfx) {
+            I_LoadingProgress(RTS_LOAD_AUDIO, 20 + 50 * i / numsfx);
+        }
+#endif
     }
     if (capture) randseed = 0x2545f491u;
     else {

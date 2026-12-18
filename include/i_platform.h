@@ -1,5 +1,5 @@
-#ifndef OPEN_RTS_I_PLATFORM_H
-#define OPEN_RTS_I_PLATFORM_H
+#ifndef OPEN_RTS_INCLUDE_I_PLATFORM_H
+#define OPEN_RTS_INCLUDE_I_PLATFORM_H
 
 #include <SDL.h>
 #include <stdio.h>
@@ -12,6 +12,7 @@ extern const RtsConfig *rts_config;
 
 int D_RunGame(int argc, char **argv);
 void I_PresentFrame(void);
+void I_LoadingProgress(uint32_t stage, uint32_t percent);
 void I_DriverLog(const char *format, ...);
 int I_PollEvent(SDL_Event *event);
 int I_PushEvent(SDL_Event *event);
@@ -32,6 +33,7 @@ static inline void I_SetWindowTitle(SDL_Window *window, const char *title) {
 }
 
 #else
+#define I_LoadingProgress(stage, percent) ((void)0)
 #define I_DriverLog(...) fprintf(stderr, __VA_ARGS__)
 #define I_SetWindowTitle SDL_SetWindowTitle
 #define I_PollEvent SDL_PollEvent
@@ -47,4 +49,4 @@ static inline void I_SetWindowTitle(SDL_Window *window, const char *title) {
 #define I_GetTicks SDL_GetTicks
 #define I_Delay SDL_Delay
 #endif
-#endif /* OPEN_RTS_I_PLATFORM_H */
+#endif /* OPEN_RTS_INCLUDE_I_PLATFORM_H */

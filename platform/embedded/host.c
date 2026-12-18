@@ -18,6 +18,12 @@ static struct {
     bool clock_started;
 } state;
 
+void I_LoadingProgress(uint32_t stage, uint32_t percent) {
+    if (rts_host && rts_host->size >= offsetof(RtsHost, loading_progress) + sizeof(rts_host->loading_progress) && rts_host->loading_progress) {
+        rts_host->loading_progress(rts_host->userdata, stage, percent);
+    }
+}
+
 void I_DriverLog(const char *format, ...) {
     va_list args;
     va_start(args, format);

@@ -5,6 +5,15 @@ It supplies a surface, an event queue and a clock through the C interface in
 [`rts_embed.h`](../include/rts_embed.h). For simulation without menus or pixels,
 use the existing `RtsGameModel` interface.
 
+## Startup progress
+
+Set the optional trailing `RtsHost.loading_progress` callback to follow startup
+from resource setup through graphics, sound and menu preparation. The callback
+receives the current `RTS_LOAD_*` stage and the overall percentage from 0 to 100.
+Stage weights are fixed. Sound progress counts processed table entries.
+Switch to displaying the game on the first video callback. Hosts built with
+either earlier v1 structure size can keep using their existing callbacks.
+
 ## Optional full-color cutscenes
 
 The [Dark Colony movie player](DC_COUNCIL_WARS.md#movies) runs inside
