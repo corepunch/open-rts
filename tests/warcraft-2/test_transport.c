@@ -425,7 +425,111 @@ static int     ferry(bool blocked) {
     return 0;
 }
 
-int            main(void) {
+/* sail out from the EARS beach, return for a single landing and leave
+ * again. The save must retain both Shift orders and the chosen seat. */
+static int     resume_voyage(void) {
+    enum { DURATION = 600 };
+    const char *map = "data/WAR2/EARS.PUD";
+    P_FreeLevel(&level);
+    G_InitGame();
+    P_InitThinkers();
+    CHECK(G_DoLoadLevel(map, &level) && G_LoadLevelData("data/WAR2", &level) && P_InitSight());
+    CHECK(P_LoadThings(map) > 0);
+
+    mobj_t  *ship  = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(68, 38), 0, ALLEGIANCE_PLAYER);
+    uint32_t id    = ship->id;
+    ticcmd_t board = {.order = TC_BOARD, .count = 6, .target = id};
+    CHECK(P_CheckPosition(&level, ship, fixed3_xy(ship->core.position)));
+    for (int i = 0; i < 6; ++i) {
+        fixed2_t at   = fixed2_cell_center((ivec2_t){66 - i / 2, 37 + i % 2});
+        mobj_t  *unit = spawn(MT_FOOTMAN, at, 0, ALLEGIANCE_PLAYER);
+        CHECK(P_CheckPosition(&level, unit, at));
+        board.units[i] = unit->id;
+    }
+    P_UpdateSight();
+    G_RunTiccmd(0, &board);
+    for (int t = 0; t < 300 && P_PassengerCount(ship) < 6; ++t) {
+        P_Ticker();
+    }
+    uint32_t ids[6] = {0};
+    CHECK(aboard(ship, ids) == 6);
+    uint32_t chosen = ids[2];
+    fixed2_t origin = fixed3_xy(ship->core.position);
+    fixed2_t away   = FIXED2_LIT(76, 44);
+    ticcmd_t sail   = {.order = TC_MOVE,   .count = 1, .units = {id}, .position = fixed3_from_fixed2(FIXED2_LIT(76, 38), 0)};
+    ticcmd_t land   = {.order = TC_UNLOAD, .count = 1, .units = {id}, .position = fixed3_from_fixed2(origin, 0), .queued = true, .target = chosen};
+    ticcmd_t leave  = {.order = TC_MOVE,   .count = 1, .units = {id}, .position = fixed3_from_fixed2(away,   0), .queued = true};
+    G_RunTiccmd(0, &sail);
+    for (int t = 0; t < 10; ++t) {
+        P_Ticker();
+    }
+    CHECK(P_HasMoveOrder(ship) && !fixed2_equal(origin, fixed3_xy(ship->core.position)));
+    G_RunTiccmd(0, &land);
+    G_RunTiccmd(0, &leave);
+    fixed2_t points[W2_ORDER_LIMIT] = {0};
+    CHECK(w2_destinations(ship, points) == 3 && fixed2_equal(points[1], origin) && fixed2_equal(points[2], away));
+
+    app_t     app              = {0};
+    AiContext ai               = {0};
+    hudtext_t hud              = {0};
+    void     *save             = NULL;
+    size_t    length           = 0;
+    uint32_t  start            = G_Consistency();
+    uint32_t  hashes[DURATION] = {0};
+    P_AiInit(&ai);
+    P_AiAttachGame(&ai, G_AiInterface());
+    CHECK(G_SaveGameBlob(&save, &length, "Voyage", &app, &ai, &hud));
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+            free(save);
+            ship = P_MobjById(id);
+            CHECK(ship && G_Consistency() == start && aboard(ship, ids) == 6);
+        }
+        bool landing = false;
+        bool retreat = false;
+        for (int t = 0; t < DURATION; ++t) {
+            P_Ticker();
+            /* after leaving the queue, the same target lives on the ship */
+            if (pass && !landing && ship->transport.unloading) {
+                CHECK(G_SaveGameBlob(&save, &length, "Landing", &app, &ai, &hud));
+                CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+                free(save);
+                ship = P_MobjById(id);
+                CHECK(ship && ship->transport.unloading && P_HasMoveOrder(ship) && aboard(ship, ids) == 6);
+            }
+            if (ship->transport.unloading) {
+                CHECK(ship->transport.unload_one == chosen);
+                landing = true;
+            }
+            retreat |= landing && P_PassengerCount(ship) == 5 && P_HasMoveOrder(ship);
+            uint32_t hash = G_Consistency();
+            if (pass) {
+                RTS_CHECK(hashes[t] == hash, "Warcraft II transports", M_va("tic %d, expected %08x, got %08x", t + 1, hashes[t], hash));
+            } else {
+                hashes[t] = hash;
+            }
+        }
+        CHECK(landing && retreat && w2_idle(ship) && ship->movement.order_arrived && !ship->transport.unload_one);
+        CHECK(ivec2_equal(fixed2_foot_origin_cell(fixed3_xy(ship->core.position), ship->info->footprint), fixed2_cell(away)));
+        CHECK(aboard(ship, ids) == 5 && !in_list(chosen, ids, 5));
+        for (int i = 0; i < 6; ++i) {
+            mobj_t *unit = P_MobjById(board.units[i]);
+            CHECK(unit);
+            if (unit->id == chosen) {
+                CHECK(!unit->transport.boarded && !unit->transport.carrier && !unit->w2.seat && !P_MobjIsHidden(unit));
+                CHECK(P_CheckPosition(&level, unit, fixed3_xy(unit->core.position)));
+            } else {
+                CHECK(unit->transport.boarded && unit->transport.carrier == id && in_list(unit->id, ids, 5));
+            }
+        }
+    }
+    printf("PASS: EARS, selective landing and retreat with five aboard, %d matching tics after two reloads, hash %08x\n", DURATION, hashes[DURATION - 1]);
+    P_FreeLevel(&level);
+    return 0;
+}
+
+int            main(void)          {
     RTS_RUN(shores());
     RTS_RUN(exits());
     RTS_RUN(boarding_range());
@@ -438,6 +542,7 @@ int            main(void) {
     RTS_RUN(status_row());
     RTS_RUN(allies());
     RTS_RUN(pickup());
+    RTS_RUN(resume_voyage());
     puts("PASS: transports unload one chosen passenger or all at the shore, refuse strangers, take allied boarders, and list passengers in the status row");
     return 0;
 }
