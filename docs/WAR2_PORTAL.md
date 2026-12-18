@@ -93,6 +93,43 @@ drew the 800 HP actor on both maps in each language.
 - The original archive integration only checked defeat. The objective
   implementation and its checks below supersede that limitation.
 
+## New campaign games (2026-12-18)
+
+New games read the same PUDs. The Wargus campaign triggers take priority
+over the original objectives. ORTSDEMO1 retains the earlier checks.
+The mission list remains open. Continue selects the last started mission
+or the next mission after victory. The four campaigns have separate
+positions and best scores in `campaign.bin` under the user directory.
+When the directory is read-only these preferences last for the session.
+
+The Human 2 rescue checks the surviving archers in slot 6 and the
+rescued escort at the circle for 120 qualifying cycles. Human 10
+converts slot 4 to attack peasants and checks four simultaneous
+arrivals. In Human 8 the seven rebels attack the settlement instead
+of being assigned to gather. Human 13 starts Lothar at 25 HP.
+Orc 9 uses the five shore rectangles defined by level09o.
+
+In the expansion, Human 3 checks the keeps of slots 0, 3 and 4.
+Human 6 requires slot 5 to fall. Human 10 checks all five heroes
+and slots 2, 3 and 6. Orc 7 checks battleships, destroyers and
+transports of slots 1 and 2. Orc 11 checks the mage towers in
+slot 6 in addition to slot 3. The last Orc mission now uses the
+opponent check in levelx12o. The Human ending requires Khadgar to
+survive and the neutral portal to fall.
+
+The computer still interprets MAINDAT 277. Wargus difficulty rules
+adjust force quotas, waits and economy. The timing and composition
+of every Lua attack sequence have not been reproduced.
+
+Run `test_campaign data/WAR2 --soak` with dummy SDL video and audio.
+On the English and Russian 2X sets, ordinary commands won missions
+1 through 4 on both sides and Orc 6. The player chose a surviving
+grunt for the rescue, replaced lost tankers, and tried the second
+beach if passengers could not disembark. Both languages returned the
+same checksums. The test also ran 1,800 tics and round-tripped saves
+on all 52 maps. The remaining 43 maps use staged objective checks.
+The two historical recordings below exercise the older rules.
+
 ## Campaign checks (2026-12-16)
 
 Run the C tests with SDL_VIDEODRIVER=dummy and SDL_AUDIODRIVER=dummy.
