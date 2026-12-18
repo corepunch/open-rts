@@ -38,8 +38,11 @@ cases require further comparison.
 
 The current `test_campaign` checks all 16 expansion outcome rules through
 isolated casualty injection. These fixtures exercise trigger logic only.
-The separate order-driven tests run COUN04 and the additional expansion
-missions listed in the `test-dark-colony-campaign` target.
+The separate `test-dark-colony-campaign` target covers victories on
+all 16 expansion maps using ordinary player commands. The debrief checks
+exercise the next mission, replay after defeat and both expansion endings.
+See [campaign coverage](DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
+for test conditions and commands.
 
 ## Verification
 

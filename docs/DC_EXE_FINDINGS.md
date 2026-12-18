@@ -8295,7 +8295,8 @@ A separate test injects events for the 20 other base missions and all
 16 expansion missions. It checks losses, final city slots, disabled blocks,
 timers and entry into MTG regions. COUN04 runs in both sets. These fixtures
 do not count as played victories. Trial orders on AERO01 lost the commander.
-The remaining 35 missions still require playthroughs.
+The [later full run](#campaign-coverage-with-ordinary-orders) adds
+playthroughs of the remaining 35 missions.
 
 ```sh
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
@@ -8601,3 +8602,43 @@ toward unseen actors and sending an entire wave to a randomly chosen
 scouting cell are unreliable substitutes for the original group logic.
 Full intelligence records, attack groups and retail dispatch timings
 remain unverified in a live retail match.
+
+### Campaign coverage with ordinary orders
+
+**Observed in open-rts.** The combined installation above produced 60
+distinct victories in a native run. The ordinary test runs 25 routes.
+The other 35 run in separate processes selected by `--play`. The two
+parts together cover HUMAN01–15, ALIEN01–15, HTRAIN1–7, ATRAIN1–7,
+AERO01–08 and COUN01–08. Each map starts separately. The test player
+knows the map, inspects the simulation to choose destinations and issues
+normal commands. No scripted injection fixture counts toward this total.
+
+| Map | Evidence and order sequence | Victory tick |
+|---|---|---:|
+| HUMAN08 | Send the starting aircraft to the captive groups, then research both infantry tiers. | 79800 |
+| ALIEN10 | Recover supplies at (124,6), build the first hive and use ranged reinforcements when melee units cannot reach the remaining slot. | 59820 |
+| ALIEN12 | Retain active extractors while new vents open and reserve funds for a second Brozaar. | 43500 |
+| AERO03 | Use the vent at (151,58) when block 1 changes the flow. | 38400 |
+| AERO04 | Visit the capture region and open new deposits without recalling working miners. | 99600 |
+| HUMAN15 | The SCN record `67 72 68 0 1 0` places Toxx with one HP. Build the research bay and let Medi-Crafts repair it before sending it against the three cities. | 53700 |
+| AERO08 | Block 4 awards Urur at (96,59) after the fall of team 6. Keep it on defense through the counterattack. | 76800 |
+| COUN08 | Destroy team 3's transmitter at (8,6). Bring Vato back to protect the city while the field army attacks all five teams. | 79800 |
+
+The times above describe one deterministic set of test orders. They
+are not retail time requirements. The aircraft in the final three maps
+use native types 68, 107 and 106, respectively. Their GAMESTAT entries
+share weapon 47. The two expansion types have 3200 and 1600 base HP.
+
+**Separate UI check.** `test_results` loads each of the 60 maps and
+injects victory and defeat independently to exercise the actual debrief
+buttons. All 60 defeats returned to the same map. Victories gave 54
+successor maps and six campaign endings. The test is independent of the
+battle results above. It cannot certify every manual click, original
+movie transition or multiplayer game on separate computers.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make test-dark-colony-campaign TEST_JOBS=8
+make build/bin/tests/dark-colony/test_results
+build/bin/tests/dark-colony/test_results
+```

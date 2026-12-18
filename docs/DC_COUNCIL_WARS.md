@@ -41,10 +41,11 @@ in MPLAYER. Keep both copies.
 
 See the [object table](DC_COUNCIL_OBJECTS.md), [script conditions and
 limitations](DC_COUNCIL_SCRIPTS.md) and [sound banks](DC_COUNCIL_AUDIO.md).
-The combined menu and direct mission selection are engine features. They
-are not a claim about the original expansion menu layout. The mission
-checks cover initial loading, selected triggers, saves and restoration.
-Full campaign playthroughs remain unverified.
+The combined menu and direct mission selection are engine features.
+[Native order tests](DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
+reach victory on each of the 16 expansion maps. Separate tests check the
+debrief transitions, retries, saves and restoration. An uninterrupted
+interactive playthrough and the original CD runtime remain unverified.
 
 ## Movies
 

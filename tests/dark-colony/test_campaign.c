@@ -745,6 +745,7 @@ enum {
     VETERANS        = 64,
     WALKERS         = 128,
     SECOND_VENT     = 256,
+    OUTPOSTS        = 512,
 };
 
 typedef struct {
@@ -757,37 +758,41 @@ typedef struct {
 } Offensive;
 
 static const Offensive offensives[] = {
-    {HUMAN,    3, "2",   165,  780, BRING_COMMANDER | RESEARCH},
-    {HUMAN,    4, "2",   430, 2070, EXPAND | INSPIRE | SECOND_TIER},
-    {HUMAN,    5, "21",  270, 2750, RESEARCH | INSPIRE | RESERVES},
-    {HUMAN,    7, "23",  345, 1950, RESEARCH | INSPIRE | EXPAND},
-    {HUMAN,    8, "32",  390, 3950, VETERANS | INSPIRE | EXPAND},
-    {HUMAN,    9, "124", 240, 3675, RESEARCH | INSPIRE | EXPAND},
-    {HUMAN,   10, "2",   270, 1100, RESEARCH},
-    {HUMAN,   12, "21",  230, 2300, RESEARCH | INSPIRE | EXPAND},
-    {HUMAN,   13, "132", 270, 1700, ASSAULT},
-    {ALIEN,    3, "1",   345, 1950, RESEARCH | INSPIRE | EXPAND},
-    {ALIEN,    4, "12",  270, 1700, RESEARCH},
-    {ALIEN,    6, "2",   270, 1700, ASSAULT},
-    {ALIEN,    7, "271", 270, 1900, RESEARCH | INSPIRE | EXPAND},
-    {ALIEN,    8, "7",   555, 1300, RESERVES},
-    {ALIEN,   10, "1",   325, 2850, WALKERS | INSPIRE | EXPAND},
-    {ALIEN,   11, "1",   390, 1550, RESERVES},
-    {ALIEN,   12, "72",  260, 3510, RESEARCH | INSPIRE | EXPAND | SECOND_VENT},
-    {ALIEN,   13, "21",  195, 1650, ASSAULT},
-    {ALIEN,   15, "421", 195, 1750, ASSAULT},
-    {AERO,     1, "234",   0, 3100, ASSAULT},
-    {AERO,     2, "234", 195, 1660, ASSAULT},
-    {AERO,     3, "23",   90, 3210, VETERANS | INSPIRE | EXPAND | SECOND_VENT},
-    {AERO,     5, "23",  285, 2010, RESEARCH | INSPIRE | EXPAND},
-    {AERO,     6, "217", 390, 2950, RESEARCH | INSPIRE | EXPAND},
-    {AERO,     7, "243", 195, 1900, ASSAULT},
-    {COUNCIL,  1, "17",  195, 1660, ASSAULT},
-    {COUNCIL,  2, "1",   165,  900, BRING_COMMANDER | RESEARCH},
-    {COUNCIL,  3, "712", 195, 1550, ASSAULT},
-    {COUNCIL,  5, "52",  195, 1900, ASSAULT},
-    {COUNCIL,  6, "142", 195, 1550, ASSAULT},
-    {COUNCIL,  7, "574", 265, 4200, EXPAND | INSPIRE},
+    {HUMAN,    3, "2",     165,  780, BRING_COMMANDER | RESEARCH},
+    {HUMAN,    4, "2",     430, 2070, EXPAND | INSPIRE | SECOND_TIER},
+    {HUMAN,    5, "21",    270, 2750, RESEARCH | INSPIRE | RESERVES},
+    {HUMAN,    7, "23",    345, 1950, RESEARCH | INSPIRE | EXPAND},
+    {HUMAN,    8, "32",    390, 3950, VETERANS | INSPIRE | EXPAND},
+    {HUMAN,    9, "124",   240, 3675, RESEARCH | INSPIRE | EXPAND},
+    {HUMAN,   10, "2",     270, 1100, RESEARCH},
+    {HUMAN,   12, "21",    230, 2300, RESEARCH | INSPIRE | EXPAND},
+    {HUMAN,   13, "132",   270, 1700, ASSAULT},
+    {HUMAN,   15, "142",   300, 2850, RESEARCH | INSPIRE | EXPAND},
+    {ALIEN,    3, "1",     345, 1950, RESEARCH | INSPIRE | EXPAND},
+    {ALIEN,    4, "12",    270, 1700, RESEARCH},
+    {ALIEN,    6, "2",     270, 1700, ASSAULT},
+    {ALIEN,    7, "271",   270, 1900, RESEARCH | INSPIRE | EXPAND},
+    {ALIEN,    8, "7",     555, 1300, RESERVES},
+    {ALIEN,   10, "1",     325, 2850, WALKERS | INSPIRE | EXPAND},
+    {ALIEN,   11, "1",     390, 1550, RESERVES},
+    {ALIEN,   12, "72",    260, 3510, RESEARCH | INSPIRE | EXPAND | OUTPOSTS},
+    {ALIEN,   13, "21",    195, 1650, ASSAULT},
+    {ALIEN,   15, "421",   195, 1750, ASSAULT},
+    {AERO,     1, "234",     0, 3100, ASSAULT},
+    {AERO,     2, "234",   195, 1660, ASSAULT},
+    {AERO,     3, "23",     90, 3210, VETERANS | INSPIRE | EXPAND | SECOND_VENT},
+    {AERO,     4, "52",    205, 3660, VETERANS | INSPIRE | EXPAND | OUTPOSTS},
+    {AERO,     5, "23",    285, 2010, RESEARCH | INSPIRE | EXPAND},
+    {AERO,     6, "217",   390, 2950, RESEARCH | INSPIRE | EXPAND},
+    {AERO,     7, "243",   195, 1900, ASSAULT},
+    {AERO,     8, "634",   340, 3980, VETERANS | INSPIRE | EXPAND | OUTPOSTS | SECOND_VENT},
+    {COUNCIL,  1, "17",    195, 1660, ASSAULT},
+    {COUNCIL,  2, "1",     165,  900, BRING_COMMANDER | RESEARCH},
+    {COUNCIL,  3, "712",   195, 1550, ASSAULT},
+    {COUNCIL,  5, "52",    195, 1900, ASSAULT},
+    {COUNCIL,  6, "142",   195, 1550, ASSAULT},
+    {COUNCIL,  7, "574",   265, 4200, EXPAND | INSPIRE},
+    {COUNCIL,  8, "32147", 310, 3650, VETERANS | INSPIRE | EXPAND | OUTPOSTS | SECOND_VENT},
 };
 
 static void    position_squad(int native, ivec2_t cell, bool passive, bool commander) {
@@ -795,6 +800,9 @@ static void    position_squad(int native, ivec2_t cell, bool passive, bool comma
     for (thinker_t *th = thinkercap.next; th != &thinkercap && cmd.count < MAXCOMMANDUNITS; th = th->next) {
         mobj_t *unit = (mobj_t *)th;
         if (th->function != P_MobjThinker || unit->remove || unit->team || unit->hp <= 0 || !(unit->traits & MF_MOBILE) || !(unit->traits & MF_SELECTABLE) || unit->capturable) {
+            continue;
+        }
+        if (native < 0 && (unit->type_id == MT_VATO || unit->type_id == MT_URUR || unit->type_id == MT_TOXX)) {
             continue;
         }
         bool leader = unit->type_id == MT_HUMAN_COMMANDER || unit->type_id == MT_GRAY_COMMANDER;
@@ -853,6 +861,63 @@ static void    recover_gorrem(int time) {
     }
 }
 
+/* COUN08 block 8 awards Vato for destroying the transmitter. */
+static void    transmitter(int time) {
+    mobj_t *object = find_actor(3, MT_TRANSMITTER);
+    if (!object) {
+        if (time <= 120) {
+            position_squad(DC_TYPE_VATO, (ivec2_t){14, 65}, false, false);
+        }
+        return;
+    }
+    ivec2_t cell = DC_OccupiedPosition(object);
+    if (!time) {
+        position_squad(DC_TYPE_ORTU, cell, false, false);
+        position_squad(DC_TYPE_GRAY, cell, false, false);
+    } else if (time == 15 || time == 30) {
+        position_squad(DC_TYPE_GRAY_COMMANDER, cell, true, false);
+    }
+    if (!P_VisibleToPlayer(object)) {
+        return;
+    }
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->team || unit->hp <= 0) {
+            continue;
+        }
+        if (unit->type_id == MT_ORTU || unit->type_id == MT_GRAY_COMMANDER || (unit->type_id == MT_GREY && DC_OccupiedPosition(unit).y < 18)) {
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_ATTACK, .target = object->id, .count = 1, .units = {unit->id}});
+        }
+    }
+}
+
+/* leave the recovered aircraft on defense during the assault */
+static void    cover_city(mobj_t *aircraft, ivec2_t base) {
+    if (!aircraft) {
+        return;
+    }
+    const mobj_t *target = NULL;
+    int           best   = 28 * 28;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *unit = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || !unit->team || unit->team >= DC_PLAYER_COUNT || (unit->traits & (MF_MOBILE | MF_ATTACK)) != (MF_MOBILE | MF_ATTACK) || P_IsAlly(aircraft, unit) || !P_VisibleToPlayer(unit) || !P_CanTarget(aircraft, unit)) {
+            continue;
+        }
+        ivec2_t delta    = ivec2_sub(base, DC_OccupiedPosition(unit));
+        int     distance = delta.x * delta.x + delta.y * delta.y;
+        if (distance < best) {
+            best   = distance;
+            target = unit;
+        }
+    }
+    ivec2_t delta = ivec2_sub(DC_OccupiedPosition(aircraft), base);
+    if (target) {
+        single_order(aircraft, DC_OccupiedPosition(target), false);
+    } else if (abs(delta.x) + abs(delta.y) > 6) {
+        single_order(aircraft, base, false);
+    }
+}
+
 static void    meet_commander(int time) {
     if (time <= 30) {
         position_squad(DC_TYPE_GRAY_COMMANDER, (ivec2_t){22, 57}, true, false);
@@ -865,7 +930,76 @@ static void    meet_commander(int time) {
     }
 }
 
+/* keep working wells assigned as new deposits become active. Only idle
+ * workers move, including a replacement after a vent runs dry. */
+static bool    outposts(bool gray, int time, ivec2_t base, bool pair) {
+    int     limit = gray || pair ? 2 : 3;
+    bool    assigned[level.resource_vent_count + 1];
+    mobj_t *idle[DC_MAX_TROOPS];
+    int     workers = 0;
+    int     count   = 0;
+    memset(assigned, 0, sizeof(assigned));
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->team || unit->hp <= 0 || !(unit->traits & MF_HARVESTER)) {
+            continue;
+        }
+        ++workers;
+        int vent = unit->harvest.target;
+        if (unit->harvest.phase != HARVEST_PHASE_NONE && (unsigned)vent < (unsigned)level.resource_vent_count && P_VentYields(&level.resource_vents[vent])) {
+            assigned[vent] = true;
+        } else if (count < DC_MAX_TROOPS) {
+            idle[count++] = unit;
+        }
+    }
+    for (int i = 0; i <= count; ++i) {
+        int best = pair ? 81 * 81 : 94 * 94;
+        int vent = -1;
+        for (int k = 0; k < level.resource_vent_count; ++k) {
+            const resourcevent_t *deposit = &level.resource_vents[k];
+            if (assigned[k] || !deposit->active || deposit->rate <= 0 || deposit->amount <= 0) {
+                continue;
+            }
+            ivec2_t delta    = ivec2_sub(deposit->cell, base);
+            int     distance = delta.x * delta.x + delta.y * delta.y;
+            if (distance < best) {
+                best = distance;
+                vent = k;
+            }
+        }
+        if (vent < 0) {
+            break;
+        }
+        assigned[vent] = true;
+        if (i < count) {
+            if (!(time % 10)) {
+                fixed2_t at = level.resource_vents[vent].attachment;
+                G_RunTiccmd(0, &(ticcmd_t){.order = TC_HARVEST, .position = fixed3_from_fixed2(at, 0), .count = 1, .units = {idle[i]->id}});
+            }
+        } else if (workers < limit && (!workers || time > 100)) {
+            int button = gray ? DC_UI_BROZAAR : DC_UI_EXPLOITER;
+            if (pair) {
+                if (time % 30 == 5) {
+                    commission(button, 1);
+                    return true;
+                }
+                return time >= 1750;
+            }
+            const StaticProductDefinition *item = G_ModelProductByUIId(NULL, button);
+            assert(item);
+            if (!(time % 10) && level.player_resources[0][0] >= item->cost) {
+                commission(button, 1);
+            }
+            return time >= 2700;
+        }
+    }
+    return true;
+}
+
 static bool    supply(const Offensive *plan, bool gray, int time, ivec2_t base) {
+    if (plan->orders & OUTPOSTS) {
+        return outposts(gray, time, base, plan->orders & SECOND_VENT);
+    }
     int targets[3] = {0};
     int count      = 0;
     for (int k = 0; k < level.resource_vent_count; ++k) {
@@ -908,14 +1042,6 @@ static bool    supply(const Offensive *plan, bool gray, int time, ivec2_t base) 
     }
     bool second = (plan->orders & SECOND_VENT) && workers < 2;
     if (workers < count && (time < plan->muster || second)) {
-        if (second && gray) {
-            const StaticProductDefinition *brozaar = G_ModelProductByUIId(NULL, DC_UI_BROZAAR);
-            assert(brozaar);
-            if (!(time % 10) && level.player_resources[0][0] >= brozaar->cost) {
-                commission(DC_UI_BROZAAR, 1);
-            }
-            return false;
-        }
         if (time % 30 == 5) {
             commission(gray ? DC_UI_BROZAAR : DC_UI_EXPLOITER, 1);
         } else if (second) {
@@ -959,6 +1085,24 @@ static void    economy(const Offensive *plan, bool gray, int time, int *vent, iv
         }
         if (*vent >= 0 && !(time % 15) && worker->harvest.phase != HARVEST_PHASE_MINING) {
             G_RunTiccmd(0, &(ticcmd_t){.order = TC_HARVEST, .position = fixed3_from_fixed2(level.resource_vents[*vent].attachment, 0), .count = 1, .units = {worker->id}});
+        }
+    }
+    if (plan->series == HUMAN && plan->number == 15 && time < 260) {
+        /* Toxx starts with one hit point. Repair it before the first raid. */
+        static const int clinic[] = {DC_UI_SCIPOD, DC_UI_ROBOFTR, DC_UI_SCIPOD2, DC_UI_RSCHBAY};
+        for (size_t i = 0; i < sizeof(clinic) / sizeof(*clinic); ++i) {
+            const StaticProductDefinition *item = G_ModelProductByUIId(NULL, clinic[i]);
+            assert(item);
+            if (!DC_PrerequisiteMet(0, item->row_id)) {
+                commission(clinic[i], 1);
+                return;
+            }
+        }
+        if (time < 145 && !(time % 20)) {
+            commission(DC_UI_MEDI_CRAFT, 1);
+        }
+        if (time < 125) {
+            return;
         }
     }
     static const int builds[][4] = {
@@ -1169,6 +1313,27 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
                 }
             }
         }
+        if (plan->series == AERO && plan->number == 4 && time < 75 && !(time % 20)) {
+            position_squad(DC_TYPE_HUMAN_COMMANDER, (ivec2_t){41, 48}, true, false);
+        }
+        mobj_t *target = NULL;
+        for (const char *team = plan->targets; *team && !target; ++team) {
+            target = targets[*team - '0'];
+        }
+        if (plan->series == HUMAN && plan->number == 15 && !(time % 15)) {
+            mobj_t *aircraft = find_actor(0, MT_TOXX);
+            if (aircraft && time >= 520 && target) {
+                single_order(aircraft, DC_OccupiedPosition(target), false);
+            } else {
+                cover_city(aircraft, base);
+            }
+        }
+        if (plan->number == 8 && plan->series >= AERO && !(time % 15)) {
+            if (plan->series == COUNCIL && time < 150) {
+                transmitter(time);
+            }
+            cover_city(find_actor(0, plan->series == COUNCIL ? MT_VATO : MT_URUR), base);
+        }
         if (stores && !time) {
             position_squad(DC_TYPE_ORTU, (ivec2_t){8, 92}, true, false);
         }
@@ -1187,13 +1352,9 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
             if (retreat && !targets[1] && !targets[2]) {
                 position_squad(-1, (ivec2_t){9, 23}, false, false);
             }
-            for (const char *team = plan->targets; *team; ++team) {
-                mobj_t *target = targets[*team - '0'];
-                if (target) {
-                    bool finish = plan->series == ALIEN && plan->number == 10 && time >= 1000 && !find_actor(1, MT_EXCOPOD);
-                    position_squad(-1, DC_OccupiedPosition(target), false, finish || (plan->orders & BRING_COMMANDER));
-                    break;
-                }
+            if (target) {
+                bool finish = plan->series == ALIEN && plan->number == 10 && time >= 1000 && !find_actor(1, MT_EXCOPOD);
+                position_squad(-1, DC_OccupiedPosition(target), false, finish || (plan->orders & BRING_COMMANDER));
             }
         }
         tick(model, 5 * RTS_TICRATE);

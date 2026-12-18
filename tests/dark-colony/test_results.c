@@ -56,6 +56,56 @@ static bool starts_with(const char *text, const char *prefix) {
     return !strncmp(text, prefix, strlen(prefix));
 }
 
+/* isolate debrief routing from the order-driven test_campaign battles.
+ * resolve the scene from the loaded map, as after restoring a save. */
+static int  progression(const char *victory, const char *defeat) {
+    enum { TO_BATTLE = 2, RESULT_TITLE = 8, NEXT_MISSION = 10 };
+    static const struct {
+        const char *path;
+        int         missions;
+        bool        expansion;
+    } lists[] = {
+        {"SCENARIO/HUMAN/HUMAN%02d.MAP",  15, false},
+        {"SCENARIO/ALIEN/ALIEN%02d.MAP",  15, false},
+        {"SCENARIO/TEST/HTRAIN%d.MAP",     7, false},
+        {"SCENARIO/TEST/ATRAIN%d.MAP",     7, false},
+        {"SCENARIO/AEROGEN/AERO%02d.MAP",  8, true},
+        {"SCENARIO/COUNCIL/COUN%02d.MAP",  8, true}
+    };
+    bool council = DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP");
+    int  tested  = 0;
+    for (size_t i = 0; i < sizeof(lists) / sizeof(*lists); ++i) {
+        if (!council && lists[i].expansion) {
+            continue;
+        }
+        for (int n = 1; n <= lists[i].missions; ++n) {
+            char map[80];
+            snprintf(map, sizeof(map), lists[i].path, n);
+            for (int won = 0; won <= 1; ++won) {
+                CHECK(load(map));
+                G_EndLevel(won ? OUTCOME_VICTORY : OUTCOME_DEFEAT);
+                CHECK(menuactive && !strcmp(currentmenu->items[RESULT_TITLE].text, won ? victory : defeat));
+                press(NEXT_MISSION);
+                if (won && n == lists[i].missions) {
+                    CHECK(menuleave && !menuactive && !menumap);
+                } else {
+                    CHECK(menuactive && !menuleave && !menumap);
+                    char expected[80];
+                    snprintf(expected, sizeof(expected), lists[i].path, n + won);
+                    press(TO_BATTLE);
+                    if (menuactive || !menumap || strcmp(menumap, expected)) {
+                        fprintf(stderr, "%s after %s expected %s, got %s\n", map, won ? "victory" : "defeat", expected, menumap ? menumap : "(none)");
+                        return 1;
+                    }
+                }
+            }
+            ++tested;
+        }
+    }
+    printf("PASS: %d debriefs checked for both replay and advance or campaign end\n", tested);
+    return 0;
+}
+
 int main(void) {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     CHECK(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
@@ -161,6 +211,8 @@ int main(void) {
     CHECK(menuactive && !strcmp(currentmenu->items[8].text, messages[20]));
     press(10);
     CHECK(menuleave && !menuactive && !menumap);
+
+    CHECK(!progression(messages[20], messages[21]));
 
     /* A skirmish has no bail actions: elimination decides it and MULTIWNE
      * lists each side. */
