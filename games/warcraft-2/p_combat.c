@@ -423,7 +423,7 @@ void            A_W2_Attack(mobj_t *unit) {
         return;
     }
     mobj_t *target = unit ? unit->attack.target : NULL;
-    if (!target || target->remove || target->hp <= 0 || unit->hp <= 0 || !P_CanTarget(unit, target) || !P_InAttackRange(unit, target)) {
+    if (!target || target->remove || target->hp <= 0 || unit->hp <= 0 || !W2_AttackGoal(unit, target) || !P_InAttackRange(unit, target)) {
         return;
     }
     if (W2_CanCast(unit, W2_SPELL_DEMOLISH)) {

@@ -115,6 +115,37 @@ static int     wait_for_supply(RtsGameModel *model, int player, uint32_t *digest
     return 0;
 }
 
+/* the original workers can hit their own farms. The second player must
+ * receive the same forced attack order after granting shared vision */
+static int     allies(RtsGameModel *model, int player, uint32_t *digest) {
+    uint64_t deadline = SDL_GetTicks64() + 30000;
+    mobj_t  *worker   = owned(player,  MT_PEASANT + player);
+    mobj_t  *farm     = owned(player,  MT_FARM    + player);
+    mobj_t  *other    = owned(!player, MT_PEASANT + !player);
+    CHECK(worker && farm && other);
+    D_CheckNetGame(G_Consistency());
+    P_MobjSetSelected(worker, true);
+    CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_ALLY,        .target = !player, .product = 1}));
+    CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_SHARE_SIGHT, .target = !player, .product = 1}));
+    CHECK(G_SelectedTiccmd(TC_ATTACK, &worker, 1, fixed3_xy(farm->core.position), farm->id));
+    while (gametic < 180) {
+        CHECK(advance(model, digest, deadline));
+    }
+    for (int p = 0; p < 2; ++p) {
+        mobj_t *building = owned(p, MT_FARM    + p);
+        mobj_t *attacker = owned(p, MT_PEASANT + p);
+        CHECK(building && building->hp < building->max_hp && attacker && attacker->attack.target == building);
+    }
+    CHECK(P_IsAlly(worker, other) && P_VisibleTo(worker, other));
+    CHECK(G_SelectedTiccmd(TC_ATTACK, &worker, 1, fixed3_xy(other->core.position), other->id));
+    while (gametic < 215) {
+        CHECK(advance(model, digest, deadline));
+    }
+    CHECK(worker->attack.target == other && other->attack.target == worker);
+    CHECK(worker->w2.march == W2_FORCE_ATTACK && other->w2.march == W2_FORCE_ATTACK);
+    return 0;
+}
+
 static int     peer(int player, int read_fd, int write_fd, const char *mode) {
     bool        full      = !strcmp(mode, "--full");
     bool        start     = !strcmp(mode, "--opening");
@@ -145,6 +176,10 @@ static int     peer(int player, int read_fd, int write_fd, const char *mode) {
     RtsGameModelConfig  config = {.data_root = "data/WAR2", .map_path = map};
     CHECK(model && rts_game_model_load(model, &config));
     uint32_t digest = 0;
+    if (!strcmp(mode, "--allies")) {
+        RTS_RUN(allies(model, player, &digest));
+        return finish(model, player, read_fd, write_fd, map, "explicit attacks on own farms and allied workers", digest);
+    }
     if (supply) {
         RTS_RUN(wait_for_supply(model, player, &digest));
         return finish(model, player, read_fd, write_fd, map, "two queues at the food limit, farm construction and automatic release", digest);

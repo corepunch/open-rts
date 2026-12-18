@@ -14,6 +14,8 @@
 
 /* persistent movement orders from the CD dispatcher at 0x8436c */
 enum { W2_FOLLOW = 6, W2_ADVANCE = 10 };
+/* explicit friendly target, in TC_ATTACK.product and the saved march byte */
+enum { W2_FORCE_ATTACK = 1 };
 
 /* a frame of MAINDAT 278, up to and including the wait instruction */
 typedef struct {

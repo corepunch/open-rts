@@ -114,6 +114,8 @@ fixed2_t W2_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal);
 bool     W2_SpellEnemy(const mobj_t *caster, const mobj_t *target);
 angle_t  W2_AttackAngle(const mobj_t *unit, const mobj_t *target, bool hull);
 bool     W2_InAttackRange(const mobj_t *unit, const mobj_t *target, int reach);
+bool     W2_CanForceAttack(const mobj_t *unit, const mobj_t *target);
+bool     W2_AttackGoal(const mobj_t *unit, const mobj_t *target);
 fixed2_t W2_FlightGoal(const mobj_t *unit, fixed2_t goal);
 void     W2_AlertDefenders(mobj_t *victim, mobj_t *source);
 mobj_t  *W2_AcquireTarget(const mobj_t *attacker, bool react);

@@ -178,6 +178,11 @@ void        w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, 
 /* follow orders 6 and 7 track the unit across stops. Once in touch,
  * an idle escort can fight. New orders and loss of the leader end it. */
 void        w2_tick_follow(mobj_t *unit) {
+    if (unit->w2.march == W2_FORCE_ATTACK && !W2_CanForceAttack(unit, unit->attack.target)) {
+        unit->attack.target = NULL;
+        unit->w2.march      = 0;
+        P_ClearMove(unit);
+    }
     if (unit->w2.march == W2_ADVANCE && !P_HasMoveOrder(unit)) {
         unit->w2.march  = 0;
         unit->move_only = false;

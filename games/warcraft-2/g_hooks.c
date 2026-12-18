@@ -98,6 +98,23 @@ void        w2_end_march(mobj_t *unit, ticorder_t next) {
 }
 
 bool        G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target) {
+    /* like Stratagus' explicit attack, skip self and incompatible weapons.
+     * let the combat ticker approach to weapon range, never move onto the ally */
+    if (cmd->order == TC_ATTACK && cmd->target && cmd->product == W2_FORCE_ATTACK && !W2_Legacy()) {
+        for (int i = 0; i < count; ++i) {
+            mobj_t *unit = units[i];
+            if (!W2_CanForceAttack(unit, target)) {
+                continue;
+            }
+            G_InterruptOrders(cmd, &unit, 1, false);
+            P_ClearMove(unit);
+            unit->movement.order_id      = 0;
+            unit->movement.order_arrived = false;
+            unit->attack.target          = target;
+            unit->w2.march               = W2_FORCE_ATTACK;
+        }
+        return true;
+    }
     if (cmd->order == TC_ORDER || cmd->order == TC_MOVE || (cmd->order == TC_ATTACK && !cmd->target) || (cmd->order == TC_PATH && cmd->path.mode == WP_BACKTRACK && cmd->path.count == 1)) {
         w2_move_order(cmd, units, count, target);
         return true;

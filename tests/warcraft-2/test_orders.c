@@ -276,6 +276,78 @@ static int     selection(void) {
     return 0;
 }
 
+/* the attack cursor must preserve the picked ID through the wire.
+ * a plain right click or an old unmarked command cannot cause friendly fire */
+static int     friendly_fire(void) {
+    field();
+    mobj_t *one = spawn(MT_FOOTMAN,  8, 4);
+    mobj_t *two = spawn(MT_FOOTMAN, 13, 4);
+    select_one(one);
+    mouse(432, 144, SDL_BUTTON_RIGHT, 1);
+    CHECK(one->w2.march == W2_FOLLOW && !one->attack.target);
+    press(SDLK_s, KMOD_NONE);
+    netactive = true;
+    press(SDLK_a, KMOD_NONE);
+    CHECK(hud->target);
+    mouse(432, 144, SDL_BUTTON_LEFT, 1);
+    netactive = false;
+    ticcmd_t cmd;
+    uint8_t  wire[TICCMD_WIRE_MAX];
+    G_BuildTiccmd(&cmd);
+    size_t bytes = G_EncodeTiccmd(wire, &cmd);
+    CHECK(G_DecodeTiccmd(wire, bytes, &cmd) == bytes && cmd.order == TC_ATTACK && cmd.target == two->id && cmd.product == W2_FORCE_ATTACK);
+    G_RunTiccmd(1, &cmd);
+    CHECK(!one->attack.target && !P_HasMoveOrder(one));
+    cmd.product = 0;
+    G_RunTiccmd(0, &cmd);
+    CHECK(!one->attack.target && !P_HasMoveOrder(one));
+    cmd.product  = W2_FORCE_ATTACK;
+    cmd.count    = 2;
+    cmd.units[1] = two->id;
+    G_RunTiccmd(0, &cmd);
+    CHECK(one->attack.target == two && !two->attack.target && !P_HasMoveOrder(two));
+    int health = two->hp;
+    for (int i = 0; i < 500 && two->hp == health; ++i) {
+        P_Ticker();
+        CHECK(!ivec2_equal(fixed2_cell(fixed3_xy(one->core.position)), fixed2_cell(fixed3_xy(two->core.position))));
+    }
+    CHECK(two->hp < health && !two->attack.target && !W2_AcquireTarget(one, true));
+    press(SDLK_s, KMOD_NONE);
+    health = two->hp;
+    for (int i = 0; i < 240; ++i) {
+        P_Ticker();
+    }
+    CHECK(two->hp == health && !one->attack.target && !two->attack.target);
+    two->owner      = 1;
+    two->team       = 1;
+    two->allegiance = ALLEGIANCE_ALLIED;
+    W2_SetDiplomacy(0, 1, 1);
+    W2_SetDiplomacy(1, 0, 1);
+    select_one(one);
+    press(SDLK_a, KMOD_NONE);
+    mouse(432, 144, SDL_BUTTON_LEFT, 1);
+    CHECK(one->attack.target == two);
+    for (int i = 0; i < 180 && two->hp == health; ++i) {
+        P_Ticker();
+    }
+    CHECK(two->hp < health && !two->attack.target && !P_CanTarget(two, one));
+
+    field();
+    mobj_t *archer = spawn(MT_ARCHER,  8, 4);
+    mobj_t *farm   = spawn(MT_FARM,   12, 4);
+    select_one(archer);
+    press(SDLK_a, KMOD_NONE);
+    mouse(400, 144, SDL_BUTTON_LEFT, 1);
+    CHECK(archer->attack.target == farm);
+    uint32_t id = farm->id;
+    for (int i = 0; i < 10000 && P_MobjById(id); ++i) {
+        P_Ticker();
+    }
+    P_Ticker();
+    CHECK(!P_MobjById(id) && !archer->attack.target && !archer->w2.march);
+    return 0;
+}
+
 static int     queue(void) {
     field();
     mobj_t *one = spawn(MT_FOOTMAN, 8, 4);
@@ -446,6 +518,10 @@ static int     resume(void) {
     CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));
     CHECK(P_LoadThings(NULL) == 64 && P_InitSight());
     mobj_t    *scout  = spawn(MT_FLYING_MACHINE, 10, 10);
+    mobj_t    *archer = spawn(MT_ARCHER,         11, 10);
+    mobj_t    *farm   = spawn(MT_FARM,           13, 10);
+    uint32_t   bow    = archer->id;
+    uint32_t   home   = farm->id;
     uint32_t   id     = scout->id;
     ticcmd_t   cmd    = {.order = TC_EXPLORE, .count = 1, .units = {id}};
     AiContext  ai     = {0};
@@ -454,6 +530,13 @@ static int     resume(void) {
     void      *backup = NULL;
     P_AiInit(&ai);
     P_AiAttachGame(&ai, G_AiInterface());
+    archer->owner = archer->team = consoleplayer;
+    farm->owner   = farm->team   = consoleplayer;
+    P_UpdateSight();
+    P_MobjSetSelected(archer, true);
+    CHECK(G_SelectedTiccmd(TC_ATTACK, &archer, 1, fixed3_xy(farm->core.position), home));
+    P_MobjSetSelected(archer, false);
+    CHECK(archer->attack.target == farm && archer->w2.march == W2_FORCE_ATTACK);
     G_RunTiccmd(0, &cmd);
     cmd.order    = TC_MOVE;
     cmd.position = fixed3_from_fixed2(FIXED2_LIT(14.5, 15.5), 0);
@@ -474,11 +557,13 @@ static int     resume(void) {
     CHECK(G_LoadGameBlob(backup, length, &app, &ai, &log));
     free(backup);
     CHECK(P_MobjById(id) && W2_OrdersSize() && G_Consistency() == start);
+    CHECK(P_MobjById(bow) && P_MobjById(home) && P_MobjById(bow)->attack.target == P_MobjById(home) && P_MobjById(bow)->w2.march == W2_FORCE_ATTACK);
     CHECK(P_MobjIsSelected(P_MobjById(id)) && P_MobjById(producer) && !P_MobjIsSelected(P_MobjById(producer)));
     for (int i = 0; i < 80; ++i) {
         P_Ticker();
     }
-    CHECK(G_Consistency() == end);
+    farm = P_MobjById(home);
+    CHECK(G_Consistency() == end && farm && farm->hp < farm->max_hp);
     return 0;
 }
 
@@ -490,6 +575,7 @@ int            main(void) {
     RTS_RUN(selection());
     RTS_RUN(mixed_selection());
     RTS_RUN(model_selection());
+    RTS_RUN(friendly_fire());
     RTS_RUN(queue());
     RTS_RUN(buildings());
     RTS_RUN(rally_and_automation());
@@ -499,6 +585,6 @@ int            main(void) {
     P_FreeMobjList(&actors);
     P_FreeLevel(&level);
     SDL_Quit();
-    puts("PASS: Shift queues, worker sites, training slots, rally points, automatic actions, scouts, separate building and troop selections, groups, portraits and minimap");
+    puts("PASS: explicit friendly fire, Shift queues, worker sites, training slots, rally points, automatic actions, scouts, separate building and troop selections, groups, portraits and minimap");
     return 0;
 }
