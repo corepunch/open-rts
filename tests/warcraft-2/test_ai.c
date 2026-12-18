@@ -253,6 +253,42 @@ static int death_knight(void) {
     return 0;
 }
 
+static int support_spells(void) {
+    field(32);
+    mobj_t *mage = spawn(MT_MAGE,            4,  4, 1);
+    mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, 8,  4, 1);
+    W2_ApplyUpgrade(1, W2_UPGRADE_INVISIBILITY);
+    mage->w2.mana = 255;
+    tactics(1);
+    CHECK(mage->w2.cast.spell == W2_SPELL_INVISIBILITY && mage->w2.cast.target == ship->id);
+    tick(20);
+    CHECK(ship->w2.buffs[W2_BUFF_INVISIBLE]);
+
+    field(32);
+    mobj_t *caster = spawn(MT_DEATH_KNIGHT,  5,  5, 1);
+    mobj_t *guard  = spawn(MT_GRUNT,         6,  5, 1);
+    mobj_t *enemy  = spawn(MT_FOOTMAN,      10,  5, 0);
+    W2_ApplyUpgrade(1, W2_UPGRADE_UNHOLY_ARMOR);
+    caster->w2.mana      = 255;
+    guard->attack.target = enemy;
+    tactics(1);
+    CHECK(caster->w2.cast.spell == W2_SPELL_UNHOLY_ARMOR && caster->w2.cast.target == guard->id);
+    tick(20);
+    CHECK(guard->w2.buffs[W2_BUFF_ARMOR]);
+
+    field(32);
+    caster = spawn(MT_DEATH_KNIGHT, 5, 5, 1);
+    enemy  = spawn(MT_FOOTMAN,      7, 5, 0);
+    caster->w2.mana = 255;
+    W2_ApplyUpgrade(1, W2_UPGRADE_RAISE_DEAD);
+    P_DamageMobj(enemy, NULL, enemy->hp);
+    tactics(1);
+    CHECK(caster->w2.cast.spell == W2_SPELL_RAISE_DEAD);
+    tick(20);
+    CHECK(count_type(1, MT_SKELETON) == 1);
+    return 0;
+}
+
 /* Campaign heroes are not thrown into waves: they stay home. */
 static int heroes(void) {
     field(32);
@@ -390,8 +426,11 @@ static int navy(void) {
 /* The DRAGON air script: dragons behind towers, sent over the water. */
 static int air(void) {
     sortie_t sortie;
+    /* Hard retains the original force size and attack interval */
+    W2_SetDifficulty(3);
     RtsGameModel *model = play("DRAGON.PUD", 25, 0, 2, 5, &sortie);
     CHECK(model);
+    CHECK(W2_Difficulty() == 3);
     const AiStats *stats = P_AiStats(rts_game_model_ai(model), 2);
     census(2, stats);
     if (getenv("AI_TRACE")) printf("  flyers out %d\n", sortie.flyers_out);
@@ -409,6 +448,7 @@ int main(void) {
     RTS_RUN(ogre_mage());
     RTS_RUN(mage());
     RTS_RUN(death_knight());
+    RTS_RUN(support_spells());
     RTS_RUN(heroes());
     RTS_RUN(scripts());
     RTS_RUN(ladder());

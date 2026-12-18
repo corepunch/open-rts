@@ -225,7 +225,17 @@ bool w2_ai_dispatch(level_t *map, int owner, mobj_t *const *wave, int count, mob
             march[i]->attack.target = goal;
         }
     }
-    call_transport(ferry, ferried, at);
+    if (W2_Legacy()) {
+        call_transport(ferry, ferried, at);
+    } else {
+        /* dispatch each boat once. A second full platoon can board
+         * alongside the first one instead of waiting at the same berth. */
+        int seats = mobjinfo[MT_HUMAN_TRANSPORT].w2.transport_capacity;
+        for (int i = 0; seats > 0 && i < ferried; i += seats) {
+            int left = ferried - i;
+            call_transport(ferry + i, left < seats ? left : seats, at);
+        }
+    }
     return true;
 }
 
@@ -411,6 +421,16 @@ static bool cast_best(mobj_t *caster, mobj_t *const *units, int count) {
         W2_SPELL_POLYMORPH, W2_SPELL_BLOODLUST, W2_SPELL_HASTE, W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD,
         W2_SPELL_WHIRLWIND, W2_SPELL_DEATH_COIL, W2_SPELL_FIREBALL,
     };
+    if (!W2_Legacy()) {
+        /* share the Wargus spell conditions with manual autocast. Corpses
+         * and friendly ships are outside the ordinary combat target list. */
+        static const w2_spell_id_t support[] = {W2_SPELL_INVISIBILITY, W2_SPELL_UNHOLY_ARMOR, W2_SPELL_RAISE_DEAD};
+        for (size_t i = 0; i < sizeof(support) / sizeof(*support); ++i) {
+            if (W2_AutoCast(caster, support[i], true)) {
+                return true;
+            }
+        }
+    }
     bool battle = false;
     for (int i = 0; i < count && !battle; ++i)
         battle = enemy_of(caster, units[i]) && (units[i]->traits & MF_ATTACK) &&

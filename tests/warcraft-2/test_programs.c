@@ -33,6 +33,36 @@ static int      verify(const w2_blob_t *bank, int mode, uint32_t expected) {
     return 0;
 }
 
+/* a land wave, one transport and a 120-cycle wait. The two highest
+ * settings grant resources once a second to active computers. */
+static int      difficulties(void) {
+    static const unsigned wait[] = {600, 150, 120, 60, 40};
+    static const int      gold[] = {0, 0, 0, 50, 100};
+    uint8_t               code[] = {0, 0, 13, 4, 0, 26, 1, 2, 120, 0, 0, 0, 0};
+    w2_pud_t              pud    = {.programs = {code, sizeof(code)}};
+    AiContext             ctx    = {.features = AI_FEATURE_ECONOMY};
+    G_InitGame();
+    P_InitThinkers();
+    level.native_data = &pud;
+    leveltime         = RTS_TICRATE;
+    for (int d = 1; d <= 5; ++d) {
+        W2_SetDifficulty(d);
+        CHECK(w2_init_mission(&level) && W2_Difficulty() == d);
+        w2_mission_t *mission = level.mission;
+        w2_script_t  *script  = &mission->scripts.player[1];
+        mission->scripts.signature = 1;
+        script->pc                  = 1;
+        level.player_resources[1][0] = 0;
+        CHECK(w2_script_tick(&ctx, &level, 1, NULL, 0, false));
+        CHECK(script->wait == wait[d - 1] && script->vars[W2_AI_GROUP_SIZE] == 1 + d);
+        CHECK(script->vars[W2_AI_WORKERS + 7] == 1 && level.player_resources[1][0] == gold[d - 1]);
+        free(level.mission);
+        level.mission = NULL;
+    }
+    level.native_data = NULL;
+    return 0;
+}
+
 int             main(void) {
     w2_archive_t archive = {0};
     w2_blob_t    bank    = {0};
@@ -58,5 +88,6 @@ int             main(void) {
     bad[0] = 3;
     bad[1] = 8;
     CHECK(!w2_script_step(&loop, &script, &census));
+    RTS_RUN(difficulties());
     return 0;
 }

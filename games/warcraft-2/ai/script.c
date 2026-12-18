@@ -47,8 +47,25 @@ static bool condition(const w2_census_t *census, const w2_script_t *script, unsi
     }
 }
 
+/* scripts/ai.lua adjusts only positive force quotas. One boat must
+ * still fit its group and a zero request must stay disabled. */
+static int  quota(unsigned request, int difficulty, bool transport) {
+    if (!request || (transport && difficulty > 3)) {
+        return (int)request;
+    }
+    int amount = (int)request + difficulty - 3;
+    return amount < 1 ? 1 : amount > UINT8_MAX ? UINT8_MAX : amount;
+}
+
+static uint32_t sleep_cycles(uint32_t cycles, int difficulty) {
+    static const uint8_t numerator[]   = {1, 5, 5, 1, 1, 1};
+    static const uint8_t denominator[] = {1, 1, 4, 1, 2, 3};
+    uint64_t             wait          = (uint64_t)cycles * numerator[difficulty] / denominator[difficulty];
+    return wait > UINT32_MAX ? UINT32_MAX : (uint32_t)wait;
+}
+
 /* the countdown includes a separate tick for the transition from one to zero */
-bool        w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_census_t *census) {
+static bool program_step(const w2_blob_t *bank, w2_script_t *script, const w2_census_t *census, int difficulty) {
     if (!bank || !bank->data || !script || !census || script->pc >= bank->size) {
         return false;
     }
@@ -71,13 +88,16 @@ bool        w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_
             if (args[0] < FIRST_VAR || args[0] >= END_VAR) {
                 return false;
             }
-            script->vars[args[0] - FIRST_VAR] = args[1];
+            unsigned index = args[0] - FIRST_VAR;
+            bool     group = index == W2_AI_GROUP_SIZE || index == W2_AI_GROUP_SIZE + 2 || index == W2_AI_GROUP_SIZE + 4;
+            bool     role  = index > W2_AI_WORKERS && index < W2_AI_WORKERS + 14 && index != W2_AI_WORKERS + 5;
+            script->vars[index] = (uint8_t)(group || role ? quota(args[1], difficulty, index == W2_AI_WORKERS + 7) : args[1]);
             break;
         case 1:
             pc = read_u16_le(args);
             break;
         case 2:
-            script->wait = read_u32_le(args);
+            script->wait = sleep_cycles(read_u32_le(args), difficulty);
             break;
         case 3:
             if (*args >= 8) {
@@ -98,6 +118,10 @@ bool        w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_
         }
     }
     return false;
+}
+
+bool        w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_census_t *census) {
+    return program_step(bank, script, census, 3);
 }
 
 void        w2_scripts_load(w2_archive_t *archive, level_t *map) {
@@ -263,11 +287,61 @@ bool        w2_script_tick(AiContext *ctx, level_t *map, int owner, mobj_t *cons
     if (!script->pc) {
         return false;
     }
+    int difficulty = W2_Legacy() ? 3 : W2_Difficulty();
+    /* scripts/ai.lua grants additional resources on the two highest
+     * settings. Use the fixed simulation clock, never elapsed wall time. */
+    if (difficulty >= 4 && (ctx->features & AI_FEATURE_ECONOMY) && leveltime % RTS_TICRATE == 0) {
+        static const int bonus[][3] = {{50, 35, 25}, {100, 75, 50}};
+        for (int i = 0; i < 3; ++i) {
+            int amount = bonus[difficulty - 4][i];
+            if (map->player_resources[owner][i] <= INT32_MAX - amount) {
+                map->player_resources[owner][i] += amount;
+            }
+        }
+    }
+    /* level08h overrides the map's passive rescue player with a single
+     * peasant force. Retain the script timer in saves between attacks. */
+    if (!W2_Legacy() && owner == 4 && !mission->campaign.orc && mission->campaign.number == 8) {
+        if (script->wait) {
+            --script->wait;
+        } else if (think && (ctx->features & AI_FEATURE_ATTACK)) {
+            mobj_t *rebels[7] = {0};
+            mobj_t *target    = NULL;
+            int     n         = 0;
+            int64_t closest   = INT64_MAX;
+            for (int i = 0; i < count && n < 7; ++i) {
+                mobj_t *unit = units[i];
+                if (eligible(unit) && unit->owner == owner && unit->type_id == MT_PEASANT) {
+                    rebels[n++] = unit;
+                }
+            }
+            for (int i = 0; i < count && n; ++i) {
+                mobj_t *candidate = units[i];
+                if (!eligible(candidate) || (candidate->owner != 2 && candidate->owner != 6) || candidate->transport.boarded) {
+                    continue;
+                }
+                int64_t d = fixed2_distance_squared64(fixed3_xy(rebels[0]->core.position), fixed3_xy(candidate->core.position));
+                if (d < closest) {
+                    target  = candidate;
+                    closest = d;
+                }
+            }
+            if (target) {
+                for (int i = 0; i < n; ++i) {
+                    W2_InterruptHarvest(rebels[i]);
+                    rebels[i]->traits &= ~MF_NOAUTOTARGET;
+                }
+                w2_ai_dispatch(map, owner, rebels, n, target);
+                script->wait = sleep_cycles(12000, difficulty);
+            }
+        }
+        return true;
+    }
     w2_census_t totals = {0};
     if (!script->wait) {
         census(owner, units, count, &totals);
     }
-    if (!w2_script_step(&pud->programs, script, &totals)) {
+    if (!program_step(&pud->programs, script, &totals, difficulty)) {
         fprintf(stderr, "warcraft-2: invalid AI instruction at offset %u for slot %d\n", script->pc, owner);
         script->pc = 0;
         return false;
