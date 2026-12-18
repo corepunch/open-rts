@@ -748,7 +748,7 @@ static void order_at(const menu_t *menu, int kind) {
     }
     if (kind == CK_ATTACK) {
         int hit = cursor_unit(menu, goal);
-        if (hit >= 0 && hudview.units[hit]->owner != consoleplayer && hudview.units[hit]->hp > 0) {
+        if (hit >= 0 && hudview.units[hit]->hp > 0) {
             G_SelectedTiccmd(TC_ATTACK, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), hudview.units[hit]->id);
             return;
         }
