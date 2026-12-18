@@ -1,6 +1,7 @@
 /* headless observations only. Keep the synthetic media clock out of the game. */
 #include "engine.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "i_platform.h"
 #include "info.h"
 #include "../interface/movie/avi.h"
@@ -150,12 +151,17 @@ static bool     snapshot(FILE *reference)                                       
 }
 
 int             main(int argc, char **argv) {
+    bool krusty = argc > 1 && !strcmp(argv[1], "--krusty");
+    if (krusty) {
+        ++argv;
+        --argc;
+    }
     Capture         capture = {.now = 1000000};
     const RtsConfig config  = {.data_directory = argc > 2 ? argv[2] : ".", .user_directory = "."};
     const RtsHost   host    = {.version = RTS_HOST_VERSION, .size = sizeof(host), .userdata = &capture, .poll_event = poll, .time_us = stamp, .sleep_ms = delay, .video_rgba = video, .audio = audio};
     rts_config = &config;
     rts_host   = &host;
-    if (argc > 2 && !strcmp(argv[1], "--media")) {
+    if (!krusty && argc > 2 && !strcmp(argv[1], "--media")) {
         if (!I_InitSoundCapture()) {
             return 1;
         }
@@ -167,7 +173,7 @@ int             main(int argc, char **argv) {
         return failures != 0;
     }
     if ((argc != 5 && argc != 6) || strcmp(argv[1], "--trace")) {
-        fputs("dc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
+        fputs("dc-compare [--krusty] --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
         return 2;
     }
     char *end   = NULL;
@@ -177,20 +183,28 @@ int             main(int argc, char **argv) {
     }
     FILE *reference = argc == 6 ? fopen(argv[5], "rb") : NULL;
     if (argc == 6 && !reference) {
+        perror(argv[5]);
         return 2;
     }
     RtsGameModelConfig options = {.data_root = argv[2], .map_path = argv[3]};
     RtsGameModel      *model   = rts_game_model_create();
-    bool               ok      = model && rts_game_model_load(model, &options) && snapshot(reference);
+    if (krusty) {
+        DC_NextCareer(options.map_path, (dc_career_t){.krusty = 1});
+    }
+    bool ok = model && rts_game_model_load(model, &options) && (!krusty || DC_KrustyEconomy(&level)) && snapshot(reference);
     for (long i = 0; ok && i < ticks; ++i) {
         capture.now = 1000000 + (uint64_t)(i + 1) * 1000000 / RTS_TICRATE;
         ok = rts_game_model_tick(model, RTS_TICK_MS) && snapshot(reference);
     }
     if (reference) {
-        ok = ok && fgetc(reference) == EOF && !ferror(reference);
+        if (ok && (fgetc(reference) != EOF || ferror(reference))) {
+            fprintf(stderr, "reference continues or failed to read after tick %d\n", leveltime);
+            ok = false;
+        }
         fclose(reference);
+    } else {
+        ok = ok && fflush(stdout) == 0;
     }
     rts_game_model_destroy(model);
     return !ok;
 }
-
