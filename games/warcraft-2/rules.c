@@ -274,6 +274,47 @@ static const campaign_rules_t campaign_rules[W2_LAST_LEVEL][2] = {
 static bool campaign_banned(w2_campaign_t campaign, const StaticProductDefinition *product) {
     const campaign_rules_t *rules = &campaign_rules[campaign.number - 1][campaign.orc];
     int                     type  = product->product_type;
+    if (!W2_Legacy()) {
+        bool upgrade = product->product_class == RTS_PRODUCT_UPGRADE;
+        if (campaign.number > W2_CAMPAIGN_LEVELS) {
+            /* the expansion starts with DefineAllowNormal*Units and then
+             * removes individual products, independently of their makers */
+            int episode = campaign.number - W2_CAMPAIGN_LEVELS;
+            if (campaign.orc) {
+                return !upgrade && episode >= 2 && episode <= 5 && (type == MT_DRAGON || type == MT_DRAGON_ROOST);
+            }
+            switch (episode) {
+            case 1:
+                if (!upgrade) {
+                    return type != MT_HUMAN_TRANSPORT;
+                }
+                return type != W2_UPGRADE_ARROW1 && type != W2_UPGRADE_ARROW2 && type != W2_UPGRADE_PALADIN && type != W2_UPGRADE_HUMAN_CANNON1 && type != W2_UPGRADE_HUMAN_CANNON2 && type != W2_UPGRADE_HUMAN_SHIP_ARMOR1 && type != W2_UPGRADE_HUMAN_SHIP_ARMOR2;
+            case 2:
+                return !upgrade && (type == MT_GRYPHON_AVIARY || type == MT_HUMAN_SHIPYARD);
+            case 5:
+                return !upgrade && (type == MT_GRYPHON_RIDER || type == MT_GRYPHON_AVIARY);
+            case 7:
+                return upgrade ? type == W2_UPGRADE_RANGER : type == MT_KEEP || type == MT_HUMAN_BARRACKS || type == MT_HUMAN_BLACKSMITH || type == MT_HUMAN_WATCH_TOWER || type == MT_HUMAN_FOUNDRY;
+            default:
+                return false;
+            }
+        }
+        if (!upgrade && campaign.number == 4 && (type == MT_HUMAN_CANNON_TOWER || type == MT_ORC_CANNON_TOWER)) {
+            return true;
+        }
+        if (!campaign.orc && campaign.number == 9) {
+            return true;
+        }
+        if (campaign.orc && campaign.number == 6) {
+            rules = &campaign_rules[5][0];
+        }
+        if (upgrade && campaign.orc && campaign.number == 7) {
+            rules = &campaign_rules[6][0];
+        }
+        if (upgrade && campaign.orc && campaign.number == 12) {
+            rules = &campaign_rules[12][1];
+        }
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE) {
         /* UGRD effect bits in open-rts upgrade order */
         static const uint8_t bits[W2_UPGRADE_COUNT] = {
