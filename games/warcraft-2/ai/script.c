@@ -193,7 +193,7 @@ static bool soldier(const mobj_t *unit) {
 }
 
 static void census(int owner, mobj_t *const *units, int count, w2_census_t *result) {
-    const uint32_t allies = G_AllianceMasks(&level)[owner];
+    const uint32_t allies = G_AllianceMasks(&level)[owner] | (W2_Legacy() ? 0 : level.w2_match.neutral[owner]);
     for (int i = 0; i < count; ++i) {
         const mobj_t *unit = units[i];
         if (!eligible(unit)) {
@@ -222,7 +222,7 @@ static void census(int owner, mobj_t *const *units, int count, w2_census_t *resu
 /* 0x283ec selects the human opponent with the largest mobile force */
 static int  send_waves(level_t *map, int owner, mobj_t *const *units, int count, w2_script_t *script) {
     const w2_pud_t *pud      = map->native_data;
-    const uint32_t  allies   = G_AllianceMasks(map)[owner];
+    const uint32_t  allies   = G_AllianceMasks(map)[owner] | (W2_Legacy() ? 0 : map->w2_match.neutral[owner]);
     int             power[8] = {0};
     mobj_t         *goals[8] = {0};
     for (int i = 0; i < count; ++i) {

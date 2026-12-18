@@ -109,6 +109,9 @@ static void inventory(town_t *town, mobj_t *const *units, int count) {
         }
         int type = basic_type(unit->type_id);
         ++town->stock[type];
+        if (type != unit->type_id && (type == MT_HUMAN_WATCH_TOWER || type == MT_ORC_WATCH_TOWER)) {
+            ++town->stock[unit->type_id];
+        }
         if (type == MT_KEEP + town->race || type == MT_CASTLE + town->race) {
             ++town->stock[MT_TOWN_HALL + town->race];
         }
@@ -144,6 +147,18 @@ static int  next_order(const town_t *town, const uint8_t *list, unsigned limit) 
         } else if (item < 152) {
             int upgrade = research[item - 128][town->race];
             if (!W2_HasResearch(town->owner, upgrade)) {
+                /* a permanently forbidden ALOW entry cannot become
+                 * available on a later producer turn. Keep rebuilding
+                 * and researching the rest of the unlocked plan. */
+                if (!W2_Legacy() && g_rulepatch.count) {
+                    if (W2_Banned(town->owner, G_ModelProductByClassType(NULL, RTS_PRODUCT_UPGRADE, upgrade))) {
+                        continue;
+                    }
+                    const w2_upgrade_t *step = W2_Upgrade(upgrade);
+                    if (step && step->tier == 2 && W2_Banned(town->owner, G_ModelProductByClassType(NULL, RTS_PRODUCT_UPGRADE, upgrade - 1))) {
+                        continue;
+                    }
+                }
                 return -upgrade;
             }
         } else {
@@ -230,7 +245,14 @@ void        w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t
         buy(ctx, map, &town, RTS_PRODUCT_BUILDING, todo);
     }
     if (town.stock[MT_HUMAN_WATCH_TOWER + race]) {
-        buy(ctx, map, &town, RTS_PRODUCT_BUILDING, MT_HUMAN_GUARD_TOWER + race);
+        /* alternate the two tower upgrades in a land skirmish as in
+         * land_attack.lua. Recheck the mix after a tower is lost. */
+        int  guard  = MT_HUMAN_GUARD_TOWER + race;
+        int  cannon = MT_HUMAN_CANNON_TOWER + race;
+        bool mix    = !W2_Legacy() && !mission->campaign.number && pud->ai[owner] == W2_AI_LAND;
+        if (!mix || town.stock[guard] <= town.stock[cannon] || !buy(ctx, map, &town, RTS_PRODUCT_BUILDING, cannon)) {
+            buy(ctx, map, &town, RTS_PRODUCT_BUILDING, guard);
+        }
     }
     /* fill empty combat roles before reinforcing the same role */
     for (int pass = 0; pass <= 1; ++pass) {

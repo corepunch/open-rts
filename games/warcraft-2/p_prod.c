@@ -1025,10 +1025,9 @@ static int unlock(int owner, int ui, int depth) {
     return need && !w2_ai_owned(owner, need) ? unlock(owner, need, depth + 1) : 0;
 }
 
-/* Research for sight alone, and spells the computer never casts. */
+/* the fallback doctrine can research every spell its casters use */
 static bool ai_skips(int id) {
-    return id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RUNES || id == W2_UPGRADE_RAISE_DEAD ||
-        id == W2_UPGRADE_UNHOLY_ARMOR;
+    return id == W2_UPGRADE_RUNES || (W2_Legacy() && (id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RAISE_DEAD || id == W2_UPGRADE_UNHOLY_ARMOR));
 }
 
 static bool upgrade_applies(const w2_upgrade_t *upgrade, uint16_t type) {
