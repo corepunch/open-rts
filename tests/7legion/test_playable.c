@@ -33,6 +33,12 @@ static int test_map_loads(void) {
     if (count_owner(&snap, 0) < 2) return fail("player has units");
     if (count_owner(&snap, 1) < 2) return fail("enemy has units");
     if (snap.resource_vent_count < 2) return fail("resource vents placed");
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        const resourcevent_t *vent = &level.resource_vents[i];
+        if (vent->footprint.w != 0 || vent->footprint.h != 0 || vent->source_id || vent->exhausts_source || vent->depleted || vent->depleted_rate || vent->occupant || vent->occupied_at) {
+            return fail("fresh terrain deposit has incorrect bounds or stale ownership");
+        }
+    }
     if (snap.player_resources[0][0] <= 0) return fail("starting cash");
     printf("PASS: 7legion map loads with %d units, %d vents, %d credits\n",
            snap.unit_count, snap.resource_vent_count, snap.player_resources[0][0]);

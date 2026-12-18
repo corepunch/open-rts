@@ -652,16 +652,17 @@ static void load_dark_reign_resource_vents(char *text, level_t *map) {
                 (size_t)(map->resource_vent_count + 1) * sizeof(resourcevent_t));
             if (vents) {
                 map->resource_vents = vents;
-                resourcevent_t *v = &map->resource_vents[map->resource_vent_count++];
                 bool water = strcasecmp(type_name, "impww") == 0;
-                v->cell = (ivec2_t){ gx, gy };
-                /* 3×3 extractor footprint: attach to the centre cell */
-                v->attachment = (fixed2_t){ FIXED_FROM_INT(gx) + FIXED_LIT(1.5), FIXED_FROM_INT(gy) + FIXED_LIT(1.5) };
-                v->footprint = (isize2_t){ 3, 3 };
-                v->amount = water ? WATER_WELL_AMOUNT : TAELON_MINE_AMOUNT;
-                v->rate = water ? WATER_WELL_RATE : TAELON_MINE_RATE;
-                v->active = true;
-                v->resource_type = water ? 0 : 1;
+                /* attach to the centre of the 3x3 extractor with no initial occupant */
+                vents[map->resource_vent_count++] = (resourcevent_t){
+                    .cell          = {gx, gy},
+                    .attachment    = {FIXED_FROM_INT(gx) + FIXED_LIT(1.5), FIXED_FROM_INT(gy) + FIXED_LIT(1.5)},
+                    .footprint     = {3, 3},
+                    .amount        = water ? WATER_WELL_AMOUNT : TAELON_MINE_AMOUNT,
+                    .rate          = water ? WATER_WELL_RATE : TAELON_MINE_RATE,
+                    .active        = true,
+                    .resource_type = water ? 0 : 1
+                };
             }
         }
         cursor = hit + strlen(tag);
