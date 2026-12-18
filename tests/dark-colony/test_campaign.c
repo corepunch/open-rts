@@ -1,4 +1,5 @@
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "engine.h"
 #include "info.h"
 #include <assert.h>
@@ -393,7 +394,7 @@ static void    rescue(RtsGameModel *model) {
         snprintf(path, sizeof(path), "SCENARIO/%s.MAP", missions[i].path);
         load(model, path);
         const bool dishes = i == 5;
-        tick(model, (dishes ? 23 : 12) * RTS_TICRATE);
+        tick(model, (dishes ? 21 : 12) * RTS_TICRATE);
         if (dishes) {
             mobj_t *worker = find_actor(0, MT_SLUG);
             if (worker) {
@@ -481,9 +482,9 @@ static void    extraction(RtsGameModel *model) {
         {115, 130}, {126, 130}, {120, 130}, { 10, 132}, { 9, 132}
     };
     for (unsigned i = 0; i < sizeof(route) / sizeof(*route) && !G_LevelOutcome(); ++i) {
-        for (int attempt = 0; attempt < 2 && !G_LevelOutcome(); ++attempt) {
+        for (int attempt = 0; attempt < (i >= 8 ? 6 : 2) && !G_LevelOutcome(); ++attempt) {
             move_force(0, route[i].x, route[i].y, i == 0 || i >= 8);
-            tick(model, 24 * RTS_TICRATE);
+            tick(model, (i >= 8 ? 18 : 12) * RTS_TICRATE);
         }
     }
     assert(G_LevelOutcome() == OUTCOME_VICTORY && G_SideStats(1)->losses == 7);
@@ -519,7 +520,8 @@ static void    council_raid(RtsGameModel *model) {
                 G_RunTiccmd(0, &(ticcmd_t){.order = TC_MODE, .target = !attack, .count = 1, .units = {unit->id}});
                 G_RunTiccmd(0, &(ticcmd_t){.order = TC_ORDER, .position = fixed3_from_fixed2(fixed2_cell_center(orders[i]), 0), .count = 1, .units = {unit->id}});
             }
-            tick(model, (attack ? 40 : 7) * RTS_TICRATE);
+            /* keep moving through the artillery corridor after the first turn */
+            tick(model, attack ? 40 * RTS_TICRATE : i < 8 ? 7 * RTS_TICRATE : 156);
             if (!attack && i == 4) {
                 int passed = 0;
                 for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -573,12 +575,12 @@ static void    objectives(RtsGameModel *model) {
                 assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
                 enter_cell(9, 23);
             } else if (i == HUMAN && n == 9) {
-                destroy_targets(4, 87, 12);
+                destroy_targets(4, DC_TYPE_FETU, 12);
             } else if (i == ALIEN && (n == 4 || n == 8)) {
                 if (n == 4) {
-                    destroy_targets(2, 0, 3);
+                    destroy_targets(2, DC_TYPE_TROOPER, 3);
                 } else {
-                    destroy_targets(6, 69, 1);
+                    destroy_targets(6, DC_TYPE_HUMAN_COMMANDER, 1);
                 }
                 assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
                 advance_script((n == 4 ? 4 : 21) * 16 * WORLD_CLOCK_MS);
@@ -586,9 +588,9 @@ static void    objectives(RtsGameModel *model) {
                 assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
                 advance_script(1200 * 16 * WORLD_CLOCK_MS);
             } else if (i == COUNCIL && n == 3) {
-                destroy_targets(7, 109, 16);
+                destroy_targets(7, DC_TYPE_SCID, 16);
             } else if (i == COUNCIL && n == 4) {
-                destroy_targets(6, 113, 18);
+                destroy_targets(6, DC_TYPE_PROTOTYPE_A, 18);
             }
             advance_script(RTS_TICK_MS);
             if (DC_ScriptState(mission->script) != MISSION_WON) {
@@ -599,6 +601,48 @@ static void    objectives(RtsGameModel *model) {
         }
     }
     printf("PASS: %d isolated victory rules with injected events\n", total);
+}
+
+static void    wildlife(RtsGameModel *model) {
+    if (!DC_CouncilMap("data/DCOLONY/SCENARIO/COUNCIL/COUN04.MAP")) {
+        return;
+    }
+    load(model, "SCENARIO/COUNCIL/COUN04.MAP");
+    tick(model, RTS_TICRATE);
+    int population[12] = {0};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (unit->type_id == MT_SNAK && !unit->remove) {
+            assert(unit->team == DC_TEAM_WILDLIFE && unit->special.habitat >= 1 && unit->special.habitat <= 11 && !G_UnitHoldsSide(unit));
+            ++population[unit->special.habitat];
+        }
+    }
+    static const int expected[] = {0, 4, 3, 5, 8, 6, 5, 4, 4, 6, 7, 5};
+    assert(!memcmp(population, expected, sizeof(expected)));
+    mobj_t *snake = find_actor(DC_TEAM_WILDLIFE, MT_SNAK);
+    assert(snake);
+    uint32_t previous = snake->id;
+    int      habitat  = snake->special.habitat;
+    P_DamageMobj(snake, NULL, snake->hp);
+    /* exercise each starting position in the retail random table */
+    for (int i = 0; i < 256; ++i) {
+        level.random_index = (uint8_t)i;
+        DC_TickWildlife(false);
+    }
+    int count = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (unit->type_id == MT_SNAK && unit->special.habitat == habitat && unit->hp > 0) {
+            assert(unit->id != previous);
+            ++count;
+        }
+    }
+    assert(count == expected[habitat]);
+    load(model, "SCENARIO/AEROGEN/AERO08.MAP");
+    tick(model, 3 * RTS_TICRATE);
+    assert(find_actor(0, MT_CITY_TOWER));
+    assert(find_actor(3, MT_PIMPTOWR) && find_actor(4, MT_PIMPTOWR) && find_actor(6, MT_PIMPTOWR));
+    puts("PASS: COUN04 native wildlife registration and replacement, AERO08 tower changes");
 }
 
 static void    trip_wire(RtsGameModel *model) {
@@ -638,7 +682,337 @@ static void    script_progress(RtsGameModel *model) {
     free(copy);
 }
 
+/* campaign order tests know the mission objectives and inspect the map
+ * to choose waypoints. Every change to the battlefield comes from a ticcmd. */
+enum {
+    ASSAULT         = 0,
+    BRING_COMMANDER = 1,
+    RESEARCH        = 2,
+    INSPIRE         = 4,
+    RESERVES        = 8,
+    EXPAND          = 16,
+};
+
+typedef struct {
+    int         series;
+    int         number;
+    const char *targets;
+    int         muster;
+    int         seconds;
+    unsigned    orders;
+} Offensive;
+
+static const Offensive offensives[] = {
+    {HUMAN,    3, "2",   165,  780, BRING_COMMANDER | RESEARCH},
+    {HUMAN,    5, "21",  270, 2750, RESEARCH | INSPIRE | RESERVES},
+    {HUMAN,    7, "23",  345, 1950, RESEARCH | INSPIRE | EXPAND},
+    {HUMAN,    9, "124", 345, 1950, RESEARCH | INSPIRE | EXPAND},
+    {HUMAN,   10, "2",   270, 1100, RESEARCH},
+    {HUMAN,   13, "132", 270, 1700, ASSAULT},
+    {ALIEN,    3, "1",   345, 1950, RESEARCH | INSPIRE | EXPAND},
+    {ALIEN,    4, "12",  270, 1700, RESEARCH},
+    {ALIEN,    6, "2",   270, 1700, ASSAULT},
+    {ALIEN,    7, "271", 105, 1450, BRING_COMMANDER | INSPIRE},
+    {ALIEN,    8, "7",   555, 1300, RESERVES},
+    {ALIEN,   11, "1",   390, 1550, RESERVES},
+    {ALIEN,   13, "21",  195, 1650, ASSAULT},
+    {ALIEN,   15, "421", 195, 1750, ASSAULT},
+    {AERO,     2, "234", 195, 1660, ASSAULT},
+    {AERO,     5, "23",  195, 1800, ASSAULT},
+    {AERO,     6, "217", 270, 1700, RESEARCH},
+    {AERO,     7, "243", 195, 1900, ASSAULT},
+    {COUNCIL,  1, "17",  195, 1660, ASSAULT},
+    {COUNCIL,  2, "1",   165,  900, BRING_COMMANDER | RESEARCH},
+    {COUNCIL,  3, "712", 195, 1550, ASSAULT},
+    {COUNCIL,  5, "52",  195, 1900, ASSAULT},
+    {COUNCIL,  6, "142", 195, 1550, ASSAULT},
+};
+
+static void    position_squad(int native, ivec2_t cell, bool passive, bool commander) {
+    ticcmd_t cmd = {.order = TC_MODE, .target = passive, .position = fixed3_from_fixed2(fixed2_cell_center(cell), 0)};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap && cmd.count < MAXCOMMANDUNITS; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->team || unit->hp <= 0 || !(unit->traits & MF_MOBILE) || !(unit->traits & MF_SELECTABLE) || unit->capturable) {
+            continue;
+        }
+        bool leader = unit->type_id == MT_HUMAN_COMMANDER || unit->type_id == MT_GRAY_COMMANDER;
+        if (native >= 0 ? unit->native_type_id != native : !(unit->traits & MF_ATTACK) || (leader && !commander)) {
+            continue;
+        }
+        cmd.units[cmd.count++] = unit->id;
+    }
+    if (cmd.count) {
+        G_RunTiccmd(0, &cmd);
+        cmd.order  = TC_ORDER;
+        cmd.target = 0;
+        G_RunTiccmd(0, &cmd);
+    }
+}
+
+static void    commission(int button, int quantity) {
+    int money = level.player_resources[0][0];
+    for (int j = 0; j < quantity; ++j) {
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = button});
+    }
+    if (level.player_resources[0][0] != money) {
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
+    }
+}
+
+static void    single_order(mobj_t *unit, ivec2_t cell) {
+    ticcmd_t cmd = {.order = TC_MODE, .target = 1, .count = 1, .units = {unit->id}, .position = fixed3_from_fixed2(fixed2_cell_center(cell), 0)};
+    G_RunTiccmd(0, &cmd);
+    cmd.order  = TC_ORDER;
+    cmd.target = 0;
+    G_RunTiccmd(0, &cmd);
+}
+
+/* the two aircraft groups meet the captives on opposite sides of the
+ * landing zone. The objective requires stealing enough to fund a worker. */
+static void    recover_gorrem(int time) {
+    int aircraft = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->team || unit->hp <= 0) {
+            continue;
+        }
+        if ((time == 40 || time == 70) && (unit->type_id == MT_ORTU || unit->type_id == MT_ZISP)) {
+            single_order(unit, aircraft++ & 1 ? (ivec2_t){118, 42} : (ivec2_t){40, 10});
+        }
+        if (time < 90 || time > 210 || time % 10 || unit->type_id != MT_GORREM || unit->special.link) {
+            continue;
+        }
+        if (time != 90) {
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_DEPLOY, .count = 1, .units = {unit->id}});
+        }
+        if (!unit->special.link && !P_HasMoveOrder(unit)) {
+            single_order(unit, DC_OccupiedPosition(unit).x >= 70 ? (ivec2_t){76, 24} : (ivec2_t){24, 6});
+        }
+    }
+}
+
+static void    meet_commander(int time) {
+    if (time <= 30) {
+        position_squad(DC_TYPE_GRAY_COMMANDER, (ivec2_t){22, 57}, true, false);
+    } else if (time <= 100) {
+        position_squad(DC_TYPE_GRAY_COMMANDER, (ivec2_t){74, 57}, true, false);
+    } else if (time <= 165) {
+        position_squad(DC_TYPE_GRAY_COMMANDER, (ivec2_t){112, 48}, true, false);
+    } else if (time <= 350 && find_actor(6, MT_HUMAN_COMMANDER)) {
+        position_squad(DC_TYPE_GRAY_COMMANDER, (ivec2_t){35, 5}, false, false);
+    }
+}
+
+static void    supply(const Offensive *plan, bool gray, int time, ivec2_t base) {
+    int targets[3] = {0};
+    int count      = 0;
+    for (int k = 0; k < level.resource_vent_count; ++k) {
+        const resourcevent_t *deposit = &level.resource_vents[k];
+        if (!deposit->active || deposit->rate <= 0 || !deposit->amount) {
+            continue;
+        }
+        ivec2_t delta    = ivec2_sub(deposit->cell, base);
+        int     distance = delta.x * delta.x + delta.y * delta.y;
+        if (distance >= 63 * 63) {
+            continue;
+        }
+        int index = count;
+        while (index) {
+            ivec2_t prev = ivec2_sub(level.resource_vents[targets[index - 1]].cell, base);
+            if (prev.x * prev.x + prev.y * prev.y <= distance) {
+                break;
+            }
+            if (index < 3) {
+                targets[index] = targets[index - 1];
+            }
+            --index;
+        }
+        if (index < 3) {
+            targets[index] = k;
+            count += count < 3;
+        }
+    }
+    int workers = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->team || unit->hp <= 0 || unit->native_type_id != (gray ? DC_TYPE_BROZAAR : DC_TYPE_EXPLOITER)) {
+            continue;
+        }
+        int rank = workers++;
+        if (!(time % 10) && rank < count && (unit->harvest.target != targets[rank] || unit->harvest.phase == HARVEST_PHASE_NONE)) {
+            fixed2_t at = level.resource_vents[targets[rank]].attachment;
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_HARVEST, .position = fixed3_from_fixed2(at, 0), .count = 1, .units = {unit->id}});
+        }
+    }
+    if (workers < count && time % 30 == 5 && time < plan->muster) {
+        commission(gray ? DC_UI_BROZAAR : DC_UI_EXPLOITER, 1);
+    }
+}
+
+static void    economy(const Offensive *plan, bool gray, int time, int *vent, ivec2_t base, int infantry, int fighters) {
+    mobj_t *worker = find_actor(0, gray ? MT_SLUG : MT_EXPLOITER);
+    if (!worker && !(time % 20)) {
+        commission(gray ? DC_UI_BROZAAR : DC_UI_EXPLOITER, 1);
+    }
+    if (plan->series == ALIEN && plan->number == 11) {
+        recover_gorrem(time);
+        if (!worker) {
+            return;
+        }
+    }
+    if ((plan->orders & EXPAND) && base.x) {
+        supply(plan, gray, time, base);
+    } else if (worker && base.x) {
+        if (*vent < 0 || !P_VentYields(&level.resource_vents[*vent])) {
+            int best = INT_MAX;
+            *vent    = -1;
+            for (int k = 0; k < level.resource_vent_count; ++k) {
+                resourcevent_t *deposit = &level.resource_vents[k];
+                if (!deposit->active || deposit->rate <= 0 || !deposit->amount) {
+                    continue;
+                }
+                ivec2_t delta    = ivec2_sub(deposit->cell, base);
+                int     distance = delta.x * delta.x + delta.y * delta.y;
+                if (distance < best) {
+                    best  = distance;
+                    *vent = k;
+                }
+            }
+        }
+        if (*vent >= 0 && !(time % 15) && worker->harvest.phase != HARVEST_PHASE_MINING) {
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_HARVEST, .position = fixed3_from_fixed2(level.resource_vents[*vent].attachment, 0), .count = 1, .units = {worker->id}});
+        }
+    }
+    static const int builds[][4] = {
+        {DC_UI_BARRACKS, DC_UI_SCIPOD,   DC_UI_TROOPER_WEAPON, DC_UI_TROOPER_ARMOR},
+        {DC_UI_WARFOLD,  DC_UI_BREEDPOD, DC_UI_GRAY_WEAPON,    DC_UI_GRAY_ARMOR}
+    };
+    int limit = plan->orders & RESEARCH ? 4 : 1;
+    for (int i = 0; i < limit; ++i) {
+        int                            button = builds[gray][i];
+        const StaticProductDefinition *item   = G_ModelProductByUIId(NULL, button);
+        assert(item);
+        if (DC_DependencyAllowed(0, item->row_id) && !DC_PrerequisiteMet(0, item->row_id)) {
+            commission(button, 1);
+            return;
+        }
+    }
+    if (plan->orders & (RESERVES | EXPAND)) {
+        if (fighters < 100) {
+            commission(gray ? DC_UI_GRAY : DC_UI_TROOPER, 10);
+        }
+    } else if (infantry < 60) {
+        commission(gray ? DC_UI_GRAY : DC_UI_TROOPER, 4);
+    }
+}
+
+static void    offensive(RtsGameModel *model, const Offensive *plan, const char *path) {
+    load(model, path);
+    tick(model, 5 * RTS_TICRATE);
+    bool    gray     = plan->series == ALIEN || plan->series == COUNCIL;
+    bool    drones   = plan->series == COUNCIL && plan->number == 3;
+    bool    stores   = plan->series == ALIEN && plan->number == 4;
+    bool    racks    = plan->series == HUMAN && plan->number == 9;
+    bool    retreat  = plan->series == HUMAN && plan->number == 5;
+    int     vent     = -1;
+    ivec2_t base     = {0};
+    for (int time = 0; time < plan->seconds && !G_LevelOutcome(); time += 5) {
+        mobj_t *targets[DC_PLAYER_COUNT] = {0};
+        int     infantry                 = 0;
+        int     fighters                 = 0;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *unit = (mobj_t *)th;
+            if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || (unit->traits & MF_MISSILE) || unit->type_id == MT_DROPSHIP) {
+                continue;
+            }
+            bool center = unit->type_id == MT_EXCOPOD || unit->type_id == MT_ALIEN_MINDHIVE;
+            if (!unit->team) {
+                if ((unit->traits & (MF_MOBILE | MF_ATTACK)) == (MF_MOBILE | MF_ATTACK)) {
+                    ++fighters;
+                }
+                if (unit->native_type_id == (gray ? DC_TYPE_GRAY : DC_TYPE_TROOPER)) {
+                    ++infantry;
+                }
+                if (center) {
+                    base = DC_OccupiedPosition(unit);
+                }
+                continue;
+            }
+            bool city  = unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE;
+            bool drone = drones && unit->team == 7 && unit->type_id == MT_SCID;
+            bool guard = stores && unit->team == 2 && unit->type_id == MT_TROOPER;
+            bool rack  = racks && unit->team == 4 && unit->type_id == MT_FETU;
+            if ((city || drone || guard || rack) && (!targets[unit->team] || center)) {
+                targets[unit->team] = unit;
+            }
+        }
+        if (racks && !targets[1] && !targets[2] && targets[4] && time >= 10 && !(time % 50)) {
+            position_squad(DC_TYPE_TROOPER, (ivec2_t){54, 88}, false, false);
+        }
+        economy(plan, gray, time, &vent, base, infantry, fighters);
+        if (plan->series == ALIEN && plan->number == 11 && !find_actor(0, MT_SLUG)) {
+            tick(model, 5 * RTS_TICRATE);
+            continue;
+        }
+        if (plan->series == ALIEN && plan->number == 3 && time < 100 && !(time % 30)) {
+            position_squad(DC_TYPE_GRAY_COMMANDER, (ivec2_t){94, 10}, true, false);
+        }
+        if (plan->series == ALIEN && plan->number == 8) {
+            meet_commander(time);
+        }
+        if (retreat && !targets[1] && !targets[2]) {
+            position_squad(DC_TYPE_HUMAN_COMMANDER, (ivec2_t){11, 20}, true, false);
+        }
+        if (stores && !time) {
+            position_squad(DC_TYPE_ORTU, (ivec2_t){8, 92}, true, false);
+        }
+        if ((plan->orders & INSPIRE) && !(time % 10)) {
+            mobj_t *commander = find_actor(0, gray ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER);
+            if (commander && commander->ability_charge > DC_INSPIRATION_COST) {
+                G_RunTiccmd(0, &(ticcmd_t){.order = TC_DEPLOY, .count = 1, .units = {commander->id}});
+            }
+        }
+        if (time >= plan->muster && !(time % 15)) {
+            if (retreat && !targets[1] && !targets[2]) {
+                position_squad(-1, (ivec2_t){9, 23}, false, false);
+            }
+            for (const char *team = plan->targets; *team; ++team) {
+                mobj_t *target = targets[*team - '0'];
+                if (target) {
+                    position_squad(-1, DC_OccupiedPosition(target), false, plan->orders & BRING_COMMANDER);
+                    break;
+                }
+            }
+        }
+        tick(model, 5 * RTS_TICRATE);
+    }
+    if (G_LevelOutcome() != OUTCOME_VICTORY) {
+        fprintf(stderr, "failed to complete %s after %d ticks, outcome %d\n", path, leveltime, G_LevelOutcome());
+        abort();
+    }
+    printf("PASS: %s won by production and squad orders at tick %d\n", path, leveltime);
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strncmp(argv[1], "--play=", 7)) {
+        for (unsigned i = 0; i < sizeof(offensives) / sizeof(*offensives); ++i) {
+            const Offensive *plan = &offensives[i];
+            char path[80];
+            snprintf(path, sizeof(path), campaigns[plan->series].path, plan->number);
+            if (!strcmp(strrchr(path, '/') + 1, argv[1] + 7)) {
+                if (plan->series >= AERO && !DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+                    puts("SKIP: Council Wars installation absent");
+                    return 0;
+                }
+                RtsGameModel *model = rts_game_model_create();
+                assert(model);
+                offensive(model, plan, path);
+                rts_game_model_destroy(model);
+                return 0;
+            }
+        }
+        return EXIT_FAILURE;
+    }
     bool          quick = argc == 2 && !strcmp(argv[1], "--quick");
     RtsGameModel *model = rts_game_model_create();
     assert(model && (argc == 1 || quick));
@@ -646,6 +1020,7 @@ int main(int argc, char **argv) {
     openings(model);
     script_progress(model);
     trip_wire(model);
+    wildlife(model);
     found_city(model);
     first_training(model, 0);
     first_training(model, 1);
