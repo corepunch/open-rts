@@ -3624,3 +3624,28 @@ and `test_movement` with dummy SDL video and audio. The
 [campaign report](WAR2_PORTAL.md#two-naval-missions-with-spellcasters)
 separates the staged checks from two full games. Exact frame timing
 against a running Stratagus build and other strategies remain unverified.
+
+## Converging in the Orc 1 starting area (2026-12-18)
+
+**Confirmed in open-rts.** Load MAINDAT entry 193 (archive SHA-256
+`eef9189547acd7171367d0a9dd37fb3f3f246bdd19cb6ce085bef90dd20c0afb`).
+Select the three initial grunts and right-click (25,19), using zero-based
+cells. The second grunt was assigned (25,18), already occupied by the
+peon. In 19 tics its facing switched twelve times between west and
+northwest, including five immediate reversals. From the same opening,
+(27,16) exhausted eight replans and (25,15) still had a moving order
+after 630 tics. The isolated diagonal walk and CD travel times passed.
+
+**Engine adaptation.** The raw destinations from 0x3653c and 0x3668c
+remain intact. To resolve overlaps, prefer the closer approach among
+equidistant land slots and check idle occupancy before committing a
+route. The alternate clicks (25,17) and (26,18) can otherwise shift a
+different slot onto the peon. Keep AI ferry staging separate. Applying
+this preference to every ground order left a soldier behind in
+`test_transport`. The CD's tie-breaking rule remains unknown.
+
+With dummy SDL video and audio, run `test_campaign data/WAR2` for all
+five clicks. All 15 grunts arrive without an immediate facing reversal.
+`test_movement` checks the original formation digests, `test_animation`
+checks 102 travel times and `test_transport` lands all six troops on
+both the free and contested shore.

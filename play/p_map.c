@@ -142,37 +142,52 @@ static bool find_nearest_walkable_cell(const level_t *map, int cls, cell_t wante
     return true;
 }
 
-/* Walkable spot nearest `wanted`: the point itself, else the closest nav node
- * of the class within search_radius nodes. With units != NULL, spots inside another
- * member's reserved goal (same order) are rejected too. */
-static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *units, int unit_count,
-                                  int self_index, uint32_t order_id, fixed2_t wanted,
-                                  fixed_t unit_radius, int search_radius, fixed2_t *out) {
-    if (!out) return false;
-    if (map_circle_walkable(map, cls, wanted, unit_radius, NULL) &&
-        !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
+/* reject another member's reserved goal and, when moving a slot off an
+ * occupied cell, any other stationary unit in the same navigation layer. */
+static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *units, int unit_count, int self_index, uint32_t order_id, fixed2_t wanted, fixed_t unit_radius, int search_radius, const uint8_t *idle, fixed2_t *out) {
+    if (!out) {
+        return false;
+    }
+    if (!idle && map_circle_walkable(map, cls, wanted, unit_radius, NULL) && !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
         *out = wanted;
         return true;
     }
-    ivec2_t node = P_NavNodeAt(map, cls, wanted);
-    int64_t best_d2 = INT64_MAX;
-    bool found = false;
-    fixed2_t best = wanted;
+    ivec2_t  node    = P_NavNodeAt(map, cls, wanted);
+    int64_t  best_d2 = INT64_MAX;
+    bool     found   = false;
+    fixed2_t best    = wanted;
     for (int dy = -search_radius; dy <= search_radius; ++dy) {
         for (int dx = -search_radius; dx <= search_radius; ++dx) {
             fixed2_t at = P_NavNodePoint(map, cls, (ivec2_t){ node.x + dx, node.y + dy });
-            if (!map_circle_walkable(map, cls, at, unit_radius, NULL)) continue;
-            if (position_overlaps_reserved_goal(units, unit_count, self_index, at, unit_radius, order_id))
+            if (!map_circle_walkable(map, cls, at, unit_radius, NULL)) {
                 continue;
-            int64_t d2 = fixed2_distance_squared64(at, wanted);
-            if (d2 < best_d2) {
+            }
+            if (idle && idle[L_Index(map, fixed_floor_int(at.x), fixed_floor_int(at.y))]) {
+                continue;
+            }
+            if (position_overlaps_reserved_goal(units, unit_count, self_index, at, unit_radius, order_id)) {
+                continue;
+            }
+            int64_t d2     = fixed2_distance_squared64(at, wanted);
+            bool    nearer = d2 < best_d2;
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* when two free cells are equally close to the click, enter
+             * from the unit's own side instead of crossing the group. */
+            if (d2 == best_d2 && cls == 1 && units && units[self_index]->move_only) {
+                fixed2_t start = fixed3_xy(units[self_index]->core.position);
+                nearer = fixed2_distance_squared64(at, start) < fixed2_distance_squared64(best, start);
+            }
+#endif
+            if (nearer) {
                 best_d2 = d2;
-                best = at;
-                found = true;
+                best    = at;
+                found   = true;
             }
         }
     }
-    if (!found) return false;
+    if (!found) {
+        return false;
+    }
     *out = best;
     return true;
 }
@@ -372,8 +387,8 @@ void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int unit_count
         if (!P_CheckPosition(map, unit, slot) ||
             position_overlaps_reserved_goal(units, unit_count, i, slot, P_MobjRadius(unit), order_id)) {
             fixed2_t adjusted = P_NavNodePoint(map, cls, P_NavNodeAt(map, cls, destinations ? slot : fixed2_cell_center(goal)));
-            if (!find_nearest_position(map, cls, units, unit_count, i, order_id, adjusted, P_MobjRadius(unit), 8, &adjusted)) {
-                find_nearest_position(map, cls, NULL, 0, -1, 0, adjusted, P_MobjRadius(unit), 8, &adjusted);
+            if (!find_nearest_position(map, cls, units, unit_count, i, order_id, adjusted, P_MobjRadius(unit), 8, NULL, &adjusted)) {
+                find_nearest_position(map, cls, NULL, 0, -1, 0, adjusted, P_MobjRadius(unit), 8, NULL, &adjusted);
             }
             slot = adjusted;
         }
@@ -396,6 +411,16 @@ void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int unit_count
         for (int i = 0; i < unit_count; ++i) {
             if (!ground[i] || (pass == 0) != (i == leader)) continue;
             mobj_t *unit = units[i];
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* an idle unit outside the formation can occupy a translated
+             * slot. Keep its neighbours clear of the other reserved goals. */
+            if (destinations && soft && unit->move_only && P_MobjMoveClass(unit) == 1) {
+                ivec2_t cell = fixed2_cell(slots[i]);
+                if (L_Contains(map, cell.x, cell.y) && soft[L_Index(map, cell.x, cell.y)] && find_nearest_position(map, 1, units, unit_count, i, order_id, slots[i], P_MobjRadius(unit), 8, soft, &slots[i])) {
+                    unit->movement.goal = slots[i];
+                }
+            }
+#endif
             fixed2_t position = fixed3_xy(unit->core.position);
             if (fixed2_distance_squared64(slots[i], position) <= FIXED_LIT_64(0.05 * 0.05)) {
                 unit->movement.goal = slots[i];
