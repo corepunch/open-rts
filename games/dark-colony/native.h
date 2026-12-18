@@ -167,6 +167,13 @@ enum {
 };
 
 enum {
+    DC_UI_TROOPER_WEAPON_2 = 111,
+    DC_UI_TROOPER_ARMOR_2  = 113,
+    DC_UI_GRAY_WEAPON_2    = 100,
+    DC_UI_GRAY_ARMOR_2     = 68,
+};
+
+enum {
     DC_ACTION_SECONDARY = 143,
     DC_ACTION_NAPALM    = 144,
     DC_ACTION_DISEASE   = 145,
@@ -201,6 +208,7 @@ enum {
     DC_INSPIRATION_COST  = 32,
     DC_RESEARCH_TICKS    = 450,
     DC_ARMOR_AIR         = 2,
+    DC_ARMOR_EXTRACTOR   = 6,
     DC_ARMOR_IMMUNE      = 8,
     DC_BOOM_NAPALM       = 10,
     DC_BOOM_LENS         = 11,

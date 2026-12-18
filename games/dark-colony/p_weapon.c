@@ -165,8 +165,8 @@ void DC_TickField(mobj_t *field) {
                     *blocked = *blocked ? *blocked + 1 : 2;
                     *mask |= flag;
                 }
-            } else if (!(field->missile.age & 63) && unit->info && unit->info->armor_class < GAMESTAT_MBULLET_COLS) {
-                int factor = dc_gamestat_mbullet.values[6][unit->info->armor_class] * 256 / 100;
+            } else if (!(field->missile.age & 63) && unit->info && G_ArmorClass(unit) < GAMESTAT_MBULLET_COLS) {
+                int factor = dc_gamestat_mbullet.values[6][G_ArmorClass(unit)] * 256 / 100;
                 int impact = blast->damage[y][x] * 256 / 100;
                 int damage = ((field->missile.damage * factor >> 8) * impact) >> 8;
                 P_DamageMobj(unit, field->target, DC_DefendedDamage(unit, damage));

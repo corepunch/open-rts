@@ -24,7 +24,15 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
     return DC_MissionHash(hash);
 }
 
-bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
+/* EXP vent_check switches the two harvesters to EDPLY and SDPL */
+unsigned G_ArmorClass(const mobj_t *unit) {
+    if ((unit->traits & MF_HARVESTER) && (unit->harvest.phase == HARVEST_PHASE_MINING || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED)) {
+        return DC_ARMOR_EXTRACTOR;
+    }
+    return unit->info ? unit->info->armor_class : 0;
+}
+
+bool     P_IsAlly(const mobj_t *a, const mobj_t *b) {
     if (!a || !b) {
         return false;
     }
@@ -44,7 +52,20 @@ bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
     return a->owner == b->owner || (a->team < DC_PLAYER_COUNT && b->team < DC_PLAYER_COUNT && (level.peace[a->team] & (UINT32_C(0x40000000) >> b->team)));
 }
 
-bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
+/* a city slot can sit across a cliff edge. Keep an existing reachable
+ * firing position instead of chasing the unreachable FIN origin every tic. */
+fixed2_t G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal) {
+    if (!target || (target->traits & MF_MOBILE) || (unit->traits & MF_FLY) || !unit->info || !P_HasMoveOrder(unit) || P_CheckPosition(&level, unit, goal)) {
+        return goal;
+    }
+    const weapondef_t *weapon = P_MobjWeapon(unit, target);
+    if (weapon && fixed2_distance_squared64(unit->movement.goal, goal) <= fixed_sq64(weapon->range)) {
+        return unit->movement.goal;
+    }
+    return goal;
+}
+
+bool     G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
     if (observer->team != DC_TEAM_WILDLIFE || !observer->info || target->team >= DC_PLAYER_COUNT) {
         return false;
     }
@@ -52,7 +73,7 @@ bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
     return fixed2_distance_squared64(fixed3_xy(observer->core.position), fixed3_xy(target->core.position)) <= fixed_sq64(FIXED_FROM_INT(range));
 }
 
-bool G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
+bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
     if (!map->native_data) {
         return false;
     }
@@ -72,7 +93,7 @@ bool G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
     return true;
 }
 
-bool G_UnitCommandable(const mobj_t *unit) {
+bool     G_UnitCommandable(const mobj_t *unit) {
     if (unit->capturable || unit->allegiance == ALLEGIANCE_NEUTRAL) {
         return false;
     }

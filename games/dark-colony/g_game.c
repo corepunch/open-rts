@@ -708,7 +708,7 @@ void DC_ConfigureWeapon(mobjtype_t *actor, int id) {
 
 int  DC_DirectFactor(const mobj_t *attacker, const mobj_t *victim) {
     unsigned type  = attacker->type_id;
-    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    unsigned armor = G_ArmorClass(victim);
     if (type >= NUMMOBJTYPES || !direct_class[type] || armor >= GAMESTAT_MBULLET_COLS) {
         return 256;
     }

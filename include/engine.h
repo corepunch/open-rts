@@ -1895,6 +1895,11 @@ mobj_t *P_AttackTarget(const mobj_t *attacker);
 const weapondef_t *P_MobjWeapon(const mobj_t *attacker, const mobj_t *target);
 /* Whether target lies within attacker's weapon range (see mobjtype_t.footprint). */
 bool P_InAttackRange(const mobj_t *attacker, const mobj_t *target);
+
+/* choose a legal approach when the target's position itself is unsuitable */
+fixed2_t G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal);
+/* current armor category, including units with a deployed form */
+unsigned G_ArmorClass(const mobj_t *unit);
 irect_t P_MobjCells(const mobj_t *unit);
 void P_DamageMobj(mobj_t *target, mobj_t *source, int damage);
 angle_t P_PointToAngle(fixed_t dx, fixed_t dy);
