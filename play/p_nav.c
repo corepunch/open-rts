@@ -29,6 +29,9 @@ struct nav_s {
     uint32_t generation;
     uint64_t *heap;
     int heap_count, heap_capacity;
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool no_effect;
+#endif
 };
 
 static navstats_t stats;
@@ -128,13 +131,21 @@ static bool same_bytes(const uint8_t *snapshot, const uint8_t *now, size_t total
 static bool nav_matches(const level_t *map, const struct nav_s *nav) {
     size_t total = (size_t)map->width * map->height;
     return same_bytes(nav->snap_blocked, map->blocked, total, 0) &&
+#ifdef RTS_MODULE_WARCRAFT_2
+           /* PUDs have no effect layer. Both snapshots represent all 255. */
+           ((!map->cell_effect && nav->no_effect) || same_bytes(nav->snap_effect, map->cell_effect, total, 255)) &&
+#else
            same_bytes(nav->snap_effect, map->cell_effect, total, 255) &&
+#endif
            same_bytes(nav->snap_solid, map->cell_solid, total, 0) &&
            same_bytes(nav->snap_terrain, map->cell_terrain, total, 15);
 }
 
 static void take_snapshot(const level_t *map, struct nav_s *nav) {
     size_t total = (size_t)map->width * map->height;
+#ifdef RTS_MODULE_WARCRAFT_2
+    nav->no_effect = !map->cell_effect;
+#endif
     if (map->blocked) memcpy(nav->snap_blocked, map->blocked, total); else memset(nav->snap_blocked, 0, total);
     if (map->cell_effect) memcpy(nav->snap_effect, map->cell_effect, total); else memset(nav->snap_effect, 255, total);
     if (map->cell_solid) memcpy(nav->snap_solid, map->cell_solid, total); else memset(nav->snap_solid, 0, total);
@@ -458,9 +469,16 @@ bool P_NavPlan(const level_t *map, int move_class, fixed_t radius, fixed2_t from
         if (!found) return false;
         start = node_at(layer->size, seed);
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* the start is in bounds. Reuse this search's validated layer instead
+     * of comparing the whole PUD a second time for the destination. */
+    uint16_t region     = layer->region[L_Index(map, start.x, start.y)];
+    bool     exact_goal = region && passable(map, layer, end.x, end.y) && region == layer->region[L_Index(map, end.x, end.y)] && P_MapCircleWalkable(map, cls, goal, radius, NULL);
+#else
     bool exact_goal = L_Contains(map, end.x, end.y) && passable(map, layer, end.x, end.y) &&
                       P_NavReachable(map, cls, start, end) &&
                       P_MapCircleWalkable(map, cls, goal, radius, NULL);
+#endif
     if (!exact_goal) {
         ivec2_t want = {end.x < 0 ? 0 : end.x >= map->width ? map->width - 1 : end.x,
                         end.y < 0 ? 0 : end.y >= map->height ? map->height - 1 : end.y};
