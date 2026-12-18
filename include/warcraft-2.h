@@ -82,6 +82,24 @@ int W2_Distance(const mobj_t *a, const mobj_t *b);
 void W2_VictoryReset(void);
 bool W2_EliminationUnit(const mobj_t *unit);
 
+/* transient neighbourhoods, in the same order as the thinker list */
+enum { W2_SCAN_WORDS = (MAXCOMMANDUNITS + 63) / 64 };
+typedef struct {
+    uint64_t   bits[W2_SCAN_WORDS];
+    thinker_t *next;
+    int        word;
+    int        slot;
+} w2_scan_t;
+
+void       W2_BeginScan(void);
+void       W2_EndScan(void);
+void       W2_Track(thinker_t *unit);
+void       W2_Relink(int slot, thinker_t *unit);
+void       W2_Nearby(w2_scan_t *scan, fixed2_t at, fixed_t reach, int first, thinker_t *fallback);
+thinker_t *W2_Next(w2_scan_t *scan);
+fixed_t    W2_MaxRadius(void);
+int        W2_TargetMargin(void);
+
 /* Combat (games/warcraft-2/p_combat.c). */
 void     W2_SeedCombat(uint32_t seed);
 uint32_t W2_CombatState(void);

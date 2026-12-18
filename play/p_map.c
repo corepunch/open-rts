@@ -70,7 +70,13 @@ bool P_TryMove(mobj_t *unit, fixed3_t position) {
     if (!(unit->traits & MF_FLY) &&
         !map_circle_walkable(&level, P_MobjMoveClass(unit), to, P_MobjRadius(unit), &from)) return false;
     if (!(unit->traits & MF_FLY)) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        w2_scan_t scan;
+        W2_Nearby(&scan, to, P_MobjRadius(unit) + W2_MaxRadius(), 0, thinkercap.next);
+        for (thinker_t *th; (th = W2_Next(&scan));) {
+#else
         for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+#endif
             if (th->function != P_MobjThinker) continue;
             const mobj_t *other = (const mobj_t *)th;
             if (other == unit || other->remove || other->hp <= 0 || !P_HarvesterDocked(other)) continue;

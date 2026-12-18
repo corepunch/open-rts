@@ -1,5 +1,8 @@
 #include "engine.h"
 #include <stdlib.h>
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 level_t level;
 thinker_t thinkercap;
@@ -17,6 +20,9 @@ void P_AddThinker(thinker_t *thinker) {
     thinker->next = &thinkercap;
     thinkercap.prev->next = thinker;
     thinkercap.prev = thinker;
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_Track(thinker);
+#endif
 }
 
 void P_RemoveThinker(thinker_t *thinker) {
@@ -45,17 +51,30 @@ static void free_thinker(thinker_t *thinker) {
 
 void P_RunThinkers(void) {
     if (!thinkercap.next) P_InitThinkers();
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_BeginScan();
+    int slot = 0;
+#endif
     thinker_t *th = thinkercap.next;
     while (th != &thinkercap) {
         if (!th->function) {
             thinker_t *next = th->next;
+#ifdef RTS_MODULE_WARCRAFT_2
+            W2_Relink(slot++, NULL);
+#endif
             free_thinker(th);
             th = next;
         } else {
             th->function((mobj_t *)th);
+#ifdef RTS_MODULE_WARCRAFT_2
+            W2_Relink(slot++, th);
+#endif
             th = th->next;
         }
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_EndScan();
+#endif
 }
 
 void P_FreeThinkers(void) {
