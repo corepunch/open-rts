@@ -8514,3 +8514,90 @@ The AERO01 route dispatches three starting scouts to separate hives and
 uses the resulting scripted reinforcements. The player has no city there.
 The order tests are native simulations. WASM startup coverage is measured
 separately. The original CW CD runtime remains unverified.
+
+### Krusty scheduling, task goals and sight
+
+These results use the Russian DC.EXE and the English EXP.EXE identified
+in [combined campaigns](#combined-campaigns-combat-and-multiplayer-2026-12-18).
+The following addresses are EXP virtual addresses unless marked otherwise.
+
+**Confirmed.** `ai_init` at 0x424b05 sets the owner cursor to zero.
+`ai_tick` at 0x424da1 visits every enabled player on native clock 4.
+Thereafter each multiple of four advances the cursor modulo eight,
+including inactive slots. An enabled owner gets a turn every 32 native
+clocks. This corrects the earlier assumption that every owner thinks
+every four engine ticks. `ai_player_tick` at 0x424c23 makes a weighted
+random draw per task. The Krusty descriptor at 0x4a0d90 points to the
+single pair at 0x4a0d80, `ai_task_eval` (0x468b19, weight 1) and
+`ai_task_run` (0x468d78). Initialization at 0x468c13 sets up attack,
+defense, capture and scouting, then loads the default goals at 0x477894.
+
+**Confirmed.** `dgoals` at 0x4aeaa0 (EXP file offset 0xac6a0) has
+18 twelve-byte records, each with a predicate, action and argument.
+The argument words in the Russian executable at file offset 0x81a30
+match. Run these commands on the supplied files to inspect the two tables.
+
+```sh
+od -Ax -tx4 -j 0xac6a0 -N 216 EXP.EXE
+od -Ax -tx4 -j 0x81a30 -N 216 DC.EXE
+```
+
+The arguments are `8 1 0 5 1 3 10 2 15 4 2 20 7 6 30 5 200 0`.
+`general_run` at 0x478fa0 combines the four rosters and pending orders.
+`satisfy_build_goals` at 0x478f18 runs the action for the first unsatisfied
+goal. `is_exploiter` and `done_exploiter` at 0x47725f and 0x4772a6
+request one and then two workers. `is_troops` at 0x477570 compares slots
+0, 2, 3, 4 and 5 against 5, 10, 15, 20, 30 and 200, subject to the troop
+limit. `ai_get_type` at 0x4771ef maps 8–15 to 0–7, 49/50 to 7, 41/42
+to 1, and other types above 15 to 8. `done_troops` at 0x4775f3 uses
+default weights 1, 2, 1, 2, 4, 2, excluded, 4 in slot order and selects
+the first minimum by DEPEND row. Script messages at 0x468e78 change
+individual weights.
+
+`is_building` and `done_building` at 0x47735a and 0x477407 select a
+race-specific DEPEND row using `building_depend` at 0x4aea58. The pairs
+in table order are (1,15), (3,17), (5,19), (2,16), (4,18), (6,20),
+(67,41), (69,43) and (0,14). The first goal uses index 8. Two pairs
+are research in the installed data. `dep_check_building` at 0x44e4be
+checks class zero and the slot flag at player +0xc14, also read by
+`dep_building_exists` at 0x44e46a. The presence of those two indices
+alone does not establish that the AI buys both upgrades.
+
+**Confirmed.** `ai_compute_zones` at 0x477bd9 scans 800 actors. At
+0x477eec–0x478041 it uses four bytes per actor at AI +0x1202 for the last
+seen X, Y, type and team. Looking at the old location can clear a stale
+entry. `init_zone_locations` at 0x47849a builds 18-byte zone records,
+follows the PTH next hops at map +0x884a8 and searches around the integer
+centroid, Y before X, up to radius 99. The PTH file has 256 by 256 next
+hops followed by one zone byte per cell in simulation row order.
+
+`get_threat` at 0x479b42 expands the route through neighboring zones.
+`compute_army_strength` at 0x47a21d uses MBULLET class factors, a
+multiplier of 25 and an air denominator of 50. `krusty_attack_think`
+at 0x47a7e9 extends the station frontier by three zones. The comparison
+at 0x47a3b3 weighs reachable threats, conflict and unarmed targets.
+0x47af73 registers two attack groups. 0x47ad3b compares the per-class
+counts multiplied by the one-based group number, then group sizes.
+`scout_priority` at 0x47c083 gives an empty scouting group an extra
+1000. `scout_handle` at 0x47c0fe uses a vent on a quarter of draws,
+selecting among live vents with a low-byte threshold of 256 divided by
+the running count. Another path searches passable random cells.
+
+**Implemented and tested.** In a cityless campaign raid the team now
+uses its own shared vision for mobile targets. Fixed type 47/48
+installations remain objectives even when the actor carries a movement
+flag. HTRAIN3 has one at (24,18). If no objective is known, one idle
+attacker scouts. The choice of the fastest available attacker and the
+retry bound of one random-table cycle are port decisions. The scout
+samples native owner slots at the existing engine think cadence.
+`test_campaign --quick` isolates the raid, checks that a second pass
+does not consume another draw and then shares vision with the raiders.
+
+**Limitations.** The faction openings, economic orders, defense and
+ordinary waves still use the shared planner. A trial replacement using
+the default goals and a partial zone planner changed training outcomes
+and failed several established assault routes. Both a direct march
+toward unseen actors and sending an entire wave to a randomly chosen
+scouting cell are unreliable substitutes for the original group logic.
+Full intelligence records, attack groups and retail dispatch timings
+remain unverified in a live retail match.

@@ -37,13 +37,19 @@ builds ladders. Dark Colony keeps its own hooks (custom purchase queue).
 | KKnD | all, including research | one table of `{Survivor id, Mutant id, count}` (ids do not pair by parity past row 43); faction read from the owner's units | a Drill Rig goal buys a Mobile Derrick when there is none to deploy (`kk_ai_owned` / `kk_ai_purchase`); research hook only fires for products with a tech level, none in `products.inc` today |
 | 7th Legion | economy, production, defense, attack | single ladder off the Mobile Base | |
 
-Scheduling mirrors DC.EXE: an owner thinks once per `AI_THINK_INTERVAL_TICKS`
-(4) ticks, staggered per owner. Per think: census → economy (idle harvesters to
-free vents) → production (ladder; a goal that is merely short of credits stops
-the scan so cheap goals cannot starve it; at most two goals bought per think) →
-defense (rally idle fighters on intruders within `AI_DEFENSE_RADIUS`) → attack
-(wait for the plan's minimum idle army and the wave interval, then send up to
-the cap at the nearest enemy base, falling back to any enemy object).
+The shared scheduler staggers owners and normally thinks every
+`AI_THINK_INTERVAL_TICKS` (4) simulation ticks per owner. Each turn starts
+with a census and assigns idle harvesters to free vents. Production buys
+up to two goals, waiting for credits before considering cheaper items.
+Defense rallies idle fighters within `AI_DEFENSE_RADIUS`. Attack waits
+for the plan's minimum idle army and wave interval, then sends up to the
+cap toward the nearest enemy base or another available objective.
+
+Dark Colony uses a separate rule for campaign groups without a city.
+They keep scripted patrols and scout when no objective is known.
+[The original owner schedule](DC_EXE_FINDINGS.md#krusty-scheduling-task-goals-and-sight)
+uses a different clock. Only the cityless scouting decision samples
+those original slots.
 
 Inspection for tests and tools: `AiStats` per owner (`P_AiStats`), an event ring
 (`P_AiPollEvent`: purchase, harvest assignment, defense rally, wave) and

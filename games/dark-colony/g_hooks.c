@@ -44,12 +44,12 @@ bool     P_IsAlly(const mobj_t *a, const mobj_t *b) {
         return false;
     }
     if (level.native_data && a->team < DC_PLAYER_COUNT && b->team < DC_PLAYER_COUNT && level.peace[a->team]) {
-        return (level.peace[a->team] & (UINT32_C(0x40000000) >> b->team)) != 0;
+        return (level.peace[a->team] & (DC_PLAYER_SIGHT >> b->team)) != 0;
     }
     if (!netgame && !level.player_teams) {
         return P_AreAllegiancesAllied(a->allegiance, b->allegiance);
     }
-    return a->owner == b->owner || (a->team < DC_PLAYER_COUNT && b->team < DC_PLAYER_COUNT && (level.peace[a->team] & (UINT32_C(0x40000000) >> b->team)));
+    return a->owner == b->owner || (a->team < DC_PLAYER_COUNT && b->team < DC_PLAYER_COUNT && (level.peace[a->team] & (DC_PLAYER_SIGHT >> b->team)));
 }
 
 /* a city slot can sit across a cliff edge. Keep an existing reachable
