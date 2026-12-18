@@ -6,8 +6,101 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #include "info.h"
+
+/* DOS resource names are case insensitive. Only walk directories on
+ * a miss. Keep the requested path intact for saves and scenario IDs. */
+static const char *case_path(const char *requested) {
+    enum { PATH_CAPACITY = 1536 };
+    static _Thread_local char resolved[PATH_CAPACITY];
+    if (!requested || !*requested || strlen(requested) >= sizeof(resolved)) {
+        return NULL;
+    }
+    char path[PATH_CAPACITY];
+    strcpy(path, requested);
+    char *start = path + (path[0] == '/');
+    while (*start) {
+        char *end = strchr(start, '/');
+        if (end) {
+            *end = 0;
+        }
+        if (access(path, R_OK) != 0) {
+            size_t prefix = (size_t)(start - path);
+            if (prefix) {
+                memcpy(resolved, path, prefix);
+                resolved[prefix] = 0;
+            }
+            DIR *dir = opendir(prefix ? resolved : ".");
+            if (!dir) {
+                return NULL;
+            }
+            int            matches = 0;
+            struct dirent *entry;
+            while ((entry = readdir(dir))) {
+                if (!strcasecmp(entry->d_name, start)) {
+                    memcpy(start, entry->d_name, strlen(start));
+                    ++matches;
+                }
+            }
+            closedir(dir);
+            if (matches != 1) {
+                return NULL;
+            }
+        }
+        if (!end) {
+            break;
+        }
+        *end  = '/';
+        start = end + 1;
+    }
+    strcpy(resolved, path);
+    return resolved;
+}
+
+/* an extracted installation keeps Council Wars below EXP. Only probe
+ * shared lookup names here. The language-specific banks use explicit EXP paths. */
+const char        *W_AlternatePath(const char *requested) {
+    const char *found = case_path(requested);
+    if (found || !requested) {
+        return found;
+    }
+    const char *relative = NULL;
+    for (const char *p = requested; p && *p;) {
+        if (!strncasecmp(p, "SCENARIO/", 9) || !strncasecmp(p, "ANIMATE/", 8) || !strncasecmp(p, "SPRITES/", 8) || !strcasecmp(p, "GAMESTAT/HXSCENE.TXT") || !strcasecmp(p, "GAMESTAT/GXSCENE.TXT")) {
+            relative = p;
+            break;
+        }
+        const char *slash = strchr(p, '/');
+        p = slash ? slash + 1 : NULL;
+    }
+    if (!relative) {
+        const char *dot = strrchr(requested, '.');
+        if (!dot || (strcasecmp(dot, ".RMP") && strcasecmp(dot, ".RGB") && strcasecmp(dot, ".GIF"))) {
+            return NULL;
+        }
+        relative = strrchr(requested, '/');
+        relative = relative ? relative + 1 : requested;
+    }
+    int prefix = (int)(relative - requested);
+    if (prefix >= 4 && !strncasecmp(relative - 4, "EXP/", 4)) {
+        return NULL;
+    }
+    char path[1536];
+    int  length = snprintf(path, sizeof(path), "%.*sEXP/%s", prefix, requested, relative);
+    return length > 0 && length < (int)sizeof(path) ? case_path(path) : NULL;
+}
+
+const char        *DC_AssetPath(const char *path) {
+    if (path && access(path, R_OK) != 0) {
+        const char *found = W_AlternatePath(path);
+        if (found) {
+            return found;
+        }
+    }
+    return path;
+}
 
 static const char *dependency_name(const char *dependency) {
     char *stem = M_Upper(M_va("%.8s", dependency));
@@ -17,7 +110,7 @@ static const char *dependency_name(const char *dependency) {
     return M_va("SPRITES/%s.SPR", stem);
 }
 
-static bool asset_exists(const char *path) { return path && access(path, R_OK) == 0; }
+static bool asset_exists(const char *path) { return path && access(DC_AssetPath(path), R_OK) == 0; }
 
 /* JUNGLE.BTS and ATLANTIS.BTS store the team slots 138..143 as a (0,63,0)
  * placeholder, whereas 225 SPR files and the retail JUNGLE/DESERT/PALETTE

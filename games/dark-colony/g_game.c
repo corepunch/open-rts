@@ -758,7 +758,7 @@ void G_InitGame(void) {
 
 bool G_DoLoadLevel(const char *path, level_t *out) {
     if (!load_dark_colony_map(path, out)) return false;
-    char *canonical = realpath(path, NULL);
+    char *canonical = realpath(DC_AssetPath(path), NULL);
     const char *map_path = canonical;
 #if defined(__wasi__) && defined(ENOTCAPABLE)
     /* A read-only preopen can allow loading a map but deny the readlink
@@ -782,9 +782,14 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
     DC_InitAlliances(out);
     char root[1024];
     snprintf(root, sizeof(root), "%s", path);
-    char *scenario = strstr(root, "/SCENARIO/");
-    if (!scenario) scenario = strstr(root, "/scenario/");
+    char *scenario = strchr(root, '/');
+    while (scenario && strncasecmp(scenario, "/SCENARIO/", 10)) {
+        scenario = strchr(scenario + 1, '/');
+    }
     if (scenario) {
+        if (scenario - root >= 4 && !strncasecmp(scenario - 4, "/EXP", 4)) {
+            scenario -= 4;
+        }
         *scenario = '\0';
         if (!DC_LoadWeapons(out, root)) { P_FreeLevel(out); return false; }
     }

@@ -18,6 +18,7 @@
 #include "info.h"
 #include "dark-colony.h"
 #include "gamestat.h"
+#include "dc_local.h"
 #include <ctype.h>
 #include <math.h>
 
@@ -76,7 +77,7 @@ static char *next_line(char **cursor) {
 static bool read_optional(const char *root, const char *name, blob_t *out) {
     char path[1024];
     M_PathJoin(path, sizeof(path), root, name);
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = fopen(DC_AssetPath(path), "rb");
     if (!fp) return false;
     fclose(fp);
     return W_ReadFile(path, out);
@@ -207,16 +208,102 @@ void DC_PlayNarration(const char *root, const char *name) {
     W_FreeFile(&wav);
 }
 
+/* EXP 0x442de5 and 0x442e73 start at track two, the first audio
+ * track on the mixed-mode disc. The drive plays to the end of the CD.
+ * Keep the archive PCM lossless, mixing one stereo pair per two frames. */
+enum { FIRST_TRACK = 2, LAST_TRACK = 5, CD_RATE = 44100, CD_BLOCK = 1024 };
+
+static struct {
+    FILE    *source;
+    char     folder[1024];
+    uint32_t remaining;
+    int      number;
+} disc;
+
+void        G_StopMusic(void)                         {
+    if (disc.source) {
+        fclose(disc.source);
+    }
+    memset(&disc, 0, sizeof(disc));
+    I_ClearMusic();
+}
+
+static bool next_track(void)                          {
+    if (disc.source) {
+        fclose(disc.source);
+        disc.source = NULL;
+    }
+    for (int i = FIRST_TRACK; i <= LAST_TRACK; ++i) {
+        disc.number = disc.number < LAST_TRACK ? disc.number + 1 : FIRST_TRACK;
+        char path[1100];
+        snprintf(path, sizeof(path), "%s/MUSIC/TRACK%02d.WAV", disc.folder, disc.number);
+        FILE *file = fopen(DC_AssetPath(path), "rb");
+        if (!file) {
+            continue;
+        }
+        /* the disc importer emits canonical 44-byte PCM WAV headers */
+        uint8_t h[44];
+        if (fread(h, 1, sizeof(h), file) == sizeof(h) && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVEfmt ", 8) && read_u32_le(h + 16) == 16 && read_u16_le(h + 20) == 1 && read_u16_le(h + 22) == 2 && read_u32_le(h + 24) == CD_RATE && read_u16_le(h + 34) == 16 && !memcmp(h + 36, "data", 4)) {
+            uint32_t bytes = read_u32_le(h + 40);
+            if (bytes && !(bytes % 8) && !fseek(file, 0, SEEK_END) && ftell(file) == 44ll + bytes && !fseek(file, 44, SEEK_SET)) {
+                disc.source    = file;
+                disc.remaining = bytes / 8;
+                return true;
+            }
+        }
+        fclose(file);
+    }
+    disc.folder[0] = 0;
+    return false;
+}
+
+void        G_UpdateMusic(const level_t *map)          {
+    if (!disc.folder[0]) {
+        return;
+    }
+    if (!map || map->outcome != OUTCOME_NONE) {
+        G_StopMusic();
+        return;
+    }
+    int space = I_MusicSpace();
+    while (space > 0) {
+        if (!disc.remaining && !next_track()) {
+            break;
+        }
+        int     frames = space < CD_BLOCK ? space : CD_BLOCK;
+        int16_t pcm[CD_BLOCK * 4];
+        if ((uint32_t)frames > disc.remaining) {
+            frames = (int)disc.remaining;
+        }
+        if (fread(pcm, 8, frames, disc.source) != (size_t)frames) {
+            G_StopMusic();
+            return;
+        }
+        for (int i = 0; i < frames * 2; ++i) {
+            int k = (i / 2) * 4 + (i & 1);
+            pcm[i] = (int16_t)(((int16_t)SDL_SwapLE16(pcm[k]) + (int16_t)SDL_SwapLE16(pcm[k + 2])) / 2);
+        }
+        I_QueueMusic(pcm, frames);
+        disc.remaining -= frames;
+        space          -= frames;
+    }
+}
+
 static void dc_sound_level_start(const level_t *map, const char *root) {
     for (int type = 0; type < DC_NUMBLOCKTYPES; ++type)
         for (int tod = 0; tod < 2; ++tod) {
             sfxinfo_t *group = S_Sfx(ambience[type][tod]);
             if (group) *group = (sfxinfo_t){0};
         }
+    G_StopMusic();
     ambient_a = ambient_b = alert_unit = alert_base = 0;
     bank = &standard;
     if (!map) return;
     if (DC_CouncilMap(map->map_path)) {
+        if (root && strlen(root) < sizeof(disc.folder)) {
+            strcpy(disc.folder, root);
+            disc.number = FIRST_TRACK - 1;
+        }
         if (!council_checked) {
             council_checked = true;
             council_ready = load_sound2(root, &council) && load_slist(root, &council);
@@ -262,7 +349,9 @@ static void dc_sound_level_start(const level_t *map, const char *root) {
 }
 
 static int weapon_sound(const mobj_t *actor) {
-    if (actor->native_type_id >= GAMESTAT_UNIT_COUNT) return -1;
+    if (actor->native_type_id >= GAMESTAT_UNIT_COUNT) {
+        return DC_CouncilGunSound(actor->native_type_id);
+    }
     const DcGamestatUnit *type = &dc_gamestat_units[actor->native_type_id];
     int weapon = type->values[GAMESTAT_UNIT_WEAPON0 + DC_WeaponLevel(actor)];
     if (weapon < 0) weapon = type->values[GAMESTAT_UNIT_WEAPON0];

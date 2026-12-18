@@ -6,7 +6,23 @@
 /* a pickup carries an existing actor ID in the payload count word */
 enum { DC_PICKUP = -1, DC_PICKUP_GROUP = 3 };
 
+enum { DC_MEDAL_COUNT = 6 };
+
+typedef struct {
+    uint32_t kills;
+    uint16_t experience;
+    uint8_t  rank;
+    uint8_t  medals;
+    uint32_t krusty;
+} dc_career_t;
+
+bool           DC_KrustyEconomy(const level_t *map);
+bool           DC_AiPlan(const level_t *map, int owner, int difficulty, AiPlan *out);
+void           DC_NextCareer(const char *map, dc_career_t career);
+dc_career_t    DC_Debrief(bool victory, int scene);
+int            DC_CommanderType(int team, int type);
 const uint8_t *DC_ArmyWeights(const level_t *map, int owner);
+int            DC_CouncilGunSound(unsigned type);
 bool           DC_InitialDependency(int team, int row);
 bool           DC_BasePosition(int team, fixed3_t *out);
 bool           DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell);

@@ -1,22 +1,31 @@
 #include "dark-colony.h"
 #include "gamestat.h"
 #include "info.h"
+#include "dc_local.h"
 #include <ctype.h>
 #include <strings.h>
 
 /* Keep the original table intact even in a combined installation. Only
  * expansion maps consume the additional rows of the DC_TYPE_COUNCIL_COUNT-entry retail file. */
+static uint8_t gun_sound[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
+
 static const char *council_table(const char *path) {
     if (!path) return NULL;
-    const char *dir = strstr(path, "/SCENARIO/AEROGEN/");
-    if (!dir) dir = strstr(path, "/SCENARIO/COUNCIL/");
-    if (!dir) return NULL;
-    return M_va("%.*s/EXP/GAMESTAT/GAMESTAT.TXT", (int)(dir - path), path);
+    for (const char *dir = strchr(path, '/'); dir; dir = strchr(dir + 1, '/')) {
+        if (!strncasecmp(dir, "/SCENARIO/AEROGEN/", 18) || !strncasecmp(dir, "/SCENARIO/COUNCIL/", 18)) {
+            int length = (int)(dir - path);
+            if (length >= 4 && !strncasecmp(dir - 4, "/EXP", 4)) {
+                length -= 4;
+            }
+            return M_va("%.*s/EXP/GAMESTAT/GAMESTAT.TXT", length, path);
+        }
+    }
+    return NULL;
 }
 
 bool DC_CouncilMap(const char *path) {
     const char *table = council_table(path);
-    FILE *file = table ? fopen(table, "r") : NULL;
+    FILE *file = table ? fopen(DC_AssetPath(table), "r") : NULL;
     if (!file) return false;
     int count;
     bool ok = fscanf(file, "%d", &count) == 1 && count == DC_TYPE_COUNCIL_COUNT;
@@ -32,13 +41,20 @@ uint16_t DC_CouncilActor(int native_type) {
     return MT_NULL;
 }
 
+int  DC_CouncilGunSound(unsigned type) {
+    if (type < GAMESTAT_UNIT_COUNT || type >= DC_TYPE_COUNCIL_COUNT || !gameinfo || gameinfo->sprite_count != NUM_COUNCIL_SPRITES) {
+        return -1;
+    }
+    return (int)gun_sound[type - GAMESTAT_UNIT_COUNT] - 1;
+}
+
 bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors, int count) {
     game->state_count = NUM_DC_STATES;
     game->sprite_count = NUMSPRITES;
     game->mobj_type_count = NUMMOBJTYPES;
     const char *table = council_table(path);
     if (!table) return true;
-    FILE *file = fopen(table, "r");
+    FILE *file = fopen(DC_AssetPath(table), "r");
     if (!file) return errno == ENOENT;
 
     /* the last twelve actors follow the expansion table. Four prototypes
@@ -78,6 +94,14 @@ bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors,
         actor->sight.day = day;
         actor->sight.night = night;
         DC_ConfigureWeapon(actor, weapon);
+        unsigned slot = native_type - GAMESTAT_UNIT_COUNT;
+        gun_sound[slot] = 0;
+        for (int i = 0; i < GAMESTAT_WEAPON_COUNT; ++i) {
+            if (dc_gamestat_weapons[i].id == weapon) {
+                gun_sound[slot] = (uint8_t)(dc_gamestat_weapons[i].sound + 1);
+                break;
+            }
+        }
     }
     ok = ok && !ferror(file) && row == expected && index == count;
     fclose(file);

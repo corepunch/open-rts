@@ -500,7 +500,7 @@ static bool load_font(dc_hud_t *h, const char *data_root) {
 static bool load_script(dc_hud_t *h, const char *data_root) {
     char path[1024], line[512];
     M_PathJoin(path, sizeof(path), data_root, "INTRFACE/MAINE");
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(DC_AssetPath(path), "r");
     if (!file) return false;
     int bright_pushed = 0, bright_highlight = 0;
     /* The brightness lines may follow a control that uses them. */
