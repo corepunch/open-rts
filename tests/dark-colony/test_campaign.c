@@ -643,6 +643,18 @@ static void    wildlife(RtsGameModel *model) {
     assert(find_actor(0, MT_CITY_TOWER));
     assert(find_actor(3, MT_PIMPTOWR) && find_actor(4, MT_PIMPTOWR) && find_actor(6, MT_PIMPTOWR));
     puts("PASS: COUN04 native wildlife registration and replacement, AERO08 tower changes");
+
+    /* the Breed Pod at (15,66) sits across an impassable edge */
+    load(model, "SCENARIO/COUNCIL/COUN08.MAP");
+    mobj_t *attacker = find_actor(1, MT_TROOPER);
+    mobj_t *pod      = find_actor(0, MT_ALIEN_MINDHIVE2);
+    assert(attacker && pod);
+    fixed2_t center = fixed3_xy(pod->core.position);
+    assert(!P_CheckPosition(&level, attacker, center));
+    assert(P_MoveUnitTo(&level, attacker, center));
+    assert(!fixed2_equal(attacker->movement.goal, center));
+    assert(fixed2_equal(G_AttackApproach(attacker, pod, center), attacker->movement.goal));
+    puts("PASS: COUN08 keeps the reachable firing position for a blocked city slot");
 }
 
 static void    trip_wire(RtsGameModel *model) {
@@ -691,6 +703,7 @@ enum {
     INSPIRE         = 4,
     RESERVES        = 8,
     EXPAND          = 16,
+    SECOND_TIER     = 32,
 };
 
 typedef struct {
@@ -704,28 +717,32 @@ typedef struct {
 
 static const Offensive offensives[] = {
     {HUMAN,    3, "2",   165,  780, BRING_COMMANDER | RESEARCH},
+    {HUMAN,    4, "2",   430, 2070, EXPAND | INSPIRE | SECOND_TIER},
     {HUMAN,    5, "21",  270, 2750, RESEARCH | INSPIRE | RESERVES},
     {HUMAN,    7, "23",  345, 1950, RESEARCH | INSPIRE | EXPAND},
-    {HUMAN,    9, "124", 345, 1950, RESEARCH | INSPIRE | EXPAND},
+    {HUMAN,    9, "124", 240, 3675, RESEARCH | INSPIRE | EXPAND},
     {HUMAN,   10, "2",   270, 1100, RESEARCH},
+    {HUMAN,   12, "21",  230, 2300, RESEARCH | INSPIRE | EXPAND},
     {HUMAN,   13, "132", 270, 1700, ASSAULT},
     {ALIEN,    3, "1",   345, 1950, RESEARCH | INSPIRE | EXPAND},
     {ALIEN,    4, "12",  270, 1700, RESEARCH},
     {ALIEN,    6, "2",   270, 1700, ASSAULT},
-    {ALIEN,    7, "271", 105, 1450, BRING_COMMANDER | INSPIRE},
+    {ALIEN,    7, "271", 270, 1900, RESEARCH | INSPIRE | EXPAND},
     {ALIEN,    8, "7",   555, 1300, RESERVES},
     {ALIEN,   11, "1",   390, 1550, RESERVES},
     {ALIEN,   13, "21",  195, 1650, ASSAULT},
     {ALIEN,   15, "421", 195, 1750, ASSAULT},
+    {AERO,     1, "234",   0, 3100, ASSAULT},
     {AERO,     2, "234", 195, 1660, ASSAULT},
-    {AERO,     5, "23",  195, 1800, ASSAULT},
-    {AERO,     6, "217", 270, 1700, RESEARCH},
+    {AERO,     5, "23",  285, 2010, RESEARCH | INSPIRE | EXPAND},
+    {AERO,     6, "217", 390, 2950, RESEARCH | INSPIRE | EXPAND},
     {AERO,     7, "243", 195, 1900, ASSAULT},
     {COUNCIL,  1, "17",  195, 1660, ASSAULT},
     {COUNCIL,  2, "1",   165,  900, BRING_COMMANDER | RESEARCH},
     {COUNCIL,  3, "712", 195, 1550, ASSAULT},
     {COUNCIL,  5, "52",  195, 1900, ASSAULT},
     {COUNCIL,  6, "142", 195, 1550, ASSAULT},
+    {COUNCIL,  7, "574", 265, 4200, EXPAND | INSPIRE},
 };
 
 static void    position_squad(int native, ivec2_t cell, bool passive, bool commander) {
@@ -759,8 +776,8 @@ static void    commission(int button, int quantity) {
     }
 }
 
-static void    single_order(mobj_t *unit, ivec2_t cell) {
-    ticcmd_t cmd = {.order = TC_MODE, .target = 1, .count = 1, .units = {unit->id}, .position = fixed3_from_fixed2(fixed2_cell_center(cell), 0)};
+static void    single_order(mobj_t *unit, ivec2_t cell, bool passive) {
+    ticcmd_t cmd = {.order = TC_MODE, .target = passive, .count = 1, .units = {unit->id}, .position = fixed3_from_fixed2(fixed2_cell_center(cell), 0)};
     G_RunTiccmd(0, &cmd);
     cmd.order  = TC_ORDER;
     cmd.target = 0;
@@ -777,7 +794,7 @@ static void    recover_gorrem(int time) {
             continue;
         }
         if ((time == 40 || time == 70) && (unit->type_id == MT_ORTU || unit->type_id == MT_ZISP)) {
-            single_order(unit, aircraft++ & 1 ? (ivec2_t){118, 42} : (ivec2_t){40, 10});
+            single_order(unit, aircraft++ & 1 ? (ivec2_t){118, 42} : (ivec2_t){40, 10}, true);
         }
         if (time < 90 || time > 210 || time % 10 || unit->type_id != MT_GORREM || unit->special.link) {
             continue;
@@ -786,7 +803,7 @@ static void    recover_gorrem(int time) {
             G_RunTiccmd(0, &(ticcmd_t){.order = TC_DEPLOY, .count = 1, .units = {unit->id}});
         }
         if (!unit->special.link && !P_HasMoveOrder(unit)) {
-            single_order(unit, DC_OccupiedPosition(unit).x >= 70 ? (ivec2_t){76, 24} : (ivec2_t){24, 6});
+            single_order(unit, DC_OccupiedPosition(unit).x >= 70 ? (ivec2_t){76, 24} : (ivec2_t){24, 6}, true);
         }
     }
 }
@@ -897,7 +914,17 @@ static void    economy(const Offensive *plan, bool gray, int time, int *vent, iv
             return;
         }
     }
-    if (plan->orders & (RESERVES | EXPAND)) {
+    if (plan->series == COUNCIL && plan->number == 7) {
+        if (fighters < 100) {
+            commission(DC_UI_SYDEMON, 10);
+        }
+        if (time > 1800 && !(time % 20)) {
+            commission(DC_UI_GRAY, 3);
+        }
+    } else if (plan->orders & (RESERVES | EXPAND)) {
+        if ((plan->orders & SECOND_TIER) && fighters >= 17 && time < plan->muster && level.player_resources[0][0] < 2100) {
+            return;
+        }
         if (fighters < 100) {
             commission(gray ? DC_UI_GRAY : DC_UI_TROOPER, 10);
         }
@@ -906,9 +933,76 @@ static void    economy(const Offensive *plan, bool gray, int time, int *vent, iv
     }
 }
 
+/* AERO01 has no player city. Each of the three starting Troopers scouts
+ * a different hive. Keep the commander safe and let nearby medics stop. */
+static void    discover_hives(RtsGameModel *model) {
+    tick(model, 7 * RTS_TICRATE);
+    static const int sides[]   = {3, 2, 4};
+    uint32_t         scouts[3] = {0};
+    int              count     = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap && count < 3; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function == P_MobjThinker && !unit->team && unit->type_id == MT_TROOPER) {
+            scouts[count++] = unit->id;
+        }
+    }
+    assert(count == 3);
+    for (int time = 0; time < 3100 && !G_LevelOutcome(); time += 5) {
+        ivec2_t hives[DC_PLAYER_COUNT] = {0};
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            const mobj_t *unit = (const mobj_t *)th;
+            if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->team < 2 || unit->team > 4 || unit->type_id < MT_EXCOPOD || unit->type_id > MT_ALIEN_RSCHIVE) {
+                continue;
+            }
+            if (!hives[unit->team].x || unit->type_id == MT_ALIEN_MINDHIVE) {
+                hives[unit->team] = DC_OccupiedPosition(unit);
+            }
+        }
+        if (!(time % 30) && time < 165) {
+            for (int i = 0; i < count; ++i) {
+                mobj_t *scout = P_MobjById(scouts[i]);
+                if (scout && scout->hp > 0) {
+                    single_order(scout, hives[sides[i]], true);
+                }
+            }
+        }
+        if (!(time % 15)) {
+            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                mobj_t *unit = (mobj_t *)th;
+                if (th->function != P_MobjThinker || unit->remove || unit->team || unit->hp <= 0 || !(unit->traits & MF_MOBILE) || !(unit->traits & MF_SELECTABLE) || unit->type_id == MT_HUMAN_COMMANDER || unit->id == scouts[0] || unit->id == scouts[1] || unit->id == scouts[2]) {
+                    continue;
+                }
+                int target = 0;
+                int best   = INT_MAX;
+                for (int i = 2; i <= 4; ++i) {
+                    if (!hives[i].x) {
+                        continue;
+                    }
+                    ivec2_t delta    = ivec2_sub(DC_OccupiedPosition(unit), hives[i]);
+                    int     distance = delta.x * delta.x + delta.y * delta.y;
+                    if (distance < best) {
+                        best   = distance;
+                        target = i;
+                    }
+                }
+                if (target && (unit->type_id != MT_MEDI_CRAFT || best >= 56)) {
+                    single_order(unit, hives[target], false);
+                }
+            }
+        }
+        tick(model, 5 * RTS_TICRATE);
+    }
+    assert(G_LevelOutcome() == OUTCOME_VICTORY && find_actor(0, MT_HUMAN_COMMANDER));
+    printf("PASS: AERO01 won with three scout orders and reinforcements at tick %d\n", leveltime);
+}
+
 static void    offensive(RtsGameModel *model, const Offensive *plan, const char *path) {
     load(model, path);
     tick(model, 5 * RTS_TICRATE);
+    if (plan->series == AERO && plan->number == 1) {
+        discover_hives(model);
+        return;
+    }
     bool    gray     = plan->series == ALIEN || plan->series == COUNCIL;
     bool    drones   = plan->series == COUNCIL && plan->number == 3;
     bool    stores   = plan->series == ALIEN && plan->number == 4;
@@ -963,8 +1057,21 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
         if (retreat && !targets[1] && !targets[2]) {
             position_squad(DC_TYPE_HUMAN_COMMANDER, (ivec2_t){11, 20}, true, false);
         }
+        if (plan->series == HUMAN && plan->number == 4) {
+            if (time < 140 && !(time % 20)) {
+                position_squad(DC_TYPE_HUMAN_COMMANDER, time < 70 ? (ivec2_t){3, 32} : (ivec2_t){6, 29}, true, false);
+            }
+            if (!targets[2] && !(time % 60)) {
+                position_squad(-1, time % 120 ? (ivec2_t){4, 30} : (ivec2_t){6, 34}, true, true);
+            }
+        }
         if (stores && !time) {
             position_squad(DC_TYPE_ORTU, (ivec2_t){8, 92}, true, false);
+        }
+        if ((plan->orders & SECOND_TIER) && time < plan->muster && fighters >= 17) {
+            commission(gray ? DC_UI_PODUPGRADE    : DC_UI_SCIPOD2,          1);
+            commission(gray ? DC_UI_GRAY_WEAPON_2 : DC_UI_TROOPER_WEAPON_2, 1);
+            commission(gray ? DC_UI_GRAY_ARMOR_2  : DC_UI_TROOPER_ARMOR_2,  1);
         }
         if ((plan->orders & INSPIRE) && !(time % 10)) {
             mobj_t *commander = find_actor(0, gray ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER);
