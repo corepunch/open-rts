@@ -162,7 +162,7 @@ static int test_build_cycle(void) {
     mobj_t *site = arrive(peasant);
     CHECK(site && site->type_id == MT_FARM && site->owner == 0 && W2_UnderConstruction(site));
     CHECK(stock[0] == 500 && stock[1] == 750);
-    CHECK(site->hp == 40 && site->max_hp == 400 && W2_BuildProgress(site) == 0);
+    CHECK(site->hp == 1 && site->max_hp == 400 && W2_BuildProgress(site) == 0);
     CHECK(site->core.state_id == W2_BUILD_STATE(MT_FARM - 1) && states[site->core.state_id].group == W2_GROUP_BUILD);
     CHECK(site->core.sprite_id == W2_SPRITE_CONSTRUCTION && site->core.frame == 0 &&
           !strcmp(site->core.sprite_name, "construction-site"));
@@ -174,17 +174,17 @@ static int test_build_cycle(void) {
           fixed_floor_int(bay.y) >= 7 && fixed_floor_int(bay.y) <= 11); /* Beside the footprint. */
     int ticks = 0;
     while (ticks < 4000 && W2_BuildProgress(site) < 25) { tick(1); ++ticks; }
-    CHECK(ticks == 204 && site->w2.build_progress == 64);
+    CHECK(ticks == 150 && site->w2.build_progress == 64);
     CHECK(site->core.state_id == W2_BUILD_STATE(MT_FARM - 1) + 1 && site->core.frame == 1 &&
           site->core.sprite_id == W2_SPRITE_CONSTRUCTION);
     CHECK(site->hp == 101);
     while (ticks < 4000 && W2_BuildProgress(site) < 50) { tick(1); ++ticks; }
-    CHECK(ticks == 540 && site->w2.build_progress == 128);
+    CHECK(ticks == 300 && site->w2.build_progress == 128);
     CHECK(site->core.state_id == W2_BUILD_STATE(MT_FARM - 1) + 2 && site->core.sprite_id == MT_FARM - 1 &&
           site->core.frame == 1 && !strcmp(site->core.sprite_name, "farm"));
     CHECK(hidden(peasant) && W2_UnderConstruction(site));
     while (ticks < 4000 && W2_UnderConstruction(site)) { tick(1); ++ticks; }
-    CHECK(ticks == 1212);
+    CHECK(ticks == 600);
     CHECK(site->hp == 400 && site->core.state_id == mobjinfo[MT_FARM].spawnstate && site->w2.builder == 0);
     CHECK(G_ModelHasActorType(NULL, 0, MT_FARM));
     CHECK(!hidden(peasant) && (peasant->traits & (MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE)) &&
@@ -197,7 +197,7 @@ static int test_build_cycle(void) {
     return 0;
 }
 
-/* Cancelling returns the whole price, frees the ground and the builder.
+/* cancelling returns three quarters of the price, frees the ground and the builder.
  * Orders through the tic command path, and new orders interrupt a walk. */
 static int test_cancel_and_orders(void) {
     fixture();
@@ -221,14 +221,14 @@ static int test_cancel_and_orders(void) {
     G_RunTiccmd(1, &cancel); /* Not its owner. */
     CHECK(find_id(site_id) == site && W2_UnderConstruction(site));
     G_RunTiccmd(0, &cancel);
-    CHECK(!find_id(site_id) && stock[0] == 1000 && stock[1] == 1000);
+    CHECK(!find_id(site_id) && stock[0] == 825 && stock[1] == 887);
     CHECK(!solid(8, 8) && !solid(10, 10));
     CHECK(!hidden(peasant) && peasant->w2.build_phase == W2_BUILD_NONE);
     CHECK(!W2_CancelConstruction(peasant)); /* Only sites cancel. */
     /* The spot is taken before the builder arrives: it gives up, unpaid. */
     CHECK(W2_ConstructOrder(peasant, MT_FARM, (ivec2_t){8, 8}));
     spawn(MT_FARM, 9, 9, 1);
-    CHECK(!arrive(peasant) && peasant->w2.build_phase == W2_BUILD_NONE && stock[0] == 1000);
+    CHECK(!arrive(peasant) && peasant->w2.build_phase == W2_BUILD_NONE && stock[0] == 825);
     return 0;
 }
 
@@ -479,14 +479,36 @@ static int repairs(void) {
     return 0;
 }
 
+static int work_rates(void) {
+    static const int rates[] = {75, 100, 100, 120, 150};
+    for (int i = 0; i < 5; ++i) {
+        fixture();
+        W2_SetDifficulty(i + 1);
+        CHECK(w2_init_mission(&level));
+        CHECK(W2_WorkRate(0) == 100 && W2_WorkRate(1) == rates[i]);
+        mobj_t *builder = spawn(MT_PEON, 7, 8, 1);
+        CHECK(W2_ConstructOrder(builder, MT_PIG_FARM, (ivec2_t){8, 8}));
+        mobj_t *site = arrive(builder);
+        CHECK(site && site->w2.build_tics == 60000 / rates[i]);
+        tick(site->w2.build_tics - 1);
+        CHECK(W2_UnderConstruction(site));
+        tick(1);
+        CHECK(!W2_UnderConstruction(site) && site->hp == site->max_hp);
+    }
+    return 0;
+}
+
 int        main(void) {
     RTS_RUN(test_catalog());
     RTS_RUN(test_placement());
     RTS_RUN(test_build_cycle());
+    RTS_RUN(work_rates());
     RTS_RUN(test_cancel_and_orders());
     RTS_RUN(test_site_destroyed());
     RTS_RUN(test_computer_player());
+    W2_SetLegacy(true);
     RTS_RUN(construction_clock());
+    W2_SetLegacy(false);
     RTS_RUN(expansion());
     RTS_RUN(quotas());
     RTS_RUN(repairs());

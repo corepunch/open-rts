@@ -13,6 +13,7 @@ int W2_ProductLumber(const StaticProductDefinition *product);
 int W2_ProductOil(const StaticProductDefinition *product);
 bool W2_CancelProduction(mobj_t *producer);
 int W2_ResourceIncome(int owner, int resource);
+int W2_WorkRate(int owner);
 
 /* Research and hall upgrades (games/warcraft-2/p_prod.c). */
 typedef struct {

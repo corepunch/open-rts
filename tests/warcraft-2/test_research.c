@@ -185,7 +185,7 @@ static int test_catalog(void) {
             ++research;
         } else if (p->product_class == RTS_PRODUCT_BUILDING) {
             const w2_cost_t *cost = &mobjinfo[p->product_type].w2.costs;
-            int ticks = w2_product_is_site(p) ? (cost->time + 1) * 12 : 1 + (cost->time - 1) * 6;
+            int ticks = w2_product_is_site(p) ? cost->time * 6 : 1 + (cost->time - 1) * 6;
             CHECK(p->cost == cost->resources[0] && W2_ProductLumber(p) == cost->resources[1] && W2_ProductOil(p) == cost->resources[2] && G_ModelProductTrainingTimeMs(p) == ticks * RTS_TICK_MS);
             CHECK(G_ModelActorIdForProduct(p) == p->product_type && p->maker_count == 1);
             if (actor_types[p->makers[0] - 1].traits & MF_MOBILE) {
@@ -492,12 +492,32 @@ static int player_limits(void) {
     return 0;
 }
 
+static int cancel_pending(void) {
+    fixture();
+    mobj_t *barracks = spawn(MT_HUMAN_BARRACKS, 10, 10, 0);
+    int    *stock    = level.player_resources[0];
+    spawn(MT_ELVEN_LUMBER_MILL, 16, 5, 0);
+    spawn(MT_FARM, 4, 4, 0);
+    stock[0] = 10000;
+    stock[1] = 10000;
+    CHECK(order(barracks, 1) && order(barracks, 5) && order(barracks, 1));
+    CHECK(barracks->production->queue_count == 3 && P_ProductionItem(barracks->production, 1).actor_id == MT_ARCHER);
+    G_ProductionTicker(50 * RTS_TICK_MS);
+    int remaining = barracks->production->time_left_ms;
+    CHECK(!W2_CancelProductionAt(barracks, 3) && W2_CancelProductionAt(barracks, 1));
+    CHECK(barracks->production->queue_count == 2 && barracks->production->time_left_ms == remaining);
+    CHECK(P_ProductionItem(barracks->production, 1).actor_id == MT_FOOTMAN);
+    CHECK(stock[0] == 10000 - 2 * product(1)->cost && stock[1] == 10000);
+    return 0;
+}
+
 int        main(void) {
     RTS_RUN(order_clock());
     RTS_RUN(test_supply());
     RTS_RUN(player_limits());
     RTS_RUN(test_catalog());
     RTS_RUN(test_research());
+    RTS_RUN(cancel_pending());
     RTS_RUN(test_hall_upgrades());
     P_FreeLevel(&level);
     puts("PASS: pinned Wargus research costs, tiers, prerequisites, owner isolation, and in-place hall upgrades");

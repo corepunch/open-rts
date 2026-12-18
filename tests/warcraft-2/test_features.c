@@ -58,17 +58,17 @@ static int repair_and_fire(void) {
     int gold = level.player_resources[0][0], wood = level.player_resources[0][1], hp = farm->hp;
     tick(24); CHECK(farm->hp == hp);
     tick(1); CHECK(farm->hp == hp + 4);
-    CHECK(level.player_resources[0][0] == gold && level.player_resources[0][1] == wood);
-    CHECK(farm->w2.repair.strokes == 1);
+    CHECK(level.player_resources[0][0] == gold - 1 && level.player_resources[0][1] == wood - 1);
+    CHECK(!farm->w2.repair.strokes);
     tick(25);
     CHECK(farm->hp == hp + 8 && farm->w2.repair.strokes == 0);
-    CHECK(level.player_resources[0][0] == gold - 1 && level.player_resources[0][1] == wood - 1);
+    CHECK(level.player_resources[0][0] == gold - 2 && level.player_resources[0][1] == wood - 2);
     tick(1400); CHECK(farm->hp == farm->max_hp && !worker->w2.repair.target && !P_MobjById(fire_id));
     farm->hp -= 3;
     level.player_resources[0][1] = 0;
     command(worker, TC_REPAIR, farm); tick(30);
     CHECK(farm->hp == farm->max_hp - 3 && !worker->w2.repair.target);
-    CHECK(level.player_resources[0][0] == gold - 25); /* 51 strokes, charged on every second one */
+    CHECK(level.player_resources[0][0] == gold - 51);
     level.player_resources[0][1] = 5;
     CHECK(W2_RepairOrder(worker, farm)); command(worker, TC_STOP, NULL);
     CHECK(!worker->w2.repair.target);
@@ -82,6 +82,39 @@ static int repair_and_fire(void) {
     mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(15, 15), 0);
     CHECK(W2_BoardOrder(worker, ship) && worker->w2.build_phase == W2_BUILD_NONE);
     CHECK(W2_RepairOrder(worker, farm) && !worker->transport.carrier);
+    ship->core.position = fixed3_from_fixed2(FIXED2_LIT(7, 5), 0);
+    ship->hp           -= 4;
+    level.player_resources[0][2] = 0;
+    CHECK(W2_RepairOrder(worker, ship));
+    A_W2_Repair(worker);
+    CHECK(ship->hp == ship->max_hp - 4 && !worker->w2.repair.target && level.player_resources[0][0] == gold - 51);
+    level.player_resources[0][2] = 1;
+    CHECK(W2_RepairOrder(worker, ship));
+    A_W2_Repair(worker);
+    CHECK(ship->hp == ship->max_hp && !level.player_resources[0][2] && level.player_resources[0][0] == gold - 52);
+    return 0;
+}
+
+static int automatic_repair(void) {
+    fixture();
+    mobj_t   *peon   = spawn(MT_PEON,     FIXED2_LIT( 4.5, 5.5), 0);
+    mobj_t   *farm   = spawn(MT_PIG_FARM, FIXED2_LIT( 6,   5),   0);
+    mobj_t   *remote = spawn(MT_PIG_FARM, FIXED2_LIT(18,   5),   0);
+    ticcmd_t  toggle = {.order = TC_AUTO, .count = 1, .units = {peon->id}, .target = 1};
+    farm->hp   -= 4;
+    remote->hp -= 4;
+    tick(60);
+    CHECK(farm->hp == farm->max_hp - 4 && !W2_AutoEnabled(peon, 0));
+    G_RunTiccmd(0, &toggle);
+    CHECK(W2_AutoEnabled(peon, 0));
+    tick(90);
+    CHECK(farm->hp == farm->max_hp && remote->hp == remote->max_hp - 4 && !peon->w2.repair.target);
+    toggle.target = 0;
+    G_RunTiccmd(0, &toggle);
+    farm->hp -= 4;
+    tick(90);
+    CHECK(!W2_AutoEnabled(peon, 0) && farm->hp == farm->max_hp - 4);
+    W2_ClearOrders();
     return 0;
 }
 
@@ -130,12 +163,12 @@ static int assist_construction(void) {
     CHECK(W2_ConstructOrder(builder, MT_FARM, (ivec2_t){7, 5}));
     for (int i = 0; i < 300 && !builder->w2.site; ++i) tick(1);
     mobj_t *site = P_MobjById(builder->w2.site);
-    CHECK(site && site->w2.build_tics == 1212);
+    CHECK(site && site->w2.build_tics == 600);
     mobj_t *helper = spawn(MT_PEASANT, FIXED2_LIT(6.5, 6.5), 0);
     CHECK(W2_RepairOrder(helper, site));
     int gold = level.player_resources[0][0], wood = level.player_resources[0][1];
     tick(100);
-    CHECK(W2_BuildProgress(site) > 20 && W2_BuildProgress(site) < 30);
+    CHECK(W2_BuildProgress(site) >= 30 && W2_BuildProgress(site) < 35);
     tick(525);
     CHECK(!W2_UnderConstruction(site) && site->hp == site->max_hp);
     CHECK(!builder->w2.site && !helper->w2.repair.target && (builder->traits & MF_SELECTABLE));
@@ -472,7 +505,7 @@ static int spell_effects(void) {
 }
 
 int main(void) {
-    RTS_RUN(repair_and_fire()); RTS_RUN(projectiles()); RTS_RUN(upgrades()); RTS_RUN(automatic_spells()); RTS_RUN(spells()); RTS_RUN(native_effects());
+    RTS_RUN(repair_and_fire()); RTS_RUN(automatic_repair()); RTS_RUN(projectiles()); RTS_RUN(upgrades()); RTS_RUN(automatic_spells()); RTS_RUN(spells()); RTS_RUN(native_effects());
     RTS_RUN(naval());
     RTS_RUN(assist_construction());
     RTS_RUN(spell_effects());

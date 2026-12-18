@@ -64,15 +64,28 @@ void A_W2_Repair(mobj_t *worker) {
     /* CD 0x21fdc checks both resources on every stroke but charges only
      * when the counter on the target reaches two. Oil is never charged. */
     int *stock = level.player_resources[worker->owner];
-    if (stock[0] < 1 || stock[1] < 1) {
-        W2_InterruptRepair(worker);
-        return;
+    if (!W2_Legacy()) {
+        const int *cost = mobjinfo[target->type_id].w2.repair.costs;
+        for (int r = 0; r < 3; ++r) {
+            if (stock[r] < cost[r]) {
+                W2_InterruptRepair(worker);
+                return;
+            }
+        }
+        for (int r = 0; r < 3; ++r) {
+            stock[r] -= cost[r];
+        }
+    } else {
+        if (stock[0] < 1 || stock[1] < 1) {
+            W2_InterruptRepair(worker);
+            return;
+        }
+        if (target->w2.repair.strokes) {
+            --stock[0];
+            --stock[1];
+        }
+        target->w2.repair.strokes = !target->w2.repair.strokes;
     }
-    if (target->w2.repair.strokes) {
-        --stock[0];
-        --stock[1];
-    }
-    target->w2.repair.strokes = !target->w2.repair.strokes;
     target->hp += mobjinfo[target->type_id].w2.repair.hp;
     if (target->hp > target->max_hp) {
         target->hp = target->max_hp;
@@ -81,6 +94,15 @@ void A_W2_Repair(mobj_t *worker) {
 }
 
 bool W2_TickRepair(mobj_t *worker) {
+    int range = mobjinfo[worker->type_id].w2.repair.auto_range;
+    if (range > 0 && !W2_Legacy() && !worker->w2.stand_ground && (leveltime + worker->id) % (RTS_TICRATE / 2) == 0 && W2_AutoEnabled(worker, 0) && w2_idle(worker)) {
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *other = (mobj_t *)th;
+            if (th->function == P_MobjThinker && repairable(worker, other) && W2_Distance(worker, other) <= range && P_VisibleTo(worker, other) && W2_RepairOrder(worker, other)) {
+                break;
+            }
+        }
+    }
     if (!worker->w2.repair.target) return false;
     mobj_t *target = P_MobjById(worker->w2.repair.target);
     if (!repairable(worker, target)) { W2_InterruptRepair(worker); return false; }

@@ -74,16 +74,14 @@ static int test_gold(bool orc) {
     for (int i = 0; i < 300 && worker_unit->harvest.phase != HARVEST_PHASE_MINING; ++i) {
         tick(1);
     }
-    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_MINING && worker_unit->harvest.cargo == 100);
-    CHECK(level.resource_vents[0].amount == 25 && worker_unit->core.tics == 150);
+    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_MINING && !worker_unit->harvest.cargo);
+    CHECK(level.resource_vents[0].amount == 125 && worker_unit->core.tics == 150);
     tick(149);
     mobj_t *source = P_MobjById(level.resource_vents[0].source_id);
     CHECK(source && source->core.frame == 1 && P_MobjIsHidden(worker_unit));
     tick(1);
-    CHECK(!P_MobjIsHidden(worker_unit) && worker_unit->harvest.phase == HARVEST_PHASE_TURNING);
-    tick(24);
-    CHECK(!P_HasMoveOrder(worker_unit) && source->core.frame == 0);
-    tick(1);
+    CHECK(!P_MobjIsHidden(worker_unit) && worker_unit->harvest.cargo == 100);
+    CHECK(level.resource_vents[0].amount == 25);
     CHECK(P_HasMoveOrder(worker_unit) && worker_unit->harvest.phase == HARVEST_PHASE_TO_BASE);
     bool carried = false, hidden = false;
     for (int i = 0; i < 2000 && level.player_resources[0][0] < 125; ++i) {
@@ -107,10 +105,13 @@ static int test_lumber(void) {
     fixture(false);
     grove();
     CHECK(W2_HarvestOrder(worker_unit, FIXED2_LIT(12.5, 10.5)));
-    for (int i = 0; i < 2000 && worker_unit->w2.chops < 50; ++i) tick(1);
-    CHECK(worker_unit->w2.chops == 50);
-    CHECK(worker_unit->harvest.cargo == 0 && level.player_resources[0][1] == 0);
-    CHECK(level.resource_vents[0].amount == 100);
+    for (int i = 0; i < 2000 && !worker_unit->w2.chops; ++i) {
+        tick(1);
+    }
+    CHECK(worker_unit->w2.chops == 1 && worker_unit->harvest.cargo == 2);
+    tick(48 * 24);
+    CHECK(worker_unit->w2.chops == 49 && worker_unit->harvest.cargo == 98);
+    CHECK(level.resource_vents[0].amount == 2 && !level.player_resources[0][1]);
     for (int i = 0; i < 5000 && level.player_resources[0][1] < 200; ++i) tick(1);
     CHECK(level.player_resources[0][1] == 200);
     CHECK(!level.cell_terrain[L_Index(&level, 12, 10)]);
@@ -138,7 +139,12 @@ static int test_orders(void) {
     ticcmd_t stop = {.order = TC_STOP, .count = 1, .units = {worker_unit->id}};
     G_RunTiccmd(0, &stop);
     CHECK(worker_unit->traits & MF_RENDERABLE);
-    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_NONE && worker_unit->harvest.cargo == 100);
+    CHECK(worker_unit->harvest.phase == HARVEST_PHASE_NONE && !worker_unit->harvest.cargo && level.resource_vents[0].amount == 1000);
+    CHECK(W2_HarvestOrder(worker_unit, FIXED2_LIT(13.5, 6.5)));
+    for (int i = 0; i < 500 && !worker_unit->harvest.cargo; ++i) {
+        tick(1);
+    }
+    CHECK(worker_unit->harvest.cargo == 100);
     CHECK(W2_HarvestOrder(worker_unit, FIXED2_LIT(12.5, 10.5)));
     for (int i = 0; i < 1000 && !worker_unit->w2.chops; ++i) {
         tick(1);
@@ -193,8 +199,9 @@ static int test_competition(void) {
     P_SetMobjState(worker_unit, gameinfo->mobjinfo[3].spawnstate);
     P_SetMobjState(second, gameinfo->mobjinfo[3].spawnstate);
     worker_unit->harvest.phase = second->harvest.phase = HARVEST_PHASE_MINING;
-    worker_unit->w2.chops = 50;
-    second->w2.chops = 49;
+    worker_unit->w2.chops      = 49;
+    worker_unit->harvest.cargo = 98;
+    level.resource_vents[0].amount = 2;
     CHECK(W2_TickHarvest(worker_unit));
     W2_TickHarvest(second);
     CHECK(worker_unit->harvest.cargo == 100 && second->harvest.cargo == 0);

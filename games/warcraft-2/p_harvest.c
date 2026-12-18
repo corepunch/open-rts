@@ -250,9 +250,13 @@ static void            exhaust(resourcevent_t *vent, const mobj_t *worker) {
 }
 
 static void            collect(mobj_t *unit, resourcevent_t *vent) {
-    int capacity = mobjinfo[unit->type_id].w2.gather[vent->resource_type].capacity;
-    int take     = vent->amount < capacity ? vent->amount : capacity;
-    unit->harvest.cargo         = take;
+    const w2_gather_t *gather = &mobjinfo[unit->type_id].w2.gather[vent->resource_type];
+    int                room   = gather->capacity - (W2_Legacy() ? 0 : unit->harvest.cargo);
+    int                take   = vent->amount < room ? vent->amount : room;
+    if (!W2_Legacy() && gather->step && take > gather->step) {
+        take = gather->step;
+    }
+    unit->harvest.cargo         = W2_Legacy() ? take : unit->harvest.cargo + take;
     unit->harvest.resource_type = vent->resource_type;
     vent->amount               -= take;
     if (!vent->amount) {
@@ -280,7 +284,8 @@ static void            wait_inside(mobj_t *unit, int phase) {
     P_MobjSetHidden(unit, true);
     P_SetMobjState(unit, unit->harvest.resource_type == 2 ? W2_TANK_WAIT_STATE(unit->type_id - 1) : W2_WAIT_STATE(unit->type_id - 1));
     /* CD 0x2643a sets the same unmodified counter for peasants and tankers */
-    unit->core.tics = 150;
+    const w2_gather_t *gather = &mobjinfo[unit->type_id].w2.gather[unit->harvest.resource_type];
+    unit->core.tics = W2_Legacy() ? 150 : phase == HARVEST_PHASE_UNLOADING ? gather->depot_wait : gather->resource_wait * 100 / W2_WorkRate(unit->owner);
 }
 
 bool                   W2_TickHarvest(mobj_t *unit) {
@@ -301,9 +306,14 @@ bool                   W2_TickHarvest(mobj_t *unit) {
         return true;
     }
     bool unloading = unit->harvest.phase == HARVEST_PHASE_UNLOADING;
-    if (unloading || (unit->harvest.phase == HARVEST_PHASE_MINING && unit->harvest.cargo)) {
+    bool inside    = W2_Legacy() ? unit->harvest.cargo != 0 : P_MobjIsHidden(unit);
+    if (unloading || (unit->harvest.phase == HARVEST_PHASE_MINING && inside)) {
         if (group == W2_GROUP_WORK) {
             return true;
+        }
+        /* credit a hidden worker once its gathering interval has elapsed */
+        if (!unloading && !W2_Legacy() && !unit->harvest.cargo && vent && P_VentOpenTo(&level, vent, unit)) {
+            collect(unit, vent);
         }
         if (unloading && unit->harvest.cargo) {
             /* a pre-CD-timing save may still have the pending delivery */
@@ -333,8 +343,10 @@ bool                   W2_TickHarvest(mobj_t *unit) {
         W2_InterruptHarvest(unit);
         unit->harvest.base     = NULL;
         unit->harvest.phase    = unloading ? HARVEST_PHASE_UNLOAD_TURNING : HARVEST_PHASE_TURNING;
-        unit->harvest.timer_ms = 25 * RTS_TICK_MS; /* 0x26382, visible exit wait */
-        return true;
+        if (W2_Legacy()) {
+            unit->harvest.timer_ms = 25 * RTS_TICK_MS;
+            return true;
+        }
     }
     if (unit->harvest.phase == HARVEST_PHASE_TURNING || unit->harvest.phase == HARVEST_PHASE_UNLOAD_TURNING) {
         unit->harvest.timer_ms -= RTS_TICK_MS;
@@ -387,12 +399,34 @@ bool                   W2_TickHarvest(mobj_t *unit) {
         }
         if (vent->resource_type != 1) {
             /* 0x2657b claims the load immediately, including the last one */
-            collect(unit, vent);
+            if (W2_Legacy()) {
+                collect(unit, vent);
+            }
             wait_inside(unit, HARVEST_PHASE_MINING);
         } else {
             fixed2_t delta = fixed2_sub(vent->attachment, fixed3_xy(unit->core.position));
             unit->core.angle = angle_from_screen_vector_fixed(delta.x, delta.y);
             unit->harvest.phase = HARVEST_PHASE_MINING;
+            if (!W2_Legacy()) {
+                unit->harvest.timer_ms = RTS_TICK_MS * (mobjinfo[unit->type_id].w2.gather[1].resource_wait * 100 / W2_WorkRate(unit->owner));
+            }
+            P_SetMobjState(unit, W2_WORK_STATE(unit->type_id - 1));
+        }
+        return true;
+    }
+    if (!W2_Legacy() && vent->resource_type == 1) {
+        const w2_gather_t *gather = &mobjinfo[unit->type_id].w2.gather[1];
+        unit->harvest.timer_ms -= RTS_TICK_MS;
+        if (unit->harvest.timer_ms <= 0) {
+            collect(unit, vent);
+            ++unit->w2.chops;
+            if (!vent->active || unit->harvest.cargo >= gather->capacity) {
+                W2_ReturnGoods(unit);
+                return true;
+            }
+            unit->harvest.timer_ms = RTS_TICK_MS * (gather->resource_wait * 100 / W2_WorkRate(unit->owner));
+        }
+        if (group != W2_GROUP_WORK) {
             P_SetMobjState(unit, W2_WORK_STATE(unit->type_id - 1));
         }
         return true;
