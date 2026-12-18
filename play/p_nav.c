@@ -29,9 +29,9 @@ struct nav_s {
     uint32_t generation;
     uint64_t *heap;
     int heap_count, heap_capacity;
-#ifdef RTS_MODULE_WARCRAFT_2
     bool no_effect;
-#endif
+    bool no_solid;
+    bool no_terrain;
 };
 
 static navstats_t stats;
@@ -130,22 +130,19 @@ static bool same_bytes(const uint8_t *snapshot, const uint8_t *now, size_t total
 
 static bool nav_matches(const level_t *map, const struct nav_s *nav) {
     size_t total = (size_t)map->width * map->height;
+    /* absent layers already match their default snapshots. If a layer
+     * appears or disappears, compare it with the last known contents. */
     return same_bytes(nav->snap_blocked, map->blocked, total, 0) &&
-#ifdef RTS_MODULE_WARCRAFT_2
-           /* PUDs have no effect layer. Both snapshots represent all 255. */
-           ((!map->cell_effect && nav->no_effect) || same_bytes(nav->snap_effect, map->cell_effect, total, 255)) &&
-#else
-           same_bytes(nav->snap_effect, map->cell_effect, total, 255) &&
-#endif
-           same_bytes(nav->snap_solid, map->cell_solid, total, 0) &&
-           same_bytes(nav->snap_terrain, map->cell_terrain, total, 15);
+           ((!map->cell_effect  && nav->no_effect)  || same_bytes(nav->snap_effect,  map->cell_effect,  total, 255)) &&
+           ((!map->cell_solid   && nav->no_solid)   || same_bytes(nav->snap_solid,   map->cell_solid,   total,   0)) &&
+           ((!map->cell_terrain && nav->no_terrain) || same_bytes(nav->snap_terrain, map->cell_terrain, total,  15));
 }
 
 static void take_snapshot(const level_t *map, struct nav_s *nav) {
-    size_t total = (size_t)map->width * map->height;
-#ifdef RTS_MODULE_WARCRAFT_2
-    nav->no_effect = !map->cell_effect;
-#endif
+    size_t total    = (size_t)map->width * map->height;
+    nav->no_effect  = !map->cell_effect;
+    nav->no_solid   = !map->cell_solid;
+    nav->no_terrain = !map->cell_terrain;
     if (map->blocked) memcpy(nav->snap_blocked, map->blocked, total); else memset(nav->snap_blocked, 0, total);
     if (map->cell_effect) memcpy(nav->snap_effect, map->cell_effect, total); else memset(nav->snap_effect, 255, total);
     if (map->cell_solid) memcpy(nav->snap_solid, map->cell_solid, total); else memset(nav->snap_solid, 0, total);
@@ -334,6 +331,10 @@ bool P_NavNearestReachable(const level_t *map, int move_class, ivec2_t from, ive
     if (!layer) return false;
     uint16_t region = layer->region[L_Index(map, from.x, from.y)];
     if (!region) return false;
+    if (radius >= 0 && L_Contains(map, wanted.x, wanted.y) && layer->region[L_Index(map, wanted.x, wanted.y)] == region) {
+        *out = wanted;
+        return true;
+    }
     int best = INT32_MAX;
     for (int dy = -radius; dy <= radius; ++dy)
         for (int dx = -radius; dx <= radius; ++dx) {
