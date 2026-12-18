@@ -258,6 +258,43 @@ static int audit_unit(mobjinfo_t *unit, char *text) {
     return 0;
 }
 
+static int audit_spells(void)   {
+    char *source = read_reference("reference/wargus/scripts/spells.lua");
+    CHECK(source);
+    /* spells.lua includes a disabled definition of Demolish in a long comment */
+    for (char *p = source; (p = strstr(p, "--[["));) {
+        char *end = strstr(p + 4, "]]");
+        CHECK(end);
+        memset(p, ' ', (size_t)(end + 2 - p));
+    }
+    remove_comments(source);
+    for (int i = 1; i < W2_SPELL_COUNT; ++i) {
+        const w2_spell_t *def    = &w2_spells[i];
+        const char       *target = def->unit_target ? "unit" : i == W2_SPELL_DEMOLISH ? "self" : "position";
+        const bool        repeat = def->repeat || i == W2_SPELL_RAISE_DEAD; /* p_spell.c enables it outside CD rules */
+        char             *spell  = strstr(source, M_va("DefineSpell(\"%s\",", spell_names[i]));
+        CHECK(spell);
+        /* ignore nested action and autocast ranges */
+        char *action = strstr(spell, "\"action\"");
+        CHECK(action);
+        *action = 0;
+        char *mana     = strstr(spell, "\"manacost\"");
+        char *range    = strstr(spell, "\"range\"");
+        char *aim      = strstr(spell, "\"target\"");
+        int   cost     = 0;
+        int   reach    = 0;
+        char  kind[16] = {0};
+        CHECK(mana && range && aim);
+        CHECK(sscanf(mana, "\"manacost\", %d", &cost) == 1 && sscanf(aim, "\"target\", \"%15[^\"]", kind) == 1);
+        CHECK(sscanf(range, "\"range\", %d", &reach) == 1 || strstr(range, "\"range\", \"infinite\"") == range);
+        RTS_CHECK(def->mana == cost && def->range == reach && !strcmp(kind, target) && !!strstr(spell, "\"repeat-cast\"") == repeat, spell_names[i], "mana, range, target or repeat differs");
+        *action = '"';
+    }
+    free(source);
+    printf("PASS: %d spells match Wargus mana, range, targeting and repeat casting\n", W2_SPELL_COUNT - 1);
+    return 0;
+}
+
 static int test_reference(void) {
     char *mapping = read_reference("reference/wargus/pud.cpp");
     if (!mapping) { puts("SKIP: optional pinned Wargus catalog audit (reference/wargus absent)"); return 0; }
@@ -288,7 +325,7 @@ static int test_reference(void) {
     free(mapping);
     for (int i = 0; i < 3; ++i) free(sources[i]);
     puts("PASS: all 100 defined PUD types match the pinned Wargus base stats, with documented overrides");
-    return 0;
+    return audit_spells();
 }
 
 static int test_roster(void) {
