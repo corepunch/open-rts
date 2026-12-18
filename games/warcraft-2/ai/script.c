@@ -329,7 +329,10 @@ bool        w2_script_tick(AiContext *ctx, level_t *map, int owner, mobj_t *cons
             if (target) {
                 for (int i = 0; i < n; ++i) {
                     W2_InterruptHarvest(rebels[i]);
-                    rebels[i]->traits &= ~MF_NOAUTOTARGET;
+                    /* the shared economy runs after the campaign program.
+                     * These attackers have no depot and must not be sent
+                     * to gather in place of their attack. */
+                    rebels[i]->traits &= ~(MF_NOAUTOTARGET | MF_HARVESTER);
                 }
                 w2_ai_dispatch(map, owner, rebels, n, target);
                 script->wait = sleep_cycles(12000, difficulty);

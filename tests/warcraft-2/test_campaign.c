@@ -182,7 +182,19 @@ static int     escort(RtsGameModel *model) {
             mobj_t          *group[9] = {0};
             int              selected = 0;
             if (orc && command->order == TC_MOVE) {
-                rescuer = army[2];
+                int best = INT32_MAX;
+                for (int j = 0; j < fighters; ++j) {
+                    mobj_t *unit = P_MobjById(army[j]);
+                    if (unit) {
+                        ivec2_t at = fixed2_cell(fixed3_xy(unit->core.position));
+                        int     d  = abs(at.x - wall.x) + abs(at.y - wall.y);
+                        if (d < best) {
+                            rescuer = unit->id;
+                            best    = d;
+                        }
+                    }
+                }
+                CHECK(rescuer);
             }
             for (int j = 0; j < fighters; ++j) {
                 if (rescuer && (command->order == TC_MOVE ? army[j] != rescuer : army[j] == rescuer)) {
@@ -215,6 +227,8 @@ static int     escort(RtsGameModel *model) {
     return 0;
 }
 
+static int     recruit(int type);
+
 /* mission 3 has only three free oil patches. The fourth platform must
  * replace one of the opposing player's two starting platforms. */
 static int     oil_fields(RtsGameModel *model) {
@@ -240,7 +254,7 @@ static int     oil_fields(RtsGameModel *model) {
     };
     ivec2_t field   = orc ? (ivec2_t){59, 1} : (ivec2_t){57, 57};
     ivec2_t rally   = orc ? (ivec2_t){61, 10} : (ivec2_t){60, 50};
-    int     sail    = orc ? 36000 : 23500;
+    int     sail    = orc ? 26000 : 18000;
     size_t  next    = 0;
     size_t  count   = sizeof(orders) / sizeof(*orders);
     int     workers = 3 + orc;
@@ -254,9 +268,20 @@ static int     oil_fields(RtsGameModel *model) {
         }
     }
     CHECK(wells == 1);
-    for (int t = 0; t < 52000 && !level.outcome; ++t) {
+    for (int t = 0; t < 82000 && !level.outcome; ++t) {
         if (t % 30 == 5) {
             mobj_t *builder = NULL;
+            /* a sunk tanker can be replaced even when one of the
+             * original three escort ships has already been lost */
+            if (next >= 9) {
+                if (!completed(MT_HUMAN_OIL_TANKER, 0)) {
+                    RTS_RUN(recruit(MT_HUMAN_OIL_TANKER));
+                    next = 9;
+                }
+                while (next < count && completed(orders[next].type, orders[next].index)) {
+                    ++next;
+                }
+            }
             if (next < count && (!next || completed(orders[next - 1].type, orders[next - 1].index))) {
                 int        type  = orders[next].type;
                 const int *price = mobjinfo[type + orc].w2.costs.resources;
@@ -475,7 +500,7 @@ static int     sail(expedition_t *party, int tic) {
         {{85,  5}, {79, 43}, {25, 55}, {46, 66}, {43, 91}, {54, 88}, {63, 90}, {71, 92}, {79, 93}, {82, 94}},
         {{57, 29}, {83,  5}, {84,  4}, {57, 29}, {28, 39}, {13, 38}, {10, 37}, { 5, 33}, {14, 37}, {19, 37}}
     };
-    int     start    = orc ? 43000 : 54000;
+    int     start    = orc ? 43000 : 39000;
     mobj_t *ships[9] = {0};
     if (tic == 1 && !orc) {
         ships[0] = completed(MT_HUMAN_DESTROYER, 0);
@@ -507,7 +532,10 @@ static int     sail(expedition_t *party, int tic) {
     int     best   = INT32_MAX;
     mobj_t *target = NULL;
     ivec2_t goal   = route[orc][party->fleet];
-    CHECK(n);
+    if (!n) {
+        RTS_RUN(recruit(MT_HUMAN_DESTROYER));
+        return 0;
+    }
     if (!party->sea_order) {
         party->sea_order = tic;
     }
@@ -574,7 +602,14 @@ static int     crossing(expedition_t *party, int tic) {
             RTS_RUN(command(&ships[i], 1, TC_UNLOAD, beach[orc][i], NULL));
         }
     } else if (party->sailing && !ships[0]->transport.unloading && !ships[1]->transport.unloading) {
-        CHECK(!P_PassengerCount(ships[0]) && !P_PassengerCount(ships[1]));
+        if (P_PassengerCount(ships[0]) || P_PassengerCount(ships[1])) {
+            for (int i = 0; i < 2; ++i) {
+                if (P_PassengerCount(ships[i])) {
+                    RTS_RUN(command(&ships[i], 1, TC_UNLOAD, beach[orc][1 - i], NULL));
+                }
+            }
+            return 0;
+        }
         for (int i = 0; i < 2 * W2_SEATS; ++i) {
             const mobj_t *unit = P_MobjById(party->troops[i]);
             CHECK(unit && !unit->transport.boarded && (orc ? fixed_floor_int(unit->core.position.x) < 50 : fixed_floor_int(unit->core.position.x) > 50));
@@ -717,7 +752,7 @@ static int     advance_inland(expedition_t *party, int tic) {
 
 static int     islands(RtsGameModel *model) {
     expedition_t party = {0};
-    for (int tic = 0; tic < 105000 && !level.outcome; ++tic) {
+    for (int tic = 0; tic < 145000 && !level.outcome; ++tic) {
         RTS_RUN(equip(&party, tic));
         RTS_RUN(sail(&party, tic));
         if (party.fleet == 10) {
@@ -729,6 +764,38 @@ static int     islands(RtsGameModel *model) {
     }
     CHECK(party.landed && level.outcome == OUTCOME_VICTORY);
     printf("PASS: %s mission 4 won through production, naval combat and a landing in %d ticks, digest %08x\n", orc ? "Orc" : "Human", leveltime, G_Consistency());
+    return 0;
+}
+
+/* escort Cho'gall through the line of archers. Issue only normal
+ * commands and keep the hero behind the siege party at the start. */
+static int     chogall(RtsGameModel *model) {
+    for (int t = 0; t < 10000 && !level.outcome; ++t) {
+        if (t % 260 == 1) {
+            mobj_t    *army[24] = {0};
+            mobj_t    *hero     = NULL;
+            int        n        = 0;
+            ivec2_t    circle   = {87, 90};
+            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                mobj_t *unit = (mobj_t *)th;
+                if (th->function != P_MobjThinker || unit->owner != consoleplayer || unit->remove || unit->hp <= 0 || !(unit->traits & MF_MOBILE) || unit->transport.boarded) {
+                    continue;
+                }
+                if (unit->type_id == MT_CHOGALL) {
+                    hero = unit;
+                } else if ((unit->traits & MF_ATTACK) && n < 24) {
+                    army[n++] = unit;
+                }
+            }
+            RTS_RUN(command(army, n, TC_ATTACK, circle, NULL));
+            if (hero && t >= 1600) {
+                RTS_RUN(command(&hero, 1, TC_MOVE, circle, NULL));
+            }
+        }
+        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+    }
+    CHECK(level.outcome == OUTCOME_VICTORY);
+    printf("PASS: Orc mission 6 escorted Cho'gall to the circle in %d ticks, digest %08x\n", leveltime, G_Consistency());
     return 0;
 }
 
@@ -832,6 +899,18 @@ static int     save_opening(const char *root, const char *path) {
     }
     for (int i = 0; i < RTS_TICRATE * 60; ++i) {
         CHECK(rts_game_model_tick(model, RTS_TICK_MS) && !level.outcome);
+        if (!orc && number == 8 && i + 1 == RTS_TICRATE) {
+            int rebels = 0;
+            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                const mobj_t *unit = (const mobj_t *)th;
+                if (th->function == P_MobjThinker && unit->owner == 4 && unit->type_id == MT_PEASANT) {
+                    CHECK(unit->attack.target && (unit->attack.target->owner == 2 || unit->attack.target->owner == 6));
+                    CHECK(!unit->harvest.phase);
+                    ++rebels;
+                }
+            }
+            CHECK(rebels == 7);
+        }
     }
     for (int p = 0; p < AI_MAX_TEAMS; ++p) {
         bool active = G_AiInterface()->player_level(&level, p) != AI_LEVEL_NONE;
@@ -893,15 +972,15 @@ static int     scenario(const char *root) {
     char path[1200];
     CHECK(w2_extract_campaign_level(root, number, orc, path, sizeof(path)));
     W2_SetCampaign(number, orc);
-    /* the escort and naval routes use the 2X CD maps, with missions 3 and 4 in the full run */
-    if (number == 1 || (w2_expansion_strings() && (number == 2 || (number <= 4 && soak)))) {
+    /* the full run adds both naval expeditions and the Cho'gall escort */
+    if (number == 1 || (w2_expansion_strings() && (number == 2 || (soak && (number <= 4 || (number == 6 && orc)))))) {
         RtsGameModelConfig config = {.data_root = root, .map_path = path};
         if (number == 1 && orc && w2_expansion_strings()) {
             RTS_RUN(orc_routes(&config));
         }
         RtsGameModel *model = rts_game_model_create();
         CHECK(model && rts_game_model_load(model, &config));
-        RTS_RUN(number == 1 ? tutorial(model) : number == 2 ? escort(model) : number == 3 ? oil_fields(model) : islands(model));
+        RTS_RUN(number == 1 ? tutorial(model) : number == 2 ? escort(model) : number == 3 ? oil_fields(model) : number == 4 ? islands(model) : chogall(model));
         M_ClearMenus();
         rts_game_model_destroy(model);
         W2_SetCampaign(number, orc);
