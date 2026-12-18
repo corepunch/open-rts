@@ -466,13 +466,15 @@ static bool mouse(menu_t *menu, const app_t *app, const SDL_Event *event) {
         cancel(menu);
         return true;
     }
-    /* The world under a waiting item takes its click, and the release. */
-    if (!menu->modal && left && !visible_at(menu, menu->cursor)) {
-        if (!down && menu->lifted) {
-            menu->lifted = false;
+    /* a targeted click owns its release even if the pointer crossed
+     * onto the HUD. A new press always starts a fresh gesture. */
+    if (!menu->modal && left) {
+        bool captured = menu->lifted;
+        menu->lifted = false;
+        if (!down && captured) {
             return true;
         }
-        if (down && menu->target) {
+        if (down && menu->target && !visible_at(menu, menu->cursor)) {
             menuitem_t *item = menu->target;
             menu->target = NULL;
             menu->lifted = true;

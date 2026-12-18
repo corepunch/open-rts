@@ -1,4 +1,5 @@
 #include "t_local.h"
+#include "info.h"
 #include "w2_local.h"
 
 #define CHECK(c) RTS_CHECK(c, "Warcraft II selection", #c)
@@ -19,7 +20,71 @@ static int footprint(mobj_t *unit, app_t *app, irect_t expected) {
     return 0;
 }
 
-int main(void) {
+/* send every click before the next network tic, as during a slow frame */
+static int delayed_orders(void) {
+    G_InitGame();
+    P_InitThinkers();
+    level.width        = 32;
+    level.height       = 32;
+    level.blocked      = calloc(1024, 1);
+    level.cell_solid   = calloc(1024, 1);
+    level.cell_terrain = calloc(1024, 1);
+    level.speeds       = calloc(1, sizeof(*level.speeds));
+    CHECK(level.blocked && level.cell_solid && level.cell_terrain && level.speeds);
+    level.speeds->class_count   = 2;
+    level.speeds->terrain[1][0] = 100;
+    app_t   app     = {.win = {640, 480}, .cell = {32, 32}};
+    menu_t *hud     = G_InitHUD(&app, "data/WAR2");
+    mobj_t *one     = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT( 8.5, 4.5), 0), MT_FOOTMAN);
+    mobj_t *two     = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(11.5, 4.5), 0), MT_FOOTMAN);
+    mobj_t *units[] = {one, two};
+    CHECK(hud && one && two);
+    netactive = true;
+    for (int mode = 0; mode < 4; ++mode) {
+        P_MobjSetSelected(one, true);
+        P_MobjSetSelected(two, false);
+        bool overlap = mode >= 2;
+        bool box     = mode == 3;
+        /* move A, release on the map or the status panel, then click or
+         * drag over B. The last two cases issue B's order before release. */
+        SDL_Event release = {.button = {.type = SDL_MOUSEBUTTONUP,   .button = SDL_BUTTON_LEFT,  .x = overlap ? 494 : 368, .y = 144}};
+        SDL_Event order   = {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_RIGHT, .x = 494,                 .y = 144}};
+        SDL_Event events[] = {
+            {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT,  .x = 30,                    .y = 355}},
+            {.button = {.type = SDL_MOUSEBUTTONUP,   .button = SDL_BUTTON_LEFT,  .x = 30,                    .y = 355}},
+            {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT,  .x = 220,                   .y = 144}},
+            {.button = {.type = SDL_MOUSEBUTTONUP,   .button = SDL_BUTTON_LEFT,  .x = mode == 1 ? 165 : 220, .y = 144}},
+            {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT,  .x = box ? 325 : 368,       .y = box ? 100 : 144}},
+            {.motion = {.type = SDL_MOUSEMOTION,                                 .x = box ? 400 : 368,       .y = box ? 180 : 144}},
+            overlap ? order : release,
+            overlap ? release : order,
+            {.button = {.type = SDL_MOUSEBUTTONUP,   .button = SDL_BUTTON_RIGHT, .x = 494,                   .y = 144}},
+        };
+        for (size_t i = 0; i < sizeof(events) / sizeof(*events); ++i) {
+            if (!t_hud_event(hud, &app, units, 2, &events[i])) {
+                G_Responder(&app, &level, units, 2, NULL, NULL, gameinfo, &events[i]);
+            }
+        }
+        ticcmd_t first, second, empty;
+        G_BuildTiccmd(&first);
+        G_BuildTiccmd(&second);
+        G_BuildTiccmd(&empty);
+        CHECK(!app.dragging_select && !hud->lifted && !P_MobjIsSelected(one) && P_MobjIsSelected(two));
+        CHECK(first.order == TC_MOVE && first.count == 1 && first.units[0] == one->id);
+        CHECK(second.order == TC_ORDER && second.count == 1 && second.units[0] == two->id);
+        CHECK(empty.order == TC_NONE);
+        G_RunTiccmd(consoleplayer, &first);
+        G_RunTiccmd(consoleplayer, &second);
+        CHECK(fixed2_equal(one->movement.goal, FIXED2_LIT( 6.5, 4.5)));
+        CHECK(fixed2_equal(two->movement.goal, FIXED2_LIT(15.5, 4.5)));
+    }
+    netactive = false;
+    G_ShutdownHUD();
+    P_FreeLevel(&level);
+    return 0;
+}
+
+int        main(void) {
     G_InitGame();
     P_InitThinkers();
     level.width = level.height = 16;
@@ -111,6 +176,7 @@ int main(void) {
     R_FreeSprite(&sprite);
     V_FreeScreen();
     P_FreeLevel(&level);
-    puts("PASS: tile footprints, camera/cell scaling, hidden units and selection beneath all sprites");
+    RTS_RUN(delayed_orders());
+    puts("PASS: tile footprints, camera/cell scaling, hidden units, selection beneath sprites and four deferred order sequences");
     return 0;
 }
