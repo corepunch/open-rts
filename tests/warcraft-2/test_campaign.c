@@ -1098,6 +1098,9 @@ int            main(int argc, char **argv) {
         }
     }
     M_Shutdown();
+    char profile[1200];
+    M_PathJoin(profile, sizeof(profile), dir, "campaign.bin");
+    remove(profile);
     CHECK(!rmdir(dir));
     printf("PASS: %d real PUDs, opening state, rescues, mission data round trips and victory conditions\n", maps);
     return 0;

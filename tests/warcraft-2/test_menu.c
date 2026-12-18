@@ -93,9 +93,6 @@ static bool campaign_choice(bool orc) {
     if (!click_id(orc ? 1 : 2)) {
         return false;
     }
-    if (!w2_expansion_strings()) {
-        return true;
-    }
     menuitem_t *list = kind(MI_LIST, 0);
     return list && list->rows == W2_CAMPAIGN_LEVELS && list->value == 0 && click_id(-2);
 }
@@ -164,6 +161,11 @@ int main(void) {
     snprintf(line, sizeof(line), "%s\n%s", S(45, 0), S(63, 22));
     CHECK(!strcmp(M_MenuFind(currentmenu, 11)->text, line));
     CHECK(M_MenuFind(currentmenu, 4)->enabled && M_MenuFind(currentmenu, 4)->rows == 4);
+    CHECK(M_MenuFind(currentmenu, 12)->rows == 5 && M_MenuFind(currentmenu, 12)->value == 1);
+    CHECK(click_id(12));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(M_MenuFind(currentmenu, 12)->value == 4);
     CHECK(!M_MenuFind(currentmenu, 10)->enabled && M_MenuFind(currentmenu, 10)->value == 2);
     CHECK(!M_MenuFind(currentmenu, 5)->visible);
     draw("3-setup");
@@ -406,6 +408,7 @@ int main(void) {
         P_InitThinkers();
         CHECK(G_DoLoadLevel(menumap, &level));
         CHECK(((w2_mission_t *)level.mission)->campaign.number == 1);
+        CHECK(W2_Difficulty() == 5);
         CHECK(((w2_mission_t *)level.mission)->campaign.orc == (orc != 0));
         CHECK(P_LoadThings(NULL) > 0);
         mobjlist_t initial = P_ListMobjs();
@@ -594,6 +597,25 @@ int main(void) {
         menumap = NULL;
         W2_VictoryReset();
     }
+
+    /* a menu restart restores the difficulty and the best score and lets
+     * the campaign continue from mission two without locking other rows */
+    M_Shutdown();
+    CHECK(M_Init(&app, "data/WAR2"));
+    M_StartControlPanel(&app);
+    CHECK(click(S(4, 1)) && click(N(1)) && click_id(2));
+    list = kind(MI_LIST, 0);
+    CHECK(list && list->rows == W2_CAMPAIGN_LEVELS && list->row(list, 0)[0] == '[');
+    CHECK(M_MenuFind(currentmenu, 12)->value == 4);
+    CHECK(click_id(12));
+    press(SDLK_HOME);
+    press(SDLK_DOWN);
+    press(SDLK_RETURN);
+    CHECK(M_MenuFind(currentmenu, 12)->value == 1);
+    draw("13a-continue");
+    CHECK(click_id(13) && click(S(54, 1)));
+    CHECK(menumap && strstr(menumap, "level02h"));
+    menumap = NULL;
 
     /* A lost campaign mission repeats that mission's briefing, then reloads it. */
     {
