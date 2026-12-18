@@ -37,10 +37,21 @@ uint32_t read_u32_le(const uint8_t *p) {
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+__attribute__((weak)) const char *W_AlternatePath(const char *path) {
+    (void)path;
+    return NULL;
+}
+
 bool W_ReadFile(const char *path, blob_t *out) {
     memset(out, 0, sizeof(*out));
     if (!path) return false;
     FILE *fp = fopen(path, "rb");
+    if (!fp && errno == ENOENT) {
+        const char *found = W_AlternatePath(path);
+        if (found) {
+            fp = fopen(found, "rb");
+        }
+    }
     if (!fp) {
         fprintf(stderr, "open %s: %s\n", path, strerror(errno));
         return false;
