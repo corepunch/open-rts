@@ -190,6 +190,17 @@ static uint64_t budget_base;
 static uint32_t budget_tic = UINT32_MAX;
 static uint32_t plan_sequence;
 
+#ifdef RTS_MODULE_WARCRAFT_2
+uint32_t P_PlanSequence(void) {
+    return plan_sequence;
+}
+
+void     P_RestorePlanSequence(uint32_t sequence) {
+    plan_sequence = sequence;
+    budget_tic    = UINT32_MAX;
+}
+#endif
+
 void P_NavBeginTick(void) {
     budget_base = P_NavStats().expansions;
     budget_tic = (uint32_t)leveltime;
