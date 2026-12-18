@@ -31,38 +31,109 @@ static void    tick(RtsGameModel *model, int count) {
     }
 }
 
-static void    openings(RtsGameModel *model, bool quick) {
-    static const struct {
-        const char *path;
-        int         count;
-    } series[] = {
-        {"HUMAN/HUMAN%02d",  15},
-        {"ALIEN/ALIEN%02d",  15},
-        {"TEST/HTRAIN%d",     7},
-        {"TEST/ATRAIN%d",     7},
-        {"AEROGEN/AERO%02d",  8},
-        {"COUNCIL/COUN%02d",  8}
-    };
+/* isolate script outcomes from full playthroughs. Refresh the object list
+ * after a trigger can create a dropship or spawn reinforcements. */
+static void    advance_script(int dt) {
+    Mission   *mission = level.mission;
+    mobjlist_t units   = P_ListMobjs();
+    DC_UpdateScript(mission->script, &level, units.items, &units.count, NULL, dt);
+    P_FreeMobjList(&units);
+}
+
+static void    destroy_targets(int team, int native_type, int expected) {
+    Mission   *mission = level.mission;
+    mobjlist_t units   = P_ListMobjs();
+    int        count   = 0;
+    for (int i = 0; i < units.count; ++i) {
+        mobj_t *unit = units.items[i];
+        bool    city = unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE;
+        if (unit->team != team || unit->remove || unit->hp <= 0 || (native_type < 0 ? !city : unit->native_type_id != native_type)) {
+            continue;
+        }
+        assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
+        P_DamageMobj(unit, NULL, unit->hp);
+        ++count;
+        if (native_type >= 0) {
+            advance_script(RTS_TICK_MS);
+        }
+    }
+    P_FreeMobjList(&units);
+    assert(count > 0 && (!expected || count == expected));
+    advance_script(RTS_TICK_MS);
+}
+
+static void    enter_cell(int x, int y) {
+    mobj_t *probe = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x + 1, y}), 0), MT_TROOPER);
+    assert(probe);
+    advance_script(RTS_TICK_MS);
+    probe->core.position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x, y}), 0);
+    advance_script(RTS_TICK_MS);
+}
+
+enum { HUMAN, ALIEN, HTRAIN, ATRAIN, AERO, COUNCIL };
+
+static void    check_defeat(const char *path, int series, int n) {
+    Mission *mission = level.mission;
+    bool     human   = (series == HUMAN && (n == 6 || n == 11 || n == 14)) || (series == AERO && n == 1);
+    bool     gray    = (series == ALIEN && (n == 1 || n == 5 || n == 9 || n == 14)) || (series == COUNCIL && n == 4);
+    if (series == HTRAIN || series == ATRAIN) {
+        level.daylight.phase = !level.daylight.phase;
+    } else if (series == HUMAN && n == 1) {
+        advance_script(1201 * 16 * WORLD_CLOCK_MS);
+    } else if (human || gray) {
+        mobj_t *leader = find_actor(0, human ? MT_HUMAN_COMMANDER : MT_GRAY_COMMANDER);
+        assert(leader);
+        P_DamageMobj(leader, NULL, leader->hp);
+    } else if (series == ALIEN && n == 10) {
+        /* no initial hive, the player has 180 script intervals to build it */
+        advance_script(170 * 16 * WORLD_CLOCK_MS);
+        assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
+        advance_script(11 * 16 * WORLD_CLOCK_MS);
+    } else {
+        destroy_targets(0, -1, 0);
+    }
+    advance_script(RTS_TICK_MS);
+    MissionState result = DC_ScriptState(mission->script);
+    if (result != MISSION_LOST && result != MISSION_ALLY_LOST) {
+        fprintf(stderr, "defeat check failed for %s, state %d\n", path, result);
+        abort();
+    }
+}
+
+static const struct {
+    const char *path;
+    int         count;
+} campaigns[] = {
+    [HUMAN]   = {"SCENARIO/HUMAN/HUMAN%02d.MAP",  15},
+    [ALIEN]   = {"SCENARIO/ALIEN/ALIEN%02d.MAP",  15},
+    [HTRAIN]  = {"SCENARIO/TEST/HTRAIN%d.MAP",     7},
+    [ATRAIN]  = {"SCENARIO/TEST/ATRAIN%d.MAP",     7},
+    [AERO]    = {"SCENARIO/AEROGEN/AERO%02d.MAP",  8},
+    [COUNCIL] = {"SCENARIO/COUNCIL/COUN%02d.MAP",  8}
+};
+
+static void    openings(RtsGameModel *model) {
     int total = 0;
-    for (unsigned i = 0; i < sizeof(series) / sizeof(*series); ++i) {
-        for (int n = 1; n <= series[i].count; ++n) {
-            char name[64], path[128];
-            snprintf(name, sizeof(name), series[i].path, n);
-            snprintf(path, sizeof(path), "SCENARIO/%s.MAP", name);
-            if (i == 4 && n == 1 && !DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
-                printf("SKIP: Council Wars installation absent\n");
-                return;
-            }
+    for (int i = HUMAN; i <= COUNCIL; ++i) {
+        if (i == AERO && !DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+            printf("SKIP: Council Wars installation absent\n");
+            break;
+        }
+        for (int n = 1; n <= campaigns[i].count; ++n) {
+            char path[80];
+            snprintf(path, sizeof(path), campaigns[i].path, n);
             load(model, path);
-            tick(model, quick ? 6 : 2 * RTS_TICRATE);
+            /* let the first scripted commanders arrive before checking their loss */
+            tick(model, 3 * RTS_TICRATE);
             if (G_LevelOutcome() != OUTCOME_NONE) {
                 fprintf(stderr, "unexpected opening outcome on %s\n", path);
                 abort();
             }
+            check_defeat(path, i, n);
             ++total;
         }
     }
-    printf("PASS: %d campaign openings, all expressions and command names recognized\n", total);
+    printf("PASS: %d campaign openings and isolated defeats, all expressions and command names recognized\n", total);
 }
 
 static void    first_training(RtsGameModel *model, int race) {
@@ -166,6 +237,43 @@ static void    buy(RtsGameModel *model, int product, int count) {
     }
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     tick(model, 12 * RTS_TICRATE);
+}
+
+/* ALIEN10 gives the player a dropship link and five stores, without a
+ * producer. The commander can fund the first hive before block 0 expires. */
+static void    found_city(RtsGameModel *model) {
+    load(model, "SCENARIO/ALIEN/ALIEN10.MAP");
+    tick(model, 32 * RTS_TICRATE);
+    assert(!find_actor(0, MT_ALIEN_MINDHIVE) && level.player_resources[0][0] == 1500);
+    move_force(MT_GRAY_COMMANDER, 124, 6, true);
+    tick(model, 20 * RTS_TICRATE);
+    assert(level.player_resources[0][0] == 5500);
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 205});
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
+    mobj_t *hive = find_actor(0, MT_ALIEN_MINDHIVE);
+    assert(hive && hive->core.state_id == S_BIOHIV_BUILD1 && !level.purchases[0][14].queued);
+    assert(hive->core.position.x == 117 * FIXED_ONE && hive->core.position.y == 6 * FIXED_ONE + 15 * FIXED_ONE / 32);
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 205});
+    assert(level.player_resources[0][0] == 3500 && !level.purchases[0][14].selected);
+    tick(model, 12 * RTS_TICRATE);
+    buy(model, 46, 1);
+    assert(find_actor(0, MT_SLUG));
+    tick(model, 130 * RTS_TICRATE);
+    assert(G_LevelOutcome() == OUTCOME_NONE && find_actor(0, MT_ALIEN_MINDHIVE));
+
+    /* remove just the Exo Center and rebuild it using the model button */
+    load(model, "SCENARIO/HUMAN/HUMAN02.MAP");
+    mobj_t *center = find_actor(0, MT_EXCOPOD);
+    assert(center && find_actor(0, MT_BRRKPOD));
+    fixed3_t site = center->core.position;
+    P_DamageMobj(center, NULL, center->hp);
+    level.player_resources[0][0] = 4000;
+    RtsGameCommand build = {.kind = RTS_GAME_COMMAND_ACTIVATE_UI_BUTTON, .data.activate_ui_button = {.ui_id = 206}};
+    assert(rts_game_model_command(model, &build));
+    center = find_actor(0, MT_EXCOPOD);
+    assert(center && center->core.state_id == S_EXCOPOD_BUILD1 && center->core.position.x == site.x && center->core.position.y == site.y);
+    assert(!rts_game_model_command(model, &build) && level.player_resources[0][0] == 2000);
+    puts("PASS: ALIEN10 first Mind-Hive before the deadline and HUMAN02 Exo Center reconstruction");
 }
 
 static void    exercises(RtsGameModel *model, int race, int number) {
@@ -428,60 +536,69 @@ static void    council_raid(RtsGameModel *model) {
     printf("PASS: %s won by raid orders at tick %d\n", map, leveltime);
 }
 
-/* focused end conditions use injected casualties. These checks are
- * intentionally separate from the runs that play using orders alone. */
-static void    council_objectives(RtsGameModel *model) {
-    if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
-        return;
-    }
-    static const char *const teams[][8] = {
-        {"234", "234", "23", "25", "23", "217", "234", "364"},
-        {"17",  "1",   "12", "",   "25", "124", "457", "12347"}
+/* campaign missions without a complete order-driven route use isolated
+ * checks. Team digits give the order of city destruction in the fixture. */
+static void    objectives(RtsGameModel *model) {
+    static const char *const cities[][15] = {
+        [HUMAN]   = {NULL,  NULL,  "2",  "2",  "21", NULL,  "23",  "23",  "12", "2", NULL, "12", "123", NULL, "124"},
+        [ALIEN]   = {NULL,  NULL,  "1",  "1",  NULL, "2",   "127", "7",   NULL, "1", "1",  "27", "21",  NULL, "124"},
+        [AERO]    = {"234", "234", "23", "25", "23", "217", "234", "364"},
+        [COUNCIL] = {"17",  "1",   "12", "",   "25", "124", "457", "12347"}
     };
-    for (int race = 0; race < 2; ++race) {
-        for (int n = 0; n < 8; ++n) {
+    int total = 0;
+    for (int i = HUMAN; i <= COUNCIL; ++i) {
+        if (i == AERO && !DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+            break;
+        }
+        for (int n = 1; n <= campaigns[i].count; ++n) {
+            const char *teams = cities[i][n - 1];
+            if (!teams) {
+                continue;
+            }
             char path[80];
-            snprintf(path, sizeof(path), race ? "SCENARIO/COUNCIL/COUN%02d.MAP" : "SCENARIO/AEROGEN/AERO%02d.MAP", n + 1);
+            snprintf(path, sizeof(path), campaigns[i].path, n);
             load(model, path);
             tick(model, 2 * RTS_TICRATE);
-            Mission   *mission = level.mission;
-            mobjlist_t units   = P_ListMobjs();
-            for (const char *team = teams[race][n]; *team; ++team) {
-                for (int i = 0; i < units.count; ++i) {
-                    mobj_t *unit = units.items[i];
-                    if (unit->team == *team - '0' && unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
-                        P_DamageMobj(unit, NULL, unit->hp);
-                    }
-                }
-                DC_UpdateScript(mission->script, &level, units.items, &units.count, NULL, RTS_TICK_MS);
+            Mission *mission = level.mission;
+            if (i == HUMAN && n == 4) {
+                enter_cell(0, 36);
+                enter_cell(4, 31);
+            } else if (i == ALIEN && n == 3) {
+                enter_cell(94, 12);
             }
-            if (!race && n == 1) {
+            for (const char *team = teams; *team; ++team) {
+                destroy_targets(*team - '0', -1, 0);
+            }
+            if (i == HUMAN && n == 5) {
                 assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
-                DC_UpdateScript(mission->script, &level, units.items, &units.count, NULL, 1200 * 16 * WORLD_CLOCK_MS);
-            }
-            if (race && (n == 2 || n == 3)) {
-                int remaining = n == 2 ? 16 : 18;
-                for (int i = 0; i < units.count; ++i) {
-                    mobj_t *unit = units.items[i];
-                    if (unit->team != (n == 2 ? 7 : 6) || unit->native_type_id != (n == 2 ? 109 : 113)) {
-                        continue;
-                    }
-                    assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
-                    P_DamageMobj(unit, NULL, unit->hp);
-                    --remaining;
-                    DC_UpdateScript(mission->script, &level, units.items, &units.count, NULL, RTS_TICK_MS);
+                enter_cell(9, 23);
+            } else if (i == HUMAN && n == 9) {
+                destroy_targets(4, 87, 12);
+            } else if (i == ALIEN && (n == 4 || n == 8)) {
+                if (n == 4) {
+                    destroy_targets(2, 0, 3);
+                } else {
+                    destroy_targets(6, 69, 1);
                 }
-                assert(remaining == 0);
+                assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
+                advance_script((n == 4 ? 4 : 21) * 16 * WORLD_CLOCK_MS);
+            } else if (i == AERO && n == 2) {
+                assert(DC_ScriptState(mission->script) == MISSION_ACTIVE);
+                advance_script(1200 * 16 * WORLD_CLOCK_MS);
+            } else if (i == COUNCIL && n == 3) {
+                destroy_targets(7, 109, 16);
+            } else if (i == COUNCIL && n == 4) {
+                destroy_targets(6, 113, 18);
             }
-            DC_UpdateScript(mission->script, &level, units.items, &units.count, NULL, RTS_TICK_MS);
+            advance_script(RTS_TICK_MS);
             if (DC_ScriptState(mission->script) != MISSION_WON) {
                 fprintf(stderr, "objective check failed for %s\n", path);
                 abort();
             }
-            P_FreeMobjList(&units);
+            ++total;
         }
     }
-    puts("PASS: 16 Council Wars outcome rules with injected casualties");
+    printf("PASS: %d isolated victory rules with injected events\n", total);
 }
 
 static void    trip_wire(RtsGameModel *model) {
@@ -525,10 +642,11 @@ int main(int argc, char **argv) {
     bool          quick = argc == 2 && !strcmp(argv[1], "--quick");
     RtsGameModel *model = rts_game_model_create();
     assert(model && (argc == 1 || quick));
-    council_objectives(model);
-    openings(model, quick);
+    objectives(model);
+    openings(model);
     script_progress(model);
     trip_wire(model);
+    found_city(model);
     first_training(model, 0);
     first_training(model, 1);
     escort(model, 0);

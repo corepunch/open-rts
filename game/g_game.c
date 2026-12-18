@@ -896,7 +896,13 @@ bool rts_game_model_command(RtsGameModel *model, const RtsGameCommand *command) 
             G_ModelProductByUIId(model, command->data.activate_ui_button.ui_id);
         if (netactive)
             return G_BuildOrder(G_FindProducer(consoleplayer, product), command->data.activate_ui_button.ui_id);
-        bool ok = G_QueueProduct(G_FindProducer(consoleplayer, product), product);
+        mobj_t *producer = G_FindProducer(consoleplayer, product);
+#ifdef RTS_MODULE_DARK_COLONY
+        /* the first city module can be commissioned without a live producer */
+        bool ok = product && product->product_class == RTS_PRODUCT_BUILDING ? G_PlayerBuildProduct(producer, product) : G_QueueProduct(producer, product);
+#else
+        bool ok = G_QueueProduct(producer, product);
+#endif
         refresh_model_objects(model);
         return ok;
     }

@@ -8,6 +8,7 @@ enum { DC_PICKUP = -1, DC_PICKUP_GROUP = 3 };
 
 const uint8_t *DC_ArmyWeights(const level_t *map, int owner);
 bool           DC_InitialDependency(int team, int row);
+bool           DC_BasePosition(int team, fixed3_t *out);
 bool           DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell);
 void           DC_TickField(mobj_t *field);
 bool           DC_TroopLimitReached(int owner);

@@ -477,140 +477,177 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
 
 /* ── interactive production simulation (raw mobj_t arrays, not RtsGameModel) ── */
 
-/* A city's modules share the authored FIN origin, with native slot positions. */
-static bool dc_build_city_module(mobj_t *producer, const StaticProductDefinition *product,
-                                 uint16_t actor_id) {
+/* all city modules share the authored FIN origin, including a new base */
+static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDefinition *product, uint16_t actor_id) {
     int slot;
     switch (actor_id) {
-    case MT_BRRKPOD: case MT_ALIEN_WARHIVE: slot = 1; break;
-    case MT_ROBOPOD: case MT_ROBOPOD2:
-    case MT_ALIEN_BRDRHIVE: case MT_ALIEN_BRDRHIVE2: slot = 2; break;
-    case MT_SCNCPOD: case MT_SCNCPOD2:
+    case MT_EXCOPOD:         case MT_ALIEN_MINDHIVE:  slot = 0; break;
+    case MT_BRRKPOD:         case MT_ALIEN_WARHIVE:   slot = 1; break;
+    case MT_ROBOPOD:         case MT_ROBOPOD2:
+    case MT_ALIEN_BRDRHIVE:  case MT_ALIEN_BRDRHIVE2: slot = 2; break;
+    case MT_SCNCPOD:         case MT_SCNCPOD2:
     case MT_ALIEN_MINDHIVE2: case MT_ALIEN_MINDHIVE3: slot = 3; break;
-    case MT_RSCHPOD: case MT_ALIEN_RSCHIVE: slot = 4; break;
+    case MT_RSCHPOD:         case MT_ALIEN_RSCHIVE:   slot = 4; break;
     default: return false;
     }
     mobj_t *previous = NULL;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
+        if (th->function != P_MobjThinker) {
+            continue;
+        }
         mobj_t *obj = (mobj_t *)th;
-        if (obj->team != producer->team || obj->remove || obj->hp <= 0) continue;
-        if (DC_ProductActorMatches(obj->type_id, actor_id)) return false;
-        if ((actor_id == MT_SCNCPOD2 && obj->type_id == MT_SCNCPOD) ||
-            (actor_id == MT_ROBOPOD2 && obj->type_id == MT_ROBOPOD) ||
-            (actor_id == MT_ALIEN_MINDHIVE3 && obj->type_id == MT_ALIEN_MINDHIVE2) ||
-            (actor_id == MT_ALIEN_BRDRHIVE2 && obj->type_id == MT_ALIEN_BRDRHIVE)) previous = obj;
+        if (obj->team != owner || obj->remove || obj->hp <= 0) {
+            continue;
+        }
+        if (DC_ProductActorMatches(obj->type_id, actor_id)) {
+            return false;
+        }
+        if (actor_id != obj->type_id && DC_ProductActorMatches(actor_id, obj->type_id)) {
+            previous = obj;
+        }
     }
-    ivec2_t offset = DC_CitySlotOffset(slot);
-    /* Native slot pixels become 8.8 via *8, then 16.16 via *256. */
-    ivec2_t delta = ivec2_scale(ivec2_sub(offset, DC_CitySlotOffset(0)), 8 * 256);
-    fixed3_t position = fixed3_add(producer->core.position,
-                                  (fixed3_t){delta.x, delta.y, 0});
-    mobj_t *building = P_SpawnMobj(position, actor_id);
-    if (!building) return false;
-    building->owner = producer->owner;
-    building->team = producer->team;
-    building->allegiance = producer->allegiance;
-    building->native_type_id = product->product_type;
+    ivec2_t  offset   = DC_CitySlotOffset(slot);
+    ivec2_t  delta    = ivec2_scale(ivec2_sub(offset, DC_CitySlotOffset(0)), 8 * 256);
+    fixed3_t position = fixed3_add(base, (fixed3_t){delta.x, delta.y, 0});
+    mobj_t  *building = P_SpawnMobj(position, actor_id);
+    if (!building) {
+        return false;
+    }
+    DC_AssignTeam(building, owner);
+    building->native_type_id     = product->product_type;
     building->core.render_offset = (ivec2_t){-offset.x, -offset.y};
     int state = G_ModelBuildingStateForProduct(gameinfo, product);
-    if (state > 0) P_SetMobjState(building, state);
-    if (previous) P_RemoveMobj(previous);
+    if (state > 0) {
+        P_SetMobjState(building, state);
+    }
+    if (previous) {
+        P_RemoveMobj(previous);
+    }
     return true;
 }
 
-bool G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefinition *product,
-                              uint16_t actor_id) {
-    if (!producer || !product || actor_id == 0) return false;
+bool        G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id) {
+    if (!producer || !product || actor_id == 0) {
+        return false;
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE) {
         int tier;
-        uint8_t *value=upgrade_value(producer->owner,product,&tier);
-        if (!value || *value+1!=tier) return false;
-        *value=tier;
-        return true;
-    }
-    if (product->product_class == RTS_PRODUCT_BUILDING)
-        return dc_build_city_module(producer, product, actor_id);
-    production_t *production = P_EnsureMobjProduction(producer);
-    if (!production) return false;
-    if (production->queue_count > 0) {
-        if (production->actor_id != actor_id ||
-            production->product_type != product->product_type ||
-            production->product_class != RTS_PRODUCT_UNIT ||
-            production->queue_count >= RTS_MAX_PRODUCTION_QUEUE) {
+        uint8_t *value = upgrade_value(producer->owner, product, &tier);
+        if (!value || *value + 1 != tier) {
             return false;
         }
-        production->pending[production->queue_count-1]=(productionitem_t){
-            actor_id,RTS_PRODUCT_UNIT,product->product_type,G_ModelProductTrainingTimeMs(product)};
+        *value = tier;
+        return true;
+    }
+    if (product->product_class == RTS_PRODUCT_BUILDING) {
+        return dc_build_city_module(producer->owner, producer->core.position, product, actor_id);
+    }
+    production_t *production = P_EnsureMobjProduction(producer);
+    if (!production) {
+        return false;
+    }
+    if (production->queue_count > 0) {
+        if (production->actor_id != actor_id || production->product_type != product->product_type || production->product_class != RTS_PRODUCT_UNIT || production->queue_count >= RTS_MAX_PRODUCTION_QUEUE) {
+            return false;
+        }
+        production->pending[production->queue_count - 1] = (productionitem_t){actor_id, RTS_PRODUCT_UNIT, product->product_type, G_ModelProductTrainingTimeMs(product)};
         production->queue_count++;
         return true;
     }
-    production->actor_id = actor_id;
-    production->product_class = RTS_PRODUCT_UNIT;
-    production->product_type = product->product_type;
-    production->queue_count = 1;
-    production->time_ms = G_ModelProductTrainingTimeMs(product);
-    production->time_left_ms = production->time_ms;
+    production->actor_id       = actor_id;
+    production->product_class  = RTS_PRODUCT_UNIT;
+    production->product_type   = product->product_type;
+    production->queue_count    = 1;
+    production->time_ms        = G_ModelProductTrainingTimeMs(product);
+    production->time_left_ms   = production->time_ms;
     production->release_active = false;
-    production->release_ready = false;
+    production->release_ready  = false;
     return true;
 }
 
 static bool build_product(mobj_t *producer, const StaticProductDefinition *product, bool paid) {
-    if (!producer || !product || producer->remove || producer->hp <= 0 ||
-        producer->owner >= RTS_MODEL_MAX_PLAYERS ||
-        !G_ModelProductAvailable(NULL, producer->owner, product) ||
-        (!paid && level.player_resources[producer->owner][0] < product->cost)) return false;
+    if (!producer || !product || producer->remove || producer->hp <= 0 || producer->owner >= RTS_MODEL_MAX_PLAYERS || !G_ModelProductAvailable(NULL, producer->owner, product) || (!paid && level.player_resources[producer->owner][0] < product->cost)) {
+        return false;
+    }
     for (int i = 0; i < product->maker_count; ++i) {
-        if (!DC_ProductActorMatches(producer->type_id, product->makers[i])) continue;
-        if (!G_ModelEnqueueProduction(producer, product, G_ModelActorIdForProduct(product))) return false;
-        if (!paid) level.player_resources[producer->owner][0] -= product->cost;
+        if (!DC_ProductActorMatches(producer->type_id, product->makers[i])) {
+            continue;
+        }
+        if (!G_ModelEnqueueProduction(producer, product, G_ModelActorIdForProduct(product))) {
+            return false;
+        }
+        if (!paid) {
+            level.player_resources[producer->owner][0] -= product->cost;
+        }
         return true;
     }
     return false;
 }
 
-bool G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
-    return build_product(producer, product, false);
+/* the EXP make_building handler at 0x427586 takes a team and a slot */
+static bool build_base(int owner, const StaticProductDefinition *product) {
+    fixed3_t base = {0};
+    return product->faction == DC_PlayerRace(owner) && G_ModelProductAvailable(NULL, owner, product) && DC_BasePosition(owner, &base) && dc_build_city_module(owner, base, product, G_ModelActorIdForProduct(product));
 }
 
-void DC_SelectPurchase(int owner, int ui_id, bool refund) {
+bool        G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
+    if (producer) {
+        return build_product(producer, product, false);
+    }
+    if (!product || (product->row_id != 0 && product->row_id != 14) || (unsigned)consoleplayer >= 8 || level.player_resources[consoleplayer][0] < product->cost || !build_base(consoleplayer, product)) {
+        return false;
+    }
+    level.player_resources[consoleplayer][0] -= product->cost;
+    return true;
+}
+
+void        DC_SelectPurchase(int owner, int ui_id, bool refund) {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
-    if (owner < 0 || owner >= 8 || !product || product->faction != DC_PlayerRace(owner) ||
-        product->row_id < 0 || product->row_id >= 110) return;
+    if ((unsigned)owner >= 8 || !product || product->faction != DC_PlayerRace(owner) || (unsigned)product->row_id >= 110) {
+        return;
+    }
     uint8_t *quantity = &level.purchases[owner][product->row_id].selected;
+    int     *money    = &level.player_resources[owner][0];
     if (refund) {
-        if (*quantity) { --*quantity; level.player_resources[owner][0] += product->cost; }
+        if (*quantity) {
+            --*quantity;
+            *money = *money <= INT_MAX - product->cost ? *money + product->cost : INT_MAX;
+        }
         return;
     }
     /* 0x430075..0x4300bc: fifty units, one building/research purchase. */
-    if (*quantity + level.purchases[owner][product->row_id].queued >=
-            (product->product_class == RTS_PRODUCT_UNIT ? 50 : 1) ||
-        level.player_resources[owner][0] < product->cost ||
-        !G_ModelProductAvailable(NULL, owner, product)) return;
+    int limit = product->product_class == RTS_PRODUCT_UNIT ? 50 : 1;
+    if (*quantity + level.purchases[owner][product->row_id].queued >= limit || *money < product->cost || !G_ModelProductAvailable(NULL, owner, product)) {
+        return;
+    }
     if (product->product_class == RTS_PRODUCT_BUILDING) {
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
             const mobj_t *actor = (mobj_t *)th;
-            if (!actor->remove && actor->hp > 0 && actor->owner == owner &&
-                DC_ProductActorMatches(actor->type_id, G_ModelActorIdForProduct(product))) return;
+            if (th->function == P_MobjThinker && !actor->remove && actor->hp > 0 && actor->owner == owner && DC_ProductActorMatches(actor->type_id, G_ModelActorIdForProduct(product))) {
+                return;
+            }
         }
     }
     ++*quantity;
-    level.player_resources[owner][0] -= product->cost;
+    *money -= product->cost;
 }
 
-void DC_SubmitPurchases(int owner) {
-    if (owner < 0 || owner >= 8) return;
+void        DC_SubmitPurchases(int owner) {
+    if ((unsigned)owner >= 8) {
+        return;
+    }
     for (int row = 0; row < 110; ++row) {
         unsigned quantity = level.purchases[owner][row].selected;
-        if (quantity + level.purchases[owner][row].queued > 50) continue;
-        level.purchases[owner][row].queued += quantity;
-        level.purchases[owner][row].selected = 0;
+        if (quantity + level.purchases[owner][row].queued > 50) {
+            continue;
+        }
+        level.purchases[owner][row].queued   += quantity;
+        level.purchases[owner][row].selected  = 0;
     }
     DC_RunPurchases();
 }
 
-void DC_RunPurchases(void) {
+void        DC_RunPurchases(void) {
     /* 0x434c64 consumes queued products in DEPEND row order. Most
      * ticks have no pending purchases, so skip empty rows before lookup. */
     for (int owner = 0; owner < 8; ++owner) {
@@ -621,6 +658,15 @@ void DC_RunPurchases(void) {
             }
             const StaticProductDefinition *product = product_by_row_id(row);
             if (!product) {
+                continue;
+            }
+            if (row == 0 || row == 14) {
+                /* a paid order from a save can already have a matching city */
+                if (!build_base(owner, product)) {
+                    int *money = &level.player_resources[owner][0];
+                    *money = *money <= INT_MAX - product->cost ? *money + product->cost : INT_MAX;
+                }
+                --*quantity;
                 continue;
             }
             while (*quantity) {

@@ -763,6 +763,23 @@ bool        DC_CanDeploy(const mobj_t *actor) {
     return true;
 }
 
+/* slot zero can be empty on entry or destroyed while other modules survive */
+bool        DC_BasePosition(int team, fixed3_t *out) {
+    const ScenarioFile *scenario = level.native_data;
+    ivec2_t             anchor   = {0};
+    if (!scenario || (unsigned)team >= 8 || !scenario->teams[team].active || !team_city_anchor(&scenario->teams[team], &anchor) || !L_Contains(&level, anchor.x, anchor.y)) {
+        return false;
+    }
+    ivec2_t position = ivec2_add(ivec2_scale(anchor, 256), ivec2_scale(DC_CitySlotOffset(0), 8));
+    if (!L_Contains(&level, position.x >> 8, position.y >> 8)) {
+        return false;
+    }
+    if (out) {
+        *out = (fixed3_t){position.x * 256, position.y * 256, 0};
+    }
+    return true;
+}
+
 bool        DC_InitialDependency(int team, int row) {
     const ScenarioFile *scenario = level.native_data;
     return !scenario || scenario->skirmish || (unsigned)team >= 8 || (unsigned)row >= 110 || !scenario->teams[team].disabled[row];
