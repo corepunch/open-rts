@@ -39,6 +39,49 @@ static bool    gather(mobj_t *worker, int resource) {
     return vent && G_SelectedTiccmd(TC_HARVEST, &worker, 1, vent->attachment, 0);
 }
 
+/* reproduce the three opening grunts converging beside the peon and the
+ * mine. Each click starts with the unmodified positions from Orc 1. */
+static int     orc_routes(const RtsGameModelConfig *config) {
+    static const ivec2_t clicks[] = {{25, 19}, {27, 16}, {25, 15}, {25, 17}, {26, 18}};
+    for (size_t i = 0; i < sizeof(clicks) / sizeof(*clicks); ++i) {
+        RtsGameModel *model = rts_game_model_create();
+        CHECK(model && rts_game_model_load(model, config));
+        mobj_t *grunts[3]   = {0};
+        mobj_t *peon        = completed(MT_PEASANT, 0);
+        int     previous[3] = {-1, -1, -1};
+        int     last[3]     = {-1, -1, -1};
+        int     reversals   = 0;
+        int     arrived     = 0;
+        CHECK(peon);
+        fixed2_t occupied = fixed3_xy(peon->core.position);
+        for (int j = 0; j < 3; ++j) {
+            grunts[j] = completed(MT_FOOTMAN, j);
+            CHECK(grunts[j]);
+            P_MobjSetSelected(grunts[j], true);
+        }
+        CHECK(G_SelectedTiccmd(TC_ORDER, grunts, 3, fixed2_cell_center(clicks[i]), 0));
+        for (int tic = 0; tic < 630 && arrived < 3; ++tic) {
+            CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+            arrived = 0;
+            for (int j = 0; j < 3; ++j) {
+                mobj_t *unit   = grunts[j];
+                int     facing = angle_to_direction(unit->core.angle, 8, ANG90, false);
+                CHECK(!fixed2_equal(unit->movement.goal, occupied));
+                reversals   += facing != last[j] && facing == previous[j];
+                previous[j]  = last[j];
+                last[j]      = facing;
+                arrived     += unit->movement.order_arrived && !P_HasMoveOrder(unit);
+            }
+        }
+        printf("Orc 1 at (%d,%d), %d arrivals, %d immediate facing reversals\n", clicks[i].x, clicks[i].y, arrived, reversals);
+        CHECK(arrived == 3 && !reversals);
+        M_ClearMenus();
+        rts_game_model_destroy(model);
+        W2_SetCampaign(number, orc);
+    }
+    return 0;
+}
+
 /* play the opening through issued orders and the normal economy */
 static int     tutorial(RtsGameModel *model) {
     mobj_t *worker = completed(MT_PEASANT, 0);
@@ -852,8 +895,11 @@ static int     scenario(const char *root) {
     W2_SetCampaign(number, orc);
     /* the escort and naval routes use the 2X CD maps, with missions 3 and 4 in the full run */
     if (number == 1 || (w2_expansion_strings() && (number == 2 || (number <= 4 && soak)))) {
-        RtsGameModel       *model  = rts_game_model_create();
-        RtsGameModelConfig  config = {.data_root = root, .map_path = path};
+        RtsGameModelConfig config = {.data_root = root, .map_path = path};
+        if (number == 1 && orc && w2_expansion_strings()) {
+            RTS_RUN(orc_routes(&config));
+        }
+        RtsGameModel *model = rts_game_model_create();
         CHECK(model && rts_game_model_load(model, &config));
         RTS_RUN(number == 1 ? tutorial(model) : number == 2 ? escort(model) : number == 3 ? oil_fields(model) : islands(model));
         M_ClearMenus();
