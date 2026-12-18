@@ -220,6 +220,7 @@ int main(int argc, char **argv) {
 #endif
     for (int i = 1; i < argc; ++i)
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) goto help;
+    I_LoadingProgress(RTS_LOAD_RESOURCES, 0);
     G_InitGame();
     /* A game may default above retail speed; --speed still overrides it. */
     if (gameinfo->game_speed) D_SetGameSpeed(gameinfo->game_speed);
@@ -340,6 +341,7 @@ int main(int argc, char **argv) {
     isize2_t window_size = window.w > 0 ? window : app.win;
     app.show_grid = false;
     app.running = true;
+    I_LoadingProgress(RTS_LOAD_GRAPHICS, 8);
     if (!renderer_create(&renderer, renderer_default_backend(), "open-rts - paletted RTS base",
                              window_size.w, window_size.h,
                              check_only || screenshot_only || check_tics || demo_check,
@@ -354,12 +356,16 @@ int main(int argc, char **argv) {
 
     if (!check_only && !screenshot_only && !check_tics && !demo_check) {
 #ifdef RTS_EMBEDDED
-        if (rts_host->audio) S_InitCapture(data_root);
+        if (rts_host->audio) {
+            I_LoadingProgress(RTS_LOAD_AUDIO, 15);
+            S_InitCapture(data_root);
+        }
 #else
         S_Init(data_root);
 #endif
     }
     if (!check_only && !check_tics && !demo_check) {
+        I_LoadingProgress(RTS_LOAD_MENU, 70);
         if (!M_Init(&app, data_root)) {
             I_DriverLog("Could not initialize %s menu\n", g_game_name);
             M_Shutdown();
@@ -368,7 +374,11 @@ int main(int argc, char **argv) {
             return 1;
         }
         /* Every game boots to its main menu unless a map was given. */
-        if (!paths[1] && !netgame && !play_demo) M_StartControlPanel(&app);
+        if (!paths[1] && !netgame && !play_demo) {
+            I_LoadingProgress(RTS_LOAD_MENU, 95);
+            M_StartControlPanel(&app);
+            I_LoadingProgress(RTS_LOAD_MENU, 100);
+        }
     }
     /* No level, thinkers, mission or sidebar exists while choosing New Game. */
 main_menu:
