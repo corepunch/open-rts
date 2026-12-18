@@ -197,7 +197,9 @@ bool DC_SecondaryImpact(mobj_t *shot) {
         const DropshipPayload payload[] = {{0, 2}, {2, 1}, {3, 1}};
         DC_StartDropship(shot->team, cell, payload, gun - 56);
     } else if (gun == 60 || gun == 63 || gun == 64) {
-        int remaining = gun == 60 ? 4 : gun == 63 ? 6 : 8;
+        mobj_t *targets[8] = {0};
+        int     selected   = 0;
+        int     remaining  = gun == 60 ? 4 : gun == 63 ? 6 : 8;
         for (int r = 0; r <= 9 && remaining; ++r) {
             for (int d = -18; d <= 18 && remaining; ++d) {
                 const ivec2_t cells[] = {{cell.x - r, cell.y + d}, {cell.x + r, cell.y + d}, {cell.x + d, cell.y - r}, {cell.x + d, cell.y + r}};
@@ -207,11 +209,26 @@ bool DC_SecondaryImpact(mobj_t *shot) {
                         if (!unit || !(unit->traits & MF_MOBILE) || unit->team >= 8 || unit->type_id == MT_DROPSHIP || (unit->native_type_id >= 69 && unit->native_type_id <= 76) || P_IsAlly(shot, unit)) {
                             continue;
                         }
-                        P_RemoveMobj(unit);
-                        --remaining;
+                        int n = 0;
+                        while (n < selected && targets[n] != unit) {
+                            ++n;
+                        }
+                        if (n == selected) {
+                            targets[selected++] = unit;
+                            --remaining;
+                        }
                     }
                 }
             }
+        }
+        for (int first = 0; first < selected; first += DC_PICKUP_GROUP) {
+            DropshipPayload group[DC_PICKUP_GROUP];
+            int             count = 0;
+            while (count < DC_PICKUP_GROUP && first + count < selected) {
+                group[count] = (DropshipPayload){DC_PICKUP, (int)targets[first + count]->id};
+                ++count;
+            }
+            DC_StartDropship(shot->team, DC_OccupiedPosition(targets[first]), group, count);
         }
     }
     P_RemoveMobj(shot);

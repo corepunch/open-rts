@@ -21,13 +21,19 @@ static bool     mover(const mobj_t *unit, bool airborne) {
     return unit && !unit->remove && unit->hp > 0 && (unit->traits & (MF_MOBILE | MF_FLY)) == (airborne ? MF_MOBILE | MF_FLY : MF_MOBILE) && (!airborne || !P_HasMoveOrder(unit));
 }
 
-#ifdef RTS_MODULE_WARCRAFT_2
+#if defined(RTS_MODULE_WARCRAFT_2)
+#define LANE_CLASS 1
+#elif defined(RTS_MODULE_DARK_COLONY)
+#define LANE_CLASS 0
+#endif
+
+#ifdef LANE_CLASS
 /* a one-tile walker needs the full width of a cell next to a wall.
  * Preserve the centre line on the side where a lateral shift would cut
  * a corner. Include the outgoing leg when two units share a turn. */
 static fixed2_t lane_step(const level_t *map, const mobj_t *unit, fixed2_t candidate, bool queued) {
     const navpath_t *path = &unit->movement.path;
-    if (path->current >= path->count || P_MobjMoveClass(unit) != 1 || P_MobjRadius(unit) < FIXED_ONE / 2) {
+    if (path->current >= path->count || P_MobjMoveClass(unit) != LANE_CLASS || P_MobjRadius(unit) < FIXED_ONE / 2) {
         return candidate;
     }
     fixed2_t position = fixed3_xy(unit->core.position);
@@ -54,7 +60,7 @@ static fixed2_t lane_step(const level_t *map, const mobj_t *unit, fixed2_t candi
     int step  = end > start ? 1 : -1;
     for (int i = start; i != end;) {
         i += step;
-        if (!L_MoveSpeed(map, 1, vertical ? cell.x + side : i, vertical ? i : cell.y + side)) {
+        if (!L_MoveSpeed(map, LANE_CLASS, vertical ? cell.x + side : i, vertical ? i : cell.y + side)) {
             *next = side * (here - axis) > 0 ? here : axis;
             break;
         }
@@ -183,7 +189,7 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
         bend = fixed2_add(bend, fixed2_scale(perp, fixed_mul32(side, push)));
     }
 #ifdef RTS_MODULE_WARCRAFT_2
-    bool tight = radius >= FIXED_ONE / 2 && P_MobjMoveClass(unit) == 1;
+    bool tight = radius >= FIXED_ONE / 2 && P_MobjMoveClass(unit) == LANE_CLASS;
     if (tight && !bend.x && !bend.y) {
         return direction;
     }
@@ -333,14 +339,22 @@ void P_SeparateUnits(const level_t *map) {
                 fixed_t weight_b = docked_b ? 0 : (docked_a ? FIXED_ONE : FIXED_ONE - share_a);
                 fixed2_t separated_a = fixed2_sub(a_position, fixed2_scale(unit_push, weight_a));
                 fixed2_t separated_b = fixed2_add(b_position, fixed2_scale(unit_push, weight_b));
-#ifdef RTS_MODULE_WARCRAFT_2
+#ifdef LANE_CLASS
                 bool queued = moving_a && moving_b && fixed2_equal(a->movement.goal, b->movement.goal);
+#ifdef RTS_MODULE_DARK_COLONY
+                bool same_order = a->movement.order_id && a->movement.order_id == b->movement.order_id;
+                if (moving_a && moving_b && (queued || same_order)) {
+                    separated_a = lane_step(map, a, separated_a, true);
+                    separated_b = lane_step(map, b, separated_b, true);
+                }
+#else
                 if (moving_a) {
                     separated_a = lane_step(map, a, separated_a, queued);
                 }
                 if (moving_b) {
                     separated_b = lane_step(map, b, separated_b, queued);
                 }
+#endif
 #endif
                 if (weight_a > 0 && (airborne || P_CheckPosition(map, a, separated_a))) {
                     fixed3_t before = a->core.position;

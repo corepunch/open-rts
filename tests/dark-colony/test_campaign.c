@@ -327,6 +327,107 @@ static void    rescue(RtsGameModel *model) {
     }
 }
 
+/* HUMAN02 block 17 activates team two after the daylight transition.
+ * Protect the eastern vent before clearing its original patrol. */
+static void    petrovent(RtsGameModel *model) {
+    const char *map = "SCENARIO/HUMAN/HUMAN02.MAP";
+    load(model, map);
+    for (int seconds = 0; seconds < 1240 && !G_LevelOutcome(); seconds += 10) {
+        if (seconds == 30 || (seconds >= 300 && seconds % 40 == 0)) {
+            mobj_t *worker = find_actor(0, MT_EXPLOITER);
+            assert(worker);
+            ivec2_t vent = seconds < 600 ? (ivec2_t){69, 48} : seconds < 940 ? (ivec2_t){88, 72} : (ivec2_t){11, 68};
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_HARVEST, .count = 1, .units = {worker->id}, .position = fixed3_from_fixed2(fixed2_cell_center(vent), 0)});
+        }
+        int soldiers = 0;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *unit = (mobj_t *)th;
+            if (th->function == P_MobjThinker && !unit->owner && unit->type_id == MT_TROOPER && !unit->remove && unit->hp > 0) {
+                ++soldiers;
+            }
+        }
+        if (soldiers < 40 && level.player_resources[0][0] >= 350) {
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 89});
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
+        }
+        if (seconds >= 30 && seconds % 20 == 0) {
+            if ((seconds >= 400 && seconds < 560) || seconds >= 1040) {
+                move_force(0, 53, 27, false);
+            } else {
+                move_force(MT_TROOPER, seconds >= 240 && seconds < 400 ? 68 : 54, 51, false);
+            }
+        }
+        tick(model, 10 * RTS_TICRATE);
+    }
+    assert(G_LevelOutcome() == OUTCOME_VICTORY);
+    printf("PASS: %s won by vent defense at tick %d\n", map, leveltime);
+}
+
+/* HUMAN11 switches between two extraction triggers depending on the
+ * order of the seven rescues and arrival at the rendezvous point. */
+static void    extraction(RtsGameModel *model) {
+    const char *map = "SCENARIO/HUMAN/HUMAN11.MAP";
+    load(model, map);
+    static const ivec2_t route[] = {
+        {140, 120}, {125, 131}, {115, 130}, {109, 128}, {98, 131},
+        {115, 130}, {126, 130}, {120, 130}, { 10, 132}, { 9, 132}
+    };
+    for (unsigned i = 0; i < sizeof(route) / sizeof(*route) && !G_LevelOutcome(); ++i) {
+        for (int attempt = 0; attempt < 2 && !G_LevelOutcome(); ++attempt) {
+            move_force(0, route[i].x, route[i].y, i == 0 || i >= 8);
+            tick(model, 24 * RTS_TICRATE);
+        }
+    }
+    assert(G_LevelOutcome() == OUTCOME_VICTORY && G_SideStats(1)->losses == 7);
+    printf("PASS: %s won by extraction orders at tick %d\n", map, leveltime);
+}
+
+/* COUN04 starts with three Gorrem and one commander. Issue separate
+ * orders into the same turning lane so a neighbour cannot hide a stuck unit. */
+static void    council_raid(RtsGameModel *model) {
+    const char *map = "SCENARIO/COUNCIL/COUN04.MAP";
+    if (!DC_CouncilMap("data/DCOLONY/SCENARIO/COUNCIL/COUN04.MAP")) {
+        return;
+    }
+    load(model, map);
+    static const ivec2_t approach[] = {
+        { 27, 51}, { 35, 55}, { 48, 54}, { 58, 58}, { 67, 53}, { 78, 54}, { 76, 66}, { 78, 74},
+        { 81, 85}, { 74, 92}, { 67, 99}, { 60,106}, { 49,109}, { 39,105}, { 31,111}, { 24,118},
+        { 30,126}, { 42,128}, { 56,128}, { 68,126}, { 73,117}, { 82,112}, { 94,110}, {104,106},
+        {112,112}, {125,113}, {137,111}, {137, 99}, {137, 85}, {131, 77}, {131, 63}, {133, 51}
+    };
+    static const ivec2_t targets[] = {
+        {137, 41}, {129, 35}, {115, 35}, {102, 30}, {123, 31}, {119, 31}, {115, 31}, {110, 31}, {103, 31}
+    };
+    for (int attack = 0; attack < 2; ++attack) {
+        const ivec2_t *orders = attack ? targets : approach;
+        unsigned       length = attack ? sizeof(targets) / sizeof(*targets) : sizeof(approach) / sizeof(*approach);
+        for (unsigned i = 0; i < length && G_LevelOutcome() == OUTCOME_NONE; ++i) {
+            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                mobj_t *unit = (mobj_t *)th;
+                if (th->function != P_MobjThinker || unit->remove || unit->owner || unit->type_id != MT_GORREM || unit->hp <= 0) {
+                    continue;
+                }
+                G_RunTiccmd(0, &(ticcmd_t){.order = TC_MODE, .target = !attack, .count = 1, .units = {unit->id}});
+                G_RunTiccmd(0, &(ticcmd_t){.order = TC_ORDER, .position = fixed3_from_fixed2(fixed2_cell_center(orders[i]), 0), .count = 1, .units = {unit->id}});
+            }
+            tick(model, (attack ? 40 : 7) * RTS_TICRATE);
+            if (!attack && i == 4) {
+                int passed = 0;
+                for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                    mobj_t *unit = (mobj_t *)th;
+                    if (th->function == P_MobjThinker && unit->type_id == MT_GORREM && !unit->owner && DC_OccupiedPosition(unit).x > 35) {
+                        ++passed;
+                    }
+                }
+                assert(passed == 3);
+            }
+        }
+    }
+    assert(G_LevelOutcome() == OUTCOME_VICTORY && find_actor(0, MT_GRAY_COMMANDER));
+    printf("PASS: %s won by raid orders at tick %d\n", map, leveltime);
+}
+
 /* focused end conditions use injected casualties. These checks are
  * intentionally separate from the runs that play using orders alone. */
 static void    council_objectives(RtsGameModel *model) {
@@ -440,6 +541,9 @@ int main(int argc, char **argv) {
         first_mission(model, 0);
         first_mission(model, 1);
         rescue(model);
+        council_raid(model);
+        petrovent(model);
+        extraction(model);
     }
     rts_game_model_destroy(model);
     return 0;
