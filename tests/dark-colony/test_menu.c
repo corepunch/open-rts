@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -292,6 +293,33 @@ int main(int argc, char **argv) {
         screenshot(&app, surface, "/private/tmp/dc-menu-story.bmp");
         click(&app, 580, 460); /* Next: mission briefing. */
         screenshot(&app, surface, "/private/tmp/dc-menu-briefing.bmp");
+        click(&app, 310, 460);
+        CHECK(currentmenu->items[37].kind == MI_SCROLLBAR);
+        CHECK(!strcasecmp(currentmenu->items[17].text, "Trooper"));
+        click(&app, 513, 400);
+        CHECK(!strcasecmp(currentmenu->items[17].text, "Gray"));
+        click(&app, 610, 225);
+        CHECK(!strcasecmp(currentmenu->items[17].text, "Atril"));
+        click(&app, 512, 360);
+        CHECK(!strcasecmp(currentmenu->items[17].text, "Tektaara"));
+        if (!quick && !race) {
+            for (int section = 0; section < 3; ++section) {
+                int button = section == 0 ? 1 : section == 1 ? 2 : 11;
+                menuitem_t *item = &currentmenu->items[button];
+                item->routine(currentmenu, item, MA_ACTIVATE);
+                char first[128];
+                snprintf(first, sizeof(first), "%.127s", currentmenu->items[17].text);
+                for (int i = 0; i < (section == 2 ? 5 : 10); ++i) {
+                    char previous[128];
+                    snprintf(previous, sizeof(previous), "%.127s", currentmenu->items[17].text);
+                    click(&app, 610, 225);
+                    CHECK(currentmenu->items[17].text[0] && strcmp(previous, currentmenu->items[17].text));
+                }
+                CHECK(!strcmp(first, currentmenu->items[17].text));
+            }
+        }
+        screenshot(&app, surface, "/private/tmp/dc-menu-encyclopedia.bmp");
+        click(&app, 355, 458);
         click(&app, 450, 460); /* To Battle. */
         CHECK(!menuactive && menumap);
         CHECK(!strcmp(menumap, race ? "SCENARIO/ALIEN/ALIEN01.MAP" : "SCENARIO/HUMAN/HUMAN01.MAP"));
@@ -350,6 +378,24 @@ int main(int argc, char **argv) {
     screenshot(&app, surface, "/private/tmp/dc-menu-lan-wait.bmp");
     key(&app, SDLK_ESCAPE, false);
     CHECK(menuactive && !netgame && !menumap);
+    click(&app, 530, 390);
+    click(&app, 110, 65);
+    click(&app, 110, 65);
+    click(&app, 110, 84);
+    click(&app, 110, 84);
+    click(&app, 150, 205);
+    click(&app, 570, 465);
+    CHECK(netgame && doomcom->numplayers == 2);
+    CHECK(M_NetSeat(2)->type == DC_PLAYER_AI && M_NetSeat(3)->type == DC_PLAYER_AI_PLUS);
+    key(&app, SDLK_ESCAPE, false);
+    click(&app, 530, 390);
+    for (int i = 2; i < 8; ++i) {
+        click(&app, 110, 27 + 19 * i);
+    }
+    click(&app, 150, 205);
+    click(&app, 570, 465);
+    CHECK(netgame && doomcom->numplayers == 8);
+    key(&app, SDLK_ESCAPE, false);
     click(&app, 530, 420); /* Browse LAN. */
     M_Ticker();
     screenshot(&app, surface, "/private/tmp/dc-menu-lan-browser.bmp");
