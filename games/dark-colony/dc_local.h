@@ -3,6 +3,9 @@
 
 #include "engine.h"
 
+/* a pickup carries an existing actor ID in the payload count word */
+enum { DC_PICKUP = -1, DC_PICKUP_GROUP = 3 };
+
 const uint8_t *DC_ArmyWeights(const level_t *map, int owner);
 bool           DC_InitialDependency(int team, int row);
 bool           DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell);

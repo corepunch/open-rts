@@ -3,6 +3,7 @@
 #include "engine.h"
 #include "info.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 ivec2_t DC_OccupiedPosition(const mobj_t *unit) {
@@ -118,23 +119,47 @@ static fixed2_t dropship_drop_position(const level_t *map, mobj_t *const *units,
 
 void A_DC_Drop(mobj_t *ship) {
     dc_drop_t *drop = &ship->drop;
-    if (drop->payload_index >= drop->payload_count) return;
-    DropshipPayload *payload = &drop->payload[drop->payload_index];
-    fixed2_t position = fixed3_xy(ship->core.position);
-    if (!DC_SpawnReinforcement(ship->team,
-                              fixed_floor_int(position.x), fixed_floor_int(position.y),
-                              payload->type)) {
-        P_SetMobjState(ship, S_DROP_UNLOAD1);
+    if (drop->payload_index >= drop->payload_count) {
         return;
     }
-    drop->released_count++;
-    if (--payload->count == 0) drop->payload_index++;
-    mobjlist_t objects = P_ListMobjs();
-    fixed2_t goal = drop->payload_index < drop->payload_count ?
-        dropship_drop_position(&level, objects.items, objects.count,
-                               drop->origin, drop->released_count) :
-        fixed2_cell_center(ivec2_add(drop->origin, (ivec2_t){ -1, -1 }));
-    P_FreeMobjList(&objects);
+    DropshipPayload *payload  = &drop->payload[drop->payload_index];
+    fixed2_t         position = fixed3_xy(ship->core.position);
+    bool             pickup   = payload->type == DC_PICKUP;
+    if (pickup) {
+        mobj_t *unit = P_MobjById((uint32_t)payload->count);
+        if (unit && unit != ship && !unit->remove && unit->hp > 0) {
+            fixed2_t at    = fixed3_xy(unit->core.position);
+            fixed2_t delta = fixed2_sub(at, position);
+            if (abs(delta.x) + abs(delta.y) > FIXED_ONE) {
+                P_MoveUnitTo(&level, ship, at);
+                P_SetMobjState(ship, S_DROP_MOVE1);
+                return;
+            }
+            /* EXP.EXE 0x421ff7 removes the passenger without a death event */
+            P_RemoveMobj(unit);
+        }
+        ++drop->payload_index;
+    } else {
+        if (!DC_SpawnReinforcement(ship->team, fixed_floor_int(position.x), fixed_floor_int(position.y), payload->type)) {
+            P_SetMobjState(ship, S_DROP_UNLOAD1);
+            return;
+        }
+        if (--payload->count == 0) {
+            ++drop->payload_index;
+        }
+    }
+    ++drop->released_count;
+    fixed2_t goal = fixed2_cell_center(ivec2_add(drop->origin, (ivec2_t){-1, -1}));
+    if (drop->payload_index < drop->payload_count) {
+        if (pickup) {
+            mobj_t *next = P_MobjById((uint32_t)drop->payload[drop->payload_index].count);
+            goal = next ? fixed3_xy(next->core.position) : position;
+        } else {
+            mobjlist_t objects = P_ListMobjs();
+            goal = dropship_drop_position(&level, objects.items, objects.count, drop->origin, drop->released_count);
+            P_FreeMobjList(&objects);
+        }
+    }
     P_MoveUnitTo(&level, ship, goal);
     P_SetMobjState(ship, S_DROP_MOVE1);
 }
@@ -144,15 +169,16 @@ void A_DC_Arrive(mobj_t *ship) {
         P_SetMobjState(ship, S_NULL);
 }
 
-bool DC_StartDropship(int team, ivec2_t origin,
-                      const DropshipPayload *payload, int payload_count) {
-    if (!payload || payload_count <= 0 ||
-        payload_count > DROPSHIP_MAX_PAYLOAD_TYPES) return false;
+bool DC_StartDropship(int team, ivec2_t origin, const DropshipPayload *payload, int payload_count) {
+    if (!payload || payload_count <= 0 || payload_count > DROPSHIP_MAX_PAYLOAD_TYPES) {
+        return false;
+    }
     if ((unsigned)team >= 8) {
         return false;
     }
     for (int i = 0; i < payload_count; ++i) {
-        if (payload[i].count <= 0 || !DC_ScenarioActor(payload[i].type, DC_PlayerRace(team))) {
+        bool pickup = payload[i].type == DC_PICKUP;
+        if (payload[i].count <= 0 || pickup != (payload[0].type == DC_PICKUP) || (!pickup && !DC_ScenarioActor(payload[i].type, DC_PlayerRace(team)))) {
             return false;
         }
     }

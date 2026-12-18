@@ -332,7 +332,7 @@ const state_t states[NUM_DC_STATES] = {
     /* SARG */
     [S_SARG_STND] = { SPR_SARG, 663, 1, 1, A_Look, S_SARG_STND, 1, NULL },
     [S_SARG_RUN1] = { SPR_SARG, 198, 8, 3, A_Chase, S_SARG_RUN1, 2, NULL },
-    [S_SARG_ATK1] = { SPR_SARG, 270, 3, 2, NULL, S_SARG_STND, 3, NULL },
+    [S_SARG_ATK1] = { SPR_SARG, 270, 3, 2, A_Attack, S_SARG_STND, 3, NULL },
     [S_SARG_DIE1] = { SPR_SARG, 390, 37, 0, NULL, S_SARG_CORPSE, 4, TICS(9,8,8,10,9,10,9,10,9,10,9,10,9,9,10,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,75,76) },
     [S_SARG_CORPSE] = { SPR_SARG, 426, 1, -1, NULL, S_NULL, 4, NULL },
     [S_SARGBLOODA0_338] = { SPR_SARG, 536, 10, 4, NULL, S_NULL, 0, NULL },
@@ -621,6 +621,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .spawnstate = S_SARG_STND,
         .spawnhealth = 800,
         .seestate = S_SARG_RUN1,
+        .missilestate = S_SARG_ATK1,
         .deathstate = S_SARG_DIE1,
         .xdeathstate = S_SARG_DIE1,
         .speed = 9,

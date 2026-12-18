@@ -768,11 +768,8 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
             for (int i = 0; i < ctx->count; ++i) {
                 mobj_t *unit = ctx->units[i];
                 if (!unit->remove && unit->hp > 0 && unit->team == a && unit->native_type_id >= 69 && unit->native_type_id <= 76) {
-                    if (a != b && (unsigned)b < 8) {
-                        DC_AssignTeam(unit, b);
-                    } else {
-                        P_RemoveMobj(unit);
-                    }
+                    DropshipPayload pickup = {DC_PICKUP, (int)unit->id};
+                    DC_StartDropship(b, DC_OccupiedPosition(unit), &pickup, 1);
                     break;
                 }
             }

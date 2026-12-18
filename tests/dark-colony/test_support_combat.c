@@ -224,6 +224,15 @@ int main(void) {
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_STOP, .count = 1, .units = {gun->id}});
     CHECK(!gun->special.bombard);
     P_FreeThinkers();
+    scout    = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(12.5, 12.5), 0), MT_CYBORG);
+    opponent = spawn(MT_GREY, 14, 12, 1);
+    CHECK(scout && (scout->traits & MF_ATTACK));
+    scout->attack.target = opponent;
+    level.daylight.phase = 0;
+    for (int i = 0; i < RTS_TICRATE && opponent->hp == opponent->max_hp; ++i) {
+        P_Ticker();
+    }
+    CHECK(scout->core.state_id == S_SARG_ATK1 && opponent->hp == opponent->max_hp - 200);
     secondary(MT_CYBORG, 144, MT_NAPALM);
     secondary(MT_GORREM, 145, MT_DISEASE);
     commander = spawn(MT_HUMAN_COMMANDER, 12, 12, 0);
@@ -251,7 +260,14 @@ int main(void) {
     signal = (mobj_t *)thinkercap.prev;
     CHECK(signal->type_id == MT_CANNONBALL);
     P_ExplodeMissile(signal);
-    CHECK(opponent->remove && !commander->remove);
+    ship = (mobj_t *)thinkercap.prev;
+    CHECK(!opponent->remove && ship->type_id == MT_DROPSHIP && ship->drop.payload_count == 1);
+    uint32_t passenger = opponent->id;
+    uint32_t leader    = commander->id;
+    for (int i = 0; i < 10 * RTS_TICRATE; ++i) {
+        P_Ticker();
+    }
+    CHECK(!P_MobjById(passenger) && P_MobjById(leader));
     P_FreeThinkers();
     puts("PASS: healer priority/recharge/caps, detector concealment, quantized launch and reserved blast cells");
     return 0;

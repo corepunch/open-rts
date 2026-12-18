@@ -8219,14 +8219,15 @@ also require their second weapon upgrade.
 
 EXP `detonate_missile 0x45ae41` codes 5–7 give two Troopers, then add a
 Reaper and a Barrager by rank. Codes 8–10 request four, six or eight
-abductions from `get_close_guys 0x41fefe`. The port resolves removals at
-impact. The original uses pickup flights in batches of three. Blocking
+abductions from `get_close_guys 0x41fefe`. The original uses pickup flights
+in batches of three. The port now stores the intended passenger IDs and
+dispatches the same groups through the existing flight states. Blocking
 effects run at `0x45b4d6` every fourth missile step and damage occupants
 every 64 steps. `0x45be0e` calls the missile tick four times. Ground
 reservations clear after 0x348 steps. The engine tracks overlapping
 effects separately from permanent terrain. N1.FIN and HAZE.FIN are the
 NAPALM and BEES banks listed in ANIM.DAT. Secondary launch animations,
-precise frame dwell and the scripted abduction flight remain incomplete.
+exact waiting times and the original passenger animation remain incomplete.
 
 ### Economy, encounters and AI
 
@@ -8286,13 +8287,11 @@ Run from the repository root with combined resources under data/DCOLONY.
 Set both SDL drivers to dummy. The quick suite checks starts and both
 introductory tutorials for each race. The full campaign test also issues
 normal purchases, movement, deployment, harvest and attack commands
-through victory on all 14 tutorials, HUMAN01, HUMAN06, HUMAN14, ALIEN01,
-ALIEN02, ALIEN05, ALIEN09 and ALIEN14. The 16 expansion end conditions
-are tested with injected losses in a separate function. These do not count
-as played victories. Trial orders on AERO01 lost the commander. On COUN04
-the tested ground group stalled near (35,56). These attempts establish
-neither impossibility nor a verified winning route. The remaining 38
-missions still require playthroughs.
+through victory on all 14 tutorials, HUMAN01, HUMAN02, HUMAN06, HUMAN11,
+HUMAN14, ALIEN01, ALIEN02, ALIEN05, ALIEN09, ALIEN14 and COUN04. The 16
+expansion end conditions use injected losses in a separate function. Those
+fixtures do not count as played victories. Trial orders on AERO01 lost the
+commander. The remaining 35 missions still require playthroughs.
 
 ```sh
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
@@ -8310,3 +8309,31 @@ a checkpoint and replays the intervening ticks. The headless model remains
 a lockstep comparison. Direct loopback, lost, duplicated, reordered and
 delayed inputs are exercised separately. Neither a second physical host
 nor original DirectPlay interoperability was used.
+
+### COUN04 movement and abduction follow-up
+
+**Observed and corrected.** Three Gorrem given the same route through
+(35,55) left two actors oscillating between (35,56) and (35,57). The
+next leg was traversable at the cell center. Lateral separation repeatedly
+invalidated it, returning both walkers to their approach points. Reuse
+the existing constrained-lane rule for Dark Colony movement class zero
+only for moving pairs sharing an order or destination. Applying it to
+unrelated orders also displaced the mine formation in training mission 3.
+
+**Disproven.** The second argument to `abduct 5 0` does not transfer the
+captured commander to side zero. EXP `activate 0x455786` uses team five's
+commander ID and calls `start_dropship 0x4226aa` with the extracting side.
+`do_drop_ship 0x421ff7` approaches to within one cell in Manhattan
+distance. `start_abducting 0x41ee68` then sets object state +0x2c to ten
+and the caller removes it from the map. The former transfer made the
+second commander a player casualty. Block 1 ended COUN04 despite the
+original commander being alive at (17,48) with 800 HP. The full
+`test_campaign` route now checks all three walkers clear the turn and the
+player's commander survives through the destruction of the 18 prototypes.
+
+**Sarge firing.** The native SARG sheet has 198 cells. SARGFIREA0 spans
+FIN frames 72 through 78, starting at logical frame 270. The port defined
+the attack pose but had neither a transition to it nor a hit action.
+`test_support_combat` now runs the ordinary ticker against a Gray at
+range two. It checks the firing state and 200 damage. The exact muzzle
+frame in the retail sequence remains unverified.
