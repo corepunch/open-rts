@@ -3092,3 +3092,13 @@ Run `test_orders` with the Warcraft II assets for input, save and replay checks.
   Adjacent footman and grunt hits were 25 cycles apart. Open RTS tests
   cover the 600-cycle build and 25-cycle attack periods. The two engines
   still use different random damage sequences.
+
+### Warcraft II explored buildings and intentional attacks
+
+- [Wargus neutral mine](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/units.lua#L262-L279)
+  enables VisibleUnderFog and a yellow minimap color. [Stratagus visibility](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L1678-L1742)
+  and [minimap rendering](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/map/minimap.cpp#L307-L326)
+  retain the last observed structure until its removal has been observed.
+- [Explicit attack targeting](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1288-L1292)
+  accepts a compatible target other than the attacker. [Default orders](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L341-L353)
+  check hostility separately.

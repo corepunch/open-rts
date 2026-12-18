@@ -453,7 +453,9 @@ See [campaign checks and limits](docs/WAR2_PORTAL.md) and
 Run `test_campaign data/WAR2 --soak` for opening simulations and save checks.
 Run `test_match --opening` for a two-process UDP match from one worker to
 surrender and `test_match --supply` for a paid queue waiting on a farm.
-Allow several minutes and set `SDL_VIDEODRIVER=dummy` for tests.
+Run `test_match --allies` for a two-player test of deliberate attacks on
+friendly targets and buildings. Allow several minutes and set
+`SDL_VIDEODRIVER=dummy` for tests.
 
 #### Reproduce orders and network problems
 
@@ -527,6 +529,9 @@ archive files.
 | Right-click with a production building selected | Set a rally order for recruits |
 | Ctrl + repair or eligible spell button | Toggle automatic use |
 | X on an air scout | Explore |
+| A, then left-click a friendly unit or building | Order an explicit attack on that target |
+| Esc on a construction site | Cancel construction and recover 75 percent of its cost |
+| D on a demolition squad or sappers | Detonate at the current position, damaging nearby friendly units too |
 | Alt + I, Space | Find an idle worker or jump to the last alert |
 | Shift + F2 through F4, then F2 through F4 | Store and recall camera positions |
 | Ctrl + T, Alt + C | Track or center the selected units |

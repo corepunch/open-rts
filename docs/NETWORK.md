@@ -78,7 +78,7 @@ The same options work in `build/bin/dark-reign`, `build/bin/7legion` and
 `build/bin/kknd`; choose a map appropriate to that game. The executable selects
 the game. A client running a different game is rejected.
 
-Warcraft II uses setup protocol 9 and session protocol 11. The other
+Warcraft II uses setup protocol 10 and session protocol 11. The other
 modules use setup protocol 7 and session protocol 9. JOIN
 retries carry up to 8 opaque bytes of the joiner's own lobby choice
 (`I_SetNetChoice`; the host reads it with `I_NetChoice`), the id of the last
@@ -124,6 +124,12 @@ Stratagus. Use Enter for chat and Shift+Enter to address allies. The
 recipient mask controls display. All peers receive the command, so team
 chat has no confidentiality guarantee.
 
+Setup version 10 distinguishes a deliberate attack on a friendly target
+from attack-move and a target that became friendly after the click.
+The sender marks explicit attacks in TC_ATTACK.product. The receiver
+still checks the issuer, ownership, sight and weapon compatibility.
+Use the same module version on every machine.
+
 After losing a previously held main building, a player has 30 seconds
 of simulation time to start a replacement. After that, visible unit types
 are marked on the minimap until rebuilding starts. This gives no extra
@@ -167,6 +173,12 @@ unsent commands survive. Commands sent for the discarded part of the
 timeline are restored in front of unsent input. The first command to
 keep is the checkpoint number. Previously delivered chat is skipped.
 Run `test_session` to exercise this boundary and independent sight grants.
+
+A local W2M3 save or rollback checkpoint carries a compact list of the
+structures the viewer last saw. A shared repair uses W2M2 and retains
+the receiver's observations on explored tiles. Only seeing the site
+again can remove an outdated building marker. Older saves can recover
+mines on explored terrain but have no history of enemy structures.
 
 The model API and manual command duplication with `--dup` greater than 1
 use the same delivery protocol and wait for complete inputs. The
