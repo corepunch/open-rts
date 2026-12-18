@@ -2,6 +2,9 @@
 #include "i_platform.h"
 #define _DEFAULT_SOURCE
 #include "info.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "w2_local.h"
+#endif
 
 static irect_t sprite_visible_bounds(const spritesheet_t *sprite, int frame);
 static irect_t sprite_frame_rect(const spritesheet_t *sprite, int frame);
@@ -1622,6 +1625,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             }
             break;
         case SDL_KEYDOWN:
+#ifdef RTS_MODULE_WARCRAFT_2
+            if (!e->key.repeat && w2_control_key(app, units, unit_count, &e->key)) {
+                break;
+            }
+#endif
             if (!e->key.repeat && e->key.keysym.sym >= SDLK_0 && e->key.keysym.sym <= SDLK_9 &&
                 !(e->key.keysym.mod & (KMOD_ALT | KMOD_GUI))) {
                 control_group(app, units, unit_count, e->key.keysym.sym - SDLK_0,
@@ -1648,6 +1656,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             if (app->panning) {
                 float dx = 0.0f, dy = 0.0f;
                 R_WindowToRenderDelta(app, e->motion.xrel, e->motion.yrel, &dx, &dy);
+#ifdef RTS_MODULE_WARCRAFT_2
+                float scale = W2_ScrollSpeed(true);
+                dx *= scale;
+                dy *= scale;
+#endif
                 app->cam.x += dx;
                 app->cam.y += dy;
             }
@@ -1747,7 +1760,16 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                     }
                 } else {
                     if (picked >= 0) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                        mobj_t *unit = units[picked];
+                        if (unit->owner == consoleplayer && ((I_GetModState() & KMOD_CTRL) || e->button.clicks >= 2)) {
+                            w2_select_type(app, units, unit_count, unit, additive);
+                        } else {
+                            P_MobjSetSelected(unit, !additive || !P_MobjIsSelected(unit));
+                        }
+#else
                         P_MobjSetSelected(units[picked], true);
+#endif
                     }
                 }
                 S_Bark(units, unit_count, SE_SELECT, true);
@@ -1774,6 +1796,9 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
 void G_CameraMove(app_t *app, float dt) {
     const Uint8 *keys = I_GetKeyboardState(NULL);
     float speed = 600.0f * dt;
+#ifdef RTS_MODULE_WARCRAFT_2
+    speed *= W2_ScrollSpeed(false);
+#endif
     if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) app->cam.x += speed;
     if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) app->cam.x -= speed;
     if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) app->cam.y += speed;

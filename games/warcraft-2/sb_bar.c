@@ -2,6 +2,7 @@
 #include "warcraft-2.h"
 #include "info.h"
 #include "w2_local.h"
+#include "i_platform.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -14,13 +15,13 @@
 enum {
     IT_MENUBACK, IT_MAPFRAME, IT_MAP, IT_INFO, IT_PANEL,
     IT_RESOURCE, IT_STATUS, IT_FILLER, IT_MENU, IT_GOLD, IT_LUMBER, IT_OIL, IT_TRAIN,
-    IT_CMD, IT_SLOT = IT_CMD + 9, IT_COUNT = IT_SLOT + 9
+    IT_CMD, IT_SLOT = IT_CMD + 9, IT_PAGES = IT_SLOT + 9, IT_COUNT
 };
 
 enum {
     CK_NONE, CK_MOVE, CK_STOP, CK_ATTACK, CK_PATROL, CK_STAND,
     CK_REPAIR, CK_HARVEST, CK_RETURN, CK_PAGE, CK_CANCEL, CK_TRAIN, CK_PLACE, CK_CANCEL_BUILD, CK_SPELL,
-    CK_BOARD, CK_UNLOAD, CK_CANCEL_PRODUCTION, CK_GROUND
+    CK_BOARD, CK_UNLOAD, CK_CANCEL_PRODUCTION, CK_GROUND, CK_EXPLORE
 };
 
 typedef struct {
@@ -86,6 +87,7 @@ static char          root_copy[1024];
 static mobj_t       *slot_unit[9];
 static const mobj_t *portrait;
 static int           portrait_count;
+static int           portrait_page;
 static int           page;
 static uint32_t      command_id;
 static bool          laid_out;
@@ -106,6 +108,17 @@ void w2_draw_selection(const unitoverlaycontext_t *ctx) {
     V_DrawRectOutline((irect_t){(int)lroundf(screen.x), (int)lroundf(screen.y),
                                footprint.w * ctx->app->cell.w, footprint.h * ctx->app->cell.h},
                       V_NearestIndex(0xff00fc00u));
+    if (unit->owner == consoleplayer && !W2_Legacy()) {
+        fixed2_t points[W2_ORDER_LIMIT];
+        int      count = w2_destinations(unit, points);
+        uint8_t  color = count ? V_NearestIndex(0xfffcfc00u) : 0;
+        for (int i = 0; i < count; ++i) {
+            fvec2_t at = fvec2_from_fixed2(points[i]);
+            R_MapToScreen(ctx->app, &level, at.x, at.y, &screen.x, &screen.y);
+            int size = ctx->app->cell.w / 4;
+            V_DrawRectOutline((irect_t){(int)screen.x - size / 2, (int)screen.y - size / 2, size, size}, color);
+        }
+    }
 }
 
 void w2_draw_buffs(const unitoverlaycontext_t *ctx) {
@@ -129,6 +142,9 @@ void w2_draw_buffs(const unitoverlaycontext_t *ctx) {
 static void on_menu(menu_t *menu, menuitem_t *item, menuaction_t action);
 static void on_command(menu_t *menu, menuitem_t *item, menuaction_t action);
 static void on_slot(menu_t *menu, menuitem_t *item, menuaction_t action);
+static void on_map(menu_t *menu, menuitem_t *item, menuaction_t action);
+static void on_pages(menu_t *menu, menuitem_t *item, menuaction_t action);
+static void on_training(menu_t *menu, menuitem_t *item, menuaction_t action);
 static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t rect);
 static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect);
 static void draw_resources(const menu_t *menu, const menuitem_t *item, irect_t rect);
@@ -274,11 +290,16 @@ static void layout(void) {
     }
     items[IT_MAP].kind = MI_MINIMAP;
     items[IT_MAP].enabled = true;
+    items[IT_MAP].routine = on_map;
     items[IT_MAP].ownerdraw = draw_minimap;
     items[IT_INFO].ownerdraw = draw_info;
+    items[IT_INFO].routine = on_pages;
+    items[IT_PAGES] = (menuitem_t){.kind = MI_BUTTON, .routine = on_pages, .rect = {9, 326, 158, 10}, .align = MALIGN_CENTER, .tooltip = "Change selection page"};
     items[IT_RESOURCE].ownerdraw = draw_resources;
     items[IT_STATUS].ownerdraw = draw_status;
     items[IT_TRAIN].rect = (irect_t){110, 241, 46, 38};
+    items[IT_TRAIN].kind = MI_BUTTON;
+    items[IT_TRAIN].routine = on_training;
     items[IT_TRAIN].frame.outer = 0xff000000u;
     items[IT_TRAIN].frame.inner = 0xfffcfcfcu;
     static const int col_x[3] = { 9, 65, 121 };
@@ -330,7 +351,9 @@ static void fill_page(const mobj_t *builder, const bld_t *page_in, bool orc) {
         }
         int pud = bld->pud + (orc ? 1 : 0);
         int icon = bld->icon + (orc ? 1 : 0);
-        if (!W2_SiteAllowed(builder->owner, builder->type_id, (uint16_t)(pud + 1))) continue;
+        if (!W2_Buildable(pud + 1) || !W2_SiteAllowed(builder->owner, builder->type_id, (uint16_t)(pud + 1))) {
+            continue;
+        }
         const char *tip = orc && bld->tip_orc ? bld->tip_orc : bld->tip;
         const int *cost = mobjinfo[pud + 1].w2.costs.resources;
         put_cmd(i, CK_PLACE, icon, pud, cost[0], cost[1], cost[2], bld->key, tip);
@@ -373,7 +396,19 @@ static void fill_train(const mobj_t *unit) {
         if (trained) shown[slot].icon = icon_of(trained - 1);
         ++slot;
     }
-    if (busy) put_cmd(8, CK_CANCEL_PRODUCTION, 91, 0, 0, 0, 0, SDLK_ESCAPE, "Cancel current production");
+    if (w2_producer(unit)) {
+        bool sea = unit->type_id == MT_HUMAN_SHIPYARD || unit->type_id == MT_ORC_SHIPYARD;
+        bool orc = orc_side();
+        if (sea || (mobjinfo[unit->type_id].w2.flags & W2_HALL)) {
+            put_cmd(sea ? 5 : 4, CK_HARVEST, 86, 0, 0, 0, 0, SDLK_h, "Set harvest");
+        }
+        put_cmd(6, CK_MOVE,   sea ? (orc ? 156 : 157) : orc ?  84 :  83, 0, 0, 0, 0, SDLK_m, "Set move");
+        put_cmd(7, CK_STOP,   sea ? (orc ? 150 : 153) : orc ? 167 : 164, 0, 0, 0, 0, SDLK_z, "Clear rally point");
+        put_cmd(8, CK_ATTACK, sea ? (orc ? 147 : 144) : orc ? 119 : 116, 0, 0, 0, 0, SDLK_e, "Set attack");
+    }
+    if (busy) {
+        put_cmd(w2_producer(unit) && !shown[5].kind ? 5 : 8, CK_CANCEL_PRODUCTION, 91, 0, 0, 0, 0, SDLK_ESCAPE, "Cancel current production");
+    }
 }
 
 /* Wargus buttons.lua: Stop shows the unit's armor and Attack its weapon,
@@ -410,6 +445,10 @@ static void fill_mobile(const mobj_t *unit, bool orc) {
     bool sea = mobjinfo[unit->type_id].w2.domain == W2_DOMAIN_SEA;
     put_cmd(0, CK_MOVE, sea ? (orc ? 156 : 157) : orc ? 84 : 83, 0, 0, 0, 0, SDLK_m, "Move");
     put_cmd(1, CK_STOP, stop_icon(unit, orc), 0, 0, 0, 0, SDLK_s, "Stop");
+    if (w2_scout(unit)) {
+        put_cmd(2, CK_EXPLORE, orc ? 185 : 184, 0, 0, 0, 0, SDLK_x, "Explore");
+        return;
+    }
     if (unit->traits & MF_ATTACK)
         put_cmd(2, CK_ATTACK, attack_icon(unit, orc), 0, 0, 0, 0, SDLK_a, "Attack");
     if (harvest) {
@@ -465,6 +504,8 @@ static void apply_commands(void) {
         item->hotkey = cmd->key;
         item->tooltip = cmd->tip;
         item->opaque = false;
+        int spell = cmd->kind == CK_REPAIR ? 0 : cmd->kind == CK_SPELL ? cmd->arg : -1;
+        item->border = spell >= 0 && portrait && W2_AutoEnabled(portrait, spell) ? 0xfffcfc00u : 0;
     }
 }
 
@@ -476,7 +517,13 @@ static int living_selected(mobj_t **own) {
     for (int i = 0; i < hudview.unit_count; ++i) {
         mobj_t *unit = hudview.units ? hudview.units[i] : NULL;
         if (!unit || !P_MobjIsSelected(unit) || unit->remove || unit->hp <= 0) continue;
-        if (count < 9) slot_unit[count] = unit;
+        if (!count && command_id != unit->id) {
+            portrait_page = 0;
+        }
+        int index = count - portrait_page * 9;
+        if ((unsigned)index < 9) {
+            slot_unit[index] = unit;
+        }
         if (count == 0) portrait = unit;
         if (!*own && unit->owner == consoleplayer) *own = unit;
         count++;
@@ -488,6 +535,16 @@ static int living_selected(mobj_t **own) {
 static void refresh(menu_t *menu) {
     mobj_t *own = NULL;
     int count = living_selected(&own);
+    if (portrait_page && portrait_page * 9 >= count) {
+        portrait_page = 0;
+        count = living_selected(&own);
+    }
+    if (!count && menu->target && menu->placement.builder) {
+        mobj_t *builder = P_MobjById(menu->placement.builder);
+        if (builder && builder->owner == consoleplayer && builder->w2.build_phase) {
+            own = builder;
+        }
+    }
     uint32_t id = own ? own->id : 0;
     if (id != command_id) {
         command_id = id;
@@ -516,9 +573,19 @@ static void refresh(menu_t *menu) {
     apply_commands();
     int info_frame = count == 1 ? 1 : 0;
     bool training = count == 1 && portrait->production && portrait->production->queue_count;
+    bool multiple = training && portrait->production->queue_count > 1;
+    items[IT_INFO].enabled  = count > 9;
+    items[IT_PAGES].visible = count > 9;
+    items[IT_PAGES].enabled = count > 9;
+    if (count > 9) {
+        items[IT_PAGES].font = &art.small_font;
+        snprintf(items[IT_PAGES].text, sizeof(items[IT_PAGES].text), "<  %d / %d  >", portrait_page + 1, (count + 8) / 9);
+    }
     if (training || (count == 1 && W2_UnderConstruction(portrait))) info_frame = 3;
     for (int s = 0; s < MS_STATES; ++s) items[IT_INFO].look[s].cell = info_frame;
-    items[IT_TRAIN].visible = training;
+    items[IT_TRAIN].visible = training && !multiple;
+    items[IT_TRAIN].enabled = training && !multiple && own;
+    items[IT_TRAIN].tooltip = own ? "Cancel current production" : NULL;
     items[IT_TRAIN].sheet = &art.icons;
     int train_icon = -1;
     if (training) {
@@ -537,11 +604,29 @@ static void refresh(menu_t *menu) {
     }
     for (int i = 0; i < 9; ++i) {
         menuitem_t *slot = &items[IT_SLOT + i];
+        slot->rect.y  = 169 + (i / 3) * (multiple ? 47 : 54);
+        slot->routine = multiple ? on_training : on_slot;
+        if (multiple) {
+            slot->visible = i < portrait->production->queue_count;
+            slot->enabled = slot->visible && own;
+            slot->tooltip = NULL;
+            if (slot->visible) {
+                productionitem_t item = P_ProductionItem(portrait->production, i);
+                int              type = W2_TrainedType(portrait->owner, item.actor_id);
+                slot->sheet = &art.icons;
+                for (int s = 0; s < MS_STATES; ++s) {
+                    slot->look[s].cell = icon_of(type - 1);
+                }
+                snprintf(cargo_tip[i], sizeof(cargo_tip[i]), "Cancel %s", mobjinfo[type].label);
+                slot->tooltip = cargo_tip[i];
+            }
+            continue;
+        }
         bool cargo = i < cargo_count;
         const mobj_t *shown_unit = cargo ? P_MobjById(cargo_id[i]) : slot_unit[i];
         bool show = shown_unit != NULL;
         slot->visible = show;
-        slot->enabled = cargo ? show : show && count > 1;
+        slot->enabled = show;
         slot->tooltip = NULL;
         if (cargo && show) {
             const mobjinfo_t *type = &mobjinfo[shown_unit->type_id];
@@ -571,24 +656,73 @@ static void refresh(menu_t *menu) {
     }
 }
 
+static void    on_pages(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    if (portrait_count <= 9 || (action != MA_WHEEL && item != &items[IT_PAGES])) {
+        return;
+    }
+    irect_t r     = M_MenuItemRect(menu, item);
+    int     pages = (portrait_count + 8) / 9;
+    bool    back  = action == MA_WHEEL ? menu->wheel > 0 : menu->cursor.x < r.x + r.w / 2;
+    portrait_page = (portrait_page + pages + (back ? -1 : 1)) % pages;
+}
+
+static void    on_training(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    (void)menu;
+    if (action != MA_ACTIVATE || !portrait || portrait->owner != consoleplayer || !portrait->production || (unsigned)item->id >= (unsigned)portrait->production->queue_count) {
+        return;
+    }
+    productionitem_t               current = P_ProductionItem(portrait->production, item->id);
+    const StaticProductDefinition *product = G_ModelProductByClassType(NULL, current.product_class, current.product_type);
+    if (product) {
+        G_QueueTiccmd(&(ticcmd_t){.order = TC_CANCEL_PRODUCTION, .count = 1, .units = {portrait->id}, .product = item->id, .target = product->ui_id});
+    }
+}
+
 static fvec2_t cursor_goal(const menu_t *menu) {
+    irect_t map = M_MenuItemRect(menu, &items[IT_MAP]);
+    if (irect_contains(map, menu->cursor)) {
+        int x = (menu->cursor.x - map.x) * level.width  / map.w;
+        int y = (menu->cursor.y - map.y) * level.height / map.h;
+        return (fvec2_t){x + 0.5f, L_ScreenY(&level, y) + 0.5f};
+    }
     cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
-    return (fvec2_t){ cell.x + 0.5f, cell.y + 0.5f };
+    return (fvec2_t){cell.x + 0.5f, cell.y + 0.5f};
+}
+
+static int     cursor_unit(const menu_t *menu, fvec2_t goal) {
+    if (!irect_contains(M_MenuItemRect(menu, &items[IT_MAP]), menu->cursor)) {
+        return R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL, hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
+    }
+    for (int i = hudview.unit_count - 1; i >= 0; --i) {
+        const mobj_t *unit = hudview.units[i];
+        if (unit && unit->hp > 0 && (unit->traits & MF_SELECTABLE) && P_VisibleToPlayer(unit) && irect_contains(P_MobjCells(unit), fvec2_cell(goal))) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void    on_map(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    (void)item;
+    if (action == MA_SECONDARY) {
+        fvec2_t point = cursor_goal(menu);
+        int     hit   = cursor_unit(menu, point);
+        G_SelectedTiccmd(TC_ORDER, hudview.units, hudview.unit_count, fixed2_from_fvec2(point), hit >= 0 ? hudview.units[hit]->id : 0);
+    }
 }
 
 /* Selective unload: the transport sails to the clicked shore and drops
  * only this passenger there. The unload-all button is unchanged. */
 static void unload_one(const menu_t *menu, uint32_t passenger) {
     if (!cargo_ship || !passenger) return;
-    ticcmd_t order = {.order = TC_UNLOAD, .count = 1, .units = {cargo_ship}, .target = passenger,
-        .position = fixed3_from_fixed2(fixed2_from_fvec2(cursor_goal(menu)), 0)};
+    ticcmd_t order = {.order = TC_UNLOAD, .count = 1, .units = {cargo_ship}, .target = passenger, .position = fixed3_from_fixed2(fixed2_from_fvec2(cursor_goal(menu)), 0), .queued = (I_GetModState() & KMOD_SHIFT) != 0};
     G_QueueTiccmd(&order);
 }
 
 static void order_at(const menu_t *menu, int kind) {
     fvec2_t goal = cursor_goal(menu);
     if (kind == CK_REPAIR || kind == CK_BOARD || kind == CK_MOVE) {
-        int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL, hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
+        int hit = cursor_unit(menu, goal);
         if (kind == CK_MOVE) {
             uint32_t target = hit >= 0 && hudview.units[hit]->owner == consoleplayer ? hudview.units[hit]->id : 0;
             G_SelectedTiccmd(TC_MOVE, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), target);
@@ -608,7 +742,7 @@ static void order_at(const menu_t *menu, int kind) {
         return;
     }
     if (kind == CK_ATTACK) {
-        int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL, hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
+        int hit = cursor_unit(menu, goal);
         if (hit >= 0 && hudview.units[hit]->owner != consoleplayer && hudview.units[hit]->hp > 0) {
             G_SelectedTiccmd(TC_ATTACK, hudview.units, hudview.unit_count, fixed2_from_fvec2(goal), hudview.units[hit]->id);
             return;
@@ -621,6 +755,12 @@ static void order_at(const menu_t *menu, int kind) {
 }
 
 static mobj_t *selected_builder(void) {
+    if (hud.placement.builder) {
+        mobj_t *worker = P_MobjById(hud.placement.builder);
+        if (worker && worker->owner == consoleplayer && (worker->traits & MF_HARVESTER)) {
+            return worker;
+        }
+    }
     for (int i = 0; i < hudview.unit_count; ++i) {
         mobj_t *unit = hudview.units[i];
         if (unit && P_MobjIsSelected(unit) && unit->owner == consoleplayer && unit->hp > 0 &&
@@ -637,7 +777,9 @@ static void draw_placement(const menu_t *menu, const menuitem_t *item, irect_t r
     if (cmd->kind != CK_PLACE || !W2_Buildable(type)) return;
     mobj_t *builder = selected_builder();
     if (!builder) return;
-    W2_EnsureUnitSprite(type - 1);
+    if (type != MT_HUMAN_WALL && type != MT_ORC_WALL) {
+        W2_EnsureUnitSprite(type - 1);
+    }
     HU_DrawPlacement(menu, type, builder);
 }
 
@@ -646,7 +788,7 @@ static void draw_placement(const menu_t *menu, const menuitem_t *item, irect_t r
 static void place_building(menu_t *menu, menuitem_t *item, const cmd_t *cmd) {
     int pud = cmd->arg;
     if (pud < 0 || pud >= W2_TYPE_COUNT || !W2_Buildable((uint16_t)(pud + 1))) {
-        set_note("Walls are not built in single player (Wargus allows them only in network games).");
+        set_note(hud_label(443, "Cannot build there."));
         M_MenuTarget(menu, NULL);
         return;
     }
@@ -657,7 +799,7 @@ static void place_building(menu_t *menu, menuitem_t *item, const cmd_t *cmd) {
         return;
     }
     mobj_t *builder = selected_builder();
-    cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
+    cell_t cell = fvec2_cell(cursor_goal(menu));
     if (!builder || !W2_CanPlace((uint16_t)(pud + 1), (ivec2_t){cell.x, cell.y}, builder) ||
         !G_ConstructOrder(builder, pud + 1, (ivec2_t){cell.x, cell.y})) {
         set_note(hud_label(443, "Cannot build there."));
@@ -666,6 +808,12 @@ static void place_building(menu_t *menu, menuitem_t *item, const cmd_t *cmd) {
     }
     S_Bark(&builder, 1, SE_ACK, true);
     set_note("");
+    SDL_Keymod mods = I_GetModState();
+    if ((mods & KMOD_ALT) && (mods & KMOD_SHIFT)) {
+        menu->placement.builder = builder->id;
+        M_MenuTarget(menu, item);
+        return;
+    }
     page = 0;
     M_MenuTarget(menu, NULL);
 }
@@ -693,8 +841,22 @@ static void on_slot(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (action != MA_ACTIVATE) return;
     mobj_t *unit = slot_unit[item->id];
     if (!unit || unit->remove || unit->hp <= 0) return;
-    for (int i = 0; i < hudview.unit_count; ++i)
+    if (portrait_count == 1) {
+        M_CentreView(menu->app, fixed3_xy_to_fvec2(unit->core.position));
+        return;
+    }
+    SDL_Keymod mods = I_GetModState();
+    if (mods & KMOD_CTRL) {
+        w2_select_type(menu->app, hudview.units, hudview.unit_count, unit, (mods & KMOD_SHIFT) != 0);
+        return;
+    }
+    if (mods & KMOD_SHIFT) {
+        P_MobjSetSelected(unit, false);
+        return;
+    }
+    for (int i = 0; i < hudview.unit_count; ++i) {
         P_MobjSetSelected(hudview.units[i], false);
+    }
     P_MobjSetSelected(unit, true);
 }
 
@@ -702,12 +864,31 @@ static void on_command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     int slot = (int)(item - &items[IT_CMD]);
     if (slot < 0 || slot >= 9) return;
     const cmd_t *cmd = &shown[slot];
+    if (action == MA_CANCEL) {
+        menu->placement.builder = 0;
+        return;
+    }
+    if (action == MA_ACTIVATE && (I_GetModState() & KMOD_CTRL) && (cmd->kind == CK_SPELL || cmd->kind == CK_REPAIR)) {
+        int      spell = cmd->kind == CK_REPAIR ? 0 : cmd->arg;
+        ticcmd_t order = {.order = TC_AUTO, .product = spell};
+        for (int i = 0; i < hudview.unit_count && order.count < MAXCOMMANDUNITS; ++i) {
+            mobj_t *unit = hudview.units[i];
+            if (P_MobjIsSelected(unit) && unit->owner == consoleplayer && W2_AutoAvailable(unit, spell)) {
+                order.units[order.count++] = unit->id;
+                order.target |= !W2_AutoEnabled(unit, spell);
+            }
+        }
+        if (order.count) {
+            M_MenuTarget(menu, NULL);
+            G_QueueTiccmd(&order);
+        }
+        return;
+    }
     if (action == MA_TARGET) {
         if (cmd->kind == CK_SPELL) {
-            int hit = R_PickUnit(menu->app, &level, hudview.units, hudview.unit_count, NULL, hudview.sprites, &game_info, menu->cursor.x, menu->cursor.y, -1);
-            ticcmd_t order = {.order = TC_SPELL, .product = cmd->arg,
-                .position = fixed3_from_fixed2(fixed2_from_fvec2(cursor_goal(menu)), 0),
-                .target = hit >= 0 ? hudview.units[hit]->id : 0};
+            fvec2_t  goal  = cursor_goal(menu);
+            int      hit   = cursor_unit(menu, goal);
+            ticcmd_t order = {.order = TC_SPELL, .product = cmd->arg, .position = fixed3_from_fixed2(fixed2_from_fvec2(goal), 0), .target = hit >= 0 ? hudview.units[hit]->id : 0, .queued = (I_GetModState() & KMOD_SHIFT) != 0};
             for (int i = 0; i < hudview.unit_count && order.count < MAXCOMMANDUNITS; ++i) {
                 mobj_t *unit = hudview.units[i];
                 if (P_MobjIsSelected(unit) && unit->owner == consoleplayer && W2_CanCast(unit, cmd->arg))
@@ -724,6 +905,9 @@ static void on_command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     }
     if (action != MA_ACTIVATE || !cmd->kind) return;
     switch (cmd->kind) {
+    case CK_EXPLORE:
+        G_SelectedTiccmd(TC_EXPLORE, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
+        break;
     case CK_CANCEL_PRODUCTION:
         G_SelectedTiccmd(TC_CANCEL_PRODUCTION, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
         break;
@@ -768,7 +952,7 @@ static void on_command(menu_t *menu, menuitem_t *item, menuaction_t action) {
 static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     (void)item;
     if (!menu->app || level.width <= 0 || level.height <= 0 || rect.w <= 0 || rect.h <= 0) return;
-    const tileset_t *tiles = hudview.tileset;
+    const tileset_t *tiles = W2_MapTerrain() ? hudview.tileset : NULL;
     uint8_t unseen = V_NearestIndex(0xff000000u);
     uint8_t own = V_NearestIndex(0xff00ff00u);
     uint8_t neutral = V_NearestIndex(0xffc0c0c0u);
@@ -830,12 +1014,29 @@ static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t rec
 }
 
 static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) {
-    (void)menu; (void)item;
     if (portrait_count != 1 || !portrait) return;
     int pud = (int)portrait->type_id - 1;
     if (pud < 0 || pud >= W2_TYPE_COUNT) return;
     char name[64], hp[80];
     const mobjinfo_t *type = &mobjinfo[portrait->type_id];
+    bool              site = W2_UnderConstruction(portrait);
+    const production_t *prod = portrait->production;
+    if (portrait->owner == consoleplayer && (site || (prod && prod->queue_count))) {
+        int         completed = site ? W2_BuildProgress(portrait) : 100 * w2_order_progress(prod) / 255;
+        const char *label     = hud_label(434, "% Complete");
+        int scale = V_GetDrawScale();
+        if (irect_contains(M_MenuItemRect(menu, item), (ivec2_t){menu->cursor.x / scale, menu->cursor.y / scale})) {
+            int ticks   = site ? portrait->w2.build_left_tics : prod->time_left_ms / RTS_TICK_MS;
+            int seconds = (ticks + RTS_TICRATE - 1) / RTS_TICRATE;
+            snprintf(hp, sizeof(hp), "%d:%02d", seconds / 60, seconds % 60);
+            label = hp;
+        }
+        V_FillRect((irect_t){rect.x + 12, rect.y + 153, 152 * completed / 100, 14}, V_NearestIndex(0xff306404u));
+        draw_ink(rect.x + 12 + (152 - V_TextWidth(&art.font, label)) / 2, rect.y + 154, label);
+        if (prod && prod->queue_count > 1) {
+            return;
+        }
+    }
     if (!w2_label_copy(1, portrait->type_id, name, sizeof(name))) {
         if (type->label) {
             snprintf(name, sizeof(name), "%s", type->label);
@@ -872,23 +1073,14 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
     if (filled > 0)
         V_FillRect((irect_t){ rect.x + 9, rect.y + 52, filled > 2 ? filled - 2 : 0, 5 },
                    V_NearestIndex(0xff00fc00u));
-    bool site = W2_UnderConstruction(portrait);
     if (site) {
-        /* Retail: the bar fills as the structure rises; no number. */
-        V_FillRect((irect_t){rect.x + 12, rect.y + 153, 152 * W2_BuildProgress(portrait) / 100, 14},
-                   V_NearestIndex(0xff306404u));
-        const char *label = hud_label(434, "% Complete");
-        draw_ink(rect.x + 12 + (152 - V_TextWidth(&art.font, label)) / 2, rect.y + 154, label);
-    } else if (portrait->production && portrait->production->queue_count) {
-        int         kind  = portrait->production->product_class;
+        return;
+    } else if (prod && prod->queue_count) {
+        int         kind  = prod->product_class;
         const char *label = kind == RTS_PRODUCT_UNIT ? hud_label(422, "Training:") : kind == RTS_PRODUCT_UPGRADE ? hud_label(425, "Researching:") : hud_label(423, "Upgrading:");
         draw_ink(items[IT_TRAIN].rect.x - V_TextWidth(&art.font, label) - 8, items[IT_TRAIN].rect.y + 6, label);
-        if (portrait->production->queue_count > 1) {
-            snprintf(hp, sizeof(hp), "x%d", portrait->production->queue_count);
-            draw_ink(items[IT_TRAIN].rect.x - V_TextWidth(&art.font, hp) - 8, items[IT_TRAIN].rect.y + 22, hp);
-        }
     } else if (type->w2.flags & W2_MOBILE) {
-        snprintf(hp, sizeof(hp), "%s %d", hud_label(411, "Level"), type->w2.level);
+        snprintf(hp, sizeof(hp), "%s %d", hud_label(411, "Level"), W2_UnitLevel(portrait));
         draw_ink(rect.x + 164 - V_TextWidth(&art.font, hp), rect.y + 41, hp);
         snprintf(hp, sizeof(hp), "%d", W2_Armor(portrait));
         draw_stat((ivec2_t){rect.x + 100, rect.y + 71}, 412, "Armor:", hp);
@@ -923,17 +1115,6 @@ static void draw_info(const menu_t *menu, const menuitem_t *item, irect_t rect) 
     } else if (pud == 76 || pud == 77) {
         draw_ink(rect.x + 16, rect.y + 86, hud_label(427, "Production"));
         draw_stat((ivec2_t){rect.x + 85, rect.y + 102}, 429, "Lumber:", "100+25");
-    }
-    if (portrait->production && portrait->production->queue_count) {
-        const production_t *prod = portrait->production;
-        int completed = 100 * w2_order_progress(prod) / 255;
-        if (completed < 0) completed = 0;
-        if (completed > 100) completed = 100;
-        V_FillRect((irect_t){rect.x + 12, rect.y + 153, 152 * completed / 100, 14},
-                   V_NearestIndex(0xff306404u));
-        /* The native bar shows progress only by fill; the label has no number. */
-        const char *label = hud_label(434, "% Complete");
-        draw_ink(rect.x + 12 + (152 - V_TextWidth(&art.font, label)) / 2, rect.y + 154, label);
     }
 }
 
@@ -1023,6 +1204,12 @@ static void draw_slot(const menu_t *menu, const menuitem_t *item, irect_t rect) 
 
 menu_t  *G_InitHUD(app_t *app, const char *data_root) {
     const w2_pud_t *pud = level.native_data;
+    portrait_page = 0;
+    page          = 0;
+    command_id    = 0;
+    hud.lifted    = false;
+    hud.held      = NULL;
+    M_MenuTarget(&hud, NULL);
     set_note("");
     if (!laid_out) {
         layout();

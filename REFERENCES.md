@@ -3032,3 +3032,34 @@ each carry six land units. The [Gnomish Flying Machine](https://github.com/Wargu
 and [Goblin Zeppelin](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/units.lua#L692-L718)
 have no passenger capacity. `test_transport` exercises both fleets
 through the same boarding and unloading commands players use.
+
+### Warcraft II controls and unit orders (2026-12-18)
+
+- [Wargus keyboard help](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/menus/help.lua#L31-L46)
+  and [selection and construction tips](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/menus/help.lua#L93-L107)
+  describe the camera, groups, waypoints and repeated placement. Open RTS uses
+  Shift+digit to add selected units to a group, following that help text.
+  [Stratagus group handling](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/interface.cpp#L566-L604)
+  uses Ctrl+Shift+digit for that action. Both shortcuts work here.
+- [Minimap targeting](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1624-L1646),
+  [right clicks](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1767-L1782)
+  and [type selection](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L2126-L2159)
+  inform the input handlers. The nine-portrait pages and hover timers
+  are local presentation choices. Paging keeps the entire selection.
+- [Order admission](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/command.cpp#L95-L109)
+  limits each unit to 127 tasks including the active one.
+  [Exploration](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/action_explore.cpp#L55-L72)
+  samples destinations using synchronized randomness and player exploration.
+  [Human](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/human/buttons.lua#L137-L140)
+  and [orc](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/orc/buttons.lua#L143-L146)
+  scout buttons assign X to this order.
+- [Rally buttons](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/human/buttons.lua#L383-L408)
+  and [training completion](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/action_train.cpp#L237-L257)
+  describe the first task for new recruits. [Cancellation](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1820-L1833)
+  identifies both the training slot and unit type.
+  [Automatic actions](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/botpanel.cpp#L1137-L1187)
+  use Ctrl on spell and repair buttons. [Attack notifications](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L2684-L2716)
+  inform the two-second alert interval. Open RTS throttles local alerts
+  together to avoid a burst of messages from a large formation.
+
+Run `test_orders` with the Warcraft II assets for input, save and replay checks.
