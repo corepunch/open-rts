@@ -1178,8 +1178,6 @@ void        W2_UpdateBases(void);
 bool        W2_Hostile(const mobj_t *unit, const mobj_t *other);
 bool        W2_Revealed(const mobj_t *unit);
 bool        W2_ChangeRelation(int player, const ticcmd_t *cmd);
-void        W2_PreserveInputs(int base);
-void        G_PrependOrder(const ticcmd_t *cmd);
 size_t      W2_MatchSize(void);
 void        W2_SaveMatch(void *out);
 bool        W2_LoadMatch(const void *data, size_t size);
@@ -1359,21 +1357,27 @@ typedef struct {
     bool (*load)(const void *data, size_t length);
 } netresync_t;
 void D_SetNetResync(const netresync_t *handlers);
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+void D_ReportDesync(int player, int tic, int detected, const ticcmd_t *theirs, const uint32_t ours[CONSISTENCY_COUNT]);
+#endif
 #ifdef RTS_ROLLBACK
 extern bool net_replaying, net_checkpoint, net_waiting;
 extern int  net_rollbacks, net_predicted, net_replayed;
 
-uint32_t P_PlanSequence(void);
-void     P_RestorePlanSequence(uint32_t sequence);
-void     D_ClearHistory(int base);
-void     D_ReceiveInputs(int node, int player);
-void     D_ExchangeInputs(int elapsed);
-int      D_PredictTics(const netresync_t *handlers);
-bool     D_PlayInputs(const netresync_t *handlers);
-bool     D_Confirmed(void);
-bool     D_RestoreConfirmed(const netresync_t *handlers);
-bool     D_Desync(void);
-bool     D_DeferOutcome(void);
+void            D_PreserveInputs(int base);
+void            G_PrependOrder(const ticcmd_t *cmd);
+uint32_t        P_PlanSequence(void);
+void            P_RestorePlanSequence(uint32_t sequence);
+void            D_ClearHistory(int base);
+void            D_ReceiveInputs(int node, int player);
+void            D_ExchangeInputs(int elapsed);
+int             D_PredictTics(const netresync_t *handlers);
+bool            D_PlayInputs(const netresync_t *handlers);
+bool            D_Confirmed(void);
+bool            D_RestoreConfirmed(const netresync_t *handlers);
+bool            D_Desync(void);
+const ticcmd_t *D_InputAt(int player, int tic);
+bool            D_DeferOutcome(void);
 #endif
 extern int netresyncs; /* Completed resyncs this game. */
 extern int nettics[MAXNETNODES];

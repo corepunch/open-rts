@@ -103,7 +103,7 @@ static int full_resync(void) {
     D_ExchangeInputs(3);
     CHECK(maketic == base + 2);
     CHECK(G_QueueTiccmd(&(ticcmd_t){.order = TC_STOP}));
-    W2_PreserveInputs(base);
+    D_PreserveInputs(base);
     D_ClearHistory(base);
     G_BuildTiccmd(&cmd);
     CHECK(cmd.order == TC_MOVE && cmd.units[0] == worker);

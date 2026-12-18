@@ -416,7 +416,7 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     P_AiAttachGame(ai, G_AiInterface());
     *hud = save.hud;
     if (!local_checkpoint()
-#ifdef RTS_MODULE_WARCRAFT_2
+#ifdef RTS_ROLLBACK
         && !G_Resyncing()
 #endif
     ) {
