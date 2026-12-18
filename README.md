@@ -479,6 +479,9 @@ archive files.
 
 | Control | Action |
 | --- | --- |
+| Drag across troops and buildings | Select only the troops, including workers |
+| Drag across buildings alone | Select a single building or a group of barracks of the same type |
+| Ctrl + A | Select your visible mobile units |
 | Shift + order | Append a task for each unit in the selection |
 | Alt + Shift + placement | Place another construction site |
 | Double-click or Ctrl + click | Select visible units of the same type |

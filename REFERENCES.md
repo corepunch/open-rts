@@ -3062,6 +3062,13 @@ through the same boarding and unloading commands players use.
   inform the two-second alert interval. Open RTS throttles local alerts
   together to avoid a burst of messages from a large formation.
 
+- [Rectangle selection](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/stratagus/selection.cpp#L595-L622)
+  gives mobile units priority over buildings. [Shift selection](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L2148-L2161)
+  keeps those categories separate. [Human barracks](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/human/units.lua#L872-L891)
+  and [orc barracks](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/orc/units.lua#L970-L989)
+  opt into same-type rectangle selection. Open RTS applies this rule to
+  groups as well, so moving a group cannot change a production rally order.
+
 Run `test_orders` with the Warcraft II assets for input, save and replay checks.
 
 ### Warcraft II diplomacy, spell targeting and timing (2026-12-18)

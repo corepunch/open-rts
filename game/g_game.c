@@ -1,5 +1,8 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "w2_local.h"
+#endif
 
 #include <math.h>
 #include <stdarg.h>
@@ -816,11 +819,15 @@ bool rts_game_model_command(RtsGameModel *model, const RtsGameCommand *command) 
     case RTS_GAME_COMMAND_NONE:
         return true;
     case RTS_GAME_COMMAND_SELECT_ALL_PLAYER_UNITS:
+#ifdef RTS_MODULE_WARCRAFT_2
+        w2_select_all(model->objects.items, model->objects.count);
+#else
         for (int i = 0; i < model->objects.count; ++i) {
             mobj_t *unit = model->objects.items[i];
             P_MobjSetSelected(unit, unit->owner == consoleplayer && unit->hp > 0 &&
                 (unit->traits & MF_SELECTABLE) != 0 && P_VisibleToPlayer(unit));
         }
+#endif
         return true;
     case RTS_GAME_COMMAND_SELECT_UNIT_INDEX:
         if (command->data.select_unit_index.unit_index < 0 ||
@@ -828,7 +835,11 @@ bool rts_game_model_command(RtsGameModel *model, const RtsGameCommand *command) 
             !P_VisibleToPlayer(model->objects.items[command->data.select_unit_index.unit_index])) {
             return false;
         }
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (!command->data.select_unit_index.additive || !w2_additive_click(model->objects.items, model->objects.count, model->objects.items[command->data.select_unit_index.unit_index])) {
+#else
         if (!command->data.select_unit_index.additive) {
+#endif
             for (int i = 0; i < model->objects.count; ++i)
                 P_MobjSetSelected(model->objects.items[i], false);
         }

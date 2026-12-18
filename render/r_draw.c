@@ -1644,11 +1644,15 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             if (e->key.keysym.sym == SDLK_g) app->show_grid = !app->show_grid;
             if (e->key.keysym.sym == SDLK_b) app->show_blocked = !app->show_blocked;
             if (e->key.keysym.sym == SDLK_a && (e->key.keysym.mod & KMOD_CTRL)) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                w2_select_all(units, unit_count);
+#else
                 for (int i = 0; i < unit_count; ++i) {
                     P_MobjSetSelected(units[i], P_VisibleToPlayer(units[i]) &&
                         units[i]->owner == consoleplayer && (units[i]->traits & MF_SELECTABLE) != 0 &&
                         units[i]->hp > 0);
                 }
+#endif
                 S_Bark(units, unit_count, SE_SELECT, true);
             }
             break;
@@ -1746,11 +1750,21 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                         }
                     }
                 }
+#ifdef RTS_MODULE_WARCRAFT_2
+                bool by_type = picked >= 0 && units[picked]->owner == consoleplayer && ((I_GetModState() & KMOD_CTRL) || e->button.clicks >= 2);
+                if (additive && picked >= 0 && !by_type) {
+                    additive = w2_additive_click(units, unit_count, units[picked]);
+                }
+#endif
                 if (!additive) {
-                    for (int i = 0; i < unit_count; ++i)
+                    for (int i = 0; i < unit_count; ++i) {
                         P_MobjSetSelected(units[i], false);
+                    }
                 }
                 if (box) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                    const mobj_t *base = additive ? w2_selection_base(units, unit_count) : NULL;
+#endif
                     for (int i = 0; i < unit_count; ++i) {
                         if (!P_VisibleToPlayer(units[i])) continue;
                         if (units[i]->hp <= 0) continue;
@@ -1767,11 +1781,14 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                             P_MobjSetSelected(units[i], true);
                         }
                     }
+#ifdef RTS_MODULE_WARCRAFT_2
+                    w2_filter_selection(units, unit_count, base);
+#endif
                 } else {
                     if (picked >= 0) {
 #ifdef RTS_MODULE_WARCRAFT_2
                         mobj_t *unit = units[picked];
-                        if (unit->owner == consoleplayer && ((I_GetModState() & KMOD_CTRL) || e->button.clicks >= 2)) {
+                        if (by_type) {
                             w2_select_type(app, units, unit_count, unit, additive);
                         } else {
                             P_MobjSetSelected(unit, !additive || !P_MobjIsSelected(unit));
