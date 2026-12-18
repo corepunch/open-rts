@@ -56,7 +56,8 @@ uint32_t    G_ConsistencyExtra(uint32_t hash) {
     if (mission && (netgame || mission->campaign.number)) {
         hash = G_HashValue(hash, mission->progress.countdown);
     }
-    return W2_WallHash(W2_TallyHash(hash));
+    hash = W2_WallHash(W2_TallyHash(hash));
+    return W2_Legacy() ? hash : w2_order_hash(W2_MatchHash(hash));
 }
 
 /* a surrender command always applies to the issuing seat */
@@ -80,7 +81,7 @@ bool        G_GameCommand(int player, const ticcmd_t *cmd) {
 }
 
 bool        G_UnitCommandable(const mobj_t *unit) {
-    return !unit->transport.boarded;
+    return !unit->transport.boarded && (W2_Legacy() || unit->w2.build_phase != W2_BUILD_WORKING);
 }
 
 /* special orders replace an escort or patrol only after acceptance */
@@ -124,7 +125,15 @@ bool        G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *un
         bool    accepted = false;
         switch (cmd->order) {
         case TC_CANCEL_PRODUCTION:
-            W2_CancelProduction(unit);
+            if (!cmd->target) {
+                W2_CancelProduction(unit);
+            } else if (unit->production && (unsigned)cmd->product < (unsigned)unit->production->queue_count) {
+                productionitem_t               queued  = P_ProductionItem(unit->production, cmd->product);
+                const StaticProductDefinition *product = G_ModelProductByClassType(NULL, queued.product_class, queued.product_type);
+                if (product && (unsigned)product->ui_id == cmd->target) {
+                    W2_CancelProductionAt(unit, cmd->product);
+                }
+            }
             break;
         case TC_CONSTRUCT:
             W2_CancelConstruction(unit);
@@ -202,9 +211,14 @@ bool        G_GameHarvestAt(mobj_t *const *units, int count, fixed2_t position, 
 /* Archers, axethrowers, knights and ogres trained after their elite research
  * leave the barracks as rangers, berserkers, paladins and ogre-magi. */
 void        G_UnitProduced(mobj_t *unit, const mobj_t *producer) {
-    (void)producer;
     W2_UpgradeUnit(unit);
     W2_TallyProduced(unit);
+    w2_ready_event(unit);
+    if (!W2_Legacy()) {
+        w2_apply_rally(unit, producer);
+    }
 }
 
-void        G_UnitKilled(mobj_t *victim, mobj_t *killer) { W2_TallyKill(victim, killer); }
+void        G_UnitKilled(mobj_t *victim, mobj_t *killer) {
+    W2_TallyKill(victim, killer);
+}

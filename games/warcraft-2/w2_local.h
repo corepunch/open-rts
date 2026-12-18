@@ -8,6 +8,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Stratagus GetNextOrder counts the active task in the limit */
+enum { W2_ORDER_LIMIT = 127 };
+bool     W2_AutoCast(mobj_t *unit, int spell, bool computer);
+uint32_t w2_order_hash(uint32_t hash);
+void     w2_apply_rally(mobj_t *unit, const mobj_t *producer);
+bool     w2_scout(const mobj_t *unit);
+bool     w2_idle(const mobj_t *unit);
+bool     w2_producer(const mobj_t *unit);
+int      w2_destinations(const mobj_t *unit, fixed2_t points[W2_ORDER_LIMIT]);
+void     w2_ready_event(const mobj_t *unit);
+bool     w2_control_key(app_t *app, mobj_t *const *units, int count, const SDL_KeyboardEvent *key);
+void     w2_select_type(app_t *app, mobj_t *const *units, int count, const mobj_t *picked, bool toggle);
 /* contextual orders from the CD selection dispatcher */
 void     w2_order_slots(mobj_t *const *units, int count, ivec2_t goal, bool wall, ivec2_t *slots);
 void     w2_move_order(const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target);
