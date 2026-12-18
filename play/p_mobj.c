@@ -598,6 +598,20 @@ static bool P_CanDamage(const mobj_t *attacker, const mobj_t *victim) {
            shot->blast.damage_factors[armor] != 0;
 }
 
+#ifdef RTS_MODULE_WARCRAFT_2
+/* only the issuing player's sight is authoritative, also on a remote peer */
+bool W2_CanForceAttack(const mobj_t *unit, const mobj_t *target) {
+    if (!unit || !(unit->traits & MF_ATTACK) || W2_UnderConstruction(unit)) {
+        return false;
+    }
+    return target && unit != target && !target->remove && target->hp > 0 && (target->traits & MF_SELECTABLE) && !(target->traits & (MF_NOBLOCKMAP | MF_MISSILE)) && P_IsAlly(unit, target) && P_VisibleTo(unit, target) && P_CanDamage(unit, target);
+}
+
+bool W2_AttackGoal(const mobj_t *unit, const mobj_t *target)     {
+    return unit->w2.march == W2_FORCE_ATTACK ? W2_CanForceAttack(unit, target) : P_CanTarget(unit, target);
+}
+#endif
+
 bool P_CanTarget(const mobj_t *attacker, const mobj_t *victim) {
     if (!attacker || !victim || attacker == victim || victim->remove || victim->hp <= 0 ||
         !(attacker->traits & (MF_ATTACK | MF_HEAL | MF_REPAIR)) ||
@@ -712,7 +726,11 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool re
     if (target && !target->remove && target->hp > 0 &&
         P_VisibleTo(attacker, target) &&
         !(target->traits & (MF_NOBLOCKMAP | MF_MISSILE)) &&
+#ifdef RTS_MODULE_WARCRAFT_2
+        W2_AttackGoal(attacker, target)) {
+#else
         P_CanTarget(attacker, target)) {
+#endif
         if (within_attack_range(attacker, target, mobj_attack_range(attacker, target))) return target;
         if ((attacker->traits & MF_MOBILE)
 #ifdef RTS_MODULE_WARCRAFT_2
@@ -779,7 +797,7 @@ void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
 #endif
     mobj_t *enemy = target->attack.target;
 #ifdef RTS_MODULE_WARCRAFT_2
-    if ((target->traits & MF_ATTACK) && !source->remove && (!enemy || enemy->remove || enemy->hp <= 0 || !W2_Hostile(target, enemy))) {
+    if ((target->traits & MF_ATTACK) && !source->remove && (!enemy || enemy->remove || enemy->hp <= 0 || (target->w2.march != W2_FORCE_ATTACK && !W2_Hostile(target, enemy)))) {
         target->attack.target = source;
     }
 #else
@@ -1733,7 +1751,7 @@ static void tick_actor(mobj_t *u) {
 #ifdef RTS_MODULE_STARCRAFT
             P_CanTarget(u, enemy) &&
 #elif defined(RTS_MODULE_WARCRAFT_2)
-            W2_Hostile(u, enemy) &&
+            (u->w2.march == W2_FORCE_ATTACK || W2_Hostile(u, enemy)) &&
 #else
             !P_IsAlly(u, enemy) &&
 #endif

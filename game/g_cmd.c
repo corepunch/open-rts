@@ -73,6 +73,16 @@ static bool selected_command(ticcmd_t *cmd, mobj_t *const *units, int count) {
             fprintf(stderr, "Too many units in one order (maximum %d).\n", MAXCOMMANDUNITS);
             return false;
         }
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* distinguish an intentional allied click from a normal attack
+         * whose target changed sides while the command was in flight */
+        if (!cmd->count && cmd->order == TC_ATTACK && cmd->target) {
+            const mobj_t *target = P_MobjById(cmd->target);
+            if (target && P_IsAlly(unit, target) && !W2_Hostile(unit, target)) {
+                cmd->product = W2_FORCE_ATTACK;
+            }
+        }
+#endif
         cmd->units[cmd->count++] = unit->id;
     }
     if (!cmd->count || !G_QueueTiccmd(cmd)) return false;
