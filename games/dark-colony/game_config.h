@@ -10,6 +10,7 @@
 #define RTS_MAX_PRODUCTION_QUEUE 50
 #define LEVEL_GAME_FIELDS \
     uint8_t alliance_offers[2][DC_PLAYER_COUNT]; \
+    uint32_t resource_digest; \
     uint32_t peace[DC_PLAYER_COUNT]; \
     struct dc_weapons_s *weapons; \
     struct { uint8_t selected, queued; } purchases[DC_PLAYER_COUNT][DC_DEPEND_ROWS]; /* Native DEPEND rows. */ \

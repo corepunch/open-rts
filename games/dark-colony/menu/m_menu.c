@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "i_platform.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -18,11 +19,21 @@ static int bright_pushed, bright_highlight;
 /* The native screen object has 300 controls (0x34 bytes each at +0x88); an
  * item's index is its native control ID. Prose, globe and campaign selector are extra
  * items outside the native screen controls. */
-enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, INTRO_BUTTON, NUMITEMS };
+enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, INTRO_BUTTON, AI_BUTTON, NUMITEMS };
 static menuitem_t items[NUMITEMS];
 typedef enum { ORIGINAL, TRAINING, COUNCIL_WARS } campaign_t;
-static campaign_t campaign;
+static campaign_t  campaign;
+static dc_career_t career;
 static bool initialized, have_council, russian;
+static enum { LATIN, NEW_WORLD, FARGUS, NASHA_MARKA } alphabet;
+static struct {
+    const spritesheet_t *intro;
+    const spritesheet_t *spin;
+    const spritesheet_t *beacon;
+    ivec2_t              site;
+    int                  stop;
+    bool                 earth;
+} planet;
 static bitmapfont_t council_font;
 static int first_scene, council_count[2];
 static void menu_escape(menu_t *screen);
@@ -31,7 +42,17 @@ static void refresh(menu_t *screen);
 static void menu_ticker(menu_t *screen);
 static menu_t menu = {.items = items, .numitems = NUMITEMS, .modal = true, .escape = menu_escape,
                       .refresh = refresh, .ticker = menu_ticker, .frametics = gadget_tics};
-static uint64_t menutime, globetime;
+static uint64_t menutime;
+static uint64_t globetime;
+
+/* EXP create_tty 0x43854e sets delay 1. do_tty 0x4379ae advances
+ * after strictly more than that many milliseconds, through padded rows. */
+static struct {
+    uint64_t start;
+    int      shown;
+    int      first;
+    bool     active;
+} terminal;
 static const char *notice;
 static char mission_title[128], mission_region[128];
 static char ending[2][64];
@@ -139,6 +160,10 @@ static void result_values(void);
  * and Е/Ё. Only convert generated and typed text, scripts already use
  * these slots. The Latin capitals are intact. */
 void               G_EncodeText(char *out, size_t size, const char *utf8) {
+    /* index by Cyrillic capital, with Ё sharing the Е glyph */
+    static const uint8_t fargus[] = "F\203DULT\201PBQRKVYJGHCNEA\200WXIO\213SM\202\204Z";
+    static const uint8_t nasha[]  = "AJBIGEN3UZK\202MHO\201PCT\203YXR\220FLVSD\200WQ";
+    _Static_assert(sizeof(fargus) == 33 && sizeof(nasha) == 33, "each Russian glyph map covers А to Я");
     size_t n = 0;
     for (const unsigned char *p = (const unsigned char *)utf8; *p && n + 1 < size; ++p) {
         unsigned ch = *p;
@@ -151,7 +176,7 @@ void               G_EncodeText(char *out, size_t size, const char *utf8) {
                 continue;
             }
             unsigned letter = (ch - 0x410) % 32;
-            ch = 0x5b + letter - (letter >= 9);
+            ch = alphabet == FARGUS ? fargus[letter] : alphabet == NASHA_MARKA ? nasha[letter] : 0x5b + letter - (letter >= 9);
         } else if (ch >= 32 && ch < 127) {
             if (russian) {
                 ch = (unsigned)toupper((int)ch);
@@ -254,7 +279,7 @@ static const spritesheet_t *load_image(const char *name) {
 static bool load_animations(const char *name) {
     char path[1024], entry[128];
     M_PathJoin(path, sizeof(path), root, name);
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(DC_AssetPath(path), "r");
     if (!file) return false;
     bool ok = true;
     while (fscanf(file, "%127s", entry) == 1) {
@@ -294,14 +319,12 @@ static bool read_text(const char *name) {
     if (!W_ReadFile(path, &file)) return false;
     prose = malloc(file.size + 1);
     if (!prose) { W_FreeFile(&file); return false; }
-    /* ~digit is a native text colour command, not displayed text. */
+    // keep the inline palette selectors until wrapping and drawing.
     size_t n = 0;
     for (size_t i = 0; i < file.size; ++i) {
-        if (page != ENCYCLOPEDIA && file.bytes[i] == '~' && i + 1 < file.size && isdigit(file.bytes[i + 1])) {
-            ++i;
-            continue;
+        if (file.bytes[i] != '\r') {
+            prose[n++] = (char)file.bytes[i];
         }
-        if (file.bytes[i] != '\r') prose[n++] = (char)file.bytes[i];
     }
     /* Some releases end a briefing with FF or FF CR LF FF. Only strip
      * markers in the final whitespace run, never bytes inside the text. */
@@ -321,7 +344,7 @@ static int compare_maps(const void *a, const void *b) {
 static bool scan_skirmish_maps(const char *folder, bool variants) {
     char directory[1024];
     M_PathJoin(directory, sizeof(directory), root, folder);
-    DIR *dir = opendir(directory);
+    DIR *dir = opendir(DC_AssetPath(directory));
     if (!dir) return variants && errno == ENOENT;
     struct dirent *entry;
     bool ok = true;
@@ -330,7 +353,7 @@ static bool scan_skirmish_maps(const char *folder, bool variants) {
         if (!extension || strcasecmp(extension, ".SCN")) continue;
         char path[1024], terrain[128], line[256];
         M_PathJoin(path, sizeof(path), directory, entry->d_name);
-        FILE *file = fopen(path, "r");
+        FILE *file = fopen(DC_AssetPath(path), "r");
         if (!file) { ok = false; break; }
         skirmishmap_t map = {0};
         int mode;
@@ -356,11 +379,11 @@ static bool scan_skirmish_maps(const char *folder, bool variants) {
                               (int)(extension - entry->d_name), entry->d_name);
         if (length < 0 || (size_t)length >= sizeof(map.path)) continue;
         M_PathJoin(path, sizeof(path), root, map.path);
-        file = fopen(path, "rb");
+        file = fopen(DC_AssetPath(path), "rb");
         /* The level loader also resolves logical .MAP names to retail .MTG. */
         if (!file) {
             strcpy(strrchr(path, '.'), ".MTG");
-            file = fopen(path, "rb");
+            file = fopen(DC_AssetPath(path), "rb");
         }
         if (!file) continue;
         fclose(file);
@@ -375,7 +398,13 @@ static bool scan_skirmish_maps(const char *folder, bool variants) {
 
 static bool load_skirmish_maps(void) {
     if (!scan_skirmish_maps("SCENARIO/MPLAYER", false)) return false;
-    if (have_council && !scan_skirmish_maps("SCENARIO/EXTRA", true)) return false;
+    static const char *const extras[] = {"SCENARIO/EXTRA", "SCENARIO/MULTI~13", "SCENARIO/MULTI-~1"};
+    int standard = nummaps;
+    for (unsigned i = 0; i < sizeof(extras) / sizeof(*extras) && nummaps == standard; ++i) {
+        if (!scan_skirmish_maps(extras[i], true)) {
+            return false;
+        }
+    }
     if (nummaps) qsort(maps, nummaps, sizeof(*maps), compare_maps);
     return nummaps > 0;
 }
@@ -481,6 +510,35 @@ static void        use_net(void)             {
 }
 
 static int         consoleplayer_slot(void)  { return client ? doomcom->consoleplayer : 0; }
+
+/* EXP do_scenario2 0x403dd8 and do_win_game 0x404e36 */
+static void service_record(dc_career_t stats, int field) {
+    enum { FIRST_MEDAL = 25, RANK = 31 };
+    static const char *const titles[][DC_COMMANDER_RANKS] = {
+        [DC_RACE_HUMAN] = {"LEUT.",  "CAPT.",  "MAJ.",    "COL."},
+        [DC_RACE_GRAY]  = {"XIMAL.", "IDRAC.", "SITRUC.", "REGLIA."}
+    };
+    bool trained = campaign != TRAINING;
+    for (int i = 0; i < DC_MEDAL_COUNT; ++i) {
+        items[FIRST_MEDAL + i].visible = trained && (stats.medals & (1u << i));
+        if (items[FIRST_MEDAL + i].visible) {
+            gadget_pose(FIRST_MEDAL + i, race * DC_MEDAL_COUNT + i);
+        }
+    }
+    items[RANK].visible = trained;
+    if (trained) {
+        gadget_pose(RANK, (race == DC_RACE_HUMAN ? DC_COMMANDER_RANKS : 0) + stats.rank);
+        char title[32];
+        snprintf(title, sizeof(title), "%s", titles[race][stats.rank]);
+        if (russian && race == DC_RACE_HUMAN) {
+            static const char *const local[] = {"ЛЕЙТ.", "КАПТ.", "МАЙОР", "ПОЛК."};
+            G_EncodeText(title, sizeof(title), local[stats.rank]);
+        }
+        snprintf(items[field].text, sizeof(items[field].text), "%s %.32s", title, leader);
+    } else {
+        snprintf(items[field].text, sizeof(items[field].text), "%.32s", leader);
+    }
+}
 
 static void        refresh_skirmish(void)    {
     for (int i = 0; i < 8; ++i) {
@@ -604,6 +662,9 @@ static void        activate_skirmish(int id) {
  * 0x404b8c..0x404b9c (INTROE DCSS logo), 0x401f26..0x401f70 (NEWGAMEE),
  * 0x403340..0x403386 (SHUMANE). */
 static void start_page_animations(void) {
+    if (page == STORY || page == BRIEFING) {
+        terminal.start = I_GetTicks64();
+    }
     if (page == MAIN) animate(14, MANIM_ONCE);
     if (page == NETWORK) {
         /* NETOPTE constructor 0x405809..0x405828: loop gadgets 14..18. */
@@ -663,6 +724,46 @@ static void draw_globe(const menu_t *screen, const menuitem_t *item, irect_t rec
     R_DrawSprite(item->sheet, item->anim.frame, -1, &cell->rect, &dst, 0, 16);
 }
 
+/* EXP 0x403b2d places the two 50 ms picture windows at the same
+ * origin. The scene record stops the second sheet and starts EPIC. */
+static void draw_briefing(const menu_t *screen, const menuitem_t *item, irect_t rect) {
+    (void)screen;
+    (void)item;
+    enum { PLANET_MS = 50, MARKER_MS = 45 };
+    const spritesheet_t *intro = planet.intro;
+    const spritesheet_t *spin  = planet.spin;
+    if (!intro || !spin || intro->numlumps < 2 || spin->numlumps < 2) {
+        return;
+    }
+    uint64_t             elapsed = I_GetTicks64() - globetime;
+    uint64_t             tick    = elapsed / PLANET_MS;
+    const spritesheet_t *sheet   = intro;
+    int                  frame   = 1;
+    bool                 marked  = false;
+    if (tick < (unsigned)intro->numlumps - 1) {
+        frame += (int)tick;
+    } else {
+        sheet = spin;
+        tick -= intro->numlumps - 1;
+        if (planet.stop > 0 && planet.stop < spin->numlumps && tick >= (unsigned)planet.stop - 1) {
+            frame  = planet.stop;
+            marked = true;
+        } else {
+            frame += (int)(tick % (spin->numlumps - 1));
+        }
+    }
+    const spritecell_t *cell = &sheet->cells[frame];
+    irect_t             dst  = {rect.x + cell->displacement.x, rect.y + cell->displacement.y, cell->rect.w, cell->rect.h};
+    R_DrawSprite(sheet, frame, -1, &cell->rect, &dst, 0, 16);
+    if (marked && planet.beacon && planet.beacon->numlumps > 1) {
+        uint64_t start = (uint64_t)(intro->numlumps + frame - 2) * PLANET_MS;
+        frame          = 1 + (int)(((elapsed - start) / MARKER_MS) % (planet.beacon->numlumps - 1));
+        cell           = &planet.beacon->cells[frame];
+        dst            = (irect_t){planet.site.x + cell->displacement.x, planet.site.y + cell->displacement.y, cell->rect.w, cell->rect.h};
+        R_DrawSprite(planet.beacon, frame, -1, &cell->rect, &dst, 0, 16);
+    }
+}
+
 static void menu_routine(menu_t *screen, menuitem_t *item, menuaction_t action);
 static const char *map_row(const menuitem_t *item, int row);
 static const char *session_row(const menuitem_t *item, int row);
@@ -680,14 +781,28 @@ static int compare_saves(const void *a, const void *b) {
     return strcmp(((const saveentry_t *)a)->info.name, ((const saveentry_t *)b)->info.name);
 }
 
-static bool load_saves(void) {
+/* ABI 3 mounts all editions of a game under one save root. Keep the
+ * original names for the default package. The editor disallows @. */
+static const char *save_prefix(void) {
+    const char *id = getenv("MC_GAME_ASSETS");
+    if (!id || !id[0] || !strcmp(id, "classic") || strlen(id) > 40 || strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789-_") != strlen(id)) {
+        return "";
+    }
+    return M_va("%s@", id);
+}
+
+static bool        load_saves(void) {
+    char prefix[48];
+    snprintf(prefix, sizeof(prefix), "%s", save_prefix());
     DIR *dir = opendir(D_UserDirectory());
     if (!dir) return false;
     struct dirent *entry;
     bool ok = true;
     while ((entry = readdir(dir))) {
         size_t n = strlen(entry->d_name);
-        if (n < 5 || strcmp(entry->d_name + n - 4, ".sav")) continue;
+        if (n < 5 || strcmp(entry->d_name + n - 4, ".sav") || (prefix[0] ? strncmp(entry->d_name, prefix, strlen(prefix)) != 0 : strchr(entry->d_name, '@') != NULL)) {
+            continue;
+        }
         saveentry_t save;
         M_PathJoin(save.path, sizeof(save.path), D_UserDirectory(), entry->d_name);
         if (!DC_SaveInfo(save.path, &save.info)) continue;
@@ -701,16 +816,8 @@ static bool load_saves(void) {
     return ok;
 }
 
-static void draw_objectives(const menu_t *screen, const menuitem_t *item, irect_t rect) {
-    (void)screen;
-    V_DrawTextWrapped(rect, item->font, prose,
-                     R_PaletteMap(&item->font->sprite, item->look[MS_NORMAL].palette),
-                     item->first_row * item->row_height);
-}
-
-/* ENCYCLO.TXT lists Gray, Human and artifact sections, each followed by
- * name, relative stem and sound number. Keep only the visible sheet resident. */
-static int  article_lines(const menuitem_t *item, irect_t rect, bool draw) {
+/* the same ~digit ink selection applies to articles, story and mission text */
+static int  prose_lines(const menuitem_t *item, irect_t rect, bool draw) {
     const bitmapfont_t *font = item->font;
     int                 row  = 0;
     int                 ink  = 0;
@@ -744,16 +851,32 @@ static int  article_lines(const menuitem_t *item, irect_t rect, bool draw) {
         }
         int y = rect.y + (row - item->first_row) * item->row_height;
         if (draw && y >= rect.y && y + item->row_height <= rect.y + rect.h) {
-            V_DrawText((ivec2_t){rect.x + x, y}, font, word, R_PaletteMap(&font->sprite, 16 * 8 + ink));
+            static const uint8_t brightness[] = {31, 28, 24, 20, 16};
+            int stride = font->glyph_size.w + 1;
+            int column = row * (rect.w / stride) + x / stride;
+            int left   = terminal.active ? terminal.shown - column : INT_MAX;
+            if (left <= 0) {
+                break;
+            }
+            if (left >= (int)strlen(word) + 4) {
+                V_DrawText((ivec2_t){rect.x + x, y}, font, word, R_PaletteMap(&font->sprite, 16 * 8 + ink));
+            } else {
+                for (int i = 0; word[i] && i < left; ++i) {
+                    int  age      = left - 1 - i;
+                    int  light    = brightness[age < 4 ? age : 4];
+                    char glyph[2] = {word[i], 0};
+                    V_DrawText((ivec2_t){rect.x + x + i * stride, y}, font, glyph, R_PaletteMap(&font->sprite, light * 8 + ink));
+                }
+            }
         }
         x += width;
     }
     return row + (x > 0);
 }
 
-static void draw_article(const menu_t *screen, const menuitem_t *item, irect_t rect) {
+static void draw_prose(const menu_t *screen, const menuitem_t *item, irect_t rect) {
     (void)screen;
-    (void)article_lines(item, rect, true);
+    (void)prose_lines(item, rect, true);
 }
 
 static bool open_article(int section, int index) {
@@ -763,7 +886,7 @@ static bool open_article(int section, int index) {
     int   count = 0;
     int   sound = 0;
     M_PathJoin(path, sizeof(path), root, "INTRFACE/ENCYCLO.TXT");
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(DC_AssetPath(path), "r");
     if (!file) {
         return false;
     }
@@ -804,8 +927,8 @@ static bool open_article(int section, int index) {
 
     /* EXP.EXE 0x402d65 and 0x402dab, native TTY and PIC rectangles */
     menuitem_t *text = &items[PROSE];
-    *text = (menuitem_t){.visible = true, .kind = MI_LIST, .rect = {20, 106, 238, 356}, .font = &fonts[0], .row_height = fonts[0].line_h, .ownerdraw = draw_article, .value = -1};
-    M_MenuSetRows(text, article_lines(text, text->rect, false));
+    *text = (menuitem_t){.visible = true, .kind = MI_LIST, .rect = {20, 106, 238, 356}, .font = &fonts[0], .row_height = fonts[0].line_h, .ownerdraw = draw_prose, .value = -1};
+    M_MenuSetRows(text, prose_lines(text, text->rect, false));
     items[3].link   = PROSE;
     items[4].link   = PROSE;
     items[37].link  = PROSE;
@@ -824,7 +947,8 @@ static bool open_article(int section, int index) {
     while (n && isspace((unsigned char)title[n - 1])) {
         title[--n] = 0;
     }
-    G_EncodeText(items[17].text, sizeof(items[17].text), title);
+    // ENCYCLO.TXT is already in the installed font encoding, including Fargus high bytes.
+    snprintf(items[17].text, sizeof(items[17].text), "%s", title);
     DC_PlayNarration(root, M_va("%s.WAV", stem));
     return true;
 }
@@ -855,7 +979,7 @@ static bool have_intro(bool expansion) {
     if (!movie_player()) return false;
     char path[1200];
     M_PathJoin(path, sizeof(path), root, expansion ? "EXP/AVI/INTRO.AVI" : "AVI/INTRO.AVI");
-    FILE *file = fopen(path, "rb");
+    FILE *file = fopen(DC_AssetPath(path), "rb");
     if (!file) return false;
     fclose(file);
     return true;
@@ -871,13 +995,22 @@ static void play_movie(bool expansion, const char *name) {
     if (!n || strcasecmp(name + n, ".avi")) return;
     char path[1200];
     M_PathJoin(path, sizeof(path), root, M_Upper(M_va("%sAVI/%s", expansion ? "EXP/" : "", name)));
-    int status = I_PlayMovie(menu.app, path, nosound ? 0 : gamesettings.sound * 10);
+    int status = I_PlayMovie(menu.app, DC_AssetPath(path), nosound ? 0 : gamesettings.sound * 10);
     if (status < 0) menu.app->running = false;
     else if (!status && page == MAIN) notice = "Movie unavailable";
 #else
     (void)expansion;
     (void)name;
 #endif
+}
+
+static void economy_choice(void) {
+    menuitem_t *choice = &items[AI_BUTTON];
+    *choice         = items[3];
+    choice->visible = choice->enabled = true;
+    choice->rect.x  = items[4].rect.x - items[4].rect.w - choice->rect.w - 2;
+    choice->rect.y  = items[4].rect.y;
+    snprintf(choice->text, sizeof(choice->text), "%s", career.krusty ? caption("AI KRUSTY", "ИИ КРАСТИ") : caption("AI OPEN-RTS", "ИИ ОБЫЧНЫЙ"));
 }
 
 static void council_choice(void) {
@@ -902,10 +1035,23 @@ static bool load_screen(int next) {
     page = next;
     bool cached = screenart[page] && screenart[page]->loaded;
     if (cached) move_art(screenart[page], false);
+    memset(&terminal, 0, sizeof(terminal));
+    terminal.active = page == STORY || page == BRIEFING;
+    terminal.start  = UINT64_MAX;
     menu.itemOn = page == STORY ? 5 : page == BRIEFING ? 2 : 0;
     notice = NULL;
     char path[1024], line[512], name[128], palette_path[1024] = "";
     if (!cached && lists[page] && !load_animations(M_va("INTRFACE/%s", lists[page]))) return false;
+    if (page == BRIEFING) {
+        planet.intro  = load_image(planet.earth ? "INTRFACE/EARTHG.SPR" : "INTRFACE/GLOBEG.SPR");
+        planet.spin   = load_image(planet.earth ? "INTRFACE/EARTHS.SPR" : "INTRFACE/GLOBES.SPR");
+        planet.beacon = load_image("INTRFACE/EPIC.SPR");
+        items[GLOBE]  = (menuitem_t){.visible = true, .rect = {34, 26, 250, 250}, .ownerdraw = draw_briefing};
+        for (int i = 0; i < MS_STATES; ++i) {
+            items[GLOBE].look[i].cell = -1;
+        }
+        globetime = I_GetTicks64();
+    }
     if (page == NETWORK) {
         const spritesheet_t *globe = load_image("INTRFACE/BLEW.SPR");
         if (!globe || globe->numlumps < 2) return false;
@@ -923,7 +1069,7 @@ static bool load_screen(int next) {
         M_PathJoin(palette_path, sizeof(palette_path), root, "PALETTE.RMP");
     }
     M_PathJoin(path, sizeof(path), root, M_va("INTRFACE/%s", scripts[page]));
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(DC_AssetPath(path), "r");
     if (!file) return false;
     /* Script fields that need the fonts, messages and brightness lines, which
      * may follow the control that uses them. */
@@ -1103,6 +1249,7 @@ static bool load_screen(int next) {
     }
     if (page == SETUP) {
         items[5].kind = MI_TEXTFIELD;
+        economy_choice();
         items[campaign == TRAINING ? 3 : 2].visible = false;
         if (campaign == COUNCIL_WARS) {
             strcpy(items[3].text, "START COUNCIL WARS");
@@ -1141,7 +1288,7 @@ static bool load_screen(int next) {
     if (page == BRIEFING) {
         items[10].visible = false;
         items[race ? 36 : 35].visible = false;
-        snprintf(items[5].text, sizeof(items[5].text), "%s", leader);
+        service_record(career, 5);
         snprintf(items[6].text, sizeof(items[6].text), "%s", mission_title);
         snprintf(items[7].text, sizeof(items[7].text), "%s", mission_region);
         if (!read_text(M_va("%.*s.TXT", (int)strlen(mapname) - 4, mapname))) ok = false;
@@ -1150,8 +1297,13 @@ static bool load_screen(int next) {
         if (!open_article(1, 0)) {
             notice = "Cannot open ENCYCLO.TXT";
         }
-    } else {
-        items[PROSE].prose = prose;
+    } else if (page == STORY || page == BRIEFING) {
+        menuitem_t *text = &items[PROSE];
+        text->kind       = MI_LIST;
+        text->row_height = text->font->line_h;
+        text->ownerdraw  = draw_prose;
+        text->value      = -1;
+        M_MenuSetRows(text, prose_lines(text, text->rect, false));
     }
     if (page == SKIRMISH) {
         selectedmap = -1;
@@ -1223,8 +1375,8 @@ static bool load_screen(int next) {
         menuitem_t *list = &items[50];
         if (expansion_text) list->font = prose_font;
         list->row_height = list->font->line_h;
-        list->ownerdraw = draw_objectives;
-        M_MenuSetRows(list, V_TextWrappedHeight(list->rect.w, list->font, prose) / list->row_height);
+        list->ownerdraw  = draw_prose;
+        M_MenuSetRows(list, prose_lines(list, list->rect, false));
         list->value = -1;
     }
     if (page == SAVE || page == LOAD) {
@@ -1264,7 +1416,7 @@ static bool council_installed(void) {
     char path[1200];
     for (int side = 0; side < 2; ++side) {
         M_PathJoin(path, sizeof(path), root, side ? "GAMESTAT/GXSCENE.TXT" : "GAMESTAT/HXSCENE.TXT");
-        FILE *file = fopen(path, "r");
+        FILE *file = fopen(DC_AssetPath(path), "r");
         if (!file) return false;
         char line[256];
         int rows = 0;
@@ -1275,7 +1427,7 @@ static bool council_installed(void) {
     }
     for (size_t i = 0; i < sizeof(required) / sizeof(*required); ++i) {
         M_PathJoin(path, sizeof(path), root, required[i]);
-        FILE *file = fopen(path, "rb");
+        FILE *file = fopen(DC_AssetPath(path), "rb");
         if (!file) return false;
         fclose(file);
     }
@@ -1288,14 +1440,24 @@ bool G_InitMenus(app_t *app, const char *data_root) {
     strcpy(root, data_root);
     campaign = ORIGINAL;
     have_council = council_installed();
-    menu.numitems = have_council ? NUMITEMS : COUNCIL_BUTTON;
+    menu.numitems = NUMITEMS;
     if (have_council) {
         /* Localized base games may use the Latin lowercase slots for another alphabet. */
         DC_LoadFont(root, "EXP/INTRFACE/MFONTO5.SPR", &council_font);
     }
     initialized = load_screen(MAIN);
     /* the first INTROE message spells НОВАЯ КАМПАНИЯ in this alphabet. */
-    russian = initialized && !strcmp(messages[1], "gh][y d[fi[gcy");
+    alphabet = LATIN;
+    if (initialized) {
+        if (!strcmp(messages[1], "gh][y d[fi[gcy")) {
+            alphabet = NEW_WORLD;
+        } else if (!strcmp(messages[1], "YJDFZ RFVGFYBZ")) {
+            alphabet = FARGUS;
+        } else if (!strncmp(messages[1], "HOBAQ KAM\201AHUQ", sizeof("HOBAQ KAM\201AHUQ") - 1)) {
+            alphabet = NASHA_MARKA;
+        }
+    }
+    russian = alphabet != LATIN;
     strcpy(lan_name, G_PlayerName());
     strcpy(leader, lan_name);
     if (!initialized) G_ShutdownMenus();
@@ -1357,7 +1519,7 @@ static int read_scene(int side, campaign_t mode, int index, const char *map,
     char path[1024], line[256], title[128] = "", region[128] = "", prefix[256] = "";
     const char *suffix = mode == COUNCIL_WARS ? "X" : mode == TRAINING ? "T" : "";
     M_PathJoin(path, sizeof(path), root, M_va("GAMESTAT/%c%sSCENE.TXT", side ? 'G' : 'H', suffix));
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(DC_AssetPath(path), "r");
     if (!file) return -1;
     int found = -1, entry = -1;
     for (int i = 0; i < 9 && fgets(line, sizeof(line), file); ++i) {
@@ -1390,6 +1552,20 @@ static int read_scene(int side, campaign_t mode, int index, const char *map,
                 memcpy(ending[i], line, len);
                 ending[i][len] = 0;
             }
+        }
+    }
+    if (found >= 0 && !map) {
+        /* load_scenario 0x43a553..0x43a5c4 follows the two movies */
+        int earth = 0;
+        planet.stop  = 0;
+        planet.earth = false;
+        if (fgets(line, sizeof(line), file) && fgets(line, sizeof(line), file) && fgets(line, sizeof(line), file) && sscanf(line, "%d %d %d", &planet.stop, &planet.site.x, &planet.site.y) == 3 && fgets(line, sizeof(line), file) && sscanf(line, "%d", &earth) == 1) {
+            planet.earth = earth != 0;
+            if ((unsigned)planet.site.x >= 640 || (unsigned)planet.site.y >= 480) {
+                planet.stop = 0;
+            }
+        } else {
+            planet.stop = 0;
         }
     }
     fclose(file);
@@ -1454,11 +1630,10 @@ static void result_values(void) {
         snprintf(items[row++].text, sizeof(items[0].text), "%.16s %s%6.6d       %s%4.4d       %s%4.4d", side_name(owner, factions), caption("Money:", "ДЕНЬГИ "), level.player_resources[owner][0], caption("Kills:", "УБИТО "), stats->kills, caption("Losses:", "ПОТЕРИ "), stats->losses);
     }
     if (page != DEBRIEF) return;
-    snprintf(items[11].text, sizeof(items[11].text), "%s", leader);
-    /* Campaign saves between missions and medal awards are not kept, so
-     * SAVE, LOAD and the medal row stay hidden. */
+    dc_career_t display = career;
+    display.medals = DC_Debrief(won, scene).medals;
+    service_record(display, 11);
     items[12].visible = items[36].visible = false;
-    for (int i = 25; i <= 30; ++i) items[i].visible = false;
     for (int i = 57; i <= 68; ++i) items[i].visible = false; /* award captions */
     items[race ? 34 : 33].visible = false; /* ACOM or HCOM portrait */
 }
@@ -1476,7 +1651,11 @@ void DC_ShowResult(outcome_t result) {
                     race = side;
                     campaign = (campaign_t)mode;
                 }
-    if (scene >= 0) play_movie(campaign == COUNCIL_WARS, ending[result != OUTCOME_VICTORY]);
+    if (scene >= 0) {
+        career = DC_Debrief(false, scene);
+        G_StopMusic();
+        play_movie(campaign == COUNCIL_WARS, ending[result != OUTCOME_VICTORY]);
+    }
     if (menuactive) M_ClearMenus();
     if (!load_screen(scene >= 0 ? DEBRIEF : RESULT)) {
         fprintf(stderr, "Could not load Dark Colony result screen\n");
@@ -1499,7 +1678,12 @@ static void leave_level(void) {
  * are unreferenced), so the campaign ends at the main menu. */
 static bool next_mission(void) {
     bool won = outcome == OUTCOME_VICTORY;
-    if (scene_mission(won ? scene + 1 : scene)) return load_screen(BRIEFING);
+    if (won && campaign != TRAINING) {
+        career = DC_Debrief(true, scene);
+    }
+    if (scene_mission(won ? scene + 1 : scene)) {
+        return load_screen(BRIEFING);
+    }
     leave_level();
     return true;
 }
@@ -1545,13 +1729,13 @@ static void activate(app_t *app, int id) {
             const char *name = items[54].text;
             if (!*name) { notice = "Enter a save name"; M_StartMessage(notice); return; }
             for (const char *p = name; *p; ++p)
-                if (!isalnum((unsigned char)*p) && *p != ' ' && *p != '_' && *p != '-') {
+                if (!isalnum((unsigned char)*p) && *p != ' ' && *p != '_' && *p != '-' && !(russian && (unsigned char)*p >= 0x80 && (unsigned char)*p <= 0x99)) {
                     notice = "Use letters, numbers, spaces, hyphens or underscores";
                     M_StartMessage(notice);
                     return;
                 }
             snprintf(g_savename, sizeof(g_savename), "%.32s", name);
-            M_PathJoin(g_savefile, sizeof(g_savefile), D_UserDirectory(), M_va("%s.sav", g_savename));
+            M_PathJoin(g_savefile, sizeof(g_savefile), D_UserDirectory(), M_va("%s%s.sav", save_prefix(), g_savename));
             M_ClearMenus();
         }
     } else if (page == LOAD) {
@@ -1580,7 +1764,8 @@ static void activate(app_t *app, int id) {
         else if ((id == 0 || id == 1 || (id == COUNCIL_BUTTON && have_council)) && !netgame) {
             campaign = id == COUNCIL_BUTTON ? COUNCIL_WARS : id == 1 ? TRAINING : ORIGINAL;
             first_scene = 0;
-            race = 0;
+            race        = DC_RACE_HUMAN;
+            career      = (dc_career_t){0};
             ok = load_screen(SETUP);
         } else if (id == 3 && !netgame) {
             lan = true;
@@ -1608,6 +1793,9 @@ static void activate(app_t *app, int id) {
             items[23].visible = race == DC_RACE_HUMAN;
             items[26].visible = race == DC_RACE_GRAY;
             animate(race ? 26 : 23, MANIM_LOOP);
+        } else if (id == AI_BUTTON) {
+            career.krusty = !career.krusty;
+            economy_choice();
         } else if (id == COUNCIL_BUTTON && campaign == COUNCIL_WARS) {
             first_scene = (first_scene + 1) % council_count[race];
             council_choice();
@@ -1708,7 +1896,12 @@ static void activate(app_t *app, int id) {
         if (id == 9) leave_level();
     } else if (page == BRIEFING) {
         if (id == 0) ok = load_screen(campaign == TRAINING || (campaign == COUNCIL_WARS && scene > 0) ? SETUP : STORY);
-        else if (id == 2) { DC_StopBriefing(); menumap = mapname; M_ClearMenus(); }
+        else if (id == 2) {
+            DC_NextCareer(mapname, career);
+            DC_StopBriefing();
+            menumap = mapname;
+            M_ClearMenus();
+        }
         else if (id == 1) {
             article_return = BRIEFING;
             ok             = load_screen(ENCYCLOPEDIA);
@@ -1981,6 +2174,31 @@ static void menu_ticker(menu_t *screen) {
         if (neterror[0]) network_failure();
     }
     uint64_t now = I_GetTicks64();
+    if (terminal.active && items[PROSE].font) {
+        menuitem_t *text    = &items[PROSE];
+        int         columns = text->rect.w / (text->font->glyph_size.w + 1);
+        if (text->first_row != terminal.first || !columns || !text->row_height) {
+            terminal.active = false;
+        } else if (now >= terminal.start) {
+            enum { CHARACTER_MS = 2, TRAIL = 5 };
+            uint64_t cells = (now - terminal.start) / CHARACTER_MS;
+            int      rows  = text->rect.h / text->row_height;
+            if (cells >= (uint64_t)text->rows * columns) {
+                terminal.active = false;
+                terminal.first  = text->rows - rows;
+            } else {
+                terminal.shown = (int)cells + TRAIL;
+                terminal.first = terminal.shown / columns - rows + 1;
+            }
+            if (terminal.first > text->rows - rows) {
+                terminal.first = text->rows - rows;
+            }
+            if (terminal.first < 0) {
+                terminal.first = 0;
+            }
+            text->first_row = terminal.first;
+        }
+    }
     if (page == NETWORK && items[GLOBE].visible && now - globetime > 50) {
         /* PIC mode 1, 0x426497..0x426608: skip elapsed 50 ms frames,
          * wrap to cell 1 at the SPR count; cell 0 is not in this loop. */

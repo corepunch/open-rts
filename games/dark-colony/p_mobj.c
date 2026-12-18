@@ -44,6 +44,7 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type) {
     if ((unsigned)team >= DC_PLAYER_COUNT) {
         return NULL;
     }
+    type = DC_CommanderType(team, type);
     const level_t *map     = &level;
     uint16_t       type_id = DC_ScenarioActor(type, DC_PlayerRace(team));
     if (!type_id) {

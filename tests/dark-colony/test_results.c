@@ -2,6 +2,7 @@
 #include "info.h"
 #include "dark-colony.h"
 #include "t_local.h"
+#include "dc_local.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -54,6 +55,46 @@ static void wipe(int team, bool by_owner) {
 
 static bool starts_with(const char *text, const char *prefix) {
     return !strncmp(text, prefix, strlen(prefix));
+}
+
+/* the first commander arrives by transport. Separate direct kills from
+ * nearby experience and carry a promotion through a real level load. */
+static int  career_progression(void) {
+    const char *map = "SCENARIO/HUMAN/HUMAN01.MAP";
+    DC_NextCareer(map, (dc_career_t){.kills = 65, .experience = 9, .krusty = 1});
+    CHECK(load(map));
+    for (int tick = 0; tick < 12 * RTS_TICRATE; ++tick) {
+        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+    }
+    mobj_t *commander = NULL;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function == P_MobjThinker && unit->native_type_id == DC_TYPE_HUMAN_COMMANDER && unit->team == DC_TEAM_PLAYER) {
+            commander = unit;
+            break;
+        }
+    }
+    CHECK(commander && DC_KrustyEconomy(&level));
+    mobj_t victim  = {.native_type_id = DC_TYPE_GRAY, .team = 1, .core.position = commander->core.position};
+    mobj_t trooper = {.team = DC_TEAM_PLAYER};
+    G_UnitKilled(&victim, &trooper);
+    dc_career_t promoted = DC_Debrief(true, 0);
+    CHECK(promoted.rank == 1 && promoted.kills == 65 && !promoted.experience && promoted.medals == 1);
+    for (int kill = 0; kill < 15; ++kill) {
+        G_UnitKilled(&victim, commander);
+    }
+    dc_career_t retry = DC_Debrief(false, 0);
+    dc_career_t next  = DC_Debrief(true, 0);
+    CHECK(!retry.rank && !retry.medals && retry.experience == 9 && retry.kills == 65);
+    CHECK(next.rank == 1 && next.medals == 11 && next.kills == 80);
+    DC_NextCareer(map, next);
+    CHECK(load(map));
+    CHECK(DC_CommanderType(DC_TEAM_PLAYER, DC_TYPE_HUMAN_COMMANDER) == DC_TYPE_HUMAN_COMMANDER + 1);
+    CHECK(DC_CommanderType(1, DC_TYPE_GRAY_COMMANDER) == DC_TYPE_GRAY_COMMANDER);
+    CHECK(DC_Debrief(true, 9).rank == 2);
+    CHECK(load(map));
+    CHECK(!DC_Debrief(false, 0).rank && !DC_KrustyEconomy(&level));
+    return 0;
 }
 
 /* isolate debrief routing from the order-driven test_campaign battles.
@@ -212,6 +253,7 @@ int main(void) {
     press(10);
     CHECK(menuleave && !menuactive && !menumap);
 
+    CHECK(!career_progression());
     CHECK(!progression(messages[20], messages[21]));
 
     /* A skirmish has no bail actions: elimination decides it and MULTIWNE

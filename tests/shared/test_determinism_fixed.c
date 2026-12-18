@@ -128,8 +128,8 @@ static uint32_t scripted_run(int type, uint32_t *consistency) {
  * unit tables behind G_Consistency() differ. */
 #if defined(RTS_GAME_DARK_COLONY)
 #define EXPECTED_SIM_HASH UINT32_C(0x249064d2)
-/* includes Dark Colony ability charge, repair wait and owner purchases */
-#define EXPECTED_CONSISTENCY UINT32_C(0x8872b49c)
+/* includes the Dark Colony scenario digest and commander record */
+#define EXPECTED_CONSISTENCY UINT32_C(0x0a5901d1)
 #elif defined(RTS_GAME_DARK_REIGN)
 #define EXPECTED_SIM_HASH UINT32_C(0x8a8dadfb)
 #define EXPECTED_CONSISTENCY UINT32_C(0x31db3fce)

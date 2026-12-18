@@ -283,6 +283,20 @@ int main(int argc, char **argv) {
     for (int race = 0; race < 2; ++race) {
         key(&app, SDLK_RETURN, false); /* New Campaign. */
         click(&app, race ? 390 : 230, 35);
+        menuitem_t *economy = NULL;
+        for (int i = 0; i < currentmenu->numitems; ++i) {
+            menuitem_t *button = &currentmenu->items[i];
+            if (button->visible && button->kind == MI_BUTTON && irect_contains(button->rect, (ivec2_t){330, 445})) {
+                economy = button;
+            }
+        }
+        CHECK(economy);
+        char initial[128];
+        snprintf(initial, sizeof(initial), "%.127s", economy->text);
+        click(&app, 330, 445);
+        CHECK(strcmp(initial, economy->text));
+        click(&app, 330, 445);
+        CHECK(!strcmp(initial, economy->text));
         click(&app, 220, 312);
         SDL_Event text = {.type = SDL_TEXTINPUT};
         strcpy(text.text.text, "COMMANDER");
@@ -295,13 +309,14 @@ int main(int argc, char **argv) {
         screenshot(&app, surface, "/private/tmp/dc-menu-briefing.bmp");
         click(&app, 310, 460);
         CHECK(currentmenu->items[37].kind == MI_SCROLLBAR);
-        CHECK(!strcasecmp(currentmenu->items[17].text, "Trooper"));
+        bool fargus = !strcmp(currentmenu->items[17].text, "Gbjyth");
+        CHECK(fargus || !strcasecmp(currentmenu->items[17].text, "Trooper"));
         click(&app, 513, 400);
-        CHECK(!strcasecmp(currentmenu->items[17].text, "Gray"));
+        CHECK(!strcasecmp(currentmenu->items[17].text, fargus ? "T\206br" : "Gray"));
         click(&app, 610, 225);
-        CHECK(!strcasecmp(currentmenu->items[17].text, "Atril"));
+        CHECK(!strcasecmp(currentmenu->items[17].text, fargus ? "Rhjn" : "Atril"));
         click(&app, 512, 360);
-        CHECK(!strcasecmp(currentmenu->items[17].text, "Tektaara"));
+        CHECK(!strcasecmp(currentmenu->items[17].text, fargus ? "Uk\211rfkj" : "Tektaara"));
         if (!quick && !race) {
             for (int section = 0; section < 3; ++section) {
                 int button = section == 0 ? 1 : section == 1 ? 2 : 11;
