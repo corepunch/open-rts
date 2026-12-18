@@ -399,7 +399,7 @@ static int ladder(void) {
     CHECK(W2_HasResearch(2, W2_UPGRADE_SWORD2) && W2_HasResearch(2, W2_UPGRADE_HUMAN_SHIELD2));
     CHECK(W2_HasResearch(2, W2_UPGRADE_RANGER));
     CHECK(stats->upgrades >= 5 && stats->waves >= 2);
-    CHECK(count_type(2, MT_HUMAN_GUARD_TOWER) + count_type(2, MT_HUMAN_CANNON_TOWER) >= 1);
+    CHECK(count_type(2, MT_HUMAN_GUARD_TOWER) && count_type(2, MT_HUMAN_CANNON_TOWER));
     rts_game_model_destroy(model);
     return 0;
 }
