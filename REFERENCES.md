@@ -3023,3 +3023,12 @@ set the display interval to five seconds.
 converts it to milliseconds. Open RTS uses this interval for local
 production notices. The status bar gives hovered prices priority and
 derives a blocked delivery reason from the current queue.
+
+### Warcraft II transport capacity (2026-12-18)
+
+The Wargus [human transport](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/human/units.lua#L537-L565)
+and [orc transport](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/units.lua#L514-L542)
+each carry six land units. The [Gnomish Flying Machine](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/human/units.lua#L657-L683)
+and [Goblin Zeppelin](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/units.lua#L692-L718)
+have no passenger capacity. `test_transport` exercises both fleets
+through the same boarding and unloading commands players use.

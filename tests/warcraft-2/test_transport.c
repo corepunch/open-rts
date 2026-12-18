@@ -132,50 +132,61 @@ static bool    in_list(uint32_t id, const uint32_t *ids, int count) {
     return false;
 }
 
-/* Six footmen board a beached transport; a seventh is refused. */
-static mobj_t *loaded_ship(mobj_t *passengers[6], mobj_t **spare) {
-    mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(11, 13), 0, ALLEGIANCE_PLAYER);
-    if (!P_CheckPosition(&level, ship, FIXED2_LIT(11, 13))) return NULL;
-    for (int i = 0; i < 6; ++i) {
-        passengers[i] = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 12.5), 0, ALLEGIANCE_PLAYER);
-        if (!W2_BoardOrder(passengers[i], ship)) return NULL;
-    }
-    P_Ticker();
-    *spare = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 12.5), 0, ALLEGIANCE_PLAYER);
-    for (int i = 0; i < 6; ++i) if (!passengers[i]->transport.boarded) return NULL;
-    return ship;
-}
-
-/* Selective unload: one chosen passenger lands at the shore, the rest stay
- * aboard; a stale or foreign target changes nothing; unload-all still empties
- * the ship. */
-static int     unload_one(void) {
+/* both races have six land seats on the ship. The two scouts have none. */
+static int     unload_one(bool orc) {
     fixture();
-    mobj_t *passengers[6], *spare = NULL;
-    mobj_t *ship = loaded_ship(passengers, &spare);
-    CHECK(ship && spare);
-    CHECK(!W2_BoardOrder(spare, ship));  /* capacity is six */
+    int      type          = orc ? MT_GRUNT : MT_FOOTMAN;
+    mobj_t  *ship          = spawn(orc ? MT_ORC_TRANSPORT : MT_HUMAN_TRANSPORT, FIXED2_LIT(11,  13),   0, ALLEGIANCE_PLAYER);
+    mobj_t  *scout         = spawn(orc ? MT_ZEPPELIN      : MT_FLYING_MACHINE,  FIXED2_LIT(9.5, 12.5), 0, ALLEGIANCE_PLAYER);
+    mobj_t  *passengers[6] = {0};
+    ticcmd_t board         = {.order = TC_BOARD, .count = 6, .target = scout->id};
+    CHECK(P_CheckPosition(&level, ship, FIXED2_LIT(11, 13)));
+    CHECK(P_IsTransport(ship) && !P_IsTransport(scout) && !W2_BoardOrder(scout, ship));
+    for (int i = 0; i < 6; ++i) {
+        passengers[i]  = spawn(type, FIXED2_LIT(9.5, 12.5), 0, ALLEGIANCE_PLAYER);
+        board.units[i] = passengers[i]->id;
+    }
+    G_RunTiccmd(0, &board);
+    for (int i = 0; i < 6; ++i) {
+        CHECK(!passengers[i]->transport.carrier);
+    }
+    board.target = ship->id;
+    G_RunTiccmd(0, &board);
+    P_Ticker();
+    mobj_t *spare = spawn(type, FIXED2_LIT(9.5, 12.5), 0, ALLEGIANCE_PLAYER);
+    CHECK(!W2_BoardOrder(spare, ship));
     uint32_t ids[9];
     CHECK(aboard(ship, ids) == 6);
 
-    /* A passenger id is the only valid addressed target. */
-    fixed3_t shore = fixed3_from_fixed2(fixed3_xy(ship->core.position), 0);
-    ticcmd_t stranger = {.order = TC_UNLOAD, .count = 1, .units = {ship->id}, .target = spare->id, .position = shore};
-    G_RunTiccmd(0, &stranger);
-    for (int i = 0; i < 10; ++i) P_Ticker();
+    /* refuse a foreign ID, unload one passenger, then the remaining five */
+    ticcmd_t unload = {.order = TC_UNLOAD, .count = 1, .units = {ship->id}, .target = spare->id, .position = ship->core.position};
+    G_RunTiccmd(0, &unload);
+    for (int i = 0; i < 10; ++i) {
+        P_Ticker();
+    }
     CHECK(aboard(ship, ids) == 6 && !spare->transport.boarded);
 
     mobj_t *chosen = passengers[2];
-    uint32_t chosen_id = chosen->id;
-    ticcmd_t one = {.order = TC_UNLOAD, .count = 1, .units = {ship->id}, .target = chosen_id, .position = shore};
-    G_RunTiccmd(0, &one);
-    for (int i = 0; i < 40; ++i) P_Ticker();
-    CHECK(!chosen->transport.boarded && !chosen->transport.carrier && !(chosen->traits & MF_NOBLOCKMAP) &&
-          P_MobjById(chosen_id) == chosen);
+    unload.target = chosen->id;
+    G_RunTiccmd(0, &unload);
+    for (int i = 0; i < 40; ++i) {
+        P_Ticker();
+    }
+    CHECK(!chosen->transport.boarded && !chosen->transport.carrier && !(chosen->traits & MF_NOBLOCKMAP) && P_MobjById(unload.target) == chosen);
     CHECK(!ship->transport.unloading && ship->transport.unload_one == 0);
-    CHECK(aboard(ship, ids) == 5 && !in_list(chosen_id, ids, 5));
-    for (int i = 0; i < 6; ++i) if (i != 2) CHECK(passengers[i]->transport.boarded && passengers[i]->transport.carrier == ship->id);
+    CHECK(aboard(ship, ids) == 5 && !in_list(unload.target, ids, 5));
+    for (int i = 0; i < 6; ++i) {
+        if (i != 2) {
+            CHECK(passengers[i]->transport.boarded && passengers[i]->transport.carrier == ship->id);
+        }
+    }
     CHECK(P_CheckPosition(&level, chosen, fixed3_xy(chosen->core.position)));
+    unload.target = 0;
+    G_RunTiccmd(0, &unload);
+    for (int i = 0; i < 40 && ship->transport.unloading; ++i) {
+        P_Ticker();
+    }
+    CHECK(!aboard(ship, ids) && !ship->transport.unloading);
     P_FreeLevel(&level);
     return 0;
 }
@@ -421,7 +432,8 @@ int            main(void) {
     RTS_RUN(boarding_order());
     RTS_RUN(ferry(false));
     RTS_RUN(ferry(true));
-    RTS_RUN(unload_one());
+    RTS_RUN(unload_one(false));
+    RTS_RUN(unload_one(true));
     RTS_RUN(unload_all());
     RTS_RUN(status_row());
     RTS_RUN(allies());
