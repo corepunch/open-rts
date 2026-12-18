@@ -70,6 +70,17 @@ bool            D_Confirmed(void) {
     return !netgame || (gametic <= frontier() * ticdup && !net_replaying);
 }
 
+/* the authority can rewind to an earlier checkpoint. The replacement
+ * world already includes commands before base, never those at or after it */
+void            W2_PreserveInputs(int base) {
+    for (int t = maketic - 1; t >= base && t >= maketic - HISTORY; --t) {
+        const input_t *input = &logbook.inputs[consoleplayer][t % HISTORY];
+        if (ready(input, t) && input->command.order != TC_NONE && !(input->delivered && input->command.order == TC_CHAT)) {
+            G_PrependOrder(&input->command);
+        }
+    }
+}
+
 void            D_ClearHistory(int base) {
     for (int i = 0; i < CHECKPOINTS; ++i) {
         free(logbook.saves[i].bytes);

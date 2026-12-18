@@ -146,6 +146,7 @@ static void resync_free(void) {
 /* Restart lockstep from tic `base` with every ring empty. */
 static void reset_to_tic(int base, uint32_t epoch) {
 #ifdef RTS_ROLLBACK
+    W2_PreserveInputs(base);
     D_ClearHistory(base);
 #endif
     net_epoch = epoch;

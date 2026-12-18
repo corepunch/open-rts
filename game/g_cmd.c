@@ -2,7 +2,12 @@
 #include "i_platform.h"
 #include <limits.h>
 
+#ifdef RTS_MODULE_WARCRAFT_2
+/* make room ahead of the normal input queue for a discarded network epoch */
+enum { MAXPENDINGCOMMANDS = 64 + 256 };
+#else
 enum { MAXPENDINGCOMMANDS = 64 };
+#endif
 static ticcmd_t pending[MAXPENDINGCOMMANDS];
 static unsigned commandhead, commandcount;
 bool paused;
@@ -19,13 +24,27 @@ bool G_QueueTiccmd(const ticcmd_t *cmd) {
     if (cmd->order == TC_PATH && (cmd->path.count < 1 || cmd->path.count > MAXWAYPOINTS ||
                                  (unsigned)cmd->path.mode > WP_ONCE)) return false;
     if (!netactive) { G_RunTiccmd(consoleplayer, cmd); return true; }
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (commandcount >= 64) {
+#else
     if (commandcount == MAXPENDINGCOMMANDS) {
+#endif
         fprintf(stderr, "Order queue full; order was not accepted.\n");
         return false;
     }
     pending[(commandhead + commandcount++) % MAXPENDINGCOMMANDS] = *cmd;
     return true;
 }
+
+#ifdef RTS_MODULE_WARCRAFT_2
+void G_PrependOrder(const ticcmd_t *cmd) {
+    if (commandcount < MAXPENDINGCOMMANDS) {
+        commandhead = (commandhead + MAXPENDINGCOMMANDS - 1) % MAXPENDINGCOMMANDS;
+        pending[commandhead] = *cmd;
+        ++commandcount;
+    }
+}
+#endif
 
 void G_BuildTiccmd(ticcmd_t *cmd) {
     *cmd = (ticcmd_t){0};
