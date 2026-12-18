@@ -127,8 +127,18 @@ On the English and Russian 2X sets, ordinary commands won missions
 grunt for the rescue, replaced lost tankers, and tried the second
 beach if passengers could not disembark. Both languages returned the
 same checksums. The test also ran 1,800 tics and round-tripped saves
-on all 52 maps. The remaining 43 maps use staged objective checks.
-The two historical recordings below exercise the older rules.
+on all 52 maps. The two historical recordings below exercise the older rules.
+
+Use `test_campaign --play 26h 145000` for a separate attempt using
+ordinary player commands. The first two digits select mission 01 to 26,
+followed by h or o. The optional tick limit defaults to 145000.
+This mode bypasses the staged objective fixtures and reports a victory,
+defeat, exhausted budget or test error. Only victory returns zero.
+In Human 26 Kurdran can hold north of the portal, deal with the pursuer
+and destroy the portal at range. That route won after 22149 tics with
+checksum `70cc22ac`. There are now ten verified command-only routes.
+The other 42 maps still need winning strategies. An automated defeat
+or timeout does not establish that the map is unwinnable.
 
 ## Campaign checks (2026-12-16)
 
