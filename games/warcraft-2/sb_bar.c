@@ -75,25 +75,25 @@ static const bld_t advanced_page[9] = {
     { -1, 91, SDLK_ESCAPE, "Cancel", NULL },
 };
 
-static menuitem_t items[IT_COUNT];
-static menu_t hud = { .items = items, .numitems = IT_COUNT, .itemOn = -1, .size = {640, 480} };
-static w2_hud_art_t art;
-static cmd_t shown[9];
-static char note[96];
-static char status_line[96];
-static int  production_error;
-static char root_copy[1024];
-static mobj_t *slot_unit[9];
+static menuitem_t    items[IT_COUNT];
+static menu_t        hud = {.items = items, .numitems = IT_COUNT, .itemOn = -1, .size = {640, 480}};
+static w2_hud_art_t  art;
+static cmd_t         shown[9];
+static char          note[96];
+static int           production_error;
+static uint32_t      production_started;
+static char          root_copy[1024];
+static mobj_t       *slot_unit[9];
 static const mobj_t *portrait;
-static int portrait_count;
-static int page;
-static uint32_t command_id;
-static bool laid_out;
+static int           portrait_count;
+static int           page;
+static uint32_t      command_id;
+static bool          laid_out;
 /* A single selected transport lists its passengers in the status slots. */
 static uint32_t cargo_ship;
-static int cargo_count;
+static int      cargo_count;
 static uint32_t cargo_id[9];
-static char cargo_tip[9][48];
+static char     cargo_tip[9][48];
 
 void w2_draw_selection(const unitoverlaycontext_t *ctx) {
     const mobj_t *unit = ctx->unit;
@@ -187,7 +187,8 @@ static void production_message(int error, char *text, size_t size) {
 }
 
 void        w2_production_notice(int error) {
-    production_error = error;
+    production_error   = error;
+    production_started = hud.app ? hud.app->ticks_ms : 0;
     production_message(error, note, sizeof(note));
 }
 
@@ -556,8 +557,10 @@ static void refresh(menu_t *menu) {
         if (!slot->sheet || frame < 0 || frame >= slot->sheet->numlumps) frame = -1;
         for (int s = 0; s < MS_STATES; ++s) slot->look[s].cell = frame;
     }
-    const menuitem_t *hover = M_MenuHover(menu);
-    if (production_error == W2_NO_FOOD || production_error == W2_UNIT_LIMIT || production_error == W2_BUILDING_LIMIT) {
+    /* use the five seconds of display time from Wargus UI.MessageScrollSpeed */
+    if (production_error && menu->app && menu->app->ticks_ms - production_started >= 5000) {
+        set_note("");
+    } else if (production_error == W2_NO_FOOD || production_error == W2_UNIT_LIMIT || production_error == W2_BUILDING_LIMIT) {
         w2_food_t food      = w2_food(consoleplayer);
         bool      can_train = production_error == W2_NO_FOOD && food.used < food.supply;
         bool      unit_room = production_error == W2_UNIT_LIMIT && food.units < W2_MAX_UNITS && food.units + food.buildings < W2_MAX_TOTAL;
@@ -566,8 +569,6 @@ static void refresh(menu_t *menu) {
             set_note("");
         }
     }
-    const char *tip = !production_error && hover && hover->tooltip && hover->tooltip[0] ? hover->tooltip : note;
-    snprintf(status_line, sizeof(status_line), "%s", tip);
 }
 
 static fvec2_t cursor_goal(const menu_t *menu) {
@@ -963,32 +964,45 @@ static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect
         return;
     }
     /* derive a waiting order's reason from the world, even after reselect or load */
-    const production_t *queue = portrait_count == 1 && portrait && portrait->owner == consoleplayer ? portrait->production : NULL;
+    const production_t *queue   = portrait_count == 1 && portrait && portrait->owner == consoleplayer ? portrait->production : NULL;
+    const menuitem_t   *hover   = M_MenuHover(menu);
+    const char         *message = note;
+    char                reason[96] = {0};
     if (queue && queue->product_class == RTS_PRODUCT_UNIT && !queue->time_left_ms) {
         int error = w2_production_limit(consoleplayer, queue->actor_id);
         if (error) {
-            char reason[96];
             production_message(error, reason, sizeof(reason));
-            draw_ink(rect.x + 2, rect.y + 2, reason);
-            return;
+            message = reason;
         }
     }
-    draw_ink(rect.x + 2, rect.y + 2, status_line);
-    const menuitem_t *hover = M_MenuHover(menu);
-    if (production_error || !hover || hover < &items[IT_CMD] || hover >= &items[IT_CMD + 9]) {
+    if (!hover || !hover->tooltip || !hover->tooltip[0]) {
+        draw_ink(rect.x + 2, rect.y + 2, message);
         return;
     }
-    const cmd_t *cmd = &shown[hover - &items[IT_CMD]];
-    const int costs[] = {cmd->gold, cmd->wood, cmd->oil};
-    int x = rect.x + 2 + V_TextWidth(&art.font, status_line);
+    draw_ink(rect.x + 2, rect.y + 2, hover->tooltip);
+    if (hover < &items[IT_CMD] || hover >= &items[IT_CMD + 9]) {
+        return;
+    }
+    const cmd_t *cmd     = &shown[hover - &items[IT_CMD]];
+    const int    costs[] = {cmd->gold, cmd->wood, cmd->oil};
+    int          x       = rect.x + 2 + V_TextWidth(&art.font, hover->tooltip);
     for (int i = 0; i < 3; ++i) {
-        if (!costs[i]) continue;
+        if (!costs[i]) {
+            continue;
+        }
         irect_t icon = {x + art.font.glyph_width[' '], rect.y + 1, 14, 14};
         R_DrawSprite(&art.resource_icons, i, -1, NULL, &icon, 0, 16);
         char value[16];
         snprintf(value, sizeof(value), "%d", costs[i]);
         draw_ink(icon.x + 18, rect.y + 2, value);
         x = icon.x + 18 + V_TextWidth(&art.font, value);
+    }
+    /* keep the reason beside the price when both fit in the status bar */
+    if (production_error || message == reason) {
+        int right = rect.x + rect.w - 2 - V_TextWidth(&art.font, message);
+        if (right >= x + art.font.glyph_width[' ']) {
+            draw_ink(right, rect.y + 2, message);
+        }
     }
 }
 
@@ -1002,7 +1016,7 @@ static void draw_slot(const menu_t *menu, const menuitem_t *item, irect_t rect) 
     V_FillRect((irect_t){bar.x + 1, bar.y + 1, fill, bar.h - 2}, V_NearestIndex(0xff00fc00u));
 }
 
-menu_t *G_InitHUD(app_t *app, const char *data_root) {
+menu_t  *G_InitHUD(app_t *app, const char *data_root) {
     const w2_pud_t *pud = level.native_data;
     set_note("");
     if (!laid_out) {
@@ -1032,7 +1046,8 @@ menu_t *G_InitHUD(app_t *app, const char *data_root) {
     return &hud;
 }
 
-void G_ShutdownHUD(void) {
+void     G_ShutdownHUD(void) {
+    hud.app = NULL;
     hudview = (hudview_t){0};
     w2_free_hud_art(&art);
 }
