@@ -45,6 +45,9 @@ static struct {
     uint32_t     hashes[HISTORY][CONSISTENCY_COUNT];
     uint32_t     remote[MAXPLAYERS][HISTORY];
     int          sample[MAXPLAYERS][HISTORY];
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+    uint8_t      source[MAXPLAYERS][HISTORY];
+#endif
     int          base, dirty, replay_end, checked, latest, outcome;
     bool         predicting;
 } logbook;
@@ -72,7 +75,7 @@ bool            D_Confirmed(void) {
 
 /* the authority can rewind to an earlier checkpoint. The replacement
  * world already includes commands before base, never those at or after it */
-void            W2_PreserveInputs(int base) {
+void            D_PreserveInputs(int base) {
     for (int t = maketic - 1; t >= base && t >= maketic - HISTORY; --t) {
         const input_t *input = &logbook.inputs[consoleplayer][t % HISTORY];
         if (ready(input, t) && input->command.order != TC_NONE && !(input->delivered && input->command.order == TC_CHAT)) {
@@ -168,6 +171,11 @@ void            D_ReceiveInputs(int node, int player) {
         }
         logbook.sample[player][sample % HISTORY] = (int)sample + 1;
         logbook.remote[player][sample % HISTORY] = cmd->consistancy;
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+        logbook.source[player][sample % HISTORY] = (uint8_t)(tic % HISTORY);
+        /* a retransmitted fragment may carry a newer consistency sample */
+        memcpy(input->command.subsystems, cmd->subsystems, sizeof(cmd->subsystems));
+#endif
     }
 }
 
@@ -391,6 +399,14 @@ int             D_PredictTics(const netresync_t *handlers) {
     return target > tic ? (target - tic) * ticdup : 0;
 }
 
+const ticcmd_t *D_InputAt(int player, int tic) {
+    if ((unsigned)player >= MAXPLAYERS || tic < 0 || tic == INT_MAX) {
+        return NULL;
+    }
+    const input_t *input = &logbook.inputs[player][tic % HISTORY];
+    return ready(input, tic) ? &input->command : NULL;
+}
+
 bool            D_Desync(void) {
     int end = frontier();
     if (end > gametic / ticdup) {
@@ -400,8 +416,13 @@ bool            D_Desync(void) {
         int tic = logbook.checked++;
         for (int p = 0; p < doomcom->numplayers; ++p) {
             if (playeringame[p] && logbook.sample[p][tic % HISTORY] == tic + 1 && logbook.remote[p][tic % HISTORY] != folded(tic)) {
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+                const input_t *source = &logbook.inputs[p][logbook.source[p][tic % HISTORY]];
+                D_ReportDesync(p, tic, gametic, &source->command, logbook.hashes[tic % HISTORY]);
+#else
                 netdesync = (struct netdesync_s){.tic = tic * ticdup, .detected = gametic, .player = p};
                 snprintf(neterror, sizeof(neterror), "Player %d differs at confirmed tic %d", p + 1, tic);
+#endif
                 return true;
             }
         }

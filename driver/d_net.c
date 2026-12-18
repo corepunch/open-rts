@@ -146,7 +146,7 @@ static void resync_free(void) {
 /* Restart lockstep from tic `base` with every ring empty. */
 static void reset_to_tic(int base, uint32_t epoch) {
 #ifdef RTS_ROLLBACK
-    W2_PreserveInputs(base);
+    D_PreserveInputs(base);
     D_ClearHistory(base);
 #endif
     net_epoch = epoch;
@@ -572,10 +572,14 @@ static uint32_t fold_consistency(const uint32_t parts[CONSISTENCY_COUNT]) {
     return hash;
 }
 
-/* The slot's hash describes the state at tic - BACKUPTICS: that is where the
- * peers first differed, not the tic that noticed. */
+/* lockstep checks a fixed-size ring, prediction reports an explicit sample */
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+void D_ReportDesync(int player, int tic, int detected, const ticcmd_t *theirs, const uint32_t ours[CONSISTENCY_COUNT]) {
+    netdesync = (struct netdesync_s){ .tic = tic * ticdup, .detected = detected, .player = player };
+#else
 static void report_desync(int player, int tic, const ticcmd_t *theirs, const uint32_t ours[CONSISTENCY_COUNT]) {
     netdesync = (struct netdesync_s){ .tic = (tic - BACKUPTICS) * ticdup, .detected = tic * ticdup, .player = player };
+#endif
     char list[160] = "";
     for (int i = 0; i < CONSISTENCY_COUNT; ++i) {
         if (theirs->subsystems[i] == ours[i]) continue;
@@ -611,7 +615,11 @@ bool D_RunTiccmds(void) {
         if (nettics[nodeforplayer[player]] <= tic) return false;
         if (netgame && tic >= BACKUPTICS && tic >= consistency_floor &&
             netcmds[player][slot].consistancy != consistancy[slot]) {
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+            D_ReportDesync(player, tic - BACKUPTICS, tic * ticdup, &netcmds[player][slot], consvec[slot]);
+#else
             report_desync(player, tic, &netcmds[player][slot], consvec[slot]);
+#endif
             if (begin_resync()) {
                 neterror[0] = '\0';
                 if (rs.want_snapshot) take_snapshot();

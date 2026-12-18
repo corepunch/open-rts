@@ -206,6 +206,105 @@ static int test_purchase_hud(const char *map, const int races[2], int player) {
     return 0;
 }
 
+static app_t     view;
+static AiContext computer;
+static hudtext_t messages;
+
+static bool checkpoint(void **data, size_t *size) {
+    return G_ResyncSave(data, size, &view, &computer, &messages);
+}
+
+static bool restore(const void *data, size_t size) {
+    return G_ResyncLoad(data, size, &view, &computer, &messages);
+}
+
+static const netresync_t handlers = {checkpoint, restore};
+
+static void receive(int tic) {
+    ticcmd_t cmd = {0};
+    if (tic == 9) {
+        cmd = (ticcmd_t){.order = TC_PURCHASE, .product = UI_BROZAAR};
+    } else if (tic == 10) {
+        cmd = (ticcmd_t){.order = TC_SUBMIT};
+    } else if (tic == 11) {
+        cmd = (ticcmd_t){.order = TC_CHAT, .target = 3, .text = "received"};
+    } else if (tic == 12) {
+        cmd = (ticcmd_t){.order = TC_SHARE_SIGHT, .target = 0, .product = 1};
+    }
+    netbuffer->first          = tic;
+    netbuffer->ack            = maketic;
+    netbuffer->received       = 0;
+    netbuffer->hash_tic       = UINT32_MAX;
+    netbuffer->retransmitfrom = 1;
+    netbuffer->starttic       = 0;
+    netbuffer->cmds[0]        = cmd;
+    D_ReceiveInputs(1, 1);
+}
+
+static int  simulate(void) {
+    for (int n = D_PredictTics(&handlers); n > 0; --n) {
+        REQUIRE(D_RunTiccmds(), "commands delivered");
+        P_Ticker();
+        mobjlist_t objects = P_ListMobjs();
+        G_MissionTicker(&level, objects.items, &objects.count, &messages, RTS_TICK_MS);
+        G_OutcomeTicker(objects.items, objects.count);
+        P_AiTick(&computer, &level, objects.items, objects.count, gameinfo, RTS_TICK_MS);
+        G_UpdateProduction(&level, objects.items, &objects.count, RTS_TICK_MS);
+        P_FreeMobjList(&objects);
+        ++gametic;
+    }
+    return 0;
+}
+
+/* repeat the same two-human, two-AI game with a reversed burst of duplicate
+ * commands after the prediction window. The actual command decoder above
+ * receives the same data the UDP socket supplies. */
+static int  replay(int speed, bool delayed, uint32_t *hash) {
+    char *args[] = {"test", "--port", getenv("OPEN_RTS_NET_PORT"), "--net", "1", "127.0.0.1:5098", NULL};
+    int   argc   = 6;
+    REQUIRE(I_InitNetwork(&argc, args), "two network nodes");
+    D_SetGameSpeed(speed);
+    RtsGameModel       *model  = rts_game_model_create();
+    RtsGameModelConfig  config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/MPLAYER/D4PLAY01.MAP"};
+    dc_skirmish_t       setup  = {.quantity = 4, .flow = 4, .erupting = 1, .renewable = 1, .artifacts = 1};
+    for (int i = 0; i < 8; ++i) {
+        setup.players[i] = (dc_skirmish_player_t){.type = i < 2 ? DC_PLAYER_HUMAN : i == 2 ? DC_PLAYER_AI : i == 3 ? DC_PLAYER_AI_PLUS : DC_PLAYER_NONE, .race = i & 1, .team = i, .color = i};
+    }
+    DC_RequestSkirmish(config.map_path, &setup);
+    REQUIRE(model && rts_game_model_load(model, &config), "four occupied slots");
+    P_AiInit(&computer);
+    P_AiAttachGame(&computer, G_AiInterface());
+    D_CheckNetGame(G_Consistency());
+    D_SetNetResync(&handlers);
+    netready = true;
+    int limit = 2 * RTS_TICRATE * speed / 100;
+    int end   = 8 + limit;
+    for (int t = 0; t < 310; ++t) {
+        D_ExchangeInputs(1);
+        if (!delayed || t < 8 || t > end) {
+            receive(t);
+        }
+        RTS_RUN(simulate());
+        if (delayed && t == end) {
+            REQUIRE(net_waiting && gametic == end && net_predicted == limit, "two-second prediction bound");
+            for (int i = end; i >= 8; --i) {
+                receive(i);
+                receive(i);
+            }
+            RTS_RUN(simulate());
+            REQUIRE(net_rollbacks == 1 && net_replayed == limit && !net_waiting, "one rewind for the burst");
+        }
+    }
+    REQUIRE(gametic == 310 && D_Confirmed() && netresyncs == 0, "all commands confirmed");
+    REQUIRE(count_harvesters(1) == 1 && chat_text.count == 1, "one purchase and one chat message");
+    REQUIRE((level.alliance_offers[1][1] & 1) != 0, "late sight offer retained");
+    REQUIRE(P_AiStats(&computer, 2)->purchases && P_AiStats(&computer, 3)->purchases, "both AI players buy independently");
+    *hash = G_Consistency();
+    D_QuitNetGame();
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 int main(void) {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return rts_fail("lan_start", "SDL video init");
@@ -218,6 +317,15 @@ int main(void) {
                 RTS_RUN(test_purchase_hud(MAPS[m], combos[c], player));
             }
         }
+    REQUIRE(rts_test_net_port(), "available UDP port");
+    static const int speeds[] = {50, 100, 200};
+    for (unsigned i = 0; i < sizeof(speeds) / sizeof(*speeds); ++i) {
+        uint32_t normal, late;
+        RTS_RUN(replay(speeds[i], false, &normal));
+        RTS_RUN(replay(speeds[i], true,  &late));
+        REQUIRE(normal == late, "rollback preserves world, AI, purchase, trigger and lobby state");
+        printf("PASS: %d%% delayed two-human two-AI session, hash %08x\n", speeds[i], late);
+    }
     puts("PASS: LAN start gives each slot its race, 1500 credits and a base; Exploiter/Brozaar purchase works");
     return 0;
 }

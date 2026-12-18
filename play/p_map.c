@@ -212,7 +212,7 @@ static uint64_t budget_base;
 static uint32_t budget_tic = UINT32_MAX;
 static uint32_t plan_sequence;
 
-#ifdef RTS_MODULE_WARCRAFT_2
+#ifdef RTS_ROLLBACK
 uint32_t P_PlanSequence(void) {
     return plan_sequence;
 }

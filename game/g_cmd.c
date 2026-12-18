@@ -2,7 +2,7 @@
 #include "i_platform.h"
 #include <limits.h>
 
-#ifdef RTS_MODULE_WARCRAFT_2
+#ifdef RTS_ROLLBACK
 /* make room ahead of the normal input queue for a discarded network epoch */
 enum { MAXPENDINGCOMMANDS = 64 + 256 };
 #else
@@ -24,7 +24,7 @@ bool G_QueueTiccmd(const ticcmd_t *cmd) {
     if (cmd->order == TC_PATH && (cmd->path.count < 1 || cmd->path.count > MAXWAYPOINTS ||
                                  (unsigned)cmd->path.mode > WP_ONCE)) return false;
     if (!netactive) { G_RunTiccmd(consoleplayer, cmd); return true; }
-#ifdef RTS_MODULE_WARCRAFT_2
+#ifdef RTS_ROLLBACK
     if (commandcount >= 64) {
 #else
     if (commandcount == MAXPENDINGCOMMANDS) {
@@ -36,7 +36,7 @@ bool G_QueueTiccmd(const ticcmd_t *cmd) {
     return true;
 }
 
-#ifdef RTS_MODULE_WARCRAFT_2
+#ifdef RTS_ROLLBACK
 void G_PrependOrder(const ticcmd_t *cmd) {
     if (commandcount < MAXPENDINGCOMMANDS) {
         commandhead = (commandhead + MAXPENDINGCOMMANDS - 1) % MAXPENDINGCOMMANDS;

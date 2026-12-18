@@ -456,11 +456,11 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
         int count = TryRunTics();
         if (count > end - gametic) count = end - gametic;
         while (count-- > 0) {
-            for(int p=0;p<players;p++) {
-                const ticcmd_t *wirecmd=&netcmds[p][gametic%BACKUPTICS];
-                if(wirecmd->order==TC_CHAT) {
+            for (int p = 0; p < players; ++p) {
+                const ticcmd_t *wirecmd = D_InputAt(p, gametic / ticdup);
+                if (wirecmd && wirecmd->order == TC_CHAT) {
                     assert(wirecmd->queued && !wirecmd->internal);
-                    queued_wire[p]=true;
+                    queued_wire[p] = true;
                 }
             }
             if (!D_RunTiccmds()) break;
@@ -476,7 +476,9 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
         assert(game_speed == 130);
         if (!model) {
             assert(chat_text.count > 0 && strstr(chat_text.messages[0].text,"network chat"));
-            for(int p=0;p<players;p++)assert(queued_wire[p]);
+            for (int p = 0; p < players; ++p) {
+                assert(queued_wire[p]);
+            }
         }
     }
     result.failed = neterror[0] != '\0';
@@ -622,7 +624,8 @@ static void network_test(testmode_t mode, int players) {
             ++named;
             assert(strstr(results[p].error, "thinkers"));
             assert(results[p].desync.tic == 26 && results[p].desync.subsystems == 1u << CONSISTENCY_THINKERS);
-            assert(results[p].desync.detected == 26 + BACKUPTICS);
+            /* the UDP acknowledgement carries the confirmed sample directly */
+            assert(results[p].desync.detected > 26 && results[p].desync.detected <= results[p].tics);
             assert(!strstr(results[p].error, "resources") && !strstr(results[p].error, "globals"));
         }
         assert(named >= 1);
