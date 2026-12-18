@@ -178,6 +178,31 @@ static int test_damage_roll(void) {
     return 0;
 }
 
+/* record damage events for the same horizontal duel as the live Wargus
+ * comparison. Strike spacing is independent of the two random streams. */
+static int test_duel(void)            {
+    fixture();
+    mobj_t *units[] = {spawn(MT_FOOTMAN, 5, 5, 0), spawn(MT_GRUNT, 6, 5, 1)};
+    int     hp[]    = {units[0]->hp, units[1]->hp};
+    CHECK(P_InitSight());
+    P_UpdateSight();
+    for (int tic = 1; tic <= 120; ++tic) {
+        if (tic == 10) {
+            CHECK(attack_order(units[0], units[1]));
+            CHECK(attack_order(units[1], units[0]));
+        }
+        tick(1);
+        for (int i = 0; i < 2; ++i) {
+            if (units[i]->hp < hp[i]) {
+                printf("DUEL %d %d %d\n", i + 1, tic, hp[i] - units[i]->hp);
+                hp[i] = units[i]->hp;
+            }
+        }
+    }
+    CHECK(hp[0] < units[0]->max_hp && hp[1] < units[1]->max_hp);
+    return 0;
+}
+
 /* Two melee units beside each other on the diagonal find each other, trade
  * blows through the attack rows, and the loser falls, rests, and is removed. */
 static int test_melee_and_death(void) {
@@ -677,6 +702,7 @@ int        main(void) {
     W2_SetLegacy(true);
     RTS_RUN(test_damage_roll());
     W2_SetLegacy(false);
+    RTS_RUN(test_duel());
     RTS_RUN(test_melee_and_death());
     RTS_RUN(test_range_and_orders());
     RTS_RUN(test_building_destroyed());

@@ -159,9 +159,13 @@ static int test_build_cycle(void) {
     CHECK(W2_ConstructOrder(peasant, MT_FARM, (ivec2_t){8, 8}));
     CHECK(peasant->w2.build_phase == W2_BUILD_TO_SITE && peasant->w2.build_type == MT_FARM && P_HasMoveOrder(peasant));
     CHECK(stock[0] == 1000 && stock[1] == 1000 && !find_type(0, MT_FARM)); /* Paid on arrival. */
-    mobj_t *site = arrive(peasant);
+    int     gold   = stock[0];
+    int     lumber = stock[1];
+    mobj_t *site   = arrive(peasant);
     CHECK(site && site->type_id == MT_FARM && site->owner == 0 && W2_UnderConstruction(site));
     CHECK(stock[0] == 500 && stock[1] == 750);
+    gold   -= stock[0];
+    lumber -= stock[1];
     CHECK(site->hp == 1 && site->max_hp == 400 && W2_BuildProgress(site) == 0);
     CHECK(site->core.state_id == W2_BUILD_STATE(MT_FARM - 1) && states[site->core.state_id].group == W2_GROUP_BUILD);
     CHECK(site->core.sprite_id == W2_SPRITE_CONSTRUCTION && site->core.frame == 0 &&
@@ -185,6 +189,7 @@ static int test_build_cycle(void) {
     CHECK(hidden(peasant) && W2_UnderConstruction(site));
     while (ticks < 4000 && W2_UnderConstruction(site)) { tick(1); ++ticks; }
     CHECK(ticks == 600);
+    printf("FARM %d %d %d\n", ticks, gold, lumber);
     CHECK(site->hp == 400 && site->core.state_id == mobjinfo[MT_FARM].spawnstate && site->w2.builder == 0);
     CHECK(G_ModelHasActorType(NULL, 0, MT_FARM));
     CHECK(!hidden(peasant) && (peasant->traits & (MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE)) &&
@@ -194,6 +199,27 @@ static int test_build_cycle(void) {
     site->hp = 1;
     P_DamageMobj(site, peasant, 1);
     CHECK(site->core.sprite_id == W2_SPRITE_RUBBLE);
+    return 0;
+}
+
+static int test_orc_barracks(void)      {
+    fixture();
+    mobj_t    *peon   = spawn(MT_PEON, 7, 8, 1);
+    const int *stock  = level.player_resources[1];
+    int        gold   = stock[0];
+    int        lumber = stock[1];
+    CHECK(W2_ConstructOrder(peon, MT_ORC_BARRACKS, (ivec2_t){8, 8}));
+    mobj_t *site  = arrive(peon);
+    int     ticks = 0;
+    CHECK(site && site->type_id == MT_ORC_BARRACKS && site->owner == 1);
+    gold   -= stock[0];
+    lumber -= stock[1];
+    while (ticks < 4000 && W2_UnderConstruction(site)) {
+        tick(1);
+        ++ticks;
+    }
+    CHECK(!W2_UnderConstruction(site) && !hidden(peon));
+    printf("BARRACKS %d %d %d\n", ticks, gold, lumber);
     return 0;
 }
 
@@ -502,6 +528,7 @@ int        main(void) {
     RTS_RUN(test_catalog());
     RTS_RUN(test_placement());
     RTS_RUN(test_build_cycle());
+    RTS_RUN(test_orc_barracks());
     RTS_RUN(work_rates());
     RTS_RUN(test_cancel_and_orders());
     RTS_RUN(test_site_destroyed());
