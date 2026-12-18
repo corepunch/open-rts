@@ -87,7 +87,13 @@ bool W2_UnderConstruction(const mobj_t *unit) {
 }
 
 int  W2_BuildProgress(const mobj_t *site) {
-    return W2_UnderConstruction(site) ? 100 * site->w2.build_progress / 255 : 100;
+    if (!W2_UnderConstruction(site)) {
+        return 100;
+    }
+    if (!W2_Legacy() && site->w2.build_tics > 0) {
+        return 100 * (site->w2.build_tics - site->w2.build_left_tics) / site->w2.build_tics;
+    }
+    return 100 * site->w2.build_progress / 255;
 }
 
 static int foundation_hp(const mobj_t *site) {
@@ -338,8 +344,10 @@ static bool start_site(mobj_t *unit) {
     site->allegiance         = unit->allegiance;
     site->core.angle         = ANG270;
     site->harvest.target     = -1;
-    site->hp                 = foundation_hp(site);
-    site->w2.build_tics      = (mobjinfo[type].w2.costs.time + 1) * W2_SITE_STEP;
+    site->hp                 = W2_Legacy() ? foundation_hp(site) : 1;
+    int rate = W2_WorkRate(site->owner);
+    int cost = mobjinfo[type].w2.costs.time;
+    site->w2.build_tics      = W2_Legacy() ? (cost + 1) * W2_SITE_STEP : (600 * cost + rate - 1) / rate;
     site->w2.build_left_tics = site->w2.build_tics;
     site->w2.builder         = unit->id;
     w2_mark_footprint(cell.x, cell.y, foot);
@@ -363,7 +371,21 @@ void w2_advance_build(mobj_t *site, int ticks) {
     if (cost < 1) {
         return;
     }
-    if (site->w2.build_tics == 6 * cost) {
+    /* Stratagus advances 100 out of 600 work points per time unit.
+     * Carry the damage through fractional gains and helper contributions.
+     * Saved CD sites finish on their original clock. */
+    if (!W2_Legacy() && site->w2.build_tics > 0 && site->w2.build_tics != (cost + 1) * W2_SITE_STEP) {
+        int total   = site->w2.build_tics;
+        int elapsed = total - site->w2.build_left_tics;
+        int next    = ticks >= site->w2.build_left_tics ? total : elapsed + ticks;
+        site->hp += (int)((int64_t)next * site->max_hp / total - (int64_t)elapsed * site->max_hp / total);
+        if (site->hp > site->max_hp) {
+            site->hp = site->max_hp;
+        }
+        site->w2.build_progress  = (255 * next + total - 1) / total;
+        site->w2.build_left_tics = total - next;
+        ticks                    = 0;
+    } else if (site->w2.build_tics == 6 * cost) {
         /* migrate a pre-CD save, preserving work already done and damage */
         int old     = site->w2.build_tics;
         int elapsed = old - site->w2.build_left_tics;
@@ -459,11 +481,13 @@ bool W2_TickBuild(mobj_t *unit) {
     return true;
 }
 
-/* Cancelling returns the whole price (retail refunds a cancelled site). */
+/* Stratagus CancelBuildingCostsFactor applies only to unfinished construction */
 bool W2_CancelConstruction(mobj_t *site) {
     if (!W2_UnderConstruction(site) || site->owner >= 8) return false;
     const int *price = mobjinfo[site->type_id].w2.costs.resources;
-    for (int r = 0; r < 3; ++r) level.player_resources[site->owner][r] += price[r];
+    for (int r = 0; r < 3; ++r) {
+        level.player_resources[site->owner][r] += W2_Legacy() ? price[r] : price[r] * 75 / 100;
+    }
     mobj_t *builder = P_MobjById(site->w2.builder);
     site->w2.build_left_tics = 0;
     site->w2.builder = 0;

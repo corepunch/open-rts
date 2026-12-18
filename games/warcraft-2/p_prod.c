@@ -428,6 +428,22 @@ int G_ModelBuildingStateForProduct(const gameinfo_t *info,
     return -1;
 }
 
+/* scripts/ai.lua applies these percentages only to computer players.
+ * Stratagus uses the full factor for building and extraction. Training,
+ * research, upgrades and depot waits use max(1, rate / 100), always one
+ * at these difficulty settings. */
+int  W2_WorkRate(int owner) {
+    if (W2_Legacy() || (unsigned)owner >= 8 || D_PlayerIsHuman(owner)) {
+        return 100;
+    }
+    switch (W2_Difficulty()) {
+    case 1: return 75;
+    case 4: return 120;
+    case 5: return 150;
+    default: return 100;
+    }
+}
+
 int  G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
     if (!product) {
         return 0;
@@ -437,7 +453,7 @@ int  G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
     if (cost <= 0) {
         return 0;
     }
-    int ticks = w2_product_is_site(product) ? (cost + 1) * W2_SITE_STEP : 1 + (cost - 1) * W2_PRODUCTION_INTERVAL;
+    int ticks = w2_product_is_site(product) ? (W2_Legacy() ? (cost + 1) * W2_SITE_STEP : cost * 6) : 1 + (cost - 1) * W2_PRODUCTION_INTERVAL;
     return ticks * RTS_TICK_MS;
 }
 
@@ -615,18 +631,48 @@ bool       G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition 
     return false;
 }
 
-bool W2_CancelProduction(mobj_t *producer) {
+bool       G_QueueLocksProduct(const StaticProductDefinition *product) {
+    return W2_Legacy() || !product || product->product_class != RTS_PRODUCT_UNIT;
+}
+
+bool       W2_CancelProductionAt(mobj_t *producer, int slot) {
     production_t *queue = producer ? producer->production : NULL;
-    if (!queue || queue->queue_count <= 0 || producer->owner >= 8) return false;
-    const StaticProductDefinition *product = G_ModelProductByClassType(NULL, queue->product_class, queue->product_type);
-    if (!product) return false;
+    if (!queue || slot < 0 || slot >= queue->queue_count || producer->owner >= 8) {
+        return false;
+    }
+    productionitem_t               item    = P_ProductionItem(queue, slot);
+    const StaticProductDefinition *product = G_ModelProductByClassType(NULL, item.product_class, item.product_type);
+    if (!product) {
+        return false;
+    }
     int *stock = level.player_resources[producer->owner];
-    /* Wargus refund factors for train, research and upgrade-to are 100%. */
     stock[0] += product->cost;
     stock[1] += W2_ProductLumber(product);
     stock[2] += W2_ProductOil(product);
-    G_RemoveProductionAt(producer,0);
+    G_RemoveProductionAt(producer, slot);
     return true;
+}
+
+bool       W2_CancelProduction(mobj_t *producer) {
+    return W2_CancelProductionAt(producer, 0);
+}
+
+int        W2_UnitLevel(const mobj_t *unit) {
+    if (!unit || unit->type_id > W2_TYPE_COUNT) {
+        return 0;
+    }
+    const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
+    int               value = stats->level;
+    if (W2_Legacy() || unit->owner >= 8) {
+        return value;
+    }
+    value += level.upgrades[unit->type_id][unit->owner].weapon + level.upgrades[unit->type_id][unit->owner].armor;
+    for (int id = W2_UPGRADE_LONGBOW; id < W2_UPGRADE_COUNT; ++id) {
+        if (W2_UPGRADES[id].units[0] == unit->type_id && W2_HasResearch(unit->owner, id)) {
+            ++value;
+        }
+    }
+    return value;
 }
 
 int W2_ProductLumber(const StaticProductDefinition *product) {
