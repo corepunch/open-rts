@@ -758,7 +758,7 @@ static int     save_escort(app_t *app, AiContext *ai, hudtext_t *hud) {
     irect_t area = P_MobjCells(circle);
     for (int i = 0; i < 4; ++i) {
         mobj_t *unit = P_MobjById(mission->prisoners[i]);
-        CHECK(unit && unit->type_id == MT_PEASANT);
+        CHECK(unit && unit->type_id == MT_ATTACK_PEASANT);
         scout->core.position = unit->core.position;
         G_MissionTicker(&level, list.items, &list.count, NULL, RTS_TICK_MS);
         CHECK(unit->owner == consoleplayer);
@@ -790,7 +790,7 @@ static int     save_escort(app_t *app, AiContext *ai, hudtext_t *hud) {
         mobj_t *unit = P_MobjById(mission->prisoners[i]);
         ivec2_t cell = {area.x + i % 2, area.y + i / 2};
         int     tile = L_Index(&level, cell.x, cell.y);
-        CHECK(unit && unit->w2.escorted == (i < 2));
+        CHECK(unit && unit->w2.escorted);
         CHECK(!level.cell_solid[tile] && !level.blocked[tile]);
         unit->core.position = fixed3_from_fixed2(fixed2_cell_center(cell), 0);
     }
@@ -986,8 +986,10 @@ static int     scenario(const char *root) {
         lost_type = MT_GROM_HELLSCREAM;
     } else if (orc && number == 19) {
         lost_type = MT_DRAGON_ROOST;
-    } else if (number == 26) {
-        lost_type = orc ? MT_DARK_PORTAL : MT_KHADGAR;
+    } else if (!orc && number == 24) {
+        lost_type = MT_KURDRAN;
+    } else if (!orc && number == 26) {
+        lost_type = MT_KHADGAR;
     }
     if (lost_type) {
         mobj_t *lost = NULL;
@@ -1047,17 +1049,17 @@ static int     scenario(const char *root) {
         if (orc) {
             scout->core.position = portal->core.position;
             G_MissionTicker(&level, list.items, &list.count, NULL, RTS_TICK_MS);
-            CHECK(portal->owner == consoleplayer);
+            CHECK(portal->owner == 15);
         } else {
             CHECK(khadgar);
             P_DamageMobj(portal, NULL, portal->hp);
-            CHECK(portal->hp > 0);
-            P_DamageMobj(portal, khadgar, portal->hp);
+            CHECK(portal->hp <= 0);
         }
     }
     P_FreeMobjList(&list);
     list = P_ListMobjs();
-    for (int t = 0; t < 4 && !level.outcome; ++t) {
+    int triggers = number == 2 && !orc ? 120 : 1;
+    for (int t = 0; t < triggers && !level.outcome; ++t) {
         mission->progress.countdown   = 0;
         mission->progress.circle_wait = 0;
         G_LevelObjectives(list.items, list.count);

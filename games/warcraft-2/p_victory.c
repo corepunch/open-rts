@@ -31,6 +31,26 @@ bool                 w2_init_mission(level_t *map) {
     next_difficulty             = 2;
     map->mission                = mission;
     map->destroy_mission        = free;
+    w2_pud_t *pud = map->native_data;
+    if (pud && !W2_Legacy() && !mission->campaign.orc) {
+        /* level08h overrides the map's two rescue slots. The villagers
+         * can be rescued and the seven rebels fight on their own. */
+        if (mission->campaign.number == 8) {
+            pud->owners[2] = 6;
+            pud->owners[4] = 4;
+            pud->ai[4]     = W2_AI_LAND;
+        }
+        /* level10h replaces the captives while creating the original
+         * units. A worker trained later cannot count as a prisoner. */
+        if (mission->campaign.number == 10) {
+            for (int i = 0; i < pud->unit_count; ++i) {
+                w2_pud_unit_t *record = &pud->units[i];
+                if (record->player == 4 && record->type == MT_PEASANT - 1) {
+                    record->type = MT_ATTACK_PEASANT - 1;
+                }
+            }
+        }
+    }
     return true;
 }
 
@@ -74,6 +94,9 @@ static void          rescue(mobj_t *unit, const mobj_t *rescuer, w2_mission_t *m
     }
     if (mission->campaign.number && unit->owner == consoleplayer) {
         ++mission->progress.rescued;
+        if (!W2_Legacy()) {
+            unit->w2.escorted = 1;
+        }
     }
 }
 
@@ -130,7 +153,7 @@ void                 G_MissionTicker(level_t *map, mobj_t *const *units, int *co
             }
         }
         /* 0x48494 marks the neutral portal for transfer in the final Orc mission */
-        bool portal = owner == 15 && unit->type_id == MT_DARK_PORTAL && mission->campaign.orc && mission->campaign.number == W2_LAST_LEVEL;
+        bool portal = W2_Legacy() && owner == 15 && unit->type_id == MT_DARK_PORTAL && mission->campaign.orc && mission->campaign.number == W2_LAST_LEVEL;
         if (!portal && (owner >= 8 || (pud->owners[owner] != 6 && pud->owners[owner] != 7))) {
             continue;
         }
@@ -173,7 +196,7 @@ bool                 W2_EliminationUnit(const mobj_t *unit) {
  * or construction site postpones elimination. With no mobile units, the
  * player needs 400 gold and one of the producers counted by 0x90540. */
 static outcome_t     battle_result(mobj_t *const *units, int count, int me, w2_campaign_t campaign) {
-    bool count_all = campaign.number == (campaign.orc ? 14 : 12);
+    bool count_all = campaign.number == (campaign.orc ? 14 : 12) || (campaign.number && !W2_Legacy());
     bool deployed  = false;
     bool producer  = false;
     bool foes      = false;
@@ -186,7 +209,7 @@ static outcome_t     battle_result(mobj_t *const *units, int count, int me, w2_c
          * keeps support craft in play and excludes walls on the opposing side. */
         if (count_all) {
             deployed |= unit->owner == me;
-            foes     |= unit->owner != me && unit->allegiance == ALLEGIANCE_ENEMY && unit->type_id != MT_HUMAN_WALL && unit->type_id != MT_ORC_WALL;
+            foes     |= unit->owner != me && unit->allegiance == ALLEGIANCE_ENEMY && (W2_Legacy() || G_PlayerSide(unit->owner)) && unit->type_id != MT_HUMAN_WALL && unit->type_id != MT_ORC_WALL;
             continue;
         }
         if (unit->owner != me) {
@@ -229,7 +252,8 @@ bool                 w2_in_circle(const mobj_t *unit, const mobj_t *circle) {
     }
     irect_t area = P_MobjCells(circle);
     irect_t cell = P_MobjCells(unit);
-    return cell.x >= area.x && cell.x < area.x + area.w && cell.y >= area.y && cell.y < area.y + area.h;
+    int     edge = W2_Legacy() ? 0 : 1;
+    return cell.x >= area.x - edge && cell.x < area.x + area.w + edge && cell.y >= area.y - edge && cell.y < area.y + area.h + edge;
 }
 
 unsigned             G_LevelObjectives(mobj_t *const *units, int count) {
@@ -243,8 +267,9 @@ unsigned             G_LevelObjectives(mobj_t *const *units, int count) {
     int  number   = mission->campaign.number;
     bool campaign = number != 0;
     bool escort   = mission->campaign.orc ? number == 2 || number == 6 || number == 24 : number == 2 || number == 9 || number == 10 || number == 15 || number == 17 || number == 20;
-    bool sample   = escort && --mission->progress.circle_wait <= 0;
-    bool evaluate = --mission->progress.countdown <= 0;
+    bool trigger  = campaign && !W2_Legacy();
+    bool sample   = escort && (trigger || --mission->progress.circle_wait <= 0);
+    bool evaluate = trigger || --mission->progress.countdown <= 0;
     if (sample) {
         mission->progress.circle_wait = W2_CIRCLE_PERIOD;
     }
