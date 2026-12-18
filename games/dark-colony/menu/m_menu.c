@@ -37,7 +37,13 @@ static char mission_title[128], mission_region[128];
 static char ending[2][64];
 static char *prose;
 static enum { MAIN, SETUP, STORY, BRIEFING, SKIRMISH, QUIT, NETWORK, BROWSE, CONNECT,
-              OPTIONS, OBJECTIVES, SAVE, LOAD, DEBRIEF, RESULT } page;
+              OPTIONS, OBJECTIVES, SAVE, LOAD, DEBRIEF, RESULT, ENCYCLOPEDIA } page;
+static int           article_section;
+static int           article_index;
+static int           article_return;
+static bool          article_playing;
+static uint64_t      article_time;
+static spritesheet_t article;
 /* The ended level (DC.EXE 0x4039b0 campaign debrief, 0x404688 result) and
  * the campaign mission it was: its GAMESTAT scene list and entry. */
 static outcome_t outcome;
@@ -78,7 +84,7 @@ typedef struct {
     int numanimations;
     bool loaded;
 } screenart_t;
-static screenart_t *screenart[RESULT + 1];
+static screenart_t *screenart[ENCYCLOPEDIA + 1];
 
 static void move_art(screenart_t *art, bool save) {
     if (save) {
@@ -190,7 +196,10 @@ static bool screen_palette(spritesheet_t *sprite, const blob_t *rmp) {
 }
 
 static void free_screen(void) {
-    if (page == BRIEFING) DC_StopBriefing();
+    if (page == BRIEFING || page == ENCYCLOPEDIA) {
+        DC_StopBriefing();
+    }
+    R_FreeSprite(&article);
     for (int i = 0; i < 3; ++i) HU_FreeFont(&fonts[i]);
     R_FreeSprite(&background);
     R_FreeSprite(&pictures);
@@ -288,7 +297,10 @@ static bool read_text(const char *name) {
     /* ~digit is a native text colour command, not displayed text. */
     size_t n = 0;
     for (size_t i = 0; i < file.size; ++i) {
-        if (file.bytes[i] == '~' && i + 1 < file.size && isdigit(file.bytes[i + 1])) { ++i; continue; }
+        if (page != ENCYCLOPEDIA && file.bytes[i] == '~' && i + 1 < file.size && isdigit(file.bytes[i + 1])) {
+            ++i;
+            continue;
+        }
         if (file.bytes[i] != '\r') prose[n++] = (char)file.bytes[i];
     }
     /* Some releases end a briefing with FF or FF CR LF FF. Only strip
@@ -374,6 +386,16 @@ static int active_players(void) {
     return count;
 }
 
+/* UDP players occupy the first contiguous slots. AI slots travel in
+ * the setup record and have no corresponding network node. */
+static int human_players(void) {
+    int count = 0;
+    while (count < 8 && skirmish.players[count].type == DC_PLAYER_HUMAN) {
+        ++count;
+    }
+    return count;
+}
+
 static int filtered_map(int row) {
     int count = active_players();
     for (int i = 0; i < nummaps; ++i)
@@ -414,12 +436,17 @@ static void        push_lobby(void)          {
 static bool        pull_lobby(void)          {
     uint8_t opt[16];
     if (M_NetOptions(opt, sizeof(opt)) != sizeof(opt)) return true;
-    if (opt[4] < 1 || opt[4] > 20 || opt[5] < 1 || opt[5] > 20 || opt[6] > 3) return false;
+    if (opt[0] > 3 || opt[1] > 3 || opt[2] > 1 || opt[3] > 1 || opt[4] < 1 || opt[4] > 20 || opt[5] < 1 || opt[5] > 20 || opt[6] > 3) {
+        return false;
+    }
     const int     joined = I_NetPlayerCount();
     dc_skirmish_t shared = {.storage = opt[0], .artifacts = opt[1], .erupting = opt[2], .renewable = opt[3], .flow = opt[4], .quantity = opt[5], .rank = opt[6], .seed = opt[7]};
     for (int i = 0; i < 8; ++i) {
         const netseat_t *seat = M_NetSeat(i);
         if (!seat || seat->race > 1 || seat->type > DC_PLAYER_NONE || seat->color > 7 || seat->team > 7) return false;
+        if (!doomcom || (i < doomcom->numplayers) != (seat->type == DC_PLAYER_HUMAN)) {
+            return false;
+        }
         shared.players[i] = (dc_skirmish_player_t){.race = seat->race, .type = seat->type,
                                                    .color = seat->color, .team = seat->team};
         if (i < joined) {
@@ -446,7 +473,7 @@ static void        dc_net_commit(void)       {
 }
 
 static void        use_net(void)             {
-    netplay_t net = {.max_players = 4, .race_count = 2, .joiner_fields = NET_FIELD_RACE, .commit = dc_net_commit, .chat_name = dc_chat_name};
+    netplay_t net = {.max_players = MAXPLAYERS, .race_count = 2, .joiner_fields = NET_FIELD_RACE, .commit = dc_net_commit, .chat_name = dc_chat_name};
     M_NetUse(&net);
     dc_net_bad = false;
 }
@@ -471,7 +498,7 @@ static void        refresh_skirmish(void)    {
     snprintf(items[26].text, sizeof(items[26].text), "%s", selectedmap < 0 ? "" : maps[selectedmap].title);
     if (lan) {
         int me     = consoleplayer_slot();
-        int seats  = active_players();
+        int seats  = human_players();
         int joined = waiting ? I_NetPlayerCount() : 1;
         for (int i = 0; i < 8; ++i) {
             if (i >= joined && i < seats) {
@@ -481,10 +508,11 @@ static void        refresh_skirmish(void)    {
             items[16 + i].visible  = waiting && i < joined;
             items[16 + i].value    = lobby_ready[i];
             items[180 + i].visible = false;
-            items[8 + i].visible   = items[80 + i].visible  = i < seats;
-            items[96 + i].visible  = items[142 + i].visible = i < seats;
-            items[32 + i].visible  = items[40 + i].visible  = i < seats;
-            items[150 + i].visible = items[158 + i].visible = i < seats;
+            bool active = skirmish.players[i].type != DC_PLAYER_NONE;
+            items[8 + i].visible   = items[80 + i].visible  = active;
+            items[96 + i].visible  = items[142 + i].visible = active;
+            items[32 + i].visible  = items[40 + i].visible  = active;
+            items[150 + i].visible = items[158 + i].visible = active;
         }
         strcpy(items[72 + me].text, caption("You", "ВЫ"));
         items[137].visible = items[139].visible = items[140].visible = items[141].visible = false;
@@ -493,7 +521,7 @@ static void        refresh_skirmish(void)    {
          * input line (DC.EXE sends "<name>: <text>" as message 'e'). */
         const char *status = network_notice;
         if (!status[0] && !waiting) {
-            status = caption("Server offline. Choose a map and 2-4\nplayers, then press CREATE.", "СЕРВЕР ЕЩЕ НЕ СОЗДАН.\nВЫБЕРИТЕ КАРТУ И ЧИСЛО ИГРОКОВ (2-4).\nНАЖМИТЕ СОЗДАТЬ, ЧТОБЫ ОТКРЫТЬ ИГРУ.");
+            status = caption("Choose a map and 2-8 players.\nClick slots 3-8 to add humans or AI.", "ВЫБЕРИТЕ КАРТУ НА 2-8 ИГРОКОВ.\nНАЖМИТЕ НА ТИП ИГРОКА В СТРОКАХ 3-8\nДЛЯ ВЫБОРА ЧЕЛОВЕКА ИЛИ КОМПЬЮТЕРА.");
         } else if (!status[0]) {
             const char *state = client ? caption("Connected", "ПОДКЛЮЧЕНО") : caption("Server online", "СЕРВЕР СОЗДАН");
             const char *hint  = joined < seats ? caption("Waiting for players.", "ОЖИДАНИЕ ИГРОКОВ.") : caption("Everyone must press READY to start.", "ДЛЯ СТАРТА ВСЕ НАЖИМАЮТ ГОТОВ.");
@@ -678,6 +706,134 @@ static void draw_objectives(const menu_t *screen, const menuitem_t *item, irect_
                      item->first_row * item->row_height);
 }
 
+/* ENCYCLO.TXT lists Gray, Human and artifact sections, each followed by
+ * name, relative stem and sound number. Keep only the visible sheet resident. */
+static int  article_lines(const menuitem_t *item, irect_t rect, bool draw) {
+    const bitmapfont_t *font = item->font;
+    int                 row  = 0;
+    int                 ink  = 0;
+    int                 x    = 0;
+    for (const char *p = prose; p && *p;) {
+        if (*p == '~' && p[1] >= '0' && p[1] <= '7') {
+            ink = p[1] - '0';
+            p += 2;
+            continue;
+        }
+        if (*p == '\n') {
+            ++p;
+            ++row;
+            x = 0;
+            continue;
+        }
+        char word[128];
+        int  n = 0;
+        do {
+            word[n++] = *p++;
+        } while (*p && *p != ' ' && *p != '\n' && *p != '~' && n < (int)sizeof(word) - 1);
+        word[n] = 0;
+        int width = V_TextWidth(font, word);
+        if (x && x + width > rect.w) {
+            ++row;
+            x = 0;
+            if (word[0] == ' ') {
+                memmove(word, word + 1, n);
+                width = V_TextWidth(font, word);
+            }
+        }
+        int y = rect.y + (row - item->first_row) * item->row_height;
+        if (draw && y >= rect.y && y + item->row_height <= rect.y + rect.h) {
+            V_DrawText((ivec2_t){rect.x + x, y}, font, word, R_PaletteMap(&font->sprite, 16 * 8 + ink));
+        }
+        x += width;
+    }
+    return row + (x > 0);
+}
+
+static void draw_article(const menu_t *screen, const menuitem_t *item, irect_t rect) {
+    (void)screen;
+    (void)article_lines(item, rect, true);
+}
+
+static bool open_article(int section, int index) {
+    char  path[1024];
+    char  title[128];
+    char  stem[64];
+    int   count = 0;
+    int   sound = 0;
+    M_PathJoin(path, sizeof(path), root, "INTRFACE/ENCYCLO.TXT");
+    FILE *file = fopen(path, "r");
+    if (!file) {
+        return false;
+    }
+    bool ok = true;
+    for (int i = 0; i <= section && ok; ++i) {
+        ok = fscanf(file, "%d", &count) == 1 && count > 0 && count <= 10;
+        if (ok && i == section) {
+            index = (index + count) % count;
+        }
+        for (int j = 0; ok && j < (i == section ? index + 1 : count); ++j) {
+            ok = fscanf(file, " %127[^:]: %63s %d", title, stem, &sound) == 3;
+        }
+    }
+    fclose(file);
+    if (!ok || !fonts[0].line_h || strncasecmp(stem, "encyclo/", 8) || strspn(stem + 8, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != strlen(stem + 8)) {
+        return false;
+    }
+    M_Upper(stem);
+    M_PathJoin(path, sizeof(path), root, M_va("%s.SPR", stem));
+    spritesheet_t image = {0};
+    if (!DC_LoadSpriteImage(path, &image) || image.numlumps <= 1) {
+        R_FreeSprite(&image);
+        return false;
+    }
+    char *old = prose;
+    if (!read_text(M_va("%s.TXT", stem))) {
+        R_FreeSprite(&image);
+        prose = old;
+        return false;
+    }
+    free(old);
+    R_FreeSprite(&article);
+    article         = image;
+    article_section = section;
+    article_index   = index;
+    article_playing = true;
+    article_time    = I_GetTicks64();
+
+    /* EXP.EXE 0x402d65 and 0x402dab, native TTY and PIC rectangles */
+    menuitem_t *text = &items[PROSE];
+    *text = (menuitem_t){.visible = true, .kind = MI_LIST, .rect = {20, 106, 238, 356}, .font = &fonts[0], .row_height = fonts[0].line_h, .ownerdraw = draw_article, .value = -1};
+    M_MenuSetRows(text, article_lines(text, text->rect, false));
+    items[3].link   = PROSE;
+    items[4].link   = PROSE;
+    items[37].link  = PROSE;
+    items[3].step   = -1;
+    items[4].step   = 1;
+    items[37].fill  = 0xff000000u;
+    items[37].color = 0xffff0000u;
+    items[GLOBE] = (menuitem_t){.visible = true, .sheet = &article, .rect = {303, 13, 0, 0}, .anim = {.frame = 1}, .ownerdraw = draw_globe};
+    for (int i = 0; i < MS_STATES; ++i) {
+        items[GLOBE].look[i].cell = -1;
+    }
+    snprintf(items[12].text, sizeof(items[12].text), "%s", caption("Earth", "ЗЕМЛЯ"));
+    snprintf(items[13].text, sizeof(items[13].text), "%s", caption("Mars", "МАРС"));
+    snprintf(items[16].text, sizeof(items[16].text), "%s", section == 0 ? caption("Gray Forces", "ВОЙСКА СЕРЫХ") : section == 1 ? caption("Human Forces", "ВОЙСКА ЛЮДЕЙ") : caption("Artifacts", "АРТЕФАКТЫ"));
+    size_t n = strlen(title);
+    while (n && isspace((unsigned char)title[n - 1])) {
+        title[--n] = 0;
+    }
+    G_EncodeText(items[17].text, sizeof(items[17].text), title);
+    DC_PlayNarration(root, M_va("%s.WAV", stem));
+    return true;
+}
+
+static void step_article(int direction) {
+    int frames = article.numlumps - 1;
+    if (frames > 0) {
+        items[GLOBE].anim.frame = 1 + (items[GLOBE].anim.frame - 1 + direction + frames) % frames;
+    }
+}
+
 static void option_values(void) {
     snprintf(items[46].text, sizeof(items[46].text), "%d%%", editing_speed);
     snprintf(items[47].text, sizeof(items[47].text), "%d", editing.sound);
@@ -732,9 +888,9 @@ static void council_choice(void) {
 
 static bool load_screen(int next) {
     static const char *const scripts[] = {"INTROE", "NEWGAMEE", "STORYE", "SHUMANE", "MULTIE", "LQCE", "NETOPTE", "DPLAYSE", "GETSVRE", "LOPTE", "LOBJE", "LSGE", "LOADGE",
-                                          "WINGAMEE", "MULTIWNE"};
+                                          "WINGAMEE", "MULTIWNE", "ENCYCLOE"};
     static const char *const lists[] = {"INTRO.DAT", "CHOO.DAT", "LOADG.DAT", "SHUMAN.DAT", "TCPWAIT.DAT", NULL, "NET.DAT", "LOADG.DAT", "SERVER.DAT", NULL, NULL, NULL, "LOADG.DAT",
-                                        "WINGAME.DAT", "MULTIWIN.DAT"};
+                                        "WINGAME.DAT", "MULTIWIN.DAT", "ENCY.DAT"};
     if (initialized) {
         if (!screenart[page]) screenart[page] = calloc(1, sizeof(*screenart[page]));
         if (!screenart[page]) return false;
@@ -988,7 +1144,13 @@ static bool load_screen(int next) {
         snprintf(items[7].text, sizeof(items[7].text), "%s", mission_region);
         if (!read_text(M_va("%.*s.TXT", (int)strlen(mapname) - 4, mapname))) ok = false;
     }
-    items[PROSE].prose = prose;
+    if (page == ENCYCLOPEDIA) {
+        if (!open_article(1, 0)) {
+            notice = "Cannot open ENCYCLO.TXT";
+        }
+    } else {
+        items[PROSE].prose = prose;
+    }
     if (page == SKIRMISH) {
         selectedmap = -1;
         if (!load_skirmish_maps()) ok = false;
@@ -1084,8 +1246,9 @@ static bool load_screen(int next) {
     if (numentrances) S_StartUISound(UI_SOUND_GADGET);
     ok = ok && screen.w > 0 && screen.h > 0 &&
         (popup() || background.numlumps) && fonts[0].sprite.numlumps;
-    if (ok && page == BRIEFING && campaign == COUNCIL_WARS)
-        DC_PlayCouncilBriefing(root, race, scene);
+    if (ok && page == BRIEFING && campaign != TRAINING && scene >= 0) {
+        DC_PlayNarration(root, M_va("%sMISSION/%c%d.WAV", campaign == COUNCIL_WARS ? "EXP/" : "", race ? 'G' : 'H', scene + 1));
+    }
     return ok;
 }
 
@@ -1271,8 +1434,7 @@ static const char *side_name(int owner, char factions[8][32]) {
     const dc_skirmish_t *setup = DC_LevelSkirmish(&level);
     if (setup && setup->players[owner].name[0]) return setup->players[owner].name;
     if (owner == consoleplayer && leader[0]) return leader;
-    /* A campaign's single-player owners stand for several scenario teams;
-     * the engine remembers the one a side's units carried, lost or not. */
+    /* keep the original team label on the debrief after its last unit dies */
     int team = G_SideStats(owner)->team - 1;
     if (team >= 0 && team < 8 && factions[team][0]) return factions[team];
     return M_va("%s%d", caption("Player", "ИГРОК"), owner); /* 0x410091 */
@@ -1407,7 +1569,12 @@ static void activate(app_t *app, int id) {
     } else if (page == MAIN) {
         if (id == 12) app->running = false;
         else if (id == 16 && !netgame && movie_player()) play_movie(false, "AVI/INTRO.AVI");
-        else if (id == 2 && !netgame) ok = load_screen(LOAD);
+        else if (id == 5 && !netgame) {
+            article_return = MAIN;
+            ok             = load_screen(ENCYCLOPEDIA);
+        } else if (id == 2 && !netgame) {
+            ok = load_screen(LOAD);
+        }
         else if ((id == 0 || id == 1 || (id == COUNCIL_BUTTON && have_council)) && !netgame) {
             campaign = id == COUNCIL_BUTTON ? COUNCIL_WARS : id == 1 ? TRAINING : ORIGINAL;
             first_scene = 0;
@@ -1497,11 +1664,21 @@ static void activate(app_t *app, int id) {
             }
             refresh_skirmish();
         } else if (lan && !waiting) {
-            if (id == 90 || id == 91) {
-                int count = active_players();
-                count = count > id - 88 ? id - 88 : id - 87;
-                for (int i = 1; i < 8; ++i)
-                    skirmish.players[i].type = i < count ? DC_PLAYER_HUMAN : DC_PLAYER_NONE;
+            if (id >= 90 && id < 96) {
+                int  slot   = id - 88;
+                int  humans = human_players();
+                int *type   = &skirmish.players[slot].type;
+                if (*type == DC_PLAYER_HUMAN) {
+                    for (int i = slot + 1; i < humans; ++i) {
+                        skirmish.players[i].type = DC_PLAYER_NONE;
+                    }
+                    *type = DC_PLAYER_AI;
+                } else if (*type == DC_PLAYER_NONE && humans == slot) {
+                    *type = DC_PLAYER_HUMAN;
+                } else {
+                    *type = *type == DC_PLAYER_NONE ? DC_PLAYER_AI : *type == DC_PLAYER_AI ? DC_PLAYER_AI_PLUS : DC_PLAYER_NONE;
+                }
+                items[27].first_row = 0;
             } else if ((id >= 8 && id < 16 && skirmish.players[id - 8].type != DC_PLAYER_NONE) ||
                        (id >= 32 && id < 48 && skirmish.players[id & 7].type != DC_PLAYER_NONE) ||
                        (id >= 150 && id <= 165 && skirmish.players[(id - 150) % 8].type != DC_PLAYER_NONE) ||
@@ -1514,7 +1691,7 @@ static void activate(app_t *app, int id) {
                 const skirmishmap_t *map   = &maps[selectedmap];
                 const char          *title = lan_name[0] ? M_va("%s - %s", lan_name, map->title) : map->title;
                 network_notice[0] = '\0';
-                if (M_NetHost(title, map->path, active_players())) {
+                if (M_NetHost(title, map->path, human_players())) {
                     waiting = true;
                 } else {
                     network_failure();
@@ -1530,7 +1707,24 @@ static void activate(app_t *app, int id) {
     } else if (page == BRIEFING) {
         if (id == 0) ok = load_screen(campaign == TRAINING || (campaign == COUNCIL_WARS && scene > 0) ? SETUP : STORY);
         else if (id == 2) { DC_StopBriefing(); menumap = mapname; M_ClearMenus(); }
-        else if (id == 1) notice = "Encyclopedia is not implemented yet";
+        else if (id == 1) {
+            article_return = BRIEFING;
+            ok             = load_screen(ENCYCLOPEDIA);
+        }
+    } else if (page == ENCYCLOPEDIA) {
+        if (!id) {
+            ok = load_screen(article_return);
+        } else if (id == 1 || id == 2 || id == 11 || id == 7 || id == 8) {
+            int section = id == 1 ? 1 : id == 2 ? 0 : id == 11 ? 2 : article_section;
+            int index   = id == 7 ? article_index - 1 : id == 8 ? article_index + 1 : 0;
+            notice = open_article(section, index) ? NULL : "Cannot open encyclopedia entry";
+        } else if (id == 5 || id == 6) {
+            article_playing = false;
+            step_article(id == 5 ? -1 : 1);
+        } else if (id == 9 || id == 10) {
+            article_playing = id == 10;
+            article_time    = I_GetTicks64();
+        }
     }
     if (!ok) {
         fprintf(stderr, "Could not load Dark Colony menu screen %d\n", page);
@@ -1543,7 +1737,7 @@ static bool selectable(int id) {
     const menuitem_t *item = &items[id];
     if (page == OPTIONS && netgame && consoleplayer && (id == 40 || id == 41)) return false;
     if (page == LOAD && id == 5) return items[0].value >= 0 && items[0].value < numsaves;
-    if ((page == OBJECTIVES || page == SAVE || page == LOAD) &&
+    if ((page == OBJECTIVES || page == SAVE || page == LOAD || page == ENCYCLOPEDIA) &&
         (item->kind == MI_LIST || item->kind == MI_SCROLLBAR)) return item->visible;
     if (page == CONNECT && waiting) return id == 1;
     if (page == CONNECT && id == 3) return !waiting;
@@ -1557,7 +1751,9 @@ static bool selectable(int id) {
             return id == 132 || id == 133 || id == 25 || (id == 8 + me && !lobby_ready[me]);
         }
         if (lan) {
-            if (id == 90 || id == 91) return true;
+            if (id >= 90 && id < 96) {
+                return true;
+            }
             if (id >= 8 && id < 16) return skirmish.players[id - 8].type != DC_PLAYER_NONE;
             if (id >= 32 && id < 48) return skirmish.players[id & 7].type != DC_PLAYER_NONE;
             if (id >= 150 && id <= 165) return skirmish.players[(id - 150) % 8].type != DC_PLAYER_NONE;
@@ -1705,6 +1901,10 @@ static void step_entrances(void) {
 }
 
 static void menu_ticker(menu_t *screen) {
+    if (page == ENCYCLOPEDIA && article_playing && I_GetTicks64() - article_time >= 33) {
+        step_article(1);
+        article_time = I_GetTicks64();
+    }
     S_StartUISound(UI_SOUND_SCREEN);
     if (screen->app && screen->app->window)
         I_SetWindowTitle(screen->app->window, notice ? notice : "Dark Colony");

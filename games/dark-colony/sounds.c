@@ -196,10 +196,11 @@ void DC_StopBriefing(void) {
     S_UnloadSound(briefing_sfx);
 }
 
-void DC_PlayCouncilBriefing(const char *root, int race, int scene) {
-    if (!S_Sfx(briefing_sfx) || scene < 0) return;
-    char name[64];
-    snprintf(name, sizeof(name), "EXP/MISSION/%c%d.WAV", race ? 'G' : 'H', scene + 1);
+void DC_PlayNarration(const char *root, const char *name) {
+    if (!S_Sfx(briefing_sfx)) {
+        return;
+    }
+    DC_StopBriefing();
     blob_t wav;
     if (!read_optional(root, name, &wav)) return;
     if (S_LoadSound(briefing_sfx, wav.bytes, wav.size)) S_StartLocalSound(briefing_sfx);

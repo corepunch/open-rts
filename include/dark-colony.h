@@ -1,5 +1,5 @@
-#ifndef __DARK_COLONY__
-#define __DARK_COLONY__
+#ifndef OPEN_RTS_INCLUDE_DARK_COLONY_H
+#define OPEN_RTS_INCLUDE_DARK_COLONY_H
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -36,7 +36,7 @@ int DC_CityActor(int race, int slot);
 
 /* SOUND2.DAT, SLIST.DAT and tileset ambience (sounds.c). */
 extern const soundinfo_t dc_soundinfo;
-void DC_PlayCouncilBriefing(const char *root, int race, int scene);
+void DC_PlayNarration(const char *root, const char *name);
 void DC_StopBriefing(void);
 
 /* Scenario TEAM records are native map data, but AI consumption belongs to
@@ -328,4 +328,4 @@ void DC_DrawUnitOverlays(const unitoverlaycontext_t *ctx);
 
 
 
-#endif
+#endif // OPEN_RTS_INCLUDE_DARK_COLONY_H
