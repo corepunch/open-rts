@@ -70,7 +70,35 @@ static int test_ambience(void) {
     return 0;
 }
 
-int main(void) {
+static int test_expansion(void) {
+    const char *path = "SCENARIO/AEROGEN/AERO01.MAP";
+    if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+        return 0;
+    }
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = path};
+    RtsGameModel      *model  = rts_game_model_create();
+    REQUIRE(model && rts_game_model_load(model, &config), "load the expansion weapon table");
+    S_Start(&level, config.data_root);
+    mobj_t vato  = unit_of(DC_TYPE_VATO,  DC_TEAM_PLAYER);
+    mobj_t snake = unit_of(DC_TYPE_SNAKE, DC_TEAM_WILDLIFE);
+    REQUIRE(group_is(dc_soundinfo.actor_sound(&vato,  SE_ATTACK), (const int[]){ 94}, 1), "VATO gun 47 uses SLIST 36");
+    const sfxinfo_t *group = S_Sfx(dc_soundinfo.actor_sound(&snake, SE_ATTACK));
+    REQUIRE(group && group->numlinks == 1, "snake gun 48 uses SLIST 48");
+    const sfxinfo_t *cobra = S_Sfx(group->links[0]);
+    REQUIRE(cobra && cobra->data && !strcmp(cobra->name, "EXP/SOUND/COBRA.WAV"), "object 169 comes from the expansion bank");
+    FILE *track = fopen("data/DCOLONY/MUSIC/TRACK02.WAV", "rb");
+    if (track) {
+        fclose(track);
+        G_UpdateMusic(&level);
+        REQUIRE(I_MusicPending(), "music starts with the expansion");
+        G_StopMusic();
+        REQUIRE(!I_MusicPending(), "no music leaks into the next level");
+    }
+    rts_game_model_destroy(model);
+    return 0;
+}
+
+int        main(void) {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     G_InitGame();
@@ -78,6 +106,7 @@ int main(void) {
     REQUIRE(S_Init("data/DCOLONY"), "sound starts on the dummy audio driver");
     RTS_RUN(test_tables());
     RTS_RUN(test_ambience());
+    RTS_RUN(test_expansion());
     S_Shutdown();
     puts("PASS: Dark Colony native sound tables, priorities, attenuation and ambience");
     return 0;
