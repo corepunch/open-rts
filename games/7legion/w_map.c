@@ -174,13 +174,8 @@ bool sl_load_map(const char *map_path, level_t *out) {
             (size_t)(out->resource_vent_count + 1) * sizeof(resourcevent_t));
         if (!vents) break;
         out->resource_vents = vents;
-        resourcevent_t *v = &out->resource_vents[out->resource_vent_count++];
-        v->cell = cell;
-        v->attachment = fixed2_cell_center(cell);
-        v->amount = 5000;
-        v->rate = 25;
-        v->active = true;
-        v->resource_type = 0;
+        /* a terrain vent has a one-cell footprint and no occupant */
+        vents[out->resource_vent_count++] = (resourcevent_t){.cell = cell, .attachment = fixed2_cell_center(cell), .amount = 5000, .rate = 25, .active = true};
     }
     return true;
 }
