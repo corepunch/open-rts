@@ -146,6 +146,9 @@ static const unitsounds_t unitsounds[NUMMOBJTYPES] = {
 };
 
 static int w2_actor_sound(const mobj_t *actor, soundevent_t event) {
+    if (!W2_Voice(event)) {
+        return 0;
+    }
     if (actor->type_id <= 0 || actor->type_id >= NUMMOBJTYPES) return 0;
     const unitsounds_t *sounds = &unitsounds[actor->type_id];
     switch (event) {

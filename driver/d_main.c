@@ -524,6 +524,10 @@ load_level:
         objects = P_ListMobjs(); units = objects.items; unit_count = objects.count;
         R_InitSprites(data_root, &level, units, unit_count, &decoration_sprites);
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_ControlsReset();
+    W2_ResetSession();
+#endif
     /* Loading may restore the local player and race used to build the HUD. */
     menu_t *hud = app.cinematic_view || demo_check ? NULL : G_InitHUD(&app, data_root);
     resync.app = &app; resync.ai = &ai; resync.hud = &hud_text;
@@ -652,6 +656,11 @@ load_level:
                 continue;
             }
             hudview = (hudview_t){units, unit_count, &decoration_sprites, &hud_text, &tileset};
+#ifdef RTS_MODULE_WARCRAFT_2
+            if (W2_SessionEvent(&e)) {
+                continue;
+            }
+#endif
             if (D_MenuResponder(&app, &e, hud)) {
                 if (menumap || menuleave || !app.running) break;
                 continue;
@@ -669,6 +678,9 @@ load_level:
             }
 #ifndef RTS_ORDER_MODIFIERS
             if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
+#ifdef RTS_MODULE_WARCRAFT_2
+                !(I_GetModState() & KMOD_SHIFT) && (!hud || !hud->target) &&
+#endif
                 (I_GetModState() & KMOD_ALT) != 0) {
                 if (netgame || recording.file) continue;
                 if (spawn_debug_enemy_unit(&level, &app, e.button.x, e.button.y)) {
@@ -710,7 +722,14 @@ load_level:
             HU_PushMessage(&hud_text, saved ? "Game saved" : "Could not save game", 5000);
             g_savefile[0] = '\0';
         }
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (!menuactive && !W2_Typing()) {
+            G_CameraMove(&app, frame_dt);
+            W2_UpdateTracking(&app);
+        }
+#else
         if (!menuactive) G_CameraMove(&app, frame_dt);
+#endif
         M_Ticker();
         R_ClampCamera(&app, &level, G_WorldViewportWidth(&app), app.win.h);
         /* A menu lobby belongs to the next level, not the paused old world. */
@@ -876,6 +895,9 @@ load_level:
             V_DrawRectOutline(app.selection_rect, V_NearestIndex(0xff62e0a1u));
         hudview = (hudview_t){units, unit_count, &decoration_sprites, &hud_text, &tileset};
         if (hud) M_MenuDrawer(hud);
+#ifdef RTS_MODULE_WARCRAFT_2
+        W2_DrawSession(&app);
+#endif
         M_Drawer(&app);
         renderer_end_frame(&renderer);
         if (playback.file) I_Delay(1);
@@ -907,6 +929,9 @@ load_level:
         if (!menumap && I_NetMenuSession()) I_CancelNetGame();
         if (!(menumap && I_NetMenuSession())) D_QuitNetGame();
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_ResetSession();
+#endif
     G_ShutdownHUD();
     R_FreeSpriteCache(&decoration_sprites);
     R_FreeSprite(&unit_sprite);

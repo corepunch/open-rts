@@ -150,6 +150,10 @@ static bool     valid(order_task_t task) {
 }
 
 bool            W2_LoadOrders(const void *data, size_t size) {
+    return w2_restore_session(data, size, NULL, 0);
+}
+
+bool            w2_restore_session(const void *data, size_t size, const void *extra, size_t extra_size) {
     const uint8_t *src   = data;
     plan_t        *head  = NULL;
     plan_t       **tail  = &head;
@@ -192,6 +196,10 @@ bool            W2_LoadOrders(const void *data, size_t size) {
             src  += bytes;
             size -= bytes;
         }
+    }
+    /* validate and allocate every pending task before replacing the map */
+    if (extra && !w2_load_extra(extra, extra_size, false)) {
+        goto fail;
     }
     W2_ClearOrders();
     plans = head;

@@ -124,6 +124,20 @@ bool        w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_
     return program_step(bank, script, census, 3);
 }
 
+static uint32_t program_signature(const w2_pud_t *pud, unsigned active) {
+    uint32_t hash = G_HashValue(UINT32_C(2166136261), active);
+    for (size_t i = 0; i < pud->programs.size; ++i) {
+        hash = G_HashValue(hash, pud->programs.data[i]);
+    }
+    for (int p = 0; p < AI_MAX_TEAMS; ++p) {
+        if (!(active & (1u << p))) {
+            continue;
+        }
+        hash = G_HashValue(hash, pud->ai[p]);
+    }
+    return hash ? hash : 1;
+}
+
 void        w2_scripts_load(w2_archive_t *archive, level_t *map) {
     w2_pud_t              *pud     = map->native_data;
     w2_mission_t          *mission = map->mission;
@@ -144,10 +158,6 @@ void        w2_scripts_load(w2_archive_t *archive, level_t *map) {
         w2_blob_free(&pud->programs);
         return;
     }
-    uint32_t hash = G_HashValue(UINT32_C(2166136261), active);
-    for (size_t i = 0; i < pud->programs.size; ++i) {
-        hash = G_HashValue(hash, pud->programs.data[i]);
-    }
     for (int p = 0; p < AI_MAX_TEAMS; ++p) {
         if (!(active & (1u << p))) {
             continue;
@@ -155,9 +165,28 @@ void        w2_scripts_load(w2_archive_t *archive, level_t *map) {
         if (!w2_script_start(&pud->programs, pud->ai[p], &mission->scripts.player[p])) {
             fprintf(stderr, "warcraft-2: unsupported AIPL %u in slot %d, using standard plan\n", pud->ai[p], p);
         }
-        hash = G_HashValue(hash, pud->ai[p]);
     }
-    mission->scripts.signature = hash ? hash : 1;
+    mission->scripts.signature = program_signature(pud, active);
+}
+
+/* the original human 8 save has no instruction pointer for the rebels.
+ * Carry over the old armies only when their original program bank matches. */
+void        w2_migrate_rebels(w2_scripts_t *saved) {
+    const w2_mission_t *mission = level.mission;
+    const w2_pud_t     *pud     = level.native_data;
+    if (!mission || !pud || mission->campaign.orc || mission->campaign.number != 8 || saved->player[4].pc || !mission->scripts.player[4].pc) {
+        return;
+    }
+    unsigned active = 0;
+    for (int p = 0; p < AI_MAX_TEAMS; ++p) {
+        if (p != 4 && G_AiInterface()->player_level(&level, p) != AI_LEVEL_NONE) {
+            active |= 1u << p;
+        }
+    }
+    if (saved->signature == program_signature(pud, active)) {
+        saved->signature = mission->scripts.signature;
+        w2_script_start(&pud->programs, pud->ai[4], &saved->player[4]);
+    }
 }
 
 bool        w2_scripts_restore(const w2_scripts_t *saved) {

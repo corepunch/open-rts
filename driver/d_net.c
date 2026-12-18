@@ -46,7 +46,7 @@ static uint64_t lastreceived[MAXNETNODES];
 static int skiptics, frameon, frameskip[4], oldnettics;
 
 #ifdef RTS_ROLLBACK
-enum { RESENDCOUNT = 10, NETVERSION = 8 };
+enum { RESENDCOUNT = 10, NETVERSION = 9 };
 #else
 enum { RESENDCOUNT = 10, NETVERSION = 7 };
 #endif

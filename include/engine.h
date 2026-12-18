@@ -1121,6 +1121,9 @@ typedef enum {
     TC_CANCEL_PRODUCTION, TC_SET_RALLY,
     TC_FOLLOW, TC_LIFT, TC_LAND,
     TC_ATTACK_GROUND, /* Warcraft II: fire at a point, no unit target. */
+#ifdef RTS_MODULE_WARCRAFT_2
+    TC_EXPLORE, TC_AUTO,
+#endif
     TC_RESYNC, /* Network only: one chunk of a resync save, never queued or run. */
     TC_MAX = TC_RESYNC
 } ticorder_t;
@@ -1160,6 +1163,56 @@ typedef struct {
     bool scene, failed, finished, hold;
 } demofile_t;
 extern demofile_t *demorecording;
+#ifdef RTS_MODULE_WARCRAFT_2
+bool        W2_Legacy(void);
+bool        W2_Playback(void);
+const char *W2_TakeReplay(void);
+const char *W2_RecordingPath(void);
+bool        W2_Explored(int owner, int x, int y);
+void        W2_RefreshExplored(void);
+bool        W2_ClassicMouse(void);
+bool        W2_ValidSetup(const w2_setup_t *setup);
+void        W2_Configure(const w2_setup_t *options);
+void        W2_BeginMatch(level_t *map);
+void        W2_UpdateBases(void);
+bool        W2_Hostile(const mobj_t *unit, const mobj_t *other);
+bool        W2_Revealed(const mobj_t *unit);
+bool        W2_ChangeRelation(int player, const ticcmd_t *cmd);
+void        W2_PreserveInputs(int base);
+void        G_PrependOrder(const ticcmd_t *cmd);
+size_t      W2_MatchSize(void);
+void        W2_SaveMatch(void *out);
+bool        W2_LoadMatch(const void *data, size_t size);
+bool        W2_PrepareMatch(const void *data, size_t size);
+bool        W2_SessionEvent(const SDL_Event *event);
+bool        W2_Typing(void);
+bool        W2_MapTerrain(void);
+bool        W2_Voice(int event);
+float       W2_ScrollSpeed(bool mouse);
+const char *W2_OptionText(int option, int row);
+void        W2_DrawSession(app_t *app);
+void        W2_ResetSession(void);
+void        W2_SetLegacy(bool enabled);
+void        W2_SetCampaign(int number, bool orc);
+void        W2_SetDifficulty(int difficulty);
+int         W2_Difficulty(void);
+int         W2_UnitLevel(const mobj_t *unit);
+bool        W2_CancelProductionAt(mobj_t *producer, int slot);
+bool        W2_AutoAvailable(const mobj_t *unit, int spell);
+bool        W2_AutoEnabled(const mobj_t *unit, int spell);
+bool        W2_HandleOrder(int player, const ticcmd_t *cmd);
+void        W2_TickOrders(void);
+size_t      W2_OrdersSize(void);
+void        W2_SaveOrders(void *out);
+bool        W2_LoadOrders(const void *data, size_t size);
+void        W2_ClearOrders(void);
+void        W2_ControlsReset(void);
+void        W2_UpdateTracking(app_t *app);
+void        W2_LastEvent(const mobj_t *unit);
+uint32_t    W2_MatchHash(uint32_t hash);
+void        W2_SetDiplomacy(int from, int to, int relation);
+void        W2_ShareVision(int from, int to, bool enabled);
+#endif
 bool G_BeginRecording(demofile_t *demo, const char *path, const char *map, bool scene, int runtime,
                       uint32_t signature);
 bool G_OpenDemo(demofile_t *demo, const char *path);
@@ -1545,6 +1598,11 @@ typedef struct bitmapfont_s {
     /* Its colours are its own: menus match them into the screen palette. */
     bool own_palette;
 } bitmapfont_t;
+#ifdef RTS_MODULE_WARCRAFT_2
+const bitmapfont_t *W2_SessionFont(void);
+bool                W2_Russian(void);
+void                W2_OpenDiplomacy(void);
+#endif
 
 #define RTS_MAX_HUD_MESSAGES 8
 
@@ -3020,6 +3078,9 @@ bool G_GameSave(const char *path, const char *name, const app_t *app,
                 const AiContext *ai, const hudtext_t *hud);
 bool G_GameLoad(const char *path, app_t *app, AiContext *ai, hudtext_t *hud);
 bool G_SaveInfo(const char *path, saveinfo_t *info);
+#ifdef RTS_MODULE_WARCRAFT_2
+bool W2_PrepareSave(const char *path, saveinfo_t *info);
+#endif
 bool G_SaveGame(const char *path, const char *name, const app_t *app, const AiContext *ai,
                 const hudtext_t *hud);
 bool G_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud);

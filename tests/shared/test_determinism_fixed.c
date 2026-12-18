@@ -138,7 +138,8 @@ static uint32_t scripted_run(int type, uint32_t *consistency) {
 #elif defined(RTS_GAME_WARCRAFT_2)
 /* the sprite uses eight rotations, path following retains the full heading */
 #define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
-#define EXPECTED_CONSISTENCY UINT32_C(0x071ece69)
+/* new games hash per-player diplomacy, sight grants and match settings */
+#define EXPECTED_CONSISTENCY UINT32_C(0xb0e5605f)
 #else /* KKnD */
 #define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
 #define EXPECTED_CONSISTENCY UINT32_C(0x0502885a)
@@ -158,6 +159,11 @@ static int scripted_sim(void) {
     if (getenv("PRINT_SIM_HASH")) printf("sim hash %08x consistency %08x\n", first, consistency_a);
     CHECK(first == EXPECTED_SIM_HASH);
     CHECK(consistency_a == EXPECTED_CONSISTENCY);
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_SetLegacy(true);
+    CHECK(scripted_run(type, &consistency_b) == EXPECTED_SIM_HASH && consistency_b == UINT32_C(0x071ece69));
+    W2_SetLegacy(false);
+#endif
     return 0;
 }
 

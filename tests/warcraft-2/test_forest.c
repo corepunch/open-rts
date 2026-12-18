@@ -36,7 +36,10 @@ static int cut(ivec2_t cell) {
         if (!ivec2_equal(level.resource_vents[i].cell, cell)) continue;
         peasant->harvest.target = i;
         peasant->harvest.phase = HARVEST_PHASE_MINING;
-        peasant->w2.chops = 50;
+        /* the final stroke adds two wood to the existing load */
+        peasant->w2.chops              = 49;
+        peasant->harvest.cargo         = 98;
+        level.resource_vents[i].amount = 2;
         CHECK(W2_TickHarvest(peasant));
         CHECK(peasant->harvest.cargo == 100);
         CHECK(!level.resource_vents[i].active && !level.resource_vents[i].amount);

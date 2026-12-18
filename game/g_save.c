@@ -206,6 +206,21 @@ bool G_SaveInfo(const char *path, saveinfo_t *info) {
     return true;
 }
 
+#ifdef RTS_MODULE_WARCRAFT_2
+/* resolve race, starting seat and tileset before the driver binds art */
+bool W2_PrepareSave(const char *path, saveinfo_t *info) {
+    blob_t file;
+    save_t save;
+    if (!read_save(path, &file, &save)) {
+        return false;
+    }
+    *info = save.info;
+    bool ok = W2_PrepareMatch(file.bytes + file.size - save.extra_size, save.extra_size);
+    W_FreeFile(&file);
+    return ok;
+}
+#endif
+
 /* The whole save, header and body, in one allocation the caller frees. */
 bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *app,
                     const AiContext *ai, const hudtext_t *hud) {
@@ -215,7 +230,12 @@ bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
         .random = level.random_index, .next_id = level.next_mobj_id,
-        .next_order = level.next_move_order_id, .extra_size = G_SaveExtraSize(),
+        .next_order = level.next_move_order_id,
+#ifdef RTS_MODULE_WARCRAFT_2
+        .extra_size = W2_MatchSize(),
+#else
+        .extra_size = G_SaveExtraSize(),
+#endif
         .outcome = level.outcome, .sides = level.sides, .foes = level.foes,
         .ai = *ai, .hud = *hud};
     memcpy(save.side_stats, level.side_stats, sizeof(save.side_stats));
@@ -258,7 +278,11 @@ bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *
         record.object.production = NULL;
         memcpy(next, &record, sizeof(record)); next += sizeof(record);
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_SaveMatch(next);
+#else
     if (save.extra_size) G_SaveExtra(next);
+#endif
     if (!local_checkpoint()) {
         save.checksum = checksum(&save, sizeof(save)) ^ checksum(body, size);
     }
@@ -342,11 +366,28 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         objects[i]->harvest.base = reference(objects, save.objects, record.base);
     }
     next += (size_t)save.objects * sizeof(savedmobj_t);
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool old_sight = save.extra_size < 4 || memcmp(next, "W2M2", 4);
+    if (!W2_LoadMatch(next, save.extra_size)) {
+        goto done;
+    }
+#else
     if (!G_LoadExtra(next, save.extra_size)) goto done;
+#endif
     P_FreeThinkers();
     for (int i = 0; i < save.objects; ++i) P_AddThinker(&objects[i]->thinker);
     memcpy(level.blocked, file.bytes + sizeof(save), cells);
     memcpy(level.sight.cells, file.bytes + sizeof(save) + cells, cells * 4);
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (old_sight && (unsigned)consoleplayer < 8) {
+        for (size_t i = 0; i < cells; ++i) {
+            if (level.sight.cells[i] & SIGHT_EXPLORED) {
+                level.sight.cells[i] |= UINT32_C(0x8000) >> consoleplayer;
+            }
+        }
+    }
+    W2_RefreshExplored();
+#endif
     free(level.resource_vents);
     level.resource_vents = vents; vents = NULL;
     level.resource_vent_count = save.vents;
@@ -370,7 +411,11 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     *ai = save.ai;
     P_AiAttachGame(ai, G_AiInterface());
     *hud = save.hud;
-    if (!local_checkpoint()) {
+    if (!local_checkpoint()
+#ifdef RTS_MODULE_WARCRAFT_2
+        && !G_Resyncing()
+#endif
+    ) {
         G_ClearTiccmds();
     }
     ok = true;

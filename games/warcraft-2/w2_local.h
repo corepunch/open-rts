@@ -12,6 +12,8 @@
 enum { W2_ORDER_LIMIT = 127 };
 bool     W2_AutoCast(mobj_t *unit, int spell, bool computer);
 uint32_t w2_order_hash(uint32_t hash);
+bool     w2_load_extra(const void *data, size_t size, bool migrate);
+bool     w2_restore_session(const void *data, size_t size, const void *extra, size_t extra_size);
 void     w2_apply_rally(mobj_t *unit, const mobj_t *producer);
 bool     w2_scout(const mobj_t *unit);
 bool     w2_idle(const mobj_t *unit);
@@ -150,6 +152,7 @@ bool w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_census_
 bool w2_script_tick(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 void w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 bool w2_scripts_restore(const w2_scripts_t *saved);
+void w2_migrate_rebels(w2_scripts_t *saved);
 bool w2_product_is_site(const StaticProductDefinition *product);
 void w2_ai_repairs(int owner, mobj_t *const *units, int count);
 bool w2_flame_shielded(const mobj_t *unit);
@@ -274,7 +277,6 @@ void W2_TallyResource(int owner, int resource, int amount);
 uint32_t W2_TallyHash(uint32_t hash);
 int W2_RankIndex(int score);
 const char *W2_RankName(bool orc, int score);
-void W2_SetCampaign(int number, bool orc);
 bool w2_init_mission(level_t *map);
 /* One archive read for the whole campaign; a level that is absent has width 0. */
 bool w2_campaign_infos(const char *root, bool orc, w2_pud_info_t infos[W2_CAMPAIGN_LEVELS]);

@@ -125,8 +125,13 @@ static int test_pud_file(void) {
     CHECK(mobjinfo[MT_FOOTMAN].spawnhealth == stock && R_PatchHash(UINT32_C(2166136261)) == clean);
     CHECK(G_LoadLevelData(g_game_default_root, &level));
     CHECK(mobjinfo[MT_FOOTMAN].w2.priority == 60);
+    CHECK(mobjinfo[MT_TOWN_HALL].w2.sight == 1 && mobjinfo[MT_CASTLE].w2.sight == 6);
+    CHECK(mobjinfo[MT_HUMAN_GUARD_TOWER].w2.priority == 50);
+    W2_SetLegacy(true);
+    CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));
     CHECK(mobjinfo[MT_TOWN_HALL].w2.sight == 4 && mobjinfo[MT_CASTLE].w2.sight == 9);
     CHECK(mobjinfo[MT_HUMAN_GUARD_TOWER].w2.priority == 40);
+    W2_SetLegacy(false);
     remove(path);
     return 0;
 }
