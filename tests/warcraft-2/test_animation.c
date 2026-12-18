@@ -395,6 +395,8 @@ static int     spells(void) {
 }
 
 int            main(void) {
+    /* these digests describe the CD programs embedded in ORTSDEMO1 */
+    W2_SetLegacy(true);
     G_InitGame();
     P_InitThinkers();
     CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && G_LoadLevelData(g_game_default_root, &level));

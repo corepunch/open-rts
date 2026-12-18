@@ -182,6 +182,34 @@ static int cast(mobj_t *unit, int spell, mobj_t *target) {
     return 0;
 }
 
+static int automatic_spells(void) {
+    fixture();
+    mobj_t *paladin = spawn(MT_PALADIN,   FIXED2_LIT(4.5, 4.5), 0);
+    mobj_t *injured = spawn(MT_FOOTMAN,   FIXED2_LIT(6.5, 4.5), 0);
+    mobj_t *hostile = spawn(MT_GRUNT,     FIXED2_LIT(5.5, 4.5), 1);
+    mobj_t *berserk = spawn(MT_BERSERKER, FIXED2_LIT(8.5, 4.5), 0);
+    W2_ApplyUpgrade(0, W2_UPGRADE_REGENERATION);
+    W2_ApplyUpgrade(0, W2_UPGRADE_HEALING);
+    paladin->w2.mana = 100;
+    hostile->hp      = 1;
+    injured->hp      = injured->max_hp * 9 / 10;
+    CHECK(!W2_AutoCast(paladin, W2_SPELL_HEAL, false));
+    --injured->hp;
+    CHECK(W2_AutoCast(paladin, W2_SPELL_HEAL, false) && paladin->w2.cast.target == injured->id);
+    A_W2_Cast(paladin);
+    CHECK(injured->hp == injured->max_hp && hostile->hp == 1);
+    berserk->hp -= 10;
+    int health = berserk->hp;
+    int mana   = paladin->w2.mana;
+    tick(28);
+    CHECK(paladin->w2.mana == mana && berserk->hp == health);
+    tick(1);
+    CHECK(paladin->w2.mana == mana + 1 && berserk->hp == health);
+    tick(30);
+    CHECK(paladin->w2.mana == mana + 2 && berserk->hp == health + 1);
+    return 0;
+}
+
 static int spells(void) {
     fixture();
     mobj_t *paladin = spawn(MT_PALADIN, FIXED2_LIT(4, 4), 0);
@@ -364,35 +392,57 @@ static int spell_effects(void) {
     eye->w2.ttl                  = 1;
     eye->w2.buffs[W2_BUFF_ARMOR] = 100;
     uint32_t eye_id = eye->id;
-    tick(3);
-    CHECK(eye->hp == 100);
     tick(1);
-    CHECK(eye->hp == 95 && eye->w2.buffs[W2_BUFF_ARMOR]);
-    tick(57);
+    CHECK(eye->hp == 100);
+    tick(3);
+    CHECK(eye->hp == 97 && eye->w2.buffs[W2_BUFF_ARMOR]);
+    tick(97);
     CHECK(!P_MobjById(eye_id));
 
     fixture();
     dk = spawn(MT_DEATH_KNIGHT, FIXED2_LIT(5.5, 5.5), 0);
     dk->hp = 10; dk->w2.mana = 255;
-    mobj_t *first  = spawn(MT_GRUNT, FIXED2_LIT(8.5, 5.5), 1);
-    mobj_t *second = spawn(MT_GRUNT, FIXED2_LIT(7.5, 5.5), 1);
-    first->hp = 10;
-    CHECK(W2_CastOrder(dk, W2_SPELL_DEATH_COIL, NULL, first->core.position)); A_W2_Cast(dk);
-    CHECK(first->hp == 10 && second->hp == 60 && dk->w2.mana == 155);
-    CHECK(dk->hp == 60);
-    tick(22);
-    CHECK(first->hp == 10 && second->hp == 60);
-    tick(4);
-    CHECK(first->hp == 0 && second->hp == 20 && dk->hp == 60);
-    W2_ApplyUpgrade(0, W2_UPGRADE_RAISE_DEAD); dk->w2.mana = 50;
-    CHECK(W2_CastOrder(dk, W2_SPELL_RAISE_DEAD, NULL, first->core.position)); A_W2_Cast(dk);
-    CHECK(first->remove && dk->w2.mana == 0);
+    mobj_t *first   = spawn(MT_GRUNT, FIXED2_LIT(8.5, 5.5), 1);
+    mobj_t *second  = spawn(MT_GRUNT, FIXED2_LIT(7.5, 5.5), 1);
+    mobj_t *ally    = spawn(MT_GRUNT, FIXED2_LIT(6.5, 5.5), 2);
+    mobj_t *neutral = spawn(MT_GRUNT, FIXED2_LIT(6.5, 6.5), 3);
+    ally->allegiance    = ALLEGIANCE_ALLIED;
+    neutral->allegiance = ALLEGIANCE_NEUTRAL;
+    first->hp           = 10;
+    second->hp          = 30;
+    CHECK(W2_CastOrder(dk, W2_SPELL_DEATH_COIL, NULL, first->core.position));
+    A_W2_Cast(dk);
+    CHECK(first->hp == 10 && second->hp == 30 && dk->w2.mana == 155 && dk->hp == 10);
+    for (int i = 0; i < 60 && second->hp; ++i) {
+        tick(1);
+    }
+    CHECK(!second->hp && first->hp == 10 && dk->hp == 40);
+    for (int i = 0; i < 60 && first->hp; ++i) {
+        tick(1);
+    }
+    CHECK(!first->hp && dk->hp == 60 && ally->hp == ally->max_hp && neutral->hp == neutral->max_hp);
+    W2_ApplyUpgrade(0, W2_UPGRADE_RAISE_DEAD);
+    dk->w2.mana = 150;
+    mobj_t *distant = spawn(MT_GRUNT, FIXED2_LIT(10.5, 5.5), 1);
+    P_DamageMobj(distant, NULL, distant->hp);
+    CHECK(W2_CastOrder(dk, W2_SPELL_RAISE_DEAD, NULL, first->core.position));
+    A_W2_Cast(dk);
+    CHECK(first->remove && !second->remove && dk->w2.mana == 100 && dk->w2.cast.spell);
+    A_W2_Cast(dk);
+    CHECK(second->remove && dk->w2.mana == 50 && dk->w2.cast.spell);
+    A_W2_Cast(dk);
+    CHECK(!distant->remove && dk->w2.mana == 50 && !dk->w2.cast.spell);
     mobj_t *skeleton = NULL;
+    int     count    = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *u = (mobj_t *)th;
-        if (th->function == P_MobjThinker && u->type_id == MT_SKELETON && !u->remove) skeleton = u;
+        if (th->function == P_MobjThinker && u->type_id == MT_SKELETON && !u->remove) {
+            CHECK(u->w2.ttl == 3600);
+            skeleton = u;
+            ++count;
+        }
     }
-    CHECK(skeleton && skeleton->w2.ttl == 25500);
+    CHECK(skeleton && count == 2);
     paladin = spawn(MT_PALADIN, FIXED2_LIT(7.5, 7.5), 0);
     W2_ApplyUpgrade(0, W2_UPGRADE_EXORCISM); paladin->w2.mana = 255;
     CHECK(W2_CastOrder(paladin, W2_SPELL_EXORCISM, skeleton, skeleton->core.position)); A_W2_Cast(paladin);
@@ -422,7 +472,7 @@ static int spell_effects(void) {
 }
 
 int main(void) {
-    RTS_RUN(repair_and_fire()); RTS_RUN(projectiles()); RTS_RUN(upgrades()); RTS_RUN(spells()); RTS_RUN(native_effects());
+    RTS_RUN(repair_and_fire()); RTS_RUN(projectiles()); RTS_RUN(upgrades()); RTS_RUN(automatic_spells()); RTS_RUN(spells()); RTS_RUN(native_effects());
     RTS_RUN(naval());
     RTS_RUN(assist_construction());
     RTS_RUN(spell_effects());
