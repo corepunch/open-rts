@@ -948,7 +948,41 @@ static int     campaign_turn(int tic) {
     return command(army, soldiers, TC_ATTACK, goal, target);
 }
 
+/* hold north of the portal until Kurdran deals with his pursuer, then
+ * concentrate fire on the portal from outside the guard tower range. */
+static int     dark_portal(RtsGameModel *model) {
+    ivec2_t watch = {27, 71};
+    while (!level.outcome) {
+        if (leveltime % 75 == 1 || leveltime == 2000) {
+            mobj_t *hero   = completed(MT_KURDRAN, 0);
+            mobj_t *portal = NULL;
+            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                mobj_t *unit = (mobj_t *)th;
+                if (th->function == P_MobjThinker && unit->type_id == MT_DARK_PORTAL && unit->hp > 0 && !unit->remove && P_VisibleToPlayer(unit)) {
+                    portal = unit;
+                }
+            }
+            if (hero) {
+                if (leveltime == 2000 && portal) {
+                    RTS_RUN(command(&hero, 1, TC_ATTACK, watch, portal));
+                } else if (distance_to(hero, watch) < 3 && hero->move_only) {
+                    RTS_RUN(command(&hero, 1, TC_STAND_GROUND, watch, NULL));
+                } else if (!hero->attack.target && portal && distance_to(hero, watch) < 3 && leveltime > 1500) {
+                    RTS_RUN(command(&hero, 1, TC_ATTACK, watch, portal));
+                } else if (!hero->attack.target && !P_HasMoveOrder(hero)) {
+                    RTS_RUN(command(&hero, 1, TC_MOVE, watch, NULL));
+                }
+            }
+        }
+        RTS_RUN(advance(model));
+    }
+    return 0;
+}
+
 static int     orders(RtsGameModel *model) {
+    if (!orc && number == 26) {
+        return dark_portal(model);
+    }
     switch (number) {
     case 1:
         return tutorial(model);
