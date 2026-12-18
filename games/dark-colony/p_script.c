@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static void  replace_extension(char *dst, size_t dst_size, const char *path, const char *ext) {
     char copy[1024];
@@ -21,7 +22,7 @@ static void  replace_extension(char *dst, size_t dst_size, const char *path, con
 }
 
 static char *load_text(const char *path) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = fopen(DC_AssetPath(path), "rb");
     if (!fp) {
         return NULL;
     }
@@ -63,7 +64,8 @@ enum {
     NATIVE_TYPES = 128,
     STACK_LIMIT  = 256,
     MAX_CODE     = UINT16_MAX,
-    MISSION_V2   = 0x324f5254
+    MISSION_V2   = 0x324f5254,
+    MISSION_V3   = 0x334f5254
 };
 
 typedef enum {
@@ -104,6 +106,10 @@ typedef struct {
     uint8_t  no_undeploy;
     uint8_t  started;
     uint8_t  dependency[DC_PLAYER_COUNT][DC_DEPEND_ROWS];
+
+    dc_career_t career;
+    uint16_t    commander_kills;
+    uint16_t    nearby_kills;
 } Progress;
 
 typedef struct {
@@ -145,6 +151,74 @@ static ScriptState *active_script(const level_t *map) {
     return mission ? mission->script : NULL;
 }
 
+/* only To Battle supplies a continuation. A direct load, network match
+ * or replay must not inherit the previous commander's statistics. */
+static struct {
+    char        map[64];
+    dc_career_t career;
+} pending;
+
+void                DC_NextCareer(const char *map, dc_career_t career) {
+    snprintf(pending.map, sizeof(pending.map), "%s", M_FileName(map));
+    pending.career = career;
+}
+
+bool                DC_KrustyEconomy(const level_t *map) {
+    const ScriptState *script = active_script(map);
+    return DC_LevelSkirmish(map) || (script && script->progress.career.krusty);
+}
+
+int                 DC_CommanderType(int team, int type) {
+    const ScriptState *script = active_script(&level);
+    if (!script || team != DC_TEAM_PLAYER || type < DC_TYPE_HUMAN_COMMANDER || type > DC_TYPE_GRAY_COMMANDER_MAX || !script->progress.career.rank) {
+        return type;
+    }
+    int base = type < DC_TYPE_GRAY_COMMANDER ? DC_TYPE_HUMAN_COMMANDER : DC_TYPE_GRAY_COMMANDER;
+    return base + script->progress.career.rank;
+}
+
+/* EXP do_win_game 0x40482c and 0x405548. Unlike the loss counters,
+ * medals count kills by the commander. Promotion counts nearby deaths. */
+dc_career_t         DC_Debrief(bool victory, int scene) {
+    const ScriptState *script = active_script(&level);
+    if (!script) {
+        return (dc_career_t){0};
+    }
+    const Progress *p      = &script->progress;
+    dc_career_t     record = p->career;
+    if (!victory || scene < 0) {
+        return record;
+    }
+    enum { SERVICE = 1, COMBAT = 2, COMMAND = 4, VALOR = 8, FINAL = 16, EIGHTH = 32 };
+    record.kills  += p->commander_kills;
+    record.medals |= SERVICE;
+    if (p->commander_kills >= 15 && !(record.medals & COMBAT)) {
+        record.medals |= COMBAT;
+    } else if (p->commander_kills >= 30) {
+        record.medals |= COMMAND;
+    }
+    if (record.kills >= 80) {
+        record.medals |= VALOR;
+    }
+    if (scene == 14) {
+        record.medals |= FINAL;
+    } else if (scene == 7) {
+        record.medals |= EIGHTH;
+    }
+    static const int experience[] = {10, 100, 400};
+    static const int missions[]   = { 5,  10,  15};
+    if (record.rank < DC_COMMANDER_RANKS - 1) {
+        unsigned earned = record.experience + p->nearby_kills;
+        if (earned >= (unsigned)experience[record.rank] || scene + 1 >= missions[record.rank]) {
+            ++record.rank;
+            record.experience = 0;
+        } else {
+            record.experience = (uint16_t)earned;
+        }
+    }
+    return record;
+}
+
 void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
     ScriptState *script = active_script(&level);
     if (!script || !victim || victim->team >= DC_PLAYER_COUNT || victim->native_type_id >= NATIVE_TYPES) {
@@ -156,14 +230,52 @@ void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
     if (killer && killer->team < DC_PLAYER_COUNT && killer->team != victim->team) {
         ++progress->kills[killer->team];
     }
+    if (!killer || killer->team != DC_TEAM_PLAYER || netgame || DC_LevelSkirmish(&level)) {
+        return;
+    }
+    if (victim->team != killer->team && killer->native_type_id >= DC_TYPE_HUMAN_COMMANDER && killer->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX && progress->commander_kills < UINT16_MAX) {
+        ++progress->commander_kills;
+    }
+    /* EXP missile_do_damage 0x45ad4f uses the first commander slot. */
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *commander = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || commander->remove || commander->hp <= 0 || commander->team != DC_TEAM_PLAYER || commander->native_type_id < DC_TYPE_HUMAN_COMMANDER || commander->native_type_id > DC_TYPE_GRAY_COMMANDER_MAX) {
+            continue;
+        }
+        ivec2_t delta = ivec2_sub(DC_OccupiedPosition(commander), DC_OccupiedPosition(victim));
+        if (abs(delta.x) + abs(delta.y) < 20 && progress->nearby_kills < UINT16_MAX) {
+            ++progress->nearby_kills;
+        }
+        break;
+    }
 }
 
 void                DC_BeginScript(level_t *map) {
     ScriptState *script = active_script(map);
+    if (script && !netgame && !DC_LevelSkirmish(map) && pending.map[0] && !strcasecmp(M_FileName(map->map_path), pending.map)) {
+        script->progress.career = pending.career;
+    }
+    pending.map[0] = 0;
     if (script && !script->progress.started) {
         for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
             script->progress.income[i] = map->player_resources[i][0];
         }
+        /* bind the network handshake to executable mission instructions,
+         * without incorporating localized MSG entries or host pointers */
+        uint32_t hash = map->resource_digest;
+        for (int i = 0; i < TRIGGERS; ++i) {
+            const Trigger *trigger = &script->triggers[i];
+            hash = G_HashValue(hash, trigger->begin | ((uint32_t)trigger->end << 16));
+            hash = G_HashValue(hash, trigger->trip);
+        }
+        for (unsigned i = 0; i < script->length; ++i) {
+            const Instruction *code = &script->code[i];
+            hash = G_HashValue(hash, code->op | (code->args << 8) | ((uint32_t)code->value << 16));
+        }
+        for (size_t i = 0; i < script->grid.size; ++i) {
+            hash = G_HashValue(hash, script->grid.bytes[i]);
+        }
+        map->resource_digest     = hash;
         script->progress.started = 1;
     }
 }
@@ -263,10 +375,10 @@ bool           DC_ValidateMissionArchive(const void *data, size_t size) {
     if (!data) {
         return false;
     }
-    if (size == sizeof(Progress)) {
-        Progress p;
+    if (size == sizeof(Progress) || size == offsetof(Progress, career)) {
+        Progress p = {0};
         memcpy(&p, data, size);
-        return p.version == MISSION_V2 && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1;
+        return p.version == (size == sizeof(p) ? MISSION_V3 : MISSION_V2) && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1 && p.career.krusty <= 1 && p.career.rank < DC_COMMANDER_RANKS && p.career.medals < (1u << DC_MEDAL_COUNT);
     }
     if (size != sizeof(LegacyMission)) {
         return false;
@@ -293,11 +405,13 @@ bool           DC_RestoreMission(const void *data, size_t size) {
         return false;
     }
     Progress *p = &script->progress;
-    if (size == sizeof(*p)) {
+    if (size == sizeof(*p) || size == offsetof(Progress, career)) {
         if ((unsigned)legacy_value(data, offsetof(Progress, council)) != p->council) {
             return false;
         }
+        memset(p, 0, sizeof(*p));
         memcpy(p, data, size);
+        p->version = MISSION_V3;
         return true;
     }
     if ((unsigned)legacy_value(data, offsetof(LegacyMission, council)) != p->council) {
@@ -885,7 +999,7 @@ ScriptState           *DC_LoadScript(const char *map_path) {
     if (!script) {
         return NULL;
     }
-    script->progress.version = MISSION_V2;
+    script->progress.version = MISSION_V3;
     script->progress.council = DC_CouncilMap(map_path);
     char path[1024];
     replace_extension(path, sizeof(path), map_path, ".MSG");

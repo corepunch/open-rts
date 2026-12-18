@@ -260,7 +260,7 @@ static bool scenario_append_object(ScenarioFile *scenario,
     return true;
 }
 
-static bool scenario_load(const char *path, ScenarioFile *out) {
+static bool scenario_load(const char *path, ScenarioFile *out, uint32_t *digest) {
     memset(out, 0, sizeof(*out));
     blob_t file;
     if (!W_ReadFile(path, &file)) return false;
@@ -283,6 +283,13 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
 
         char token[256] = { 0 };
         copy_trimmed_token(token, sizeof(token), line, strlen(line));
+        /* the second and third lines are a filename and a localized title */
+        if (line_no != 2 && line_no != 3) {
+            for (const unsigned char *p = (const unsigned char *)token; *p; ++p) {
+                *digest = G_HashValue(*digest, (uint32_t)toupper(*p));
+            }
+            *digest = G_HashValue(*digest, 0);
+        }
         if (line_no == 1) {
             copy_trimmed_token(out->tileset_file, sizeof(out->tileset_file), line, strlen(line));
             line = next;
@@ -575,6 +582,7 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
      * planner searches; its next-hop table is unneeded (regions are flood-filled). */
     char path_file[1024];
     replace_extension(path_file, sizeof(path_file), map.path, ".PTH");
+    out->resource_digest = UINT32_C(2166136261);
     blob_t pth = {0};
     if (W_ReadFile(path_file, &pth)) {
         if (pth.size != 0x10000 + count) {
@@ -582,8 +590,14 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
             W_FreeFile(&pth);
             goto fail;
         }
-        for (size_t i = 0; i < count; ++i)
-            if (!pth.bytes[0x10000 + i]) out->blocked[i] = 1;
+        for (size_t i = 0; i < pth.size; ++i) {
+            out->resource_digest = G_HashValue(out->resource_digest, pth.bytes[i]);
+        }
+        for (size_t i = 0; i < count; ++i) {
+            if (!pth.bytes[0x10000 + i]) {
+                out->blocked[i] = 1;
+            }
+        }
         W_FreeFile(&pth);
     }
 
@@ -593,7 +607,7 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
     out->destroy_native_data = scenario_free;
     char path[1024];
     replace_extension(path, sizeof(path), map.path, ".SCN");
-    if (scenario_load(path, scenario)) {
+    if (scenario_load(path, scenario, &out->resource_digest)) {
         scenario->skirmish = DC_TakeSkirmish(map_path, &scenario->setup);
         if (scenario->skirmish && !apply_skirmish(scenario, out)) goto fail;
         char *dot = strrchr(scenario->tileset_file, '.');
@@ -817,6 +831,7 @@ bool        DC_InitialDependency(int team, int row) {
 }
 
 static void spawn_object(InitialUnits *units, int type, int team, int race, ivec2_t position, int health, int city_slot, int capture) {
+    type = DC_CommanderType(team, type);
     uint16_t mobj_type = DC_ScenarioActor(type, race);
     if (!mobj_type || !actor_type_by_id(mobj_type)) {
         return;

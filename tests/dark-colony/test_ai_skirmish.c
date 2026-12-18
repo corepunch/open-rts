@@ -127,6 +127,8 @@ static int test_builds_and_attacks(int race) {
     REQUIRE(c0.harvesters == 0 && c0.attackers <= 2, "the AI starts with only its commander and city");
     log_t log; init_log(&log);
     REQUIRE(fast_forward(model, 20 * 60, &log), "20 simulated minutes run");
+    REQUIRE(log.ai_purchase[1] >= 20 && log.built[1] >= 15, "the second worker follows the ten-troop goal");
+    REQUIRE(fast_forward(model, 5 * 60, &log), "continue to 25 minutes for the full production check");
     census_t h1, c1; census(0, &h1); census(1, &c1);
     const AiStats *st = P_AiStats(rts_game_model_ai(model), 1);
 
@@ -379,7 +381,8 @@ static int test_map_sweep(void) {
                 }
             }
             P_FreeMobjList(&l);
-            if (log.ai_purchase[1] < 3 || c.units < 3) {
+            // count completed orders even if the opening wave already took losses.
+            if (log.ai_purchase[1] < 3 || log.built[1] < 1 || c.units + log.died[1] < 3) {
                 fprintf(stderr, "sweep: %s: purchases=%d units=%d\n", map, log.ai_purchase[1], c.units);
                 return rts_fail("ai_skirmish", "the AI did not build on a retail map");
             }

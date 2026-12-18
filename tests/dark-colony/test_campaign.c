@@ -18,9 +18,13 @@ static mobj_t *find_actor(int team, int type) {
     return NULL;
 }
 
+static bool krusty;
+
 static void    load(RtsGameModel *model, const char *path) {
+    DC_NextCareer(path, (dc_career_t){.krusty = krusty});
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = path};
     assert(rts_game_model_load(model, &config));
+    assert(DC_KrustyEconomy(&level) == krusty);
     Mission *mission = level.mission;
     assert(mission && mission->script && !DC_ScriptErrors(mission->script));
     assert(DC_ScriptDecidesOutcome(mission->script));
@@ -445,6 +449,7 @@ static void    rescue(RtsGameModel *model) {
 static void    petrovent(RtsGameModel *model) {
     const char *map = "SCENARIO/HUMAN/HUMAN02.MAP";
     load(model, map);
+    int attack = krusty ? 360 : 400;
     for (int seconds = 0; seconds < 1240 && !G_LevelOutcome(); seconds += 10) {
         if (seconds == 30 || (seconds >= 300 && seconds % 40 == 0)) {
             mobj_t *worker = find_actor(0, MT_EXPLOITER);
@@ -464,10 +469,10 @@ static void    petrovent(RtsGameModel *model) {
             G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
         }
         if (seconds >= 30 && seconds % 20 == 0) {
-            if ((seconds >= 400 && seconds < 560) || seconds >= 1040) {
+            if ((seconds >= attack && seconds < 560) || seconds >= 1040) {
                 move_force(0, 53, 27, false);
             } else {
-                move_force(MT_TROOPER, seconds >= 240 && seconds < 400 ? 68 : 54, 51, false);
+                move_force(MT_TROOPER, seconds >= 240 && seconds < attack ? 68 : 54, 51, false);
             }
         }
         tick(model, 10 * RTS_TICRATE);
@@ -772,7 +777,7 @@ static const Offensive offensives[] = {
     {ALIEN,    4, "12",    270, 1700, RESEARCH},
     {ALIEN,    6, "2",     270, 1700, ASSAULT},
     {ALIEN,    7, "271",   270, 1900, RESEARCH | INSPIRE | EXPAND},
-    {ALIEN,    8, "7",     555, 1300, RESERVES},
+    {ALIEN,    8, "7",     525, 1300, RESERVES},
     {ALIEN,   10, "1",     325, 2850, WALKERS | INSPIRE | EXPAND},
     {ALIEN,   11, "1",     390, 1550, RESERVES},
     {ALIEN,   12, "72",    260, 3510, RESEARCH | INSPIRE | EXPAND | OUTPOSTS},
@@ -793,6 +798,17 @@ static const Offensive offensives[] = {
     {COUNCIL,  6, "142",   195, 1550, ASSAULT},
     {COUNCIL,  7, "574",   265, 4200, EXPAND | INSPIRE},
     {COUNCIL,  8, "32147", 310, 3650, VETERANS | INSPIRE | EXPAND | OUTPOSTS | SECOND_VENT},
+};
+
+/* alternate orders for the same objectives with the retail purchase schedule */
+static const Offensive krusty_orders[] = {
+    {HUMAN,    5, "21",    230, 3300, RESEARCH | INSPIRE | RESERVES},
+    {HUMAN,    9, "124",   195, 4330, RESEARCH | INSPIRE | EXPAND},
+    {ALIEN,    8, "7",     450, 1880, RESERVES},
+    {AERO,     3, "23",     60, 3550, VETERANS | INSPIRE | EXPAND | SECOND_VENT},
+    {AERO,     6, "217",   445, 3770, RESEARCH | INSPIRE | EXPAND},
+    {COUNCIL,  7, "574",   300, 4520, EXPAND | INSPIRE},
+    {COUNCIL,  8, "32147", 240, 4860, VETERANS | INSPIRE | EXPAND | OUTPOSTS},
 };
 
 static void    position_squad(int native, ivec2_t cell, bool passive, bool commander) {
@@ -1367,6 +1383,11 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--krusty")) {
+        krusty = true;
+        --argc;
+        ++argv;
+    }
     if (argc == 2 && !strncmp(argv[1], "--play=", 7)) {
         for (unsigned i = 0; i < sizeof(offensives) / sizeof(*offensives); ++i) {
             const Offensive *plan = &offensives[i];
@@ -1379,6 +1400,13 @@ int main(int argc, char **argv) {
                 }
                 RtsGameModel *model = rts_game_model_create();
                 assert(model);
+                for (unsigned j = 0; krusty && j < sizeof(krusty_orders) / sizeof(*krusty_orders); ++j) {
+                    const Offensive *alternate = &krusty_orders[j];
+                    if (alternate->series == plan->series && alternate->number == plan->number) {
+                        plan = alternate;
+                        break;
+                    }
+                }
                 offensive(model, plan, path);
                 rts_game_model_destroy(model);
                 return 0;

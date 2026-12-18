@@ -9,6 +9,7 @@
 
 uint32_t G_ConsistencyExtra(uint32_t hash) {
 #define HASH(v) hash = G_HashValue(hash, (uint32_t)(v))
+    HASH(level.resource_digest);
     for (int p = 0; p < DC_PLAYER_COUNT; ++p) {
         HASH(level.peace[p]);
         HASH(level.alliance_offers[0][p]); HASH(level.alliance_offers[1][p]);
