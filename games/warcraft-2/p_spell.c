@@ -82,6 +82,13 @@ static bool    valid_target(const mobj_t *unit, int spell, const mobj_t *target)
     }
 }
 
+bool           W2_SpellEnemy(const mobj_t *caster, const mobj_t *target) {
+    if (!caster || !target || caster->owner >= 8 || target->team >= 8 || caster->owner == target->owner || target->allegiance == ALLEGIANCE_NEUTRAL || (target->traits & MF_NOBLOCKMAP) || P_IsAlly(caster, target)) {
+        return false;
+    }
+    return !(level.w2_match.neutral[caster->owner] & (UINT32_C(0x40000000) >> target->team));
+}
+
 /* the position callback in spells.lua weighs the priority of neighbours
  * within five tiles, subtracting friendly units from the score */
 static int     area_priority(const mobj_t *caster, const mobj_t *target) {
@@ -92,7 +99,7 @@ static int     area_priority(const mobj_t *caster, const mobj_t *target) {
             continue;
         }
         int priority = mobjinfo[near->type_id].w2.priority;
-        score += P_IsAlly(caster, near) ? -priority : priority;
+        score += P_IsAlly(caster, near) ? -priority : W2_SpellEnemy(caster, near) ? priority : 0;
     }
     return score > 20 ? score : 0;
 }
@@ -129,7 +136,7 @@ bool           W2_AutoCast(mobj_t *caster, int spell, bool computer) {
         }
         const w2_stats_t *stats    = &mobjinfo[target->type_id].w2;
         bool              ally     = P_IsAlly(caster, target);
-        bool              enemy    = !ally && target->allegiance != ALLEGIANCE_NEUTRAL && !(target->traits & MF_NOBLOCKMAP);
+        bool              enemy    = W2_SpellEnemy(caster, target);
         bool              fighter  = !(stats->attributes & W2_COWARD);
         bool              attacker = fighter && (target->attack.target || target->w2.ground.active || target->w2.cast.spell);
         int               score    = 0;
@@ -248,7 +255,7 @@ static void    death_coil(mobj_t *caster, ivec2_t center) {
     int     count = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *unit = (mobj_t *)th;
-        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT || (unit->traits & MF_NOBLOCKMAP) || unit->allegiance == ALLEGIANCE_NEUTRAL || P_IsAlly(caster, unit) || !(mobjinfo[unit->type_id].w2.attributes & W2_ORGANIC)) {
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT || !W2_SpellEnemy(caster, unit) || !(mobjinfo[unit->type_id].w2.attributes & W2_ORGANIC)) {
             continue;
         }
         irect_t box = P_MobjCells(unit);

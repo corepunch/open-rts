@@ -186,10 +186,33 @@ void W2_ApplyUpgrade(int owner, int id) {
             if (th->function == P_MobjThinker) W2_UpgradeUnit((mobj_t *)th);
         return;
     }
-    for (size_t i = 0; i < sizeof(upgrade->units) / sizeof(*upgrade->units) && upgrade->units[i]; ++i) {
-        uint8_t *tier = upgrade->armor ? &level.upgrades[upgrade->units[i]][owner].armor :
-                                         &level.upgrades[upgrade->units[i]][owner].weapon;
-        if (*tier < upgrade->tier) *tier = (uint8_t)upgrade->tier;
+    /* Wargus assigns ranged heroes to the missile line. Submarines
+     * gain cannon damage, and demolition units gain shield armour. */
+    int extra[2] = {0};
+    if (!W2_Legacy()) {
+        switch (id) {
+        case W2_UPGRADE_SWORD1:        case W2_UPGRADE_SWORD2:        extra[0] = MT_ATTACK_PEASANT;     break;
+        case W2_UPGRADE_ORC_SHIELD1:   case W2_UPGRADE_ORC_SHIELD2:   extra[0] = MT_GOBLIN_SAPPERS;     break;
+        case W2_UPGRADE_ARROW1:        case W2_UPGRADE_ARROW2:        extra[0] = MT_ALLERIA;            break;
+        case W2_UPGRADE_THROWING_AXE1: case W2_UPGRADE_THROWING_AXE2: extra[0] = MT_ZULJIN;             break;
+        case W2_UPGRADE_HUMAN_CANNON1: case W2_UPGRADE_HUMAN_CANNON2: extra[0] = MT_GNOMISH_SUBMARINE; break;
+        case W2_UPGRADE_ORC_CANNON1:   case W2_UPGRADE_ORC_CANNON2:   extra[0] = MT_GIANT_TURTLE;       break;
+        case W2_UPGRADE_HUMAN_SHIELD1: case W2_UPGRADE_HUMAN_SHIELD2:
+            extra[0] = MT_DEMOLITION_SQUAD;
+            extra[1] = MT_ATTACK_PEASANT;
+            break;
+        default: break;
+        }
+    }
+    for (int i = -2; i < (int)(sizeof(upgrade->units) / sizeof(*upgrade->units)); ++i) {
+        int type = i < 0 ? extra[i + 2] : upgrade->units[i];
+        if (!type || (!W2_Legacy() && i >= 0 && (type == MT_ALLERIA || type == MT_ZULJIN))) {
+            continue;
+        }
+        uint8_t *tier = upgrade->armor ? &level.upgrades[type][owner].armor : &level.upgrades[type][owner].weapon;
+        if (*tier < upgrade->tier) {
+            *tier = (uint8_t)upgrade->tier;
+        }
     }
 }
 
@@ -249,6 +272,16 @@ int     W2_SightRange(const mobj_t *unit) {
     }
     if (W2_UnderConstruction(unit)) {
         return 3;
+    }
+    if (!W2_Legacy()) {
+        int sight = mobjinfo[unit->type_id].w2.sight;
+        if (unit->type_id == MT_RANGER) {
+            sight += W2_HasResearch(unit->owner, W2_UPGRADE_LONGBOW);
+            sight += 3 * W2_HasResearch(unit->owner, W2_UPGRADE_RANGER_SCOUTING);
+        } else if (unit->type_id == MT_BERSERKER) {
+            sight += 3 * W2_HasResearch(unit->owner, W2_UPGRADE_BERSERKER_SCOUTING);
+        }
+        return sight;
     }
     if ((unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_RANGER_SCOUTING)) || (unit->type_id == MT_BERSERKER && W2_HasResearch(unit->owner, W2_UPGRADE_BERSERKER_SCOUTING))) {
         return 9;

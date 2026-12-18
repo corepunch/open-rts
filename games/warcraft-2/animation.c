@@ -115,6 +115,38 @@ static bool decode(const w2_blob_t *bank, unsigned pc, int slot, w2_step_t *step
     return false;
 }
 
+/* the Wargus attack rows put the one-cycle break after recovery.
+ * Keep the CD frame indices so existing saves still refer to the same
+ * poses. The already matching flier sequences have no initial TURN. */
+static void wargus_attack(const mobjinfo_t *unit, w2_step_t *row, int count) {
+    if (count < 2 || (row[0].flags & W2_STEP_WAIT) != TURN || row[count - 1].wait == UINT8_MAX) {
+        return;
+    }
+    row[0].wait = 0;
+    ++row[count - 1].wait;
+    if (count != 6) {
+        return;
+    }
+    switch (unit->w2.projectile) {
+    case W2_FX_AXE:
+        row[4].wait = 12;
+        break;
+    case W2_FX_SUB: case W2_FX_TURTLE:
+        row[4].wait = 25;
+        break;
+    case W2_FX_NONE:
+        if (row[3].row == 7 && (row[3].flags & W2_STEP_RELEASE) && row[4].row == 8) {
+            /* the four ogre animations now land the blow on row eight */
+            row[3].flags &= ~W2_STEP_RELEASE;
+            row[4].flags |= W2_STEP_RELEASE;
+            row[3].wait   = 3;
+            row[4].wait   = 5;
+        }
+        break;
+    default: break;
+    }
+}
+
 /* the main order dispatcher is called on opcode 0. For a tower it fires
  * directly there (0x19a50). Mobile attackers use opcode 11 (0x10f3c). */
 static void A_W2_Frame(mobj_t *unit) {
@@ -239,11 +271,16 @@ bool        w2_load_animations(w2_pud_t *pud, const w2_blob_t *bank) {
             }
         }
         if (clips[i][ATTACK].count) {
+            if (!W2_Legacy()) {
+                wargus_attack(unit, steps + clips[i][ATTACK].first, clips[i][ATTACK].count);
+            }
             bind_clip(unit->missilestate, i, W2_GROUP_ATTACK, stand, &clips[i][ATTACK], steps);
         }
         if (i == MT_PEASANT - 1 || i == MT_PEON - 1) {
-            bind_clip(W2_WORK_STATE(i),   i, W2_GROUP_WORK, stand, &clips[i][ATTACK], steps);
-            bind_clip(W2_REPAIR_STATE(i), i, W2_GROUP_WORK, stand, &clips[i][ATTACK], steps);
+            if (W2_Legacy()) {
+                bind_clip(W2_WORK_STATE(i),   i, W2_GROUP_WORK, stand, &clips[i][ATTACK], steps);
+                bind_clip(W2_REPAIR_STATE(i), i, W2_GROUP_WORK, stand, &clips[i][ATTACK], steps);
+            }
             for (int r = 0; r < 2; ++r) {
                 int variant = 2 * (i - 2) + r;
                 int carry   = W2_CARRY_STATE(variant) + 1;

@@ -201,33 +201,39 @@ int        main(void) {
     shot = by_id(shot_id);
     CHECK(shot && shot->target == first && shot->w2.fx.subject == other_id && shot->w2.fx.basic == 12);
 
-    /* resume a shot between two of its integer flight steps */
-    mobj_t *archer = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0), MT_ARCHER);
-    mobj_t *grunt  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(18.5, 12.5), 0), MT_GRUNT);
-    CHECK(archer && grunt && w2_fire_projectile(archer, grunt, 0));
-    uint32_t grunt_id = grunt->id;
-    shot    = (mobj_t *)thinkercap.prev;
-    shot_id = shot->id;
-    for (int i = 0; i < 6; ++i) {
-        CHECK(P_TickMobjState(shot));
-    }
-    CHECK(shot->missile.age == 60);
-    CHECK(G_SaveGame(path, "In flight", &app, &ai, &hud));
-    for (int run = 0; run < 2; ++run) {
-        if (run) {
-            CHECK(G_LoadGame(path, &app, &ai, &hud));
-            shot  = by_id(shot_id);
-            grunt = by_id(grunt_id);
-            CHECK(shot && grunt && shot->missile.age == 60);
-        }
-        for (int i = 6; i < 12; ++i) {
+    /* resume both a saved CD pixel trace and a current point-to-point arrow */
+    for (int legacy = 1; legacy >= 0; --legacy) {
+        mobj_t *archer = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0), MT_ARCHER);
+        mobj_t *grunt  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(18.5, 12.5), 0), MT_GRUNT);
+        W2_SetLegacy(legacy);
+        CHECK(archer && grunt && w2_fire_projectile(archer, grunt, 0));
+        W2_SetLegacy(false);
+        uint32_t grunt_id = grunt->id;
+        int      elapsed  = legacy ? 6 : 2;
+        int      impact   = legacy ? 13 : 5;
+        shot    = (mobj_t *)thinkercap.prev;
+        shot_id = shot->id;
+        for (int i = 0; i < elapsed; ++i) {
             CHECK(P_TickMobjState(shot));
         }
-        CHECK(!P_TickMobjState(shot) && grunt->hp < grunt->max_hp);
-        if (!run) {
-            dice = G_Consistency();
-        } else {
-            CHECK(G_Consistency() == dice);
+        CHECK(legacy ? shot->missile.age == 60 : shot->w2.fx.age == 2);
+        CHECK(G_SaveGame(path, "In flight", &app, &ai, &hud));
+        for (int run = 0; run < 2; ++run) {
+            if (run) {
+                CHECK(G_LoadGame(path, &app, &ai, &hud));
+                shot  = by_id(shot_id);
+                grunt = by_id(grunt_id);
+                CHECK(shot && grunt && (legacy ? shot->missile.age == 60 : shot->w2.fx.age == 2));
+            }
+            for (int i = elapsed; i < impact - 1; ++i) {
+                CHECK(P_TickMobjState(shot));
+            }
+            CHECK(!P_TickMobjState(shot) && grunt->hp < grunt->max_hp);
+            if (!run) {
+                dice = G_Consistency();
+            } else {
+                CHECK(G_Consistency() == dice);
+            }
         }
     }
 

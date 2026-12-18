@@ -123,6 +123,21 @@ static int test_attack_cycles(void) {
     return 0;
 }
 
+static int test_wargus_roll(void) {
+    fixture();
+    mobj_t *footman = spawn(MT_FOOTMAN, 4, 4, 0);
+    mobj_t *grunt   = spawn(MT_GRUNT,   6, 4, 1);
+    for (unsigned roll = 0; roll < 32; ++roll) {
+        CHECK(W2_AttackDamage(footman, grunt, roll) == 7 - (int)(roll % 4));
+    }
+    W2_ApplyUpgrade(0, W2_UPGRADE_SWORD1);
+    CHECK(W2_BasicDamage(footman) == 6 && W2_PiercingDamage(footman) == 5);
+    CHECK(W2_AttackDamage(footman, grunt, 0) == 9 && W2_AttackDamage(footman, grunt, 4) == 5);
+    CHECK(w2_hit_damage(20, 0, 20, 7) == 1);
+    CHECK(w2_hit_damage(300, 30, 0, 0) == 330);
+    return 0;
+}
+
 /* CD 0x21260 with controlled rolls */
 static int test_damage_roll(void) {
     fixture();
@@ -658,7 +673,10 @@ static int test_cd_damage(void) {
 int        main(void) {
     RTS_RUN(test_tables());
     RTS_RUN(test_attack_cycles());
+    RTS_RUN(test_wargus_roll());
+    W2_SetLegacy(true);
     RTS_RUN(test_damage_roll());
+    W2_SetLegacy(false);
     RTS_RUN(test_melee_and_death());
     RTS_RUN(test_range_and_orders());
     RTS_RUN(test_building_destroyed());
@@ -667,11 +685,15 @@ int        main(void) {
     RTS_RUN(test_context_orders());
     RTS_RUN(test_alarm_area());
     RTS_RUN(test_defenders());
+    W2_SetLegacy(true);
     RTS_RUN(test_acquisition());
+    W2_SetLegacy(false);
     RTS_RUN(test_neighbours());
     RTS_RUN(test_crowd());
     RTS_RUN(test_orders_and_losses());
+    W2_SetLegacy(true);
     RTS_RUN(test_cd_damage());
+    W2_SetLegacy(false);
     P_FreeLevel(&level);
     puts("PASS: attack rows, CD damage with research, tile range, death and corpse removal, razing, neutrals and cowards");
     return 0;
