@@ -29,14 +29,14 @@ static const AiStep gray_opening[] = {
 
 /* Humans: troopers and walkers, patient and well supported. Grays: cheap
  * swarms of Grays and Sy-Demons that attack early and trade freely. */
-static const faction_t factions[2] = {
-    [0] = { .name = "Human", OPENING(human_opening),
+static const faction_t factions[DC_RACE_COUNT] = {
+    [DC_RACE_HUMAN] = { .name = "Human", OPENING(human_opening),
         .wave_interval_ms = 45000, .wave_min_size = 6, .wave_max_size = 16,
         .doctrine = { .workers = 4, .counter = 40, .attack_ratio = 90, .retreat_ratio = 50,
             .roster = { {DC_UI_EXPLOITER,0},{DC_UI_TROOPER,40},{DC_UI_SENTINEL,15},{DC_UI_REAPER,25},
                         {DC_UI_FIRESTORM,10},{DC_UI_BARRAGER,10} },
             .roster_count = 6 } },
-    [1] = { .name = "Gray", OPENING(gray_opening),
+    [DC_RACE_GRAY]  = { .name = "Gray", OPENING(gray_opening),
         .wave_interval_ms = 45000, .wave_min_size = 6, .wave_max_size = 16,
         .doctrine = { .workers = 4, .counter = 40, .attack_ratio = 75, .retreat_ratio = 40,
             .roster = { {DC_UI_BROZAAR,0},{DC_UI_GRAY,40},{DC_UI_SYDEMON,25},{DC_UI_SLOM,15},
@@ -45,13 +45,15 @@ static const faction_t factions[2] = {
 };
 
 static int faction_of(const level_t *map, int owner) {
-    if (!map || owner < 0 || owner >= 8) return -1;
-    return DC_PlayerRace(owner) == 0 ? 0 : 1;
+    if (!map || owner < 0 || owner >= DC_PLAYER_COUNT) {
+        return -1;
+    }
+    return DC_PlayerRace(owner) == DC_RACE_HUMAN ? DC_RACE_HUMAN : DC_RACE_GRAY;
 }
 
 const ruleset_t g_ruleset = {
     .game = "dark-colony",
     .policy = { .input = INPUT_LEFT_SELECT_ORDER, .stance = STANCE_MOVE_ONLY_STICKY },
     .prerequisite_product = DC_PrerequisiteProduct, .prerequisite_met = DC_PrerequisiteMet,
-    .factions = factions, .faction_count = 2, .faction_of = faction_of,
+    .factions = factions, .faction_count = DC_RACE_COUNT, .faction_of = faction_of,
 };

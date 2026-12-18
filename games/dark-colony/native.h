@@ -14,6 +14,22 @@ enum {
 enum {
     DC_RACE_HUMAN = 0,
     DC_RACE_GRAY  = 1,
+    DC_RACE_COUNT = 2,
+};
+
+/* the SCN reader and save validator also accept non-player teams */
+enum { DC_SCN_MAX_TEAMS = 16 };
+
+/* both factions use the same five city modules plus a defense tower */
+enum {
+    DC_CITY_CENTER       = 0,
+    DC_CITY_BARRACKS     = 1,
+    DC_CITY_FACTORY      = 2,
+    DC_CITY_SCIENCE      = 3,
+    DC_CITY_RESEARCH     = 4,
+    DC_CITY_MODULE_COUNT = 5,
+    DC_CITY_TOWER        = 5,
+    DC_CITY_SLOT_COUNT   = 6,
 };
 
 /* each seat occupies the next lower bit in the sight and peace masks */

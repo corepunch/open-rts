@@ -260,10 +260,14 @@ int DC_DefendedDamage(const mobj_t *victim, int damage) {
  * then applies (damage*3)>>2 after defense. The test reads phase +0x53c, not
  * the blended weight. Area blasts pass zero (0x43e678) and stay unchanged. */
 int DC_DaylightDamage(const mobj_t *shooter, int damage) {
-    if (!shooter || shooter->native_type_id >= GAMESTAT_UNIT_COUNT) return damage;
-    int race = dc_gamestat_units[shooter->native_type_id].values[GAMESTAT_UNIT_RACE];
+    if (!shooter || shooter->native_type_id >= GAMESTAT_UNIT_COUNT) {
+        return damage;
+    }
+    int  race  = dc_gamestat_units[shooter->native_type_id].values[GAMESTAT_UNIT_RACE];
     bool night = level.daylight.phase == 1;
-    if ((race == 0 && night) || (race == 1 && !night)) return damage * 3 >> 2;
+    if ((race == DC_RACE_HUMAN && night) || (race == DC_RACE_GRAY && !night)) {
+        return damage * 3 >> 2;
+    }
     return damage;
 }
 

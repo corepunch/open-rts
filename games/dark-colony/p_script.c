@@ -749,7 +749,7 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         }
         break;
     case DFIDDLE:
-        if ((unsigned)a < DC_PLAYER_COUNT && (unsigned)b < 110) {
+        if ((unsigned)a < DC_PLAYER_COUNT && (unsigned)b < DC_DEPEND_ROWS) {
             p->dependency[a][b] = c ? 2 : 1;
         }
         break;
@@ -934,7 +934,7 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
             continue;
         }
         if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
-            for (int slot = 0; slot < 5; ++slot) {
+            for (int slot = 0; slot < DC_CITY_MODULE_COUNT; ++slot) {
                 if (DC_ProductActorMatches(unit->type_id, DC_CityActor(DC_PlayerRace(unit->team), slot))) {
                     ctx.city[unit->team] |= 1u << slot;
                 }

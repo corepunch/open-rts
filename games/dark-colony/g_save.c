@@ -112,7 +112,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         if (!object->id || !type_info(object->type_id) || !G_SavedObjectValid(object) || object->info || object->target ||
             object->attack.target || object->harvest.base || object->production ||
             object->thinker.next || object->thinker.prev || object->thinker.function ||
-            (object->owner >= DC_PLAYER_COUNT && (object->owner != DC_TEAM_WILDLIFE || object->team != DC_TEAM_WILDLIFE || object->type_id < MT_SALY || object->type_id > MT_SNAK)) || object->team >= 16 || object->core.state_id < 0 ||
+            (object->owner >= DC_PLAYER_COUNT && (object->owner != DC_TEAM_WILDLIFE || object->team != DC_TEAM_WILDLIFE || object->type_id < MT_SALY || object->type_id > MT_SNAK)) || object->team >= DC_SCN_MAX_TEAMS || object->core.state_id < 0 ||
             object->core.state_id >= NUM_DC_STATES ||
             (!council && (object->type_id >= MT_SNAK || (object->type_id >= MT_VATO && object->type_id < MT_HUMAN_COMMANDER) || (object->core.state_id >= NUMSTATES && object->core.state_id < NUM_COUNCIL_STATES))) || object->waypoints.count < 0 ||
             object->waypoints.count > MAXWAYPOINTS || object->movement.path.count < 0 ||
