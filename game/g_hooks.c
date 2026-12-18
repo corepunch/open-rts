@@ -34,6 +34,16 @@ WEAK bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
     return a->owner == b->owner || (a->team < MAXPLAYERS && b->team < MAXPLAYERS && (allies[a->team] & (UINT32_C(0x40000000) >> b->team)));
 }
 
+WEAK unsigned G_ArmorClass(const mobj_t *unit) {
+    return unit->info ? unit->info->armor_class : 0;
+}
+
+WEAK fixed2_t G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal) {
+    (void)unit;
+    (void)target;
+    return goal;
+}
+
 WEAK bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
     (void)observer;
     (void)target;

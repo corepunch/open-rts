@@ -587,7 +587,7 @@ static bool P_CanDamage(const mobj_t *attacker, const mobj_t *victim) {
 #endif
     const mobjtype_t *shot = weapon ? mobj_type(weapon->projectile_type) : NULL;
     if (!shot) return true;
-    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    unsigned armor = G_ArmorClass(victim);
     return !shot->blast.damage_factors || armor >= (unsigned)shot->blast.armor_classes ||
            shot->blast.damage_factors[armor] != 0;
 }
@@ -947,7 +947,7 @@ void P_ExplodeMissile(mobj_t *missile) {
 
 static int missile_damage(const mobj_t *missile, const mobj_t *victim) {
     const blastdef_t *blast = missile->info ? &missile->info->blast : NULL;
-    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    unsigned armor = G_ArmorClass(victim);
     int factor = blast && blast->damage_factors && armor < (unsigned)blast->armor_classes
                ? blast->damage_factors[armor] : 256;
     return (missile->missile.damage * factor) >> 8;
@@ -1028,7 +1028,7 @@ void A_Deploy(mobj_t *actor) {
  * table, then the game's rules (upgrades, armor, damage type, shields). */
 static int weapon_hit(mobj_t *attacker, const weapondef_t *weapon, mobj_t *victim, int divisor) {
     int damage = weapon_damage(attacker, weapon);
-    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    unsigned armor = G_ArmorClass(victim);
     if (armor < 3 && weapon->versus[armor]) damage = weapon->versus[armor];
     if (gameinfo->hit_damage && damage > 0) damage = gameinfo->hit_damage(attacker, weapon, victim, damage, divisor);
     else damage /= divisor;
@@ -1782,10 +1782,7 @@ static void tick_actor(mobj_t *u) {
             !P_IsAlly(u, enemy) &&
 #endif
             P_VisibleTo(u, enemy)) {
-            fixed2_t goal = fixed3_xy(enemy->core.position);
-#ifdef RTS_MODULE_WARCRAFT_2
-            goal = W2_AttackApproach(u, enemy, goal);
-#endif
+            fixed2_t goal = G_AttackApproach(u, enemy, fixed3_xy(enemy->core.position));
             if (!within_attack_range(u, enemy, mobj_attack_range(u, enemy)) &&
                 (!moving || !ivec2_equal(fixed2_cell(u->movement.goal), fixed2_cell(goal))))
                 moving = P_MoveUnitTo(map, u, goal);

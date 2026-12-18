@@ -71,24 +71,46 @@ void destroy_mission(void *ptr) {
 }
 
 static void repair(mobj_t *healer) {
-    /* 0x412f74: expanding squares, X then Y, air before ground. MBULLET row 7. */
+    /* EXP 0x41be6e visits expanding squares in X, Y, air, ground order.
+     * Rank each occupied cell once, preserving the first actor per layer. */
+    enum { RADIUS = 7, WIDTH = 2 * RADIUS + 1, MIN_CHARGE = 4, POWER = 36, RECOVERY = 50 };
     static const uint16_t factors[] = {256,128,128,128,128,256,128,128,0,512};
-    if (healer->ability_charge < 4 || healer->repair_wait || P_HasMoveOrder(healer)) return;
-    ivec2_t origin = DC_OccupiedPosition(healer);
-    for (int radius = 0; radius <= 7; ++radius)
-        for (int x = origin.x - radius; x <= origin.x + radius; ++x)
-            for (int y = origin.y - radius; y <= origin.y + radius; ++y)
-                for (int layer = 0; layer < 2; ++layer) {
-                    mobj_t *target = DC_Occupant((ivec2_t){x,y}, layer == 0, false);
-                    if (!target || !target->info || target->owner != healer->owner ||
-                        target->hp >= target->max_hp || target->info->armor_class >= 10) continue;
-                    int amount = 36 * factors[target->info->armor_class] / 256;
-                    if (amount > target->max_hp - target->hp) amount = target->max_hp - target->hp;
-                    target->hp += amount;
-                    healer->ability_charge = 0;
-                    healer->repair_wait = 50; /* 0x4133ca, native ticks. */
-                    return;
-                }
+    if (healer->ability_charge < MIN_CHARGE || healer->repair_wait || P_HasMoveOrder(healer)) {
+        return;
+    }
+    ivec2_t origin             = DC_OccupiedPosition(healer);
+    uint8_t seen[WIDTH][WIDTH] = {0};
+    int     best               = INT_MAX;
+    mobj_t *target             = NULL;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || (unit->traits & (MF_NOBLOCKMAP | MF_MISSILE | MF_LANDMINE))) {
+            continue;
+        }
+        ivec2_t delta = ivec2_sub(DC_OccupiedPosition(unit), origin);
+        int     x     = delta.x + RADIUS;
+        int     y     = delta.y + RADIUS;
+        int     layer = !(unit->traits & MF_FLY);
+        if ((unsigned)x >= WIDTH || (unsigned)y >= WIDTH || (seen[x][y] & (1u << layer))) {
+            continue;
+        }
+        seen[x][y] |= 1u << layer;
+        if (!unit->info || unit->owner != healer->owner || unit->hp >= unit->max_hp || G_ArmorClass(unit) >= GAMESTAT_MBULLET_COLS) {
+            continue;
+        }
+        int radius = abs(delta.x) > abs(delta.y) ? abs(delta.x) : abs(delta.y);
+        int rank   = ((radius * WIDTH + x) * WIDTH + y) * 2 + layer;
+        if (rank < best) {
+            target = unit;
+            best   = rank;
+        }
+    }
+    if (target) {
+        int amount = POWER * factors[G_ArmorClass(target)] / 256;
+        target->hp             += amount > target->max_hp - target->hp ? target->max_hp - target->hp : amount;
+        healer->ability_charge  = 0;
+        healer->repair_wait     = RECOVERY;
+    }
 }
 
 /* EXP 0x420a00 scans the edges in this order. The first visible
@@ -190,6 +212,9 @@ void        DC_TickIncome(void) {
             P_AddResource(&level, worker->team, 0, share);
         }
         vent->amount = vent->amount > take ? vent->amount - take : 0;
+        if (!vent->amount) {
+            G_GameMining(&level, worker, vent);
+        }
     }
 }
 

@@ -8478,3 +8478,39 @@ make test-dark-colony
 make test-dark-colony-campaign TEST_JOBS=4
 build/bin/tests/dark-colony/test_campaign --play=ALIEN11.MAP
 ```
+
+### Approaches, armor and the combined campaign suite
+
+**Reproduced.** A unit pursuing the Breed Pod on COUN08 asked for
+(15,66.3125). This intersects the edge of a blocked cell. The path
+finder resolved it to (15.5,65.5), inside the firing range. The mobile
+thinker then discarded the route because the two cell indices differed.
+On ticks 3153, 3156 and 3159 unit 44 was at the same fixed coordinates
+(2879064,5403032) and repeated the same request. The test in
+`test_campaign` checks the slot and the resolved firing point. The game
+keeps such a route only for stationary targets, with the original goal
+obstructed and the existing destination within weapon range. Warcraft II
+uses its own existing siege approach through the same hook.
+
+With no player input from the same five-second starting point on COUN08,
+a local native run of 230 additional game seconds took about 46.7 CPU
+seconds before this change and 3.8 afterwards. The final five-second
+sample had 78 queued orders and approximately 44000 node expansions per
+tick before the change, then zero queued orders and about 4300 expansions.
+These measurements include the resulting changes to the course of battle.
+
+**Confirmed.** EXP `vent_check` at 0x41b4ab switches worker types 6 and
+14 to 47 and 48 while extracting. Both deployed rows use MBULLET column
+6. The mobile column 5 receives ten times the damage from a class 1
+weapon. On D2PLAY05 the first AI Brozaar at (67,31) consequently died
+before a second purchase. Restoring the deployed class changed its HP
+at second 20 from 50 to 740 and the AI completed four purchases within
+five minutes. The test suite also checks the deployed class on a tapped
+vent and the income ratio of AI and AI+.
+
+The expanded ordinary-order suite combines 25 routes in `test_campaign`
+and individually selectable `--play` cases in `test-dark-colony-campaign`.
+The AERO01 route dispatches three starting scouts to separate hives and
+uses the resulting scripted reinforcements. The player has no city there.
+The order tests are native simulations. WASM startup coverage is measured
+separately. The original CW CD runtime remains unverified.

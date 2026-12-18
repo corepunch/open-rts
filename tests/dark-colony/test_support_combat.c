@@ -308,8 +308,10 @@ int main(void) {
     spawn(MT_ALIEN_MINDHIVE, 28, 28, 1);
     mobj_t *worker = spawn(MT_SLUG, 18, 19, 1);
     mobj_t *rival  = spawn(MT_GORREM, 15, 16, 0);
+    CHECK(G_ArmorClass(worker) != DC_ARMOR_EXTRACTOR);
     worker->harvest.target = 0;
     worker->harvest.phase  = HARVEST_PHASE_MINING;
+    CHECK(G_ArmorClass(worker) == DC_ARMOR_EXTRACTOR);
     CHECK(P_Deploy(scout) && !(scout->traits & MF_ATTACK) && scout->special.link == worker->id);
     CHECK(!P_Deploy(rival));
     DC_TickIncome();

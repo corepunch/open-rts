@@ -5,6 +5,10 @@
 /* Warcraft II's share of the engine's game hooks: orders only it has, the
  * state it adds to the lockstep checksum, and how it interrupts a unit. */
 
+fixed2_t    G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal) {
+    return W2_AttackApproach(unit, target, goal);
+}
+
 bool        w2_can_board(const mobj_t *passenger, const mobj_t *carrier) {
     (void)carrier;
     return mobjinfo[passenger->type_id].w2.domain == W2_DOMAIN_LAND;
