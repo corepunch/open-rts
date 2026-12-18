@@ -466,15 +466,21 @@ static bool mouse(menu_t *menu, const app_t *app, const SDL_Event *event) {
         cancel(menu);
         return true;
     }
-    /* a targeted click owns its release even if the pointer crossed
-     * onto the HUD. A new press always starts a fresh gesture. */
-    if (!menu->modal && left) {
-        bool captured = menu->lifted;
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* the next release belongs to the targeting click, even over the HUD */
+    if (!menu->modal && left && menu->lifted) {
         menu->lifted = false;
-        if (!down && captured) {
+        if (!down) {
             return true;
         }
-        if (down && menu->target && !visible_at(menu, menu->cursor)) {
+    }
+#endif
+    if (!menu->modal && left && !visible_at(menu, menu->cursor)) {
+        if (!down && menu->lifted) {
+            menu->lifted = false;
+            return true;
+        }
+        if (down && menu->target) {
             menuitem_t *item = menu->target;
             menu->target = NULL;
             menu->lifted = true;

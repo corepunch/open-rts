@@ -174,17 +174,18 @@ static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *un
             if (position_overlaps_reserved_goal(units, unit_count, self_index, at, unit_radius, order_id)) {
                 continue;
             }
-            int64_t d2     = fixed2_distance_squared64(at, wanted);
-            bool    nearer = d2 < best_d2;
+            int64_t d2 = fixed2_distance_squared64(at, wanted);
 #ifdef RTS_MODULE_WARCRAFT_2
             /* when two free cells are equally close to the click, enter
              * from the unit's own side instead of crossing the group. */
             if (d2 == best_d2 && cls == 1 && units && units[self_index]->move_only) {
                 fixed2_t start = fixed3_xy(units[self_index]->core.position);
-                nearer = fixed2_distance_squared64(at, start) < fixed2_distance_squared64(best, start);
+                if (fixed2_distance_squared64(at, start) < fixed2_distance_squared64(best, start)) {
+                    best = at;
+                }
             }
 #endif
-            if (nearer) {
+            if (d2 < best_d2) {
                 best_d2 = d2;
                 best    = at;
                 found   = true;
