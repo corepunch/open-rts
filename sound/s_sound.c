@@ -225,6 +225,11 @@ static bool make_room(const sfxinfo_t *sfx, const mobj_t *origin) {
 }
 
 static int start(const mobj_t *origin, bool positional, fvec2_t position, int id) {
+#ifdef RTS_ROLLBACK
+    if (net_replaying) {
+        return 0;
+    }
+#endif
     if (!initialized) return 0;
     id = resolve(id);
     sfxinfo_t *sfx = S_Sfx(id);

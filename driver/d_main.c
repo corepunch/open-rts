@@ -126,6 +126,15 @@ static struct {
     int *unit_count;
     spritecache_t *sprites;
     const char *data_root;
+#ifdef RTS_ROLLBACK
+    /* a selected recruit might not exist at the beginning of replay */
+    struct {
+        uint32_t id;
+        uint16_t type;
+        uint8_t  owner;
+    } selected[MAXCOMMANDUNITS];
+    int count;
+#endif
 } resync;
 
 static bool resync_save(void **data, size_t *length) {
@@ -133,11 +142,30 @@ static bool resync_save(void **data, size_t *length) {
 }
 
 static bool resync_load(const void *data, size_t length) {
+#ifdef RTS_ROLLBACK
+    resync.count = 0;
+    for (int i = 0; net_checkpoint && i < *resync.unit_count && resync.count < MAXCOMMANDUNITS; ++i) {
+        const mobj_t *unit = (*resync.units)[i];
+        if (P_MobjIsSelected(unit)) {
+            int index = resync.count++;
+            resync.selected[index].id    = unit->id;
+            resync.selected[index].type  = unit->type_id;
+            resync.selected[index].owner = unit->owner;
+        }
+    }
+#endif
     if (!G_ResyncLoad(data, length, resync.app, resync.ai, resync.hud)) return false;
     P_FreeMobjList(resync.objects);
     *resync.objects = P_ListMobjs();
     *resync.units = resync.objects->items;
     *resync.unit_count = resync.objects->count;
+#ifdef RTS_ROLLBACK
+    if (net_checkpoint) {
+        hudview.units      = *resync.units;
+        hudview.unit_count = *resync.unit_count;
+        return true;
+    }
+#endif
     R_InitSprites(resync.data_root, &level, *resync.units, *resync.unit_count, resync.sprites);
     return true;
 }
@@ -717,6 +745,11 @@ load_level:
                 !G_WriteDemoNote(&recording, gametic, 'N', "hold")) recording.failed = true;
             if (paused || playback.hold || (menuactive && !netgame)) {
                 ++gametic;
+#ifdef RTS_ROLLBACK
+                if (net_replaying) {
+                    continue;
+                }
+#endif
                 if (!playback.file) NetUpdate();
                 continue;
             }
@@ -771,6 +804,12 @@ load_level:
                     I_DriverLog("warning: failed to load produced unit sprite\n");
                 }
             }
+#ifdef RTS_ROLLBACK
+            if (net_replaying) {
+                ++gametic;
+                continue;
+            }
+#endif
             HU_Ticker(&hud_text, RTS_TICK_MS);
             HU_Ticker(&chat_text, RTS_TICK_MS / 1000.0f);
             if (hud) {
@@ -782,7 +821,28 @@ load_level:
             if (!playback.file) NetUpdate();
         }
         if (neterror[0]) break;
+#ifdef RTS_ROLLBACK
+        if (resync.count) {
+            for (int i = 0; i < resync.count; ++i) {
+                mobj_t *unit = P_MobjById(resync.selected[i].id);
+                if (unit && unit->type_id == resync.selected[i].type && unit->owner == resync.selected[i].owner && !unit->remove && unit->hp > 0 && (unit->traits & MF_SELECTABLE) && G_UnitCommandable(unit)) {
+                    P_MobjSetSelected(unit, true);
+                }
+            }
+            resync.count = 0;
+        }
+        net_replaying = false;
+#endif
         if (check_tics && gametic == check_tics) {
+#ifdef RTS_ROLLBACK
+            if (netgame && !D_Confirmed()) {
+                I_Delay(1);
+                continue;
+            }
+            if (netgame) {
+                printf("Network prediction: predicted=%d rollbacks=%d replayed=%d resyncs=%d\n", net_predicted, net_rollbacks, net_replayed, netresyncs);
+            }
+#endif
             printf("Network check: player=%d gametic=%d consistency=%08x\n",
                    consoleplayer + 1, gametic, G_Consistency());
             app.running = false;

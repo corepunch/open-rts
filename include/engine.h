@@ -1265,6 +1265,9 @@ _Static_assert(MAXPLAYERS <= MAXNETNODES, "one network node per player");
 typedef struct {
     uint32_t checksum;
     uint8_t retransmitfrom, starttic, player, numtics;
+#ifdef RTS_ROLLBACK
+    uint32_t first, ack, received, hash_tic;
+#endif
     ticcmd_t cmds[BACKUPTICS];
 } doomdata_t;
 
@@ -1303,6 +1306,22 @@ typedef struct {
     bool (*load)(const void *data, size_t length);
 } netresync_t;
 void D_SetNetResync(const netresync_t *handlers);
+#ifdef RTS_ROLLBACK
+extern bool net_replaying, net_checkpoint, net_waiting;
+extern int  net_rollbacks, net_predicted, net_replayed;
+
+uint32_t P_PlanSequence(void);
+void     P_RestorePlanSequence(uint32_t sequence);
+void     D_ClearHistory(int base);
+void     D_ReceiveInputs(int node, int player);
+void     D_ExchangeInputs(int elapsed);
+int      D_PredictTics(const netresync_t *handlers);
+bool     D_PlayInputs(const netresync_t *handlers);
+bool     D_Confirmed(void);
+bool     D_RestoreConfirmed(const netresync_t *handlers);
+bool     D_Desync(void);
+bool     D_DeferOutcome(void);
+#endif
 extern int netresyncs; /* Completed resyncs this game. */
 extern int nettics[MAXNETNODES];
 extern ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];

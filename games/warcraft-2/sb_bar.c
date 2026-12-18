@@ -956,10 +956,15 @@ static void draw_resources(const menu_t *menu, const menuitem_t *item, irect_t r
 static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     (void)item;
     const w2_mission_t *mission = level.mission;
-    if (netgame && mission && mission->waiting_for_result && !level.outcome) {
+    if (netgame && (net_waiting || (mission && mission->waiting_for_result && !level.outcome))) {
         /* the Russian CD uses CP866 for "Вы выбыли. Игра продолжается." */
         char caption[32];
         bool ru = w2_label_copy(STR_RANKS, 39, caption, sizeof(caption)) && !strcmp(caption, "\x90\xa0\xa7\xa3\xe0\xae\xac");
+        if (net_waiting) {
+            /* ожидание игрока */
+            draw_ink(rect.x + 2, rect.y + 2, ru ? "\x8e\xa6\xa8\xa4\xa0\xad\xa8\xa5\x20\xa8\xa3\xe0\xae\xaa\xa0\x2e\x2e\x2e" : "Waiting for player...");
+            return;
+        }
         draw_ink(rect.x + 2, rect.y + 2, ru ? "\x82\xeb \xa2\xeb\xa1\xeb\xab\xa8. \x88\xa3\xe0\xa0 \xaf\xe0\xae\xa4\xae\xab\xa6\xa0\xa5\xe2\xe1\xef." : "You are out. The match is still in progress.");
         return;
     }

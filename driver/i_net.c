@@ -99,6 +99,15 @@ static size_t encode(uint8_t *wire) {
     wire[4] = packet->retransmitfrom; wire[5] = packet->starttic;
     wire[6] = packet->player; wire[7] = packet->numtics;
     size_t size = 8;
+#ifdef RTS_ROLLBACK
+    if (packet->checksum & NCMD_RETRANSMIT) {
+        put32(wire + 8,  packet->first);
+        put32(wire + 12, packet->ack);
+        put32(wire + 16, packet->received);
+        put32(wire + 20, packet->hash_tic);
+        size = 24;
+    }
+#endif
     for (int i = 0; i < packet->numtics; ++i) {
         size += G_EncodeTiccmd(wire + size, &packet->cmds[i]);
     }
@@ -112,6 +121,18 @@ static bool decode(const uint8_t *wire, size_t size) {
     doomdata_t packet = { .checksum = get32(wire), .retransmitfrom = wire[4],
         .starttic = wire[5], .player = wire[6], .numtics = wire[7] };
     size_t offset = 8;
+#ifdef RTS_ROLLBACK
+    if (packet.checksum & NCMD_RETRANSMIT) {
+        if (size < 24 || packet.numtics != 1 || (packet.checksum & ~(NCMD_RETRANSMIT | NCMD_CHECKSUM))) {
+            return false;
+        }
+        packet.first    = get32(wire + 8);
+        packet.ack      = get32(wire + 12);
+        packet.received = get32(wire + 16);
+        packet.hash_tic = get32(wire + 20);
+        offset          = 24;
+    }
+#endif
     for (int i = 0; i < packet.numtics; ++i) {
         size_t used = G_DecodeTiccmd(wire + offset, size - offset, &packet.cmds[i]);
         if (!used) return false;
@@ -125,7 +146,12 @@ static bool decode(const uint8_t *wire, size_t size) {
 
 /* Session discovery is separate from Doom's tic protocol. The host relays
  * addressed tic packets so joiners only need one reachable UDP endpoint. */
-enum { SESSION_MAGIC = 0x4f525453, SESSION_VERSION = 9,
+enum { SESSION_MAGIC = 0x4f525453,
+#ifdef RTS_ROLLBACK
+       SESSION_VERSION = 10,
+#else
+       SESSION_VERSION = 9,
+#endif
        JOIN = 1, WELCOME, REJECT, DATA, DISCOVER, OFFER, LEAVE, LOBBY,
        GAME_LENGTH = 32, MAP_LENGTH = 512,
        SETUP_LENGTH = 64, CHOICE_LENGTH = 8, CHAT_LENGTH = NETCHAT_LENGTH, CHAT_LINES = 32,

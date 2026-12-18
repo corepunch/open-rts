@@ -16,6 +16,11 @@ static bool counts(const mobj_t *unit) {
 void G_EndLevel(outcome_t outcome) {
     if (level.outcome || outcome == OUTCOME_NONE) return;
     level.outcome = outcome;
+#ifdef RTS_ROLLBACK
+    if (netgame && D_DeferOutcome()) {
+        return;
+    }
+#endif
     G_ShowOutcome(outcome);
 }
 

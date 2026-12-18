@@ -1534,9 +1534,9 @@ bool          G_LoadExtra(const void *data, size_t size) {
     return true;
 }
 
-/* ── multiplayer: TCP create, join and lobby ───────────────────────────────
+/* ── multiplayer: UDP create, join and lobby ───────────────────────────────
  * Retail opens a connection list (modem, direct link, IPX) before create and
- * join. This build is TCP only, so Multiplayer opens create and join at once.
+ * join. This build uses UDP, so Multiplayer opens create and join at once.
  * A joined game waits in the shared lobby; the match starts when every player
  * has pressed Start. */
 
@@ -1795,7 +1795,7 @@ bool G_InitMenus(app_t *app, const char *root) {
 menu_t *G_ControlPanel(app_t *app, bool inlevel) {
     front_app = app;
     /* State 4 with byte 0x8127a calls 0x1201c, which opens network scene
-     * 3075. The TCP create/join page is that screen in this build. */
+     * 3075. The UDP create/join page is that screen in this build. */
     if (!inlevel && return_to_net) {
         return_to_net = false;
         open_engine_net();
