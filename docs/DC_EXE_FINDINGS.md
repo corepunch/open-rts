@@ -8832,6 +8832,8 @@ tool=build/movies/dc-compare
 map=SCENARIO/MPLAYER/D2PLAY01.MAP
 "$tool" --trace "$ROOT" "$map" 240 > /tmp/colony.trace
 "$tool" --trace "$OTHER" "$map" 240 /tmp/colony.trace
+"$tool" --krusty --trace "$ROOT" SCENARIO/HUMAN/HUMAN02.MAP 240 > /tmp/krusty.trace
+"$tool" --krusty --trace "$OTHER" SCENARIO/HUMAN/HUMAN02.MAP 240 /tmp/krusty.trace
 "$tool" --media "$ROOT"/AVI/*.AVI "$ROOT"/SOUND/*.WAV
 make test-dark-colony-campaign
 build/bin/tests/dark-colony/test_campaign --krusty --play=HUMAN05.MAP
