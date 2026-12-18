@@ -5,6 +5,7 @@
 static int  number;
 static bool orc;
 static bool soak;
+static int  budget = INT32_MAX;
 
 #define CHECK(c) RTS_CHECK(c, M_va("Warcraft II mission %d%c, line %d", number, orc ? 'o' : 'h', __LINE__), #c)
 
@@ -82,6 +83,12 @@ static int     orc_routes(const RtsGameModelConfig *config) {
     return 0;
 }
 
+/* a short --play budget also applies inside the scripted openings */
+static int     advance(RtsGameModel *model) {
+    CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+    return leveltime >= budget && !level.outcome ? 2 : 0;
+}
+
 /* play the opening through issued orders and the normal economy */
 static int     tutorial(RtsGameModel *model) {
     mobj_t *worker = completed(MT_PEASANT, 0);
@@ -93,7 +100,7 @@ static int     tutorial(RtsGameModel *model) {
         int price = 3 * mobjinfo[farm].w2.costs.resources[r] + mobjinfo[army].w2.costs.resources[r];
         CHECK(gather(worker, r));
         for (int t = 0; t < 18000 && stock[r] < price && !level.outcome; ++t) {
-            CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+            RTS_RUN(advance(model));
         }
         CHECK(stock[r] >= price);
     }
@@ -102,12 +109,12 @@ static int     tutorial(RtsGameModel *model) {
         ivec2_t site = {0};
         CHECK(W2_FindBuildSite(consoleplayer, type, &site) && G_ConstructOrder(worker, type, site));
         for (int t = 0; t < 3600 && worker->w2.build_phase && !level.outcome; ++t) {
-            CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+            RTS_RUN(advance(model));
         }
         CHECK(W2_Tally(consoleplayer)->buildings == i + 1);
     }
     for (int i = 0; i < W2_OBJECTIVE_PERIOD && !level.outcome; ++i) {
-        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+        RTS_RUN(advance(model));
     }
     CHECK(level.outcome == OUTCOME_VICTORY);
     printf("PASS: %s mission 1 won through harvesting and building in %d ticks\n", orc ? "Orc" : "Human", leveltime);
@@ -220,7 +227,7 @@ static int     escort(RtsGameModel *model) {
                 }
             }
         }
-        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+        RTS_RUN(advance(model));
     }
     CHECK(freed == captives && level.outcome == OUTCOME_VICTORY);
     printf("PASS: %s mission 2 won through a breach and rescue in %d ticks, %d freed, digest %08x\n", orc ? "Orc" : "Human", leveltime, freed, G_Consistency());
@@ -358,7 +365,7 @@ static int     oil_fields(RtsGameModel *model) {
                 CHECK(G_SelectedTiccmd(TC_ORDER, ships, size, fixed2_cell_center(point), 0));
             }
         }
-        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+        RTS_RUN(advance(model));
     }
     CHECK(next == count && completed(MT_HUMAN_SHIPYARD, 0) && completed(MT_HUMAN_OIL_PLATFORM, 3));
     CHECK(level.outcome == OUTCOME_VICTORY);
@@ -760,7 +767,7 @@ static int     islands(RtsGameModel *model) {
         }
         RTS_RUN(protect_home(&party, tic));
         RTS_RUN(advance_inland(&party, tic));
-        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+        RTS_RUN(advance(model));
     }
     CHECK(party.landed && level.outcome == OUTCOME_VICTORY);
     printf("PASS: %s mission 4 won through production, naval combat and a landing in %d ticks, digest %08x\n", orc ? "Orc" : "Human", leveltime, G_Consistency());
@@ -792,11 +799,195 @@ static int     chogall(RtsGameModel *model) {
                 RTS_RUN(command(&hero, 1, TC_MOVE, circle, NULL));
             }
         }
-        CHECK(rts_game_model_tick(model, RTS_TICK_MS));
+        RTS_RUN(advance(model));
     }
     CHECK(level.outcome == OUTCOME_VICTORY);
     printf("PASS: Orc mission 6 escorted Cho'gall to the circle in %d ticks, digest %08x\n", leveltime, G_Consistency());
     return 0;
+}
+
+/* the remaining scenarios share a player strategy. Attack-move towards
+ * known objectives, only selecting enemies when they become visible. */
+static int     campaign_turn(int tic) {
+    static const ivec2_t objectives[W2_LAST_LEVEL + 1][2] = {
+        [ 5] = {{111, 43}, { 36,105}}, [ 6] = {{ 19, 86}, { 87, 90}},
+        [ 7] = {{ 73, 73}, { 59,  2}}, [ 8] = {{ 15, 13}, { 76, 72}},
+        [ 9] = {{ 91, 90}, { 66, 22}}, [10] = {{112, 28}, { 40,  7}},
+        [11] = {{ 78, 10}, { 25,123}}, [12] = {{ 48, 19}, { 72, 22}},
+        [13] = {{ 53, 55}, { 61, 58}}, [14] = {{ 60, 38}, { 64,  9}},
+        [15] = {{  6,  5}, { 47, 13}}, [16] = {{ 71, 57}, { 89, 38}},
+        [17] = {{ 61, 13}, { 86, 63}}, [18] = {{ 13, 65}, { 62, 56}},
+        [19] = {{ 66, 48}, { 86,  6}}, [20] = {{ 70, 99}, { 24,  8}},
+        [21] = {{ 69, 86}, { 94,124}}, [22] = {{ 55, 68}, { 53, 20}},
+        [23] = {{ 63, 17}, { 10, 10}}, [24] = {{ 18, 51}, {115,  7}},
+        [25] = {{ 20, 83}, { 93, 92}}, [26] = {{ 26, 78}, { 28, 77}}
+    };
+    ivec2_t goal = objectives[number][orc];
+    CHECK(L_Contains(&level, goal.x, goal.y));
+    mobj_t *army[W2_MAX_UNITS];
+    mobj_t *fleet[W2_MAX_UNITS];
+    mobj_t *escort[W2_MAX_UNITS];
+    mobj_t *ship     = NULL;
+    mobj_t *builder  = NULL;
+    int     soldiers = 0;
+    int     ships    = 0;
+    int     rescued  = 0;
+    int     workers  = 0;
+    bool    building = false;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->owner != consoleplayer || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT) {
+            continue;
+        }
+        building |= unit->w2.build_phase != 0;
+        if (!(unit->traits & MF_MOBILE) || !(unit->traits & MF_SELECTABLE) || !G_UnitCommandable(unit)) {
+            continue;
+        }
+        int type = unit->type_id;
+        if (P_IsTransport(unit)) {
+            if (!ship || P_PassengerCount(unit)) {
+                ship = unit;
+            }
+        } else if (type == MT_PEASANT + orc) {
+            if (!unit->w2.build_phase) {
+                if (!builder || !unit->harvest.phase) {
+                    builder = unit;
+                }
+                if (!unit->harvest.phase) {
+                    gather(unit, workers % 3 == 2);
+                }
+            }
+            ++workers;
+        } else if (mobjinfo[type].w2.attributes & W2_HERO || (!orc && number == 10 && type == MT_ATTACK_PEASANT)) {
+            if (rescued < W2_MAX_UNITS) {
+                escort[rescued++] = unit;
+            }
+        } else if (unit->traits & MF_ATTACK) {
+            if (mobjinfo[type].w2.domain == W2_DOMAIN_SEA) {
+                if (ships < W2_MAX_UNITS) {
+                    fleet[ships++] = unit;
+                }
+            } else if (soldiers < W2_MAX_UNITS && !unit->transport.carrier) {
+                army[soldiers++] = unit;
+            }
+        }
+    }
+
+    w2_food_t food = w2_food(consoleplayer);
+    if (builder && !building) {
+        int site = 0;
+        if (!W2_OwnerHas(consoleplayer, MT_TOWN_HALL + orc)) {
+            site = MT_TOWN_HALL;
+        } else if (food.used + food.queued >= food.supply) {
+            site = MT_FARM;
+        } else if (!completed(MT_HUMAN_BARRACKS, 0)) {
+            site = MT_HUMAN_BARRACKS;
+        } else if (!completed(MT_ELVEN_LUMBER_MILL, 0)) {
+            site = MT_ELVEN_LUMBER_MILL;
+        } else if (!completed(MT_HUMAN_SHIPYARD, (number == 19 && !orc) ? 2 : (number == 21 && orc) ? 4 : 0)) {
+            site = MT_HUMAN_SHIPYARD;
+        }
+        ivec2_t cell;
+        if (site && afford(G_ModelProductByClassType(NULL, RTS_PRODUCT_BUILDING, site + orc)) && W2_FindBuildSite(consoleplayer, site + orc, &cell)) {
+            CHECK(G_ConstructOrder(builder, site + orc, cell));
+        }
+    }
+    if (!completed(MT_PEASANT, 5)) {
+        RTS_RUN(recruit(MT_PEASANT));
+    }
+    RTS_RUN(recruit(soldiers % 3 == 2 && completed(MT_ELVEN_LUMBER_MILL, 0) ? MT_ARCHER : MT_FOOTMAN));
+    RTS_RUN(recruit(MT_HUMAN_DESTROYER));
+
+    /* rescue Uther from the isolated northwest shore before sailing to
+     * the circle. An existing pickup persists until the ship docks. */
+    if (number == 9 && !orc) {
+        mobj_t *hero = completed(MT_UTHER_LIGHTBRINGER, 0);
+        if (hero && hero->transport.carrier) {
+            ship = P_MobjById(hero->transport.carrier);
+        }
+        if (hero && ship && !hero->transport.carrier && distance_to(hero, goal) > 40) {
+            RTS_RUN(command(&hero, 1, TC_BOARD, goal, ship));
+        }
+        if (hero && ship && hero->transport.boarded && !ship->transport.unloading) {
+            RTS_RUN(command(&ship, 1, TC_UNLOAD, (ivec2_t){73, 85}, NULL));
+        }
+        if (hero && !hero->transport.carrier && distance_to(hero, goal) <= 40) {
+            RTS_RUN(command(&hero, 1, TC_MOVE, goal, NULL));
+        }
+        return command(fleet, ships, TC_ATTACK, hero && hero->transport.boarded ? (ivec2_t){72, 74} : (ivec2_t){23, 25}, NULL);
+    }
+    if (number == 10 && !orc) {
+        RTS_RUN(command(escort, rescued, TC_MOVE, goal, NULL));
+        goal = (ivec2_t){111, 110};
+    }
+    if (number == 15 && !orc) {
+        if (tic < 2400) {
+            goal = (ivec2_t){15, 90};
+        } else if (tic < 7200) {
+            goal = (ivec2_t){70, 4};
+        }
+        RTS_RUN(command(escort, rescued, TC_MOVE, goal, NULL));
+    }
+    if (number == 15 && orc && !G_ModelHasActorType(NULL, consoleplayer, MT_GROM_HELLSCREAM)) {
+        goal = (ivec2_t){4, 38};
+    }
+    mobj_t *target = NULL;
+    for (thinker_t *th = thinkercap.next; soldiers && th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->owner == consoleplayer || unit->remove || unit->hp <= 0 || !P_VisibleToPlayer(unit) || !P_CanTarget(army[0], unit)) {
+            continue;
+        }
+        if (!target || distance_to(unit, goal) < distance_to(target, goal)) {
+            target = unit;
+        }
+    }
+    if (number == 19 && orc) {
+        return command(army, soldiers, TC_MOVE, goal, NULL);
+    }
+    RTS_RUN(command(fleet, ships, TC_ATTACK, goal, NULL));
+    return command(army, soldiers, TC_ATTACK, goal, target);
+}
+
+static int     orders(RtsGameModel *model) {
+    switch (number) {
+    case 1:
+        return tutorial(model);
+    case 2:
+        return escort(model);
+    case 3:
+        return oil_fields(model);
+    case 4:
+        return islands(model);
+    case 6:
+        if (orc) {
+            return chogall(model);
+        }
+        break;
+    }
+    while (!level.outcome) {
+        if (leveltime % 180 == 1) {
+            RTS_RUN(campaign_turn(leveltime));
+        }
+        RTS_RUN(advance(model));
+    }
+    return 0;
+}
+
+static int     play(const char *root) {
+    char path[1200];
+    CHECK(w2_extract_campaign_level(root, number, orc, path, sizeof(path)));
+    W2_SetCampaign(number, orc);
+    RtsGameModelConfig config = {.data_root = root, .map_path = path};
+    RtsGameModel      *model  = rts_game_model_create();
+    CHECK(model && rts_game_model_load(model, &config));
+    int         result = orders(model);
+    bool        won    = level.outcome == OUTCOME_VICTORY;
+    const char *status = won ? "victory" : level.outcome == OUTCOME_DEFEAT ? "defeat" : result == 2 ? "timeout" : "error";
+    printf("mission=%02d%c status=%s ticks=%d hash=%08x\n", number, orc ? 'o' : 'h', status, leveltime, G_Consistency());
+    M_ClearMenus();
+    rts_game_model_destroy(model);
+    CHECK(!remove(path));
+    return won && !result ? 0 : 1;
 }
 
 static mobj_t *add(int type, int x, int y) {
@@ -994,7 +1185,7 @@ static int     scenario(const char *root) {
         }
         RtsGameModel *model = rts_game_model_create();
         CHECK(model && rts_game_model_load(model, &config));
-        RTS_RUN(number == 1 ? tutorial(model) : number == 2 ? escort(model) : number == 3 ? oil_fields(model) : number == 4 ? islands(model) : chogall(model));
+        RTS_RUN(orders(model));
         M_ClearMenus();
         rts_game_model_destroy(model);
         W2_SetCampaign(number, orc);
@@ -1165,18 +1356,9 @@ static int     scenario(const char *root) {
     return 0;
 }
 
-int            main(int argc, char **argv) {
-    const char *root  = argc > 1 ? argv[1] : "data/WAR2";
-    char        dir[] = "/tmp/open-rts-war2-XXXXXX";
-    soak = argc > 2 && !strcmp(argv[2], "--soak");
-    CHECK(mkdtemp(dir) && !setenv("OPEN_RTS_USER_DIR", dir, 1));
-    app_t app = {.win = {640, 480}};
-    G_InitGame();
-    P_InitThinkers();
-    CHECK(M_Init(&app, root));
-    bool fleet = argc > 2 && !strcmp(argv[2], "--fleet");
-    int  last  = w2_expansion_strings() ? W2_LAST_LEVEL : W2_CAMPAIGN_LEVELS;
-    int  maps  = 0;
+static int     suite(const char *root, bool fleet) {
+    int last = w2_expansion_strings() ? W2_LAST_LEVEL : W2_CAMPAIGN_LEVELS;
+    int maps = 0;
     for (number = 1; number <= last; ++number) {
         for (int race = 0; race < 2; ++race) {
             orc = race != 0;
@@ -1192,11 +1374,40 @@ int            main(int argc, char **argv) {
             ++maps;
         }
     }
+    printf("PASS: %d real PUDs, opening state, rescues, mission data round trips and victory conditions\n", maps);
+    return 0;
+}
+
+int            main(int argc, char **argv) {
+    bool        single = argc > 1 && !strcmp(argv[1], "--play");
+    const char *root   = argc > 1 && !single ? argv[1] : "data/WAR2";
+    char        dir[]  = "/tmp/open-rts-war2-XXXXXX";
+    if (single) {
+        CHECK(argc == 3 || argc == 4);
+        const char *mission = argv[2];
+        CHECK(strlen(mission) == 3 && strspn(mission, "0123456789") == 2 && (mission[2] == 'h' || mission[2] == 'o'));
+        number = atoi(mission);
+        orc    = mission[2] == 'o';
+        CHECK(number >= 1 && number <= W2_LAST_LEVEL);
+        budget = 145000;
+        if (argc == 4) {
+            char *end;
+            long  ticks = strtol(argv[3], &end, 10);
+            CHECK(!*end && ticks > 0 && ticks <= INT32_MAX);
+            budget = (int)ticks;
+        }
+    }
+    soak = argc > 2 && !strcmp(argv[2], "--soak");
+    CHECK(mkdtemp(dir) && !setenv("OPEN_RTS_USER_DIR", dir, 1));
+    app_t app = {.win = {640, 480}};
+    G_InitGame();
+    P_InitThinkers();
+    CHECK(M_Init(&app, root));
+    int result = single ? play(root) : suite(root, argc > 2 && !strcmp(argv[2], "--fleet"));
     M_Shutdown();
     char profile[1200];
     M_PathJoin(profile, sizeof(profile), dir, "campaign.bin");
     remove(profile);
     CHECK(!rmdir(dir));
-    printf("PASS: %d real PUDs, opening state, rescues, mission data round trips and victory conditions\n", maps);
-    return 0;
+    return result;
 }
