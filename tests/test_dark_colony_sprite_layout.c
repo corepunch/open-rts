@@ -582,9 +582,20 @@ static int assert_exploiter_16_direction_states(void) {
 }
 
 static int assert_generated_mobj_table_coverage(void) {
-    if (game_info.mobj_type_count != NUMMOBJTYPES ||
-        game_info.mobjinfo != mobjinfo) {
-        return fail("generated mobj metadata covers every declared Dark Colony type");
+    /* the base game ends at the scout bomb. Council Wars extends all
+     * three tables only after the expansion object file has been read. */
+    if (game_info.mobjinfo != mobjinfo || game_info.mobj_type_count != MT_SCOUT_BOMB + 1 || game_info.mobj_type_count != MT_VATO || game_info.sprite_count != NUMSPRITES || game_info.state_count != NUMSTATES) {
+        return fail("base game object, sprite and state boundaries");
+    }
+    for (int type = MT_VATO; type < NUMMOBJTYPES; ++type) {
+        int state = mobjinfo[type].spawnstate;
+        if (state < NUMSTATES || state >= NUM_COUNCIL_STATES) {
+            return fail("Council Wars object without expansion spawn state");
+        }
+        int sprite = states[state].sprite;
+        if (sprite < NUMSPRITES || sprite >= NUM_COUNCIL_SPRITES || !sprnames[sprite] || !sprnames[sprite][0]) {
+            return fail("Council Wars spawn state without expansion sprite");
+        }
     }
     return 0;
 }
