@@ -287,6 +287,11 @@ $(eval $(call MODEL_TESTS_FOR_GAME,warcraft-2,$(W2_GAME_SOURCES),-DRTS_WORLD_Y_U
 $(eval $(call MODEL_TESTS_FOR_GAME,z,$(Z_GAME_SOURCES),-DRTS_WORLD_Y_UP=0,$(Z_SHARED_TEST_SOURCES)))
 $(eval $(call MODEL_TESTS_FOR_GAME,rustfront,$(RF_GAME_SOURCES),-DRTS_WORLD_Y_UP=0,$(RF_SHARED_TEST_SOURCES)))
 
+# allow external test drivers to run each case with an isolated user directory
+.PHONY: warcraft-2-checks
+warcraft-2-checks: $(BIN_DIR)/warcraft-2 $(warcraft-2_TEST_BINS)
+	@printf '%s\n' $(notdir $(warcraft-2_TEST_BINS)) > $(BIN_DIR)/tests/warcraft-2/tests.list
+
 # Rustfront's campaign played for real by a bot, one mission a case (games/rustfront/docs/CAMPAIGN.md).
 RF_CAMPAIGN_MISSIONS := $(foreach f,directorate clans concord,$(foreach n,1 2 3 4 5,$(f)-$(n)))
 .PHONY: test-rustfront-campaign
