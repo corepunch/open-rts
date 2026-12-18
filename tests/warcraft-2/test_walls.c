@@ -33,6 +33,40 @@ static void put_wall(int x, int y, uint16_t tile) {
 
 static fixed3_t at(int x, int y) { return fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x, y}), 0); }
 
+static int test_build(void) {
+    for (int race = 0; race < 2; ++race) {
+        fixture();
+        w2_walls_init(&level);
+        int     type    = MT_HUMAN_WALL + race;
+        mobj_t *builder = P_SpawnMobj(at(3, 5), MT_PEASANT + race);
+        CHECK(builder);
+        builder->owner = builder->team = 0;
+        builder->allegiance = ALLEGIANCE_PLAYER;
+        level.player_resources[0][0] = 60;
+        level.player_resources[0][1] = 30;
+        CHECK(!W2_Buildable(type));
+        netgame = true;
+        CHECK(W2_Buildable(type));
+        CHECK(!W2_SiteAllowed(0, builder->type_id, MT_ORC_WALL - race));
+        for (int x = 3; x <= 5; ++x) {
+            ivec2_t cell = {x, 4};
+            CHECK(W2_ConstructOrder(builder, type, cell));
+            for (int t = 0; t < 900 && !W2_WallAt(cell); ++t) {
+                P_Ticker();
+            }
+            CHECK(W2_WallRace(cell) == race + 1 && W2_WallHp(cell) == 40);
+            CHECK(!builder->w2.site && (builder->traits & MF_MOBILE));
+            CHECK(!W2_CanPlace(type, cell, builder));
+        }
+        CHECK(!level.player_resources[0][0] && !level.player_resources[0][1]);
+        CHECK(level.tile_ids[idx(4, 4)] == (race ? 0x990 : 0x890));
+        W2_HitWall((ivec2_t){4, 4}, 40);
+        CHECK(!level.blocked[idx(4, 4)] && level.tile_ids[idx(3, 4)] == (race ? 0xa0 : 0x90));
+        netgame = false;
+    }
+    return 0;
+}
+
 static int test_classify(void) {
     CHECK(w2_wall_tile(0x090) && w2_wall_tile(0x0b0) && w2_wall_tile(0x0a0) && w2_wall_tile(0x0c0));
     CHECK(w2_wall_tile(0x830) && w2_wall_tile(0x841) && !w2_wall_tile(0x842));
@@ -253,6 +287,7 @@ static int test_regions(void) {
 int main(void) {
     int failed = 0;
     failed += test_classify();
+    failed += test_build();
     failed += test_join_and_destroy();
     failed += test_neighbor_rejoin();
     failed += test_orc_and_damage();

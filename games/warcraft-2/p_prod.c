@@ -286,6 +286,9 @@ bool W2_OwnerHas(int owner, uint16_t type) {
 /* A structure without a catalog row (a wall) has no prerequisites; one with
  * a row is raised only by its own side's worker once the tree allows it. */
 bool W2_SiteAllowed(int owner, uint16_t builder, uint16_t type) {
+    if (!W2_Legacy() && (type == MT_HUMAN_WALL || type == MT_ORC_WALL)) {
+        return netgame && builder == (type == MT_HUMAN_WALL ? MT_PEASANT : MT_PEON);
+    }
     bool listed = false;
     for (int i = 0; i < product_count(); ++i) {
         const StaticProductDefinition *product = &W2_PRODUCTS[i];

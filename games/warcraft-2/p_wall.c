@@ -140,6 +140,26 @@ static void fix_neighbors(ivec2_t cell) {
     for (int i = 0; i < 4; ++i) fix_wall(ivec2_add(cell, offsets[i]));
 }
 
+/* after construction Stratagus replaces the temporary building with a
+ * terrain wall. Its occupied cell stays solid until the wall is breached. */
+void w2_finish_wall(mobj_t *site) {
+    ivec2_t cell = fixed2_cell(fixed3_xy(site->core.position));
+    if (!in_walls(cell)) {
+        w2_walls_init(&level);
+    }
+    if (!in_walls(cell)) {
+        w2_clear_footprint(cell.x, cell.y, (isize2_t){1, 1});
+        P_RemoveMobj(site);
+        return;
+    }
+    int index = L_Index(&level, cell.x, cell.y);
+    int race  = site->type_id == MT_HUMAN_WALL ? HUMAN : ORC;
+    set_hp(index, wall_max_hp());
+    level.tile_ids[index] = wall_tile_for(race, direction(cell, race), wall_hp[index]);
+    fix_neighbors(cell);
+    P_RemoveMobj(site);
+}
+
 /* CMap::RemoveWall: Value 0 picks the destroyed tile, then the field stops
  * being a wall and its neighbors re-join around the gap. */
 static void remove_wall(ivec2_t cell) {
