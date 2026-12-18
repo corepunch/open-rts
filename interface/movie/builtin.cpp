@@ -62,25 +62,45 @@ namespace {
     };
 
     int play(movie_t *movie, avi_t *avi, cinepak_t *cinepak, uint8_t *rgba) {
-        Mpeg4 mpeg;
-        unsigned tick = 0;
+        Mpeg4    mpeg;
+        unsigned tick    = 0;
+        uint64_t samples = 0;
+        bool     pending = false;
         for (;;) {
             const uint8_t *data;
             size_t size;
-            switch (AVI_Next(avi, &data, &size)) {
+            avi_packet_t packet = AVI_Next(avi, &data, &size);
+            // the Xvid muxer puts each PCM block after its picture. Read it before
+            // presenting that picture, without keeping a second video buffer.
+            if (pending && (packet == AVI_VIDEO || packet == AVI_END)) {
+                int status = Movie_Frame(movie, tick++);
+                if (status != MOVIE_NEXT) {
+                    return status;
+                }
+                pending = false;
+            }
+            switch (packet) {
             case AVI_AUDIO:
-                if (!Movie_QueuePCM(movie, data, size)) return MOVIE_ERROR;
+                if (!Movie_QueuePCM(movie, data, size)) {
+                    return MOVIE_ERROR;
+                }
+                samples += size;
                 break;
             case AVI_VIDEO: {
                 // A zero-size chunk holds the previous frame, including its skipped blocks.
-                if (size && !(cinepak ? Cinepak_Decode(cinepak, data, size, rgba) : mpeg.picture(data, size, rgba)))
+                if (!size && !tick) {
                     return MOVIE_ERROR;
-                if (!size && !tick) return MOVIE_ERROR;
-                int status = Movie_Frame(movie, tick++);
-                if (status != MOVIE_NEXT) return status;
+                }
+                if (size && !(cinepak ? Cinepak_Decode(cinepak, data, size, rgba) : mpeg.picture(data, size, rgba))) {
+                    return MOVIE_ERROR;
+                }
+                pending = true;
                 break;
             }
-            case AVI_END: return Movie_Finish(movie, tick);
+            case AVI_END: {
+                uint64_t audio_ticks = (samples + MOVIE_SAMPLES - 1) / MOVIE_SAMPLES;
+                return Movie_Finish(movie, audio_ticks > tick ? audio_ticks : tick);
+            }
             case AVI_ERROR: return MOVIE_ERROR;
             }
         }
