@@ -532,10 +532,19 @@ static int briefing_script(void) {
     CHECK(script.actions[1].slot == 3 && script.actions[1].unit == MT_COMMAND_CENTER - 1);
     CHECK(script.actions[3].op == SC_BRIEF_TRANSMISSION && script.actions[3].time == 26469);
     CHECK(!strncmp(script.strings + script.actions[3].text, "Adjutant Online", 15));
-    /* Through the menus: main, registry, campaign, Terran. */
+    /* the combined discs also ask for the edition and starting mission */
     menu_t *front = G_ControlPanel(&app, false);
     M_SetupNextMenu(front);
-    CHECK(!press(3) && !press(4) && !press(7) && M_MenuFind(currentmenu, 15));
+    CHECK(!press(3));
+    if(!M_MenuFind(currentmenu, 8)) {
+        CHECK(!press(6));
+    }
+    CHECK(!press(4) && !press(7));
+    const bool history = !M_MenuFind(currentmenu, 15);
+    if(history) {
+        CHECK(titled("Select starting mission:") && !press(1));
+    }
+    CHECK(M_MenuFind(currentmenu, 15));
     bool talking = true;
     CHECK(sc_briefing_slot(3, &talking) && !talking && !sc_briefing_slot(0, NULL));
     CHECK(!text(65526)[0]);
@@ -555,7 +564,9 @@ static int briefing_script(void) {
     sc_briefing_advance(1100); CHECK(sc_brief_voice_playing());
     currentmenu->escape(currentmenu);
     CHECK(!sc_brief_voice_playing());
-    CHECK(!press(7)); sc_briefing_advance(1100); CHECK(sc_brief_voice_playing());
+    CHECK(!press(7) && (!history || !press(1)) && M_MenuFind(currentmenu, 15));
+    sc_briefing_advance(1100);
+    CHECK(sc_brief_voice_playing());
     CHECK(!press(14) && !sc_brief_voice_playing());
     M_ClearMenus();
     S_Shutdown();
