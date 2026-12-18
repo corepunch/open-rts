@@ -455,6 +455,43 @@ Run `test_match --opening` for a two-process UDP match from one worker to
 surrender and `test_match --supply` for a paid queue waiting on a farm.
 Allow several minutes and set `SDL_VIDEODRIVER=dummy` for tests.
 
+#### Reproduce orders and network problems
+
+`make warcraft-2-checks` builds the game and writes a list of the current
+test binaries to `build/bin/tests/warcraft-2/tests.list`. Run the following
+from a working directory containing `data/WAR2`. The catalog also audits
+100 unit types and 19 spell definitions if `reference/wargus` is present.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+tests=build/bin/tests/warcraft-2
+"$tests/test_catalog"
+"$tests/test_orders"
+"$tests/test_transport"
+"$tests/test_random_orders" --seed 42 --orders 5000 --output build/orders.json --demo build/orders.ortsdemo
+build/bin/warcraft-2 --nosound --demo-check build/orders.ortsdemo
+"$tests/test_campaign" --play 26h 145000
+"$tests/test_stress" --players 4 --units 500 --ticks 300 --seed 571 --delay 0 --loss 0 --outage 0
+"$tests/test_stress" --players 4 --units 500 --ticks 300 --seed 571 --delay 50 --loss 10 --outage 2500
+```
+
+The seeded test sets up an EARS beach encounter and checks every tic
+against a second simulation interrupted by save and restore. On failure
+it tries up to 32 deletions of command blocks while retaining the failing
+condition. Keep the seed and order count alongside the demo. Demo playback
+checks commands, while repeating the seeded test also checks the restores.
+
+Compare the last confirmed hashes of both UDP runs. The stress fixture
+starts 2, 4 or 8 local processes on 3VS5.PUD. The number of fighters is
+the total across all seats. Delay is in milliseconds per direction. Loss
+is in percent and also enables duplicate packets. The optional
+`--endurance` raises the health of seven in eight fighters to keep the
+battle active. At 200 percent game speed, 216000 tics take at least one
+hour. The driver reports tics per second and peak resident memory per
+player. The native stress test runs without graphics.
+
+#### Naval scenarios and replays
+
 To focus on the two naval missions, run the following from the repository root
 after building the Warcraft II test binaries.
 
