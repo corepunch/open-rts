@@ -356,8 +356,12 @@ controls, configuration, library notices and tested disc layouts.
 ### Dark Colony
 
 An optional [combined installation with The Council Wars](docs/DC_COUNCIL_WARS.md)
-adds the Human and Gray expansion campaigns. The additional mission scripts
-and unit behavior are partially implemented.
+adds the Human and Gray expansion campaigns. With both games installed,
+`make test-dark-colony-campaign TEST_JOBS=8` exercises all 30 base
+missions, 14 tutorials and 16 expansion missions through victory. The
+tests use map knowledge and issue ordinary orders. See [coverage and
+limits](docs/DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
+for the separate debrief checks and remaining differences in the AI.
 
 Build with `make MOVIES=1 build/movies/bin/dark-colony` to play supported
 [AVI cutscenes](docs/DC_COUNCIL_WARS.md#movies) using the bundled CPU
