@@ -206,7 +206,12 @@ mobj_t         *W2_AcquireTarget(const mobj_t *attacker, bool react) {
     int     minimum = kind == W2_FX_ROCK || kind == W2_FX_BOLT ? 2 : kind == W2_FX_CANNON || kind == W2_FX_BIG_CANNON ? 1 : 0;
     mobj_t *best    = NULL;
     int     high    = 0;
-    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+    /* the query uses centres, the exact box test uses footprint corners */
+    w2_scan_t scan;
+    fixed2_t  center = fixed2_from_cell((ivec2_t){from.x, from.y});
+    int       span   = from.w > from.h ? from.w : from.h;
+    W2_Nearby(&scan, center, FIXED_FROM_INT(range + span + W2_TargetMargin()), 0, thinkercap.next);
+    for (thinker_t *th; (th = W2_Next(&scan));) {
         mobj_t *candidate = (mobj_t *)th;
         if (th->function != P_MobjThinker || candidate->type_id > W2_TYPE_COUNT || candidate->allegiance == ALLEGIANCE_NEUTRAL || !P_CanTarget(attacker, candidate)) {
             continue;

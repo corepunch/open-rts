@@ -1,5 +1,8 @@
 #include "engine.h"
 #include "p_nav.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 /* Locomotion and crowd handling shared by every game. The planner (p_nav.c)
  * only knows terrain; moving units are dealt with here, per tic:
@@ -145,7 +148,15 @@ static fixed2_t mobj_xy(const mobj_t *unit) {
 fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
     fixed2_t position = mobj_xy(unit), bend = {0, 0};
     fixed_t radius = P_MobjRadius(unit);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* a candidate fits inside look ahead and need sideways. The sum
+     * bounds either world axis for any normalized heading. */
+    w2_scan_t scan;
+    W2_Nearby(&scan, position, 2 * (radius + W2_MaxRadius() + FIXED_LIT(0.1)) + FIXED_LIT(1.2), 0, thinkercap.next);
+    for (thinker_t *th; (th = W2_Next(&scan));) {
+#else
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+#endif
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
         if (other == unit || !mover(other, false) || P_HarvesterDocked(other) ||
@@ -242,10 +253,18 @@ bool P_SteerProgress(const level_t *map, mobj_t *unit, bool moved) {
 }
 
 void P_SeparateUnits(const level_t *map) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_BeginScan();
+    fixed_t reach = 2 * W2_MaxRadius();
+#endif
     for (int iter = 0; iter < 3; ++iter) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        int slot = -1;
+#endif
         for (thinker_t *tha = thinkercap.next; tha != &thinkercap; tha = tha->next) {
             mobj_t *a = (mobj_t *)tha;
 #ifdef RTS_MODULE_WARCRAFT_2
+            ++slot;
             bool airborne = (a->traits & MF_FLY) != 0;
 #else
             bool airborne = false;
@@ -253,7 +272,13 @@ void P_SeparateUnits(const level_t *map) {
             if (!mover(a, airborne)) {
                 continue;
             }
+#ifdef RTS_MODULE_WARCRAFT_2
+            w2_scan_t scan;
+            W2_Nearby(&scan, mobj_xy(a), reach, slot + 1, tha->next);
+            for (thinker_t *thb; (thb = W2_Next(&scan));) {
+#else
             for (thinker_t *thb = tha->next; thb != &thinkercap; thb = thb->next) {
+#endif
                 mobj_t *b = (mobj_t *)thb;
                 if (!mover(b, airborne)) {
                     continue;
@@ -323,6 +348,11 @@ void P_SeparateUnits(const level_t *map) {
                     P_ClampToLevel(map, a);
                     a->core.momentum = fixed3_add(a->core.momentum,
                         fixed3_planar_displacement(before, a->core.position));
+#ifdef RTS_MODULE_WARCRAFT_2
+                    /* the push can bring later neighbours into reach mid-pass */
+                    W2_Relink(slot, tha);
+                    W2_Nearby(&scan, mobj_xy(a), reach, scan.slot + 1, thb->next);
+#endif
                 }
                 if (weight_b > 0 && (airborne || P_CheckPosition(map, b, separated_b))) {
                     fixed3_t before = b->core.position;
@@ -330,8 +360,14 @@ void P_SeparateUnits(const level_t *map) {
                     P_ClampToLevel(map, b);
                     b->core.momentum = fixed3_add(b->core.momentum,
                         fixed3_planar_displacement(before, b->core.position));
+#ifdef RTS_MODULE_WARCRAFT_2
+                    W2_Relink(scan.slot, thb);
+#endif
                 }
             }
         }
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_EndScan();
+#endif
 }

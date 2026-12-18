@@ -487,16 +487,19 @@ static int test_acquisition(void) {
                 int      size   = unit->info->footprint.w;
                 unit->core.position   = (fixed3_t){FIXED_FROM_INT(16) + size * (FIXED_ONE / 2), FIXED_FROM_INT(16) + size * (FIXED_ONE / 2), 0};
                 unit->waypoints.count = mode == 3 ? 2 : 0;
+                W2_BeginScan();
                 for (int y = 0; y < 32; ++y) {
                     for (int x = 0; x < 32; ++x) {
                         isize2_t foot = target->info->footprint;
                         target->core.position = (fixed3_t){FIXED_FROM_INT(x) + foot.w * (FIXED_ONE / 2), FIXED_FROM_INT(y) + foot.h * (FIXED_ONE / 2), 0};
+                        W2_Relink(1, &target->thinker);
                         part = (part ^ (W2_AcquireTarget(unit, mode != 0) == target)) * UINT32_C(16777619);
                         if (!mode && s < sizeof(ordered) / sizeof(*ordered)) {
                             range = (range ^ P_InAttackRange(unit, target)) * UINT32_C(16777619);
                         }
                     }
                 }
+                W2_EndScan();
                 hash  = (hash  ^ part)  * UINT32_C(16777619);
                 reach = (reach ^ range) * UINT32_C(16777619);
                 P_FreeThinkers();
@@ -512,6 +515,67 @@ static int test_acquisition(void) {
         }
     }
     puts("PASS: 131072 CD acquisition checks and 24576 range checks for direct orders");
+    return 0;
+}
+
+/* the first enemy on an equal score must win even when it occupies a
+ * later map cell. Exercise both ends of a mask word and the list fallback. */
+static int test_neighbours(void) {
+    open_field(128, 128);
+    mobj_t *archer = spawn(MT_ARCHER, 64, 64, 0);
+    for (int i = 1; i < 63; ++i) {
+        spawn(MT_GRUNT, i, 1, 1);
+    }
+    mobj_t *first  = spawn(MT_GRUNT, 67, 64, 1);
+    mobj_t *second = spawn(MT_GRUNT, 61, 64, 1);
+    CHECK(W2_AcquireTarget(archer, false) == first);
+    W2_BeginScan();
+    CHECK(W2_AcquireTarget(archer, false) == first);
+    first->core.position.x = FIXED_FROM_INT(90);
+    W2_Relink(63, &first->thinker);
+    CHECK(W2_AcquireTarget(archer, false) == second);
+    w2_scan_t scan;
+    W2_Nearby(&scan, fixed3_xy(second->core.position), FIXED_ONE, 65, &thinkercap);
+    CHECK(!W2_Next(&scan));
+    for (int i = 65; i <= MAXCOMMANDUNITS; ++i) {
+        spawn(MT_PEASANT, 1 + i % 120, 2 + i / 120, 0);
+    }
+    CHECK(W2_AcquireTarget(archer, false) == second);
+    W2_EndScan();
+    return 0;
+}
+
+/* compare all three push passes against the full list, including pushes
+ * across a band and across the first two mask words, on both planes */
+static int test_crowd(void) {
+    enum { COUNT = 130 };
+    fixed3_t positions[COUNT];
+    fixed3_t momentum[COUNT];
+    for (int pass = 0; pass < 2; ++pass) {
+        open_field(64, 64);
+        mobj_t *units[COUNT];
+        for (int i = 0; i < COUNT; ++i) {
+            mobj_t *unit = spawn(i % 3 ? MT_FOOTMAN : MT_GRYPHON_RIDER, 7 + i % 13, 7 + i / 13, 0);
+            unit->core.position.x += (i % 5) * (FIXED_ONE / 5);
+            unit->core.position.y -= (i % 4) * (FIXED_ONE / 4);
+            units[i] = unit;
+        }
+        if (pass) {
+            for (int i = COUNT; i <= MAXCOMMANDUNITS; ++i) {
+                spawn(MT_FARM, 50, 50, 0);
+            }
+        }
+        P_SeparateUnits(&level);
+        for (int i = 0; i < COUNT; ++i) {
+            if (pass) {
+                CHECK(fixed2_equal(fixed3_xy(positions[i]), fixed3_xy(units[i]->core.position)));
+                CHECK(fixed2_equal(fixed3_xy(momentum[i]), fixed3_xy(units[i]->core.momentum)));
+            } else {
+                positions[i] = units[i]->core.position;
+                momentum[i]  = units[i]->core.momentum;
+            }
+        }
+    }
     return 0;
 }
 
@@ -604,6 +668,8 @@ int        main(void) {
     RTS_RUN(test_alarm_area());
     RTS_RUN(test_defenders());
     RTS_RUN(test_acquisition());
+    RTS_RUN(test_neighbours());
+    RTS_RUN(test_crowd());
     RTS_RUN(test_orders_and_losses());
     RTS_RUN(test_cd_damage());
     P_FreeLevel(&level);
