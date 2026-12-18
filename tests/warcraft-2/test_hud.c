@@ -165,6 +165,43 @@ static const menuitem_t *training_slot(const menu_t *menu) {
     return NULL;
 }
 
+/* compare the real text and resource icons with and without a refusal.
+ * The clock crosses UINT32_MAX while the selection stays unchanged. */
+static int               prices(menu_t *menu, const menuitem_t *item, int error) {
+    uint8_t   blank[640 * 16];
+    uint8_t   cost[640 * 16];
+    uint8_t  *line  = screens[0].pixels + 464 * 640;
+    app_t    *app   = menu->app;
+    uint32_t  start = UINT32_MAX - 1000;
+    SDL_Event away  = {.motion = {.type = SDL_MOUSEMOTION, .x = 400,              .y = 240}};
+    SDL_Event over  = {.motion = {.type = SDL_MOUSEMOTION, .x = item->rect.x + 1, .y = item->rect.y + 1}};
+    CHECK(item->visible && item->enabled && item->tooltip);
+    app->ticks_ms = start;
+    M_MenuResponder(menu, app, &away);
+    M_MenuDrawer(menu);
+    memcpy(blank, line, sizeof(blank));
+    M_MenuResponder(menu, app, &over);
+    M_MenuDrawer(menu);
+    CHECK(M_MenuHover(menu) == item && memcmp(blank, line, sizeof(blank)));
+    memcpy(cost, line, sizeof(cost));
+    uint32_t before = G_Consistency();
+    w2_production_notice(error);
+    M_MenuDrawer(menu);
+    for (size_t i = 0; i < sizeof(cost); ++i) {
+        if (cost[i] != blank[i]) {
+            CHECK(line[i] == cost[i]);
+        }
+    }
+    M_MenuResponder(menu, app, &away);
+    app->ticks_ms = start + 4999;
+    M_MenuDrawer(menu);
+    CHECK(memcmp(blank, line, sizeof(blank)));
+    app->ticks_ms = start + 5000;
+    M_MenuDrawer(menu);
+    CHECK(!memcmp(blank, line, sizeof(blank)) && G_Consistency() == before);
+    return 0;
+}
+
 static void relist(mobjlist_t *units) {
     P_FreeMobjList(units);
     *units = P_ListMobjs();
@@ -192,6 +229,7 @@ static int test_research_buttons(menu_t *menu, mobjlist_t *units, mobj_t *worker
     CHECK(weapon->tooltip && !strcmp(weapon->tooltip, orc ? "Upgrade battle axe" : "Upgrade sword"));
     CHECK(shield->tooltip && !strcmp(shield->tooltip, "Upgrade shield"));
     RTS_RUN(test_button_frames(menu));
+    RTS_RUN(prices(menu, weapon, W2_NO_GOLD));
     int *stock = level.player_resources[consoleplayer];
     int gold = stock[0], lumber = stock[1];
     stock[0] = 1000;
@@ -235,6 +273,7 @@ static int test_research_buttons(menu_t *menu, mobjlist_t *units, mobj_t *worker
     }
     const menuitem_t *upgrade = command_slot(menu, 1);
     CHECK(upgrade->visible && upgrade->look[MS_NORMAL].cell == 66 && !strcmp(upgrade->tooltip, "Upgrade to keep"));
+    RTS_RUN(prices(menu, upgrade, W2_NO_OIL));
     P_MobjSetSelected(hall, false);
     stock[0] = gold;
     stock[1] = lumber;
@@ -273,6 +312,7 @@ static int test_construction_buttons(menu_t *menu, app_t *app, mobjlist_t *units
     M_MenuDrawer(menu);
     const menuitem_t *farm_button = command_slot(menu, 0);
     CHECK(farm_button->visible && farm_button->hotkey == SDLK_f && farm_button->look[MS_NORMAL].cell == (orc ? 39 : 38));
+    RTS_RUN(prices(menu, farm_button, W2_NO_WOOD));
     key.key.keysym.sym = SDLK_f;
     CHECK(t_hud_event(menu, app, units->items, units->count, &key));
     CHECK(menu->target == farm_button);

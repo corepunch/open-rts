@@ -3014,3 +3014,12 @@ archives and uses the existing C simulation.
   [air movement mask](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/unit/unittype.cpp#L609-L657) separates
   airborne occupants from buildings and ships. Open RTS uses its own
   navigation regions and fixed-point movement to implement these rules.
+
+### Warcraft II production notices (2026-12-18)
+
+[Wargus UI settings](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/ui.lua#L272)
+set the display interval to five seconds.
+[Stratagus message handling](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/ui/mainscr.cpp#L769-L780)
+converts it to milliseconds. Open RTS uses this interval for local
+production notices. The status bar gives hovered prices priority and
+derives a blocked delivery reason from the current queue.
