@@ -100,6 +100,12 @@ static bool launch(mobj_t *source, fixed3_t end, mobj_t *target, int drain) {
     shot->w2.fx.basic    = W2_BasicDamage(source);
     shot->w2.fx.piercing = W2_PiercingDamage(source);
     shot->w2.fx.mask     = stats->target_mask;
+    if (drain && !W2_Legacy()) {
+        shot->w2.cast.spell  = W2_SPELL_DEATH_COIL;
+        shot->missile.damage = drain;
+        shot->w2.fx.end      = end;
+        return true;
+    }
     if (def->bounces || !def->speed) {
         shot->w2.fx.end = end;
         return true;
@@ -439,7 +445,8 @@ void        A_W2_Effect(mobj_t *effect) {
                 ++effect->w2.fx.clock < def->frames) { pose(effect); return; }
             if (effect->w2.cast.spell == W2_SPELL_DEATH_COIL) {
                 mobj_t *victim = P_MobjById(effect->w2.fx.subject);
-                if (victim && (mobjinfo[victim->type_id].w2.attributes & W2_ORGANIC)) {
+                bool hostile = W2_Legacy() || (effect->target && victim && victim->allegiance != ALLEGIANCE_NEUTRAL && !P_IsAlly(effect->target, victim));
+                if (hostile && victim && (mobjinfo[victim->type_id].w2.attributes & W2_ORGANIC)) {
                     P_DamageMobj(victim, effect->target, effect->missile.damage);
                     if (effect->target && effect->target->hp > 0) {
                         effect->target->hp += effect->missile.damage;

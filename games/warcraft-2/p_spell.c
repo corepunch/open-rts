@@ -40,6 +40,13 @@ bool           W2_CanCast(const mobj_t *unit, w2_spell_id_t spell) {
     return false;
 }
 
+bool           W2_AutoAvailable(const mobj_t *unit, int spell) {
+    if (W2_Legacy() || !unit || unit->type_id > W2_TYPE_COUNT || unit->remove || unit->hp <= 0) {
+        return false;
+    }
+    return spell ? spell != W2_SPELL_RUNES && W2_CanCast(unit, spell) : mobjinfo[unit->type_id].w2.repair.auto_range > 0;
+}
+
 bool           w2_flame_shielded(const mobj_t *unit) {
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *fx = (const mobj_t *)th;
@@ -73,6 +80,98 @@ static bool    valid_target(const mobj_t *unit, int spell, const mobj_t *target)
     case W2_SPELL_FLAME_SHIELD:  return !(stats->flags & W2_AIR);
     default:                     return true;
     }
+}
+
+/* the position callback in spells.lua weighs the priority of neighbours
+ * within five tiles, subtracting friendly units from the score */
+static int     area_priority(const mobj_t *caster, const mobj_t *target) {
+    int score = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *near = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || near == caster || near->hp <= 0 || near->remove || near->type_id > W2_TYPE_COUNT || (near->traits & MF_NOBLOCKMAP) || near->allegiance == ALLEGIANCE_NEUTRAL || W2_Distance(target, near) > 5 || !P_VisibleTo(caster, near)) {
+            continue;
+        }
+        int priority = mobjinfo[near->type_id].w2.priority;
+        score += P_IsAlly(caster, near) ? -priority : priority;
+    }
+    return score > 20 ? score : 0;
+}
+
+bool           W2_AutoCast(mobj_t *caster, int spell, bool computer) {
+    if (!spell || !W2_AutoAvailable(caster, spell) || caster->w2.mana < w2_spells[spell].mana || caster->transport.boarded || caster->w2.cast.spell) {
+        return false;
+    }
+    const w2_spell_t *def    = &w2_spells[spell];
+    int               range  = spell == W2_SPELL_UNHOLY_ARMOR ? 9 : spell == W2_SPELL_DEMOLISH ? 6 : def->range;
+    bool              combat = false;
+    mobj_t           *best   = NULL;
+    int               high   = 0;
+    if (spell == W2_SPELL_EYE || spell == W2_SPELL_VISION) {
+        if (caster->attack.target || caster->w2.mana * 100 <= mobjinfo[caster->type_id].w2.mana.max * 99 || level.width < 2 || level.height < 2) {
+            return false;
+        }
+        fixed3_t at = caster->core.position;
+        if (spell == W2_SPELL_VISION) {
+            int x = 1 + W2_SyncRand() % (level.width - 1);
+            int y = 1 + W2_SyncRand() % (level.height - 1);
+            at = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x, y}), 0);
+        }
+        return W2_CastOrder(caster, spell, NULL, at);
+    }
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *target = (mobj_t *)th;
+        if (th->function != P_MobjThinker || target->remove || target->type_id > W2_TYPE_COUNT || (target->hp <= 0) != (spell == W2_SPELL_RAISE_DEAD) || !P_VisibleTo(caster, target)) {
+            continue;
+        }
+        int distance = W2_Distance(caster, target);
+        if (distance > range || !valid_target(caster, spell, target)) {
+            continue;
+        }
+        const w2_stats_t *stats    = &mobjinfo[target->type_id].w2;
+        bool              ally     = P_IsAlly(caster, target);
+        bool              enemy    = !ally && target->allegiance != ALLEGIANCE_NEUTRAL && !(target->traits & MF_NOBLOCKMAP);
+        bool              fighter  = !(stats->attributes & W2_COWARD);
+        bool              attacker = fighter && (target->attack.target || target->w2.ground.active || target->w2.cast.spell);
+        int               score    = 0;
+        if (enemy && (P_CanTarget(caster, target) || P_CanTarget(target, caster))) {
+            combat = true;
+        }
+        switch (spell) {
+        case W2_SPELL_HEAL:
+            if (ally && target->hp * 10 < target->max_hp * 9) {
+                score = target->max_hp - target->hp;
+            }
+            break;
+        case W2_SPELL_EXORCISM:     score = enemy ? target->hp : 0; break;
+        case W2_SPELL_BLOODLUST:    score = ally && attacker ? stats->priority + 1 : 0; break;
+        case W2_SPELL_UNHOLY_ARMOR: score = ally && attacker && !(stats->attributes & W2_VOLATILE) ? stats->points + 1 : 0; break;
+        case W2_SPELL_FLAME_SHIELD: score = ally && attacker && !w2_flame_shielded(target) ? stats->priority + 1 : 0; break;
+        case W2_SPELL_INVISIBILITY: score = ally && (computer ? stats->domain != W2_DOMAIN_LAND : stats->domain == W2_DOMAIN_AIR) ? stats->priority + 1 : 0; break;
+        case W2_SPELL_HASTE:        score = ally && fighter ? stats->priority + 1 : 0; break;
+        case W2_SPELL_SLOW:         score = enemy && fighter ? stats->speed + 1 : 0; break;
+        case W2_SPELL_POLYMORPH:    score = enemy && target->hp * 2 > target->max_hp ? target->hp : 0; break;
+        case W2_SPELL_DEATH_COIL:   score = enemy && (stats->attributes & W2_ORGANIC) ? target->hp : 0; break;
+        case W2_SPELL_RAISE_DEAD:   score = !(stats->flags & (W2_STRUCTURE | W2_SEA)) ? range + 1 - distance : 0; break;
+        case W2_SPELL_DEMOLISH:     score = enemy && distance <= def->range ? 1 : 0; break;
+        case W2_SPELL_WHIRLWIND:
+        case W2_SPELL_FIREBALL:
+        case W2_SPELL_BLIZZARD:
+        case W2_SPELL_DECAY:
+            if (enemy && (spell != W2_SPELL_WHIRLWIND || (stats->flags & W2_STRUCTURE))) {
+                score = area_priority(caster, target);
+            }
+            break;
+        default: break;
+        }
+        if (score > high) {
+            high = score;
+            best = target;
+        }
+    }
+    if (!best || (computer && spell == W2_SPELL_INVISIBILITY && combat) || (!combat && (spell == W2_SPELL_HASTE || spell == W2_SPELL_BLIZZARD || (computer && spell == W2_SPELL_SLOW)))) {
+        return false;
+    }
+    return W2_CastOrder(caster, spell, def->unit_target ? best : NULL, spell == W2_SPELL_DEMOLISH ? caster->core.position : best->core.position);
 }
 
 bool           W2_CastOrder(mobj_t *unit, w2_spell_id_t spell, mobj_t *target, fixed3_t position) {
@@ -123,7 +222,7 @@ static mobj_t *summon(mobj_t *unit, int type, fixed3_t at) {
     spawn->owner      = unit->owner;
     spawn->team       = unit->team;
     spawn->allegiance = unit->allegiance;
-    spawn->w2.ttl     = 255 * mobjinfo[type].w2.decay;
+    spawn->w2.ttl     = W2_Legacy() ? 255 * mobjinfo[type].w2.decay : type == MT_SKELETON ? 3600 : 765;
     W2_EnsureUnitSprite(type - 1);
     return spawn;
 }
@@ -137,6 +236,48 @@ static mobj_t *spell_effect(mobj_t *unit, int kind, fixed3_t at, int damage, int
         effect->w2.fx.mask    = W2_TARGET_LAND | W2_TARGET_SEA | W2_TARGET_AIR;
     }
     return effect;
+}
+
+/* Stratagus Spell_SpawnMissile distributes fifty points, nearest first.
+ * At most fifty victims can receive damage. Keep the next one to tell
+ * whether the last missile should take the remaining balance. */
+static void    death_coil(mobj_t *caster, ivec2_t center) {
+    enum { DAMAGE = 50 };
+    mobj_t *victims[DAMAGE + 1];
+    int     distances[DAMAGE + 1];
+    int     count = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT || (unit->traits & MF_NOBLOCKMAP) || unit->allegiance == ALLEGIANCE_NEUTRAL || P_IsAlly(caster, unit) || !(mobjinfo[unit->type_id].w2.attributes & W2_ORGANIC)) {
+            continue;
+        }
+        irect_t box = P_MobjCells(unit);
+        if (box.x > center.x + 2 || box.y > center.y + 2 || box.x + box.w <= center.x - 2 || box.y + box.h <= center.y - 2) {
+            continue;
+        }
+        int distance = W2_Distance(caster, unit);
+        int slot     = count;
+        while (slot && (distance < distances[slot - 1] || (distance == distances[slot - 1] && unit->id < victims[slot - 1]->id))) {
+            if (slot <= DAMAGE) {
+                victims[slot]   = victims[slot - 1];
+                distances[slot] = distances[slot - 1];
+            }
+            --slot;
+        }
+        if (slot <= DAMAGE) {
+            victims[slot]   = unit;
+            distances[slot] = distance;
+            if (count <= DAMAGE) {
+                ++count;
+            }
+        }
+    }
+    int left = DAMAGE;
+    for (int i = 0; i < count && left; ++i) {
+        int damage = i + 1 == count || victims[i]->hp > left ? left : victims[i]->hp;
+        w2_fire_projectile(caster, victims[i], damage);
+        left -= damage;
+    }
 }
 
 void           A_W2_Cast(mobj_t *unit) {
@@ -219,15 +360,20 @@ void           A_W2_Cast(mobj_t *unit) {
             if (th->function != P_MobjThinker || corpse->remove || corpse->hp > 0 || corpse->type_id > W2_TYPE_COUNT || (mobjinfo[corpse->type_id].w2.flags & (W2_STRUCTURE | W2_SEA))) {
                 continue;
             }
-            if (states[mobjinfo[corpse->type_id].seestate].steps && corpse->core.sprite_id != W2_CORPSE_SPRITE) {
+            if (W2_Legacy() && states[mobjinfo[corpse->type_id].seestate].steps && corpse->core.sprite_id != W2_CORPSE_SPRITE) {
                 continue;
             }
             ivec2_t cell = fixed2_cell(fixed3_xy(corpse->core.position));
             int     dx   = cell.x - centre.x;
             int     dy   = cell.y - centre.y;
-            if (dx * dx + dy * dy <= 36 && summon(unit, MT_SKELETON, corpse->core.position)) {
+            bool near = W2_Legacy() ? dx * dx + dy * dy <= 36 : abs(dx) <= 1 && abs(dy) <= 1;
+            if (near && summon(unit, MT_SKELETON, corpse->core.position)) {
                 P_RemoveMobj(corpse);
                 cost += price;
+                if (!W2_Legacy()) {
+                    spell_effect(unit, W2_FX_SPELL, at, 0, 0);
+                    break;
+                }
             }
         }
         success = cost > 0;
@@ -244,6 +390,10 @@ void           A_W2_Cast(mobj_t *unit) {
         break;
     }
     case W2_SPELL_DEATH_COIL: {
+        if (!W2_Legacy()) {
+            death_coil(unit, fixed2_cell(fixed3_xy(at)));
+            break;
+        }
         /* 0x39a84 scans both layers row by row. Sort the 5x5 candidates
          * by HP and heal immediately for the amount allocated at launch. */
         mobj_t *grid[50] = {0};
@@ -347,7 +497,8 @@ void           A_W2_Cast(mobj_t *unit) {
             spell_effect(unit, W2_FX_SPELL, at, 0, 0);
         }
     }
-    if (!success || !def->repeat || unit->w2.mana < cost) {
+    bool repeat = def->repeat || (!W2_Legacy() && spell == W2_SPELL_RAISE_DEAD);
+    if (!success || !repeat || unit->w2.mana < cost) {
         unit->w2.cast.spell = 0;
     }
 }
@@ -365,7 +516,18 @@ void           W2_TickSpells(mobj_t *unit) {
     }
     /* CD 0x43790 uses a separate clock per actor. Mana stops the clock
      * at full capacity. Berserkers count even while at full health. */
-    if (unit->type_id == MT_BERSERKER && W2_HasResearch(unit->owner, W2_UPGRADE_REGENERATION)) {
+    if (!W2_Legacy()) {
+        /* Stratagus increases enabled variables on whole game seconds */
+        if ((leveltime + 1) % RTS_TICRATE == 0) {
+            if (stats->mana.increase > 0 && unit->w2.mana < stats->mana.max) {
+                int mana = unit->w2.mana + stats->mana.increase;
+                unit->w2.mana = mana < stats->mana.max ? mana : stats->mana.max;
+            }
+            if ((leveltime + 1) % (2 * RTS_TICRATE) == 0 && unit->type_id == MT_BERSERKER && W2_HasResearch(unit->owner, W2_UPGRADE_REGENERATION) && unit->hp < unit->max_hp) {
+                ++unit->hp;
+            }
+        }
+    } else if (unit->type_id == MT_BERSERKER && W2_HasResearch(unit->owner, W2_UPGRADE_REGENERATION)) {
         if (++unit->w2.recovery >= 240) {
             unit->w2.recovery = 0;
             if (unit->hp < unit->max_hp) {
@@ -381,10 +543,10 @@ void           W2_TickSpells(mobj_t *unit) {
     if (stats->decay && unit->w2.ttl) {
         if (unit->w2.ttl > 0) {
             --unit->w2.ttl;
-        } else if (++unit->w2.ttl == 0) {
+        } else if (!W2_Legacy() || ++unit->w2.ttl == 0) {
             int armor = unit->w2.buffs[W2_BUFF_ARMOR];
             unit->w2.buffs[W2_BUFF_ARMOR] = 0;
-            P_DamageMobj(unit, NULL, 5);
+            P_DamageMobj(unit, NULL, W2_Legacy() ? 5 : 1);
             if (unit->hp <= 0) {
                 return;
             }
@@ -396,6 +558,15 @@ void           W2_TickSpells(mobj_t *unit) {
     }
     if (speed_changed) {
         unit->speed = unit->w2.buffs[W2_BUFF_HASTE] ? unit->info->speed * 2 : unit->w2.buffs[W2_BUFF_SLOW] ? unit->info->speed / 2 : unit->info->speed;
+    }
+    /* Stratagus checks idle automatic actions twice a second */
+    if (!W2_Legacy() && stats->spells[0] && (leveltime + unit->id) % (RTS_TICRATE / 2) == 0 && w2_idle(unit) && states[unit->core.state_id].group != W2_GROUP_ATTACK) {
+        for (int i = 0; i < 6 && stats->spells[i]; ++i) {
+            int spell = stats->spells[i];
+            if (W2_AutoEnabled(unit, spell) && W2_AutoCast(unit, spell, false)) {
+                break;
+            }
+        }
     }
     if (!unit->w2.cast.spell || states[unit->core.state_id].group == W2_GROUP_ATTACK) {
         return;
