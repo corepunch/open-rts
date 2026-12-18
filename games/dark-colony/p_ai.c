@@ -5,7 +5,7 @@
 
 /* both campaign and skirmish use the shared economy, combat and production
  * path. Passive guards must keep their authored waypoints until activated. */
-static int dc_ai_level(const level_t *map, int owner) {
+static int  dc_ai_level(const level_t *map, int owner)                                   {
     const dc_skirmish_t *setup = DC_LevelSkirmish(map);
     if ((unsigned)owner >= DC_PLAYER_COUNT || D_PlayerIsHuman(owner)) {
         return AI_LEVEL_NONE;
@@ -20,36 +20,39 @@ static int dc_ai_level(const level_t *map, int owner) {
     }
 }
 
-static int dc_ai_owned(int owner, int ui_id) {
+static int  dc_ai_owned(int owner, int ui_id)                                            {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
-    if (!product || owner < 0 || owner >= DC_PLAYER_COUNT) return 0;
+    if (!product || (unsigned)owner >= DC_PLAYER_COUNT) {
+        return 0;
+    }
     int actor_id = G_ModelActorIdForProduct(product);
-    int count = 0;
-    if (product->row_id >= 0 && product->row_id < 110)
-        count += level.purchases[owner][product->row_id].queued +
-                 level.purchases[owner][product->row_id].selected;
+    int count    = 0;
+    if ((unsigned)product->row_id < DC_DEPEND_ROWS) {
+        count += level.purchases[owner][product->row_id].queued + level.purchases[owner][product->row_id].selected;
+    }
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
         const mobj_t *actor = (const mobj_t *)th;
-        if (actor->owner != owner || actor->remove || actor->hp <= 0) continue;
-        if (DC_ProductActorMatches(actor->type_id, actor_id)) ++count;
-        if (product->product_class == RTS_PRODUCT_UNIT && actor->production &&
-            actor->production->queue_count > 0 &&
-            actor->production->product_class == RTS_PRODUCT_UNIT &&
-            actor->production->product_type == product->product_type)
+        if (th->function != P_MobjThinker || actor->owner != owner || actor->remove || actor->hp <= 0) {
+            continue;
+        }
+        if (DC_ProductActorMatches(actor->type_id, actor_id)) {
+            ++count;
+        }
+        if (product->product_class == RTS_PRODUCT_UNIT && actor->production && actor->production->queue_count > 0 && actor->production->product_class == RTS_PRODUCT_UNIT && actor->production->product_type == product->product_type) {
             count += actor->production->queue_count;
+        }
     }
     return count;
 }
 
 /* EXP.EXE done_troops, 0x4775f3. A high weight makes a class reach
  * saturation sooner. The first minimum in dependency order wins ties. */
-static int dc_ai_preferred(int owner, const uint8_t *weights) {
+static int  dc_ai_preferred(int owner, const uint8_t *weights)                           {
     static const int rows[2][4] = {
         {DC_UI_TROOPER, DC_UI_REAPER,  DC_UI_BARRAGER, DC_UI_SARGE},
         {DC_UI_GRAY,    DC_UI_SYDEMON, DC_UI_ATRIL,    DC_UI_GORREM}
     };
-    int race  = DC_PlayerRace(owner) == 1;
+    int race  = DC_PlayerRace(owner) == DC_RACE_GRAY;
     int best  = -1;
     int score = INT_MAX;
     for (int i = 0; i < 4; ++i) {
@@ -67,82 +70,145 @@ static int dc_ai_preferred(int owner, const uint8_t *weights) {
     return best;
 }
 
-static int dc_ai_can_purchase(const level_t *map, int owner, int ui_id) {
+static int  dc_ai_can_purchase(const level_t *map, int owner, int ui_id)                 {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
-    if (!product || product->faction != DC_PlayerRace(owner) ||
-        !G_ModelProductAvailable(NULL, owner, product)) return AI_BUY_BLOCKED;
-    if (product->product_class != RTS_PRODUCT_UPGRADE && !G_FindProducer(owner, product))
+    if (!product || product->faction != DC_PlayerRace(owner) || !G_ModelProductAvailable(NULL, owner, product)) {
         return AI_BUY_BLOCKED;
+    }
+    if (product->product_class != RTS_PRODUCT_UPGRADE && !G_FindProducer(owner, product)) {
+        return AI_BUY_BLOCKED;
+    }
     const uint8_t *weights = DC_ArmyWeights(map, owner);
-    if (weights && product->product_class == RTS_PRODUCT_UNIT && product->product_type >= 0 && product->product_type < 16) {
-        int type = product->product_type % 8;
-        if ((type == 0 || (type >= 2 && type <= 4)) && dc_ai_preferred(owner, weights) != ui_id) {
+    if (weights && product->product_class == RTS_PRODUCT_UNIT && (unsigned)product->product_type < DC_TYPE_EXO_CENTER) {
+        int type = product->product_type % DC_TYPE_GRAY;
+        if ((type == DC_TYPE_TROOPER || (type >= DC_TYPE_REAPER && type <= DC_TYPE_SARGE)) && dc_ai_preferred(owner, weights) != ui_id) {
             return AI_BUY_BLOCKED;
         }
     }
-    return map->player_resources[owner][0] < product->cost ?
-        AI_BUY_NEED_CREDITS : AI_BUY_OK;
+    return map->player_resources[owner][0] < product->cost ? AI_BUY_NEED_CREDITS : AI_BUY_OK;
 }
 
-static bool dc_ai_purchase(level_t *map, int owner, int ui_id) {
+static bool dc_ai_purchase(level_t *map, int owner, int ui_id)                           {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
-    if (!product || product->row_id < 0 || product->row_id >= 110) return false;
+    if (!product || (unsigned)product->row_id >= DC_DEPEND_ROWS) {
+        return false;
+    }
     int before = map->purchases[owner][product->row_id].selected;
     DC_SelectPurchase(owner, ui_id, false);
-    if (map->purchases[owner][product->row_id].selected <= before) return false;
+    if (map->purchases[owner][product->row_id].selected <= before) {
+        return false;
+    }
     DC_SubmitPurchases(owner);
     return true;
 }
 
-static bool dc_ai_is_base(const mobj_t *unit) {
-    return unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE &&
-           (unit->traits & MF_MOBILE) == 0 && unit->owner < DC_PLAYER_COUNT;
+static bool dc_ai_is_base(const mobj_t *unit)                                            {
+    return unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE && (unit->traits & MF_MOBILE) == 0 && unit->owner < DC_PLAYER_COUNT;
+}
+
+/* EXP 0x47c0fe tries a live vent on one of four draws. The alternative
+ * samples walkable cells. Bound attempts to one cycle of the random table. */
+static void dc_ai_scout(level_t *map, mobj_t *unit)                                      {
+    enum { VENT_DRAW = 4, DRAW_COUNT = 256 };
+    if (!(P_DC_Random() % VENT_DRAW)) {
+        const resourcevent_t *pick    = NULL;
+        unsigned              samples = 0;
+        for (int i = 0; i < map->resource_vent_count; ++i) {
+            const resourcevent_t *vent = &map->resource_vents[i];
+            if (vent->active && vent->amount > 0 && vent->rate > 0) {
+                ++samples;
+                if (P_DC_Random() % DRAW_COUNT < DRAW_COUNT / samples) {
+                    pick = vent;
+                }
+            }
+        }
+        if (pick) {
+            P_MoveUnitTo(map, unit, fixed2_cell_center(pick->cell));
+            return;
+        }
+    }
+    for (int i = 0; i < DRAW_COUNT / 2; ++i) {
+        int x = P_DC_Random() % map->width;
+        int y = P_DC_Random() % map->height;
+        if (L_IsWalkable(map, x, y)) {
+            P_MoveUnitTo(map, unit, fixed2_cell_center((ivec2_t){x, y}));
+            return;
+        }
+    }
 }
 
 /* scripted forces can be activated without a city. They have no
  * production rally or base for the ordinary wave planner. Leave patrols
  * intact and give unassigned attackers an objective. */
-static void dc_ai_raid(level_t *map, int owner, mobj_t *const *units, int count) {
-    if (DC_LevelSkirmish(map)) {
+static void dc_ai_raid(level_t *map, int owner, mobj_t *const *units, int count)         {
+    if (DC_LevelSkirmish(map) || (map->peace[owner] & DC_PLAYER_SIGHT)) {
         return;
     }
+    const mobj_t *eye    = NULL;
     const mobj_t *target = NULL;
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *unit = units[i];
+        if (unit->owner == owner && !unit->remove && unit->hp > 0) {
+            if (dc_ai_is_base(unit)) {
+                return;
+            }
+            eye = unit;
+        }
+    }
+    if (!eye) {
+        return;
+    }
     for (int i = 0; i < count; ++i) {
         const mobj_t *unit = units[i];
         if (unit->remove || unit->hp <= 0) {
             continue;
         }
-        if (unit->owner == owner && dc_ai_is_base(unit)) {
-            return;
-        }
-        if (unit->owner || !G_UnitHoldsSide(unit) || unit->capturable || (map->peace[owner] & UINT32_C(0x40000000))) {
+        if (unit->owner != DC_TEAM_PLAYER || !G_UnitHoldsSide(unit) || unit->capturable) {
             continue;
         }
-        if (!target || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED) {
+        /* fixed SCN installations can carry the mobile harvester trait */
+        bool fixed = unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED;
+        if (fixed || (!target && (!(unit->traits & MF_MOBILE) || P_VisibleTo(eye, unit)))) {
             target = unit;
         }
     }
-    if (!target) {
-        return;
-    }
+    mobj_t *scout = NULL;
     for (int i = 0; i < count; ++i) {
         mobj_t *unit = units[i];
-        if (unit->owner != owner || unit->remove || unit->hp <= 0 || unit->waypoints.count || unit->attack.target || P_HasMoveOrder(unit) || (unit->traits & (MF_MOBILE | MF_ATTACK)) != (MF_MOBILE | MF_ATTACK)) {
+        if (unit->owner != owner || unit->remove || unit->hp <= 0 || unit->waypoints.count || unit->attack.target || (unit->traits & (MF_MOBILE | MF_ATTACK)) != (MF_MOBILE | MF_ATTACK)) {
             continue;
         }
-        P_MoveUnitTo(map, unit, fixed3_xy(target->core.position));
+        if (!target) {
+            if (P_HasMoveOrder(unit)) {
+                return;
+            }
+            if (!scout || unit->speed > scout->speed) {
+                scout = unit;
+            }
+        } else if (!P_HasMoveOrder(unit)) {
+            P_MoveUnitTo(map, unit, fixed3_xy(target->core.position));
+        }
+    }
+    if (scout && map->width > 0 && map->height > 0) {
+        /* sample EXP ai_tick 0x424da1 on the shared think cadence */
+        enum { SLOT_CLOCKS = 4 };
+        int64_t slot   = (int64_t)leveltime * 1000 / (SLOT_CLOCKS * WORLD_CLOCK_MS * RTS_TICRATE);
+        int64_t before = ((int64_t)leveltime - AI_THINK_INTERVAL_TICKS) * 1000 / (SLOT_CLOCKS * WORLD_CLOCK_MS * RTS_TICRATE);
+        if (slot != before && (slot == 1 || (slot - 1) % DC_PLAYER_COUNT == owner)) {
+            dc_ai_scout(map, scout);
+        }
     }
 }
 
 static const AiGameInterface dc_ai_interface = {
-    .name = "dark-colony",
-    .features = AI_FEATURE_ALL,
+    .name         = "dark-colony",
+    .features     = AI_FEATURE_ALL,
     .player_level = dc_ai_level,
-    .owned = dc_ai_owned,
+    .owned        = dc_ai_owned,
     .can_purchase = dc_ai_can_purchase,
-    .purchase = dc_ai_purchase,
-    .is_base = dc_ai_is_base,
-    .tactics = dc_ai_raid,
+    .purchase     = dc_ai_purchase,
+    .is_base      = dc_ai_is_base,
+    .tactics      = dc_ai_raid,
 };
 
 const AiGameInterface *G_AiInterface(void) {
@@ -152,7 +218,10 @@ const AiGameInterface *G_AiInterface(void) {
 /* 0x401694/0x4016a0 set the owner's credit multiplier to 0x200 for AI+ and
  * 0x100 for AI; 0x412daa scales non-human owners' credits by it. */
 void DC_ApplyAiIncome(level_t *map, const dc_skirmish_t *setup) {
-    if (!map || !setup) return;
-    for (int i = 0; i < DC_PLAYER_COUNT; ++i)
+    if (!map || !setup) {
+        return;
+    }
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
         map->income_scale[i] = setup->players[i].type == DC_PLAYER_AI_PLUS ? 0x200 : 0;
+    }
 }

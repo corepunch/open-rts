@@ -141,7 +141,7 @@ static void    first_training(RtsGameModel *model, int race) {
     const char *map = race ? "SCENARIO/TEST/ATRAIN1.MAP" : "SCENARIO/TEST/HTRAIN1.MAP";
     load(model, map);
     tick(model, 1);
-    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = race ? 46 : 87});
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = race ? DC_UI_BROZAAR : DC_UI_EXPLOITER});
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     int sent = -1;
     for (int t = 0; t < 300 * RTS_TICRATE && G_LevelOutcome() == OUTCOME_NONE; ++t) {
@@ -211,11 +211,11 @@ static void    escort(RtsGameModel *model, int race) {
     const char *map = race ? "SCENARIO/TEST/ATRAIN2.MAP" : "SCENARIO/TEST/HTRAIN2.MAP";
     load(model, map);
     tick(model, 1);
-    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = race ? 41 : 80});
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = race ? DC_UI_WARFOLD : DC_UI_BARRACKS});
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     tick(model, 8 * RTS_TICRATE);
     for (int i = 0; i < 3; ++i) {
-        G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = race ? 48 : 89});
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = race ? DC_UI_GRAY : DC_UI_TROOPER});
     }
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     tick(model, 15 * RTS_TICRATE);
@@ -242,22 +242,26 @@ static void    buy(RtsGameModel *model, int product, int count) {
 
 /* ALIEN10 gives the player a dropship link and five stores, without a
  * producer. The commander can fund the first hive before block 0 expires. */
-static void    found_city(RtsGameModel *model) {
-    load(model, "SCENARIO/ALIEN/ALIEN10.MAP");
+static void    establish_hive(RtsGameModel *model) {
     tick(model, 32 * RTS_TICRATE);
     assert(!find_actor(0, MT_ALIEN_MINDHIVE) && level.player_resources[0][0] == 1500);
     move_force(MT_GRAY_COMMANDER, 124, 6, true);
     tick(model, 20 * RTS_TICRATE);
     assert(level.player_resources[0][0] == 5500);
-    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 205});
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = DC_UI_MIND_HIVE});
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     mobj_t *hive = find_actor(0, MT_ALIEN_MINDHIVE);
-    assert(hive && hive->core.state_id == S_BIOHIV_BUILD1 && !level.purchases[0][14].queued);
+    assert(hive && hive->core.state_id == S_BIOHIV_BUILD1 && !level.purchases[0][DC_DEPEND_MIND_HIVE].queued);
     assert(hive->core.position.x == 117 * FIXED_ONE && hive->core.position.y == 6 * FIXED_ONE + 15 * FIXED_ONE / 32);
-    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 205});
-    assert(level.player_resources[0][0] == 3500 && !level.purchases[0][14].selected);
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = DC_UI_MIND_HIVE});
+    assert(level.player_resources[0][0] == 3500 && !level.purchases[0][DC_DEPEND_MIND_HIVE].selected);
     tick(model, 12 * RTS_TICRATE);
-    buy(model, 46, 1);
+}
+
+static void    found_city(RtsGameModel *model) {
+    load(model, "SCENARIO/ALIEN/ALIEN10.MAP");
+    establish_hive(model);
+    buy(model, DC_UI_BROZAAR, 1);
     assert(find_actor(0, MT_SLUG));
     tick(model, 130 * RTS_TICRATE);
     assert(G_LevelOutcome() == OUTCOME_NONE && find_actor(0, MT_ALIEN_MINDHIVE));
@@ -269,7 +273,7 @@ static void    found_city(RtsGameModel *model) {
     fixed3_t site = center->core.position;
     P_DamageMobj(center, NULL, center->hp);
     level.player_resources[0][0] = 4000;
-    RtsGameCommand build = {.kind = RTS_GAME_COMMAND_ACTIVATE_UI_BUTTON, .data.activate_ui_button = {.ui_id = 206}};
+    RtsGameCommand build = {.kind = RTS_GAME_COMMAND_ACTIVATE_UI_BUTTON, .data.activate_ui_button = {.ui_id = DC_UI_EXO_CENTER}};
     assert(rts_game_model_command(model, &build));
     center = find_actor(0, MT_EXCOPOD);
     assert(center && center->core.state_id == S_EXCOPOD_BUILD1 && center->core.position.x == site.x && center->core.position.y == site.y);
@@ -307,8 +311,8 @@ static void    exercises(RtsGameModel *model, int race, int number) {
         tick(model, 50 * RTS_TICRATE);
     }
     if (number == 3) {
-        buy(model, race ? 42 : 81, 1);
-        buy(model, race ? 71 : 90, 8);
+        buy(model, race ? DC_UI_BREEDPOD : DC_UI_SCIPOD, 1);
+        buy(model, race ? DC_UI_SLOM : DC_UI_SENTINEL, 8);
         tick(model, 15 * RTS_TICRATE);
         int type = race ? MT_SLOM : MT_SENTINEL;
         for (int wave = 0; wave < 2; ++wave) {
@@ -333,16 +337,16 @@ static void    exercises(RtsGameModel *model, int race, int number) {
         }
         tick(model, 150 * RTS_TICRATE);
     } else if (number == 4) {
-        buy(model, race ? 43 : 82, 1);
-        buy(model, race ? 50 : 91, 1);
+        buy(model, race ? DC_UI_GENESAC : DC_UI_ROBOFTR, 1);
+        buy(model, race ? DC_UI_SYDEMON : DC_UI_REAPER, 1);
         const ivec2_t corridor[] = {{26, 34}, {38, 34}, {38, 25}, {27, 25}, {27, 17}, {39, 17}, {39, 8}, {34, 5}};
         for (unsigned i = 0; i < sizeof(corridor) / sizeof(*corridor) && !G_LevelOutcome(); ++i) {
             move_force(race ? MT_SY_DEMON : MT_REAPER, corridor[i].x, corridor[i].y, true);
             tick(model, 16 * RTS_TICRATE);
         }
     } else if (number == 5) {
-        buy(model, race ? 98 : 86, 1);
-        buy(model, race ? 51 : 93, 1);
+        buy(model, race ? DC_UI_GENEUPGRADE : DC_UI_ROBOFTR2, 1);
+        buy(model, race ? DC_UI_ATRIL : DC_UI_BARRAGER, 1);
         const ivec2_t attack[] = {{18, 37}, {20, 36}, {18, 31}, {19, 34}, {18, 37}, {19, 34}};
         for (unsigned i = 0; i < sizeof(attack) / sizeof(*attack) && !G_LevelOutcome(); ++i) {
             move_force(race ? MT_ATRIL : MT_THUNDERBOLT, attack[i].x, attack[i].y, false);
@@ -352,16 +356,16 @@ static void    exercises(RtsGameModel *model, int race, int number) {
             tick(model, 20 * RTS_TICRATE);
         }
     } else if (number == 6) {
-        buy(model, race ? 97 : 85, 1);
-        buy(model, race ? 49 : 92, 1);
+        buy(model, race ? DC_UI_PODUPGRADE : DC_UI_SCIPOD2, 1);
+        buy(model, race ? DC_UI_ORTU : DC_UI_OSPREY, 1);
         const ivec2_t flight[] = {{28, 7}, {4, 26}, {50, 50}};
         for (unsigned i = 0; i < sizeof(flight) / sizeof(*flight) && !G_LevelOutcome(); ++i) {
             move_force(race ? MT_ORTU : MT_SCOUT, flight[i].x, flight[i].y, true);
             tick(model, 30 * RTS_TICRATE);
         }
     } else if (number == 7) {
-        buy(model, race ? 44 : 83, 1);
-        buy(model, race ? 134 : 135, 2);
+        buy(model, race ? DC_UI_NEURHIVE : DC_UI_RSCHBAY, 1);
+        buy(model, race ? DC_UI_ZISP : DC_UI_MEDI_CRAFT, 2);
         move_force(race ? MT_ZISP : MT_MEDI_CRAFT, 6, 6, true);
         tick(model, 48 * RTS_TICRATE);
         const ivec2_t return_path[] = {{27, 5}, {42, 4}, {50, 4}, {56, 4}, {58, 14}, {58, 28}};
@@ -423,7 +427,7 @@ static void    rescue(RtsGameModel *model) {
                         }
                     }
                     G_RunTiccmd(0, &cmd);
-                    buy(model, 48, 3);
+                    buy(model, DC_UI_GRAY, 3);
                     tick(model, 10 * RTS_TICRATE);
                 } else {
                     move_force(missions[i].type, target.x, target.y, true);
@@ -456,7 +460,7 @@ static void    petrovent(RtsGameModel *model) {
             }
         }
         if (soldiers < 40 && level.player_resources[0][0] >= 350) {
-            G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 89});
+            G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = DC_UI_TROOPER});
             G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
         }
         if (seconds >= 30 && seconds % 20 == 0) {
@@ -657,6 +661,40 @@ static void    wildlife(RtsGameModel *model) {
     puts("PASS: COUN08 keeps the reachable firing position for a blocked city slot");
 }
 
+/* isolate a cityless raid from the ordinary base and guard controllers */
+static void    raid_vision(RtsGameModel *model) {
+    load(model, "SCENARIO/TEST/HTRAIN3.MAP");
+    tick(model, 11);
+    mobj_t *party[3] = {0};
+    int     count    = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap && count < 2; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function == P_MobjThinker && unit->team == 1 && unit->type_id == MT_GRND) {
+            party[count++] = unit;
+        }
+    }
+    assert(count == 2);
+    mobj_t *probe = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){50, 5}), 0), MT_TROOPER);
+    assert(probe);
+    DC_AssignTeam(probe, DC_TEAM_PLAYER);
+    party[2] = probe;
+    P_UpdateSight();
+    const AiGameInterface *ai = G_AiInterface();
+    assert(!P_VisibleTo(party[0], probe) && !P_HasMoveOrder(party[0]) && !P_HasMoveOrder(party[1]));
+    ai->tactics(&level, 1, party, 3);
+    assert(P_HasMoveOrder(party[0]) != P_HasMoveOrder(party[1]));
+    uint8_t draw = level.random_index;
+    ai->tactics(&level, 1, party, 3);
+    assert(level.random_index == draw);
+    P_ClearMove(party[0]);
+    P_ClearMove(party[1]);
+    level.sight.allies[1] |= DC_PLAYER_SIGHT;
+    assert(P_VisibleTo(party[0], probe));
+    ai->tactics(&level, 1, party, 3);
+    assert(P_HasMoveOrder(party[0]) && P_HasMoveOrder(party[1]) && level.random_index == draw);
+    puts("PASS: cityless raiders scout once, then use their own shared sight");
+}
+
 static void    trip_wire(RtsGameModel *model) {
     load(model, "SCENARIO/HUMAN/HUMAN01.MAP");
     tick(model, 1);
@@ -704,6 +742,9 @@ enum {
     RESERVES        = 8,
     EXPAND          = 16,
     SECOND_TIER     = 32,
+    VETERANS        = 64,
+    WALKERS         = 128,
+    SECOND_VENT     = 256,
 };
 
 typedef struct {
@@ -720,6 +761,7 @@ static const Offensive offensives[] = {
     {HUMAN,    4, "2",   430, 2070, EXPAND | INSPIRE | SECOND_TIER},
     {HUMAN,    5, "21",  270, 2750, RESEARCH | INSPIRE | RESERVES},
     {HUMAN,    7, "23",  345, 1950, RESEARCH | INSPIRE | EXPAND},
+    {HUMAN,    8, "32",  390, 3950, VETERANS | INSPIRE | EXPAND},
     {HUMAN,    9, "124", 240, 3675, RESEARCH | INSPIRE | EXPAND},
     {HUMAN,   10, "2",   270, 1100, RESEARCH},
     {HUMAN,   12, "21",  230, 2300, RESEARCH | INSPIRE | EXPAND},
@@ -729,11 +771,14 @@ static const Offensive offensives[] = {
     {ALIEN,    6, "2",   270, 1700, ASSAULT},
     {ALIEN,    7, "271", 270, 1900, RESEARCH | INSPIRE | EXPAND},
     {ALIEN,    8, "7",   555, 1300, RESERVES},
+    {ALIEN,   10, "1",   325, 2850, WALKERS | INSPIRE | EXPAND},
     {ALIEN,   11, "1",   390, 1550, RESERVES},
+    {ALIEN,   12, "72",  260, 3510, RESEARCH | INSPIRE | EXPAND | SECOND_VENT},
     {ALIEN,   13, "21",  195, 1650, ASSAULT},
     {ALIEN,   15, "421", 195, 1750, ASSAULT},
     {AERO,     1, "234",   0, 3100, ASSAULT},
     {AERO,     2, "234", 195, 1660, ASSAULT},
+    {AERO,     3, "23",   90, 3210, VETERANS | INSPIRE | EXPAND | SECOND_VENT},
     {AERO,     5, "23",  285, 2010, RESEARCH | INSPIRE | EXPAND},
     {AERO,     6, "217", 390, 2950, RESEARCH | INSPIRE | EXPAND},
     {AERO,     7, "243", 195, 1900, ASSAULT},
@@ -820,7 +865,7 @@ static void    meet_commander(int time) {
     }
 }
 
-static void    supply(const Offensive *plan, bool gray, int time, ivec2_t base) {
+static bool    supply(const Offensive *plan, bool gray, int time, ivec2_t base) {
     int targets[3] = {0};
     int count      = 0;
     for (int k = 0; k < level.resource_vent_count; ++k) {
@@ -861,9 +906,23 @@ static void    supply(const Offensive *plan, bool gray, int time, ivec2_t base) 
             G_RunTiccmd(0, &(ticcmd_t){.order = TC_HARVEST, .position = fixed3_from_fixed2(at, 0), .count = 1, .units = {unit->id}});
         }
     }
-    if (workers < count && time % 30 == 5 && time < plan->muster) {
-        commission(gray ? DC_UI_BROZAAR : DC_UI_EXPLOITER, 1);
+    bool second = (plan->orders & SECOND_VENT) && workers < 2;
+    if (workers < count && (time < plan->muster || second)) {
+        if (second && gray) {
+            const StaticProductDefinition *brozaar = G_ModelProductByUIId(NULL, DC_UI_BROZAAR);
+            assert(brozaar);
+            if (!(time % 10) && level.player_resources[0][0] >= brozaar->cost) {
+                commission(DC_UI_BROZAAR, 1);
+            }
+            return false;
+        }
+        if (time % 30 == 5) {
+            commission(gray ? DC_UI_BROZAAR : DC_UI_EXPLOITER, 1);
+        } else if (second) {
+            return false;
+        }
     }
+    return true;
 }
 
 static void    economy(const Offensive *plan, bool gray, int time, int *vent, ivec2_t base, int infantry, int fighters) {
@@ -878,7 +937,9 @@ static void    economy(const Offensive *plan, bool gray, int time, int *vent, iv
         }
     }
     if ((plan->orders & EXPAND) && base.x) {
-        supply(plan, gray, time, base);
+        if (!supply(plan, gray, time, base)) {
+            return;
+        }
     } else if (worker && base.x) {
         if (*vent < 0 || !P_VentYields(&level.resource_vents[*vent])) {
             int best = INT_MAX;
@@ -914,7 +975,36 @@ static void    economy(const Offensive *plan, bool gray, int time, int *vent, iv
             return;
         }
     }
-    if (plan->series == COUNCIL && plan->number == 7) {
+    if (plan->orders & (VETERANS | WALKERS)) {
+        /* switch to ranged reinforcements when melee units can no
+         * longer reach the last slot of the enemy city */
+        if (plan->series == ALIEN && plan->number == 10 && time >= 1000 && !find_actor(1, MT_EXCOPOD)) {
+            if (!(time % 15)) {
+                commission(DC_UI_GRAY, 4);
+            }
+            return;
+        }
+        static const int infantry_tech[][6] = {
+            {DC_UI_SCIPOD,   DC_UI_SCIPOD2,    DC_UI_TROOPER_WEAPON, DC_UI_TROOPER_ARMOR, DC_UI_TROOPER_WEAPON_2, DC_UI_TROOPER_ARMOR_2},
+            {DC_UI_BREEDPOD, DC_UI_PODUPGRADE, DC_UI_GRAY_WEAPON,    DC_UI_GRAY_ARMOR,    DC_UI_GRAY_WEAPON_2,    DC_UI_GRAY_ARMOR_2}
+        };
+        static const int walkers[] = {DC_UI_BREEDPOD, DC_UI_GENESAC, DC_UI_SY_DEMON_WEAPON, DC_UI_SY_DEMON_ARMOR, DC_UI_PODUPGRADE, DC_UI_SY_DEMON_WEAPON_2, DC_UI_SY_DEMON_ARMOR_2};
+        const int       *tech      = plan->orders & WALKERS ? walkers : infantry_tech[gray];
+        size_t           steps     = plan->orders & WALKERS ? sizeof(walkers) / sizeof(*walkers) : sizeof(infantry_tech[0]) / sizeof(int);
+        for (size_t i = 0; i < steps; ++i) {
+            const StaticProductDefinition *item = G_ModelProductByUIId(NULL, tech[i]);
+            assert(item);
+            if (G_ModelProductAvailable(NULL, 0, item) && !DC_PrerequisiteMet(0, item->row_id)) {
+                commission(tech[i], 1);
+                if (G_ModelProductAvailable(NULL, 0, item)) {
+                    return;
+                }
+            }
+        }
+        if (fighters < 110) {
+            commission(plan->orders & WALKERS ? DC_UI_SYDEMON : gray ? DC_UI_GRAY : DC_UI_TROOPER, 5);
+        }
+    } else if (plan->series == COUNCIL && plan->number == 7) {
         if (fighters < 100) {
             commission(DC_UI_SYDEMON, 10);
         }
@@ -998,7 +1088,11 @@ static void    discover_hives(RtsGameModel *model) {
 
 static void    offensive(RtsGameModel *model, const Offensive *plan, const char *path) {
     load(model, path);
-    tick(model, 5 * RTS_TICRATE);
+    if (plan->series == ALIEN && plan->number == 10) {
+        establish_hive(model);
+    } else {
+        tick(model, 5 * RTS_TICRATE);
+    }
     if (plan->series == AERO && plan->number == 1) {
         discover_hives(model);
         return;
@@ -1065,6 +1159,16 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
                 position_squad(-1, time % 120 ? (ivec2_t){4, 30} : (ivec2_t){6, 34}, true, true);
             }
         }
+        if (plan->series == HUMAN && plan->number == 8 && (time == 25 || time == 50 || time == 70)) {
+            static const ivec2_t pickup[] = {{88, 30}, {51, 25}, {39, 20}, {59, 15}, {76, 5}, {88, 5}, {13, 66}};
+            unsigned             index    = 0;
+            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+                mobj_t *unit = (mobj_t *)th;
+                if (th->function == P_MobjThinker && !unit->team && !unit->remove && unit->hp > 0 && (unit->type_id == MT_MEDI_CRAFT || unit->type_id == MT_SCOUT)) {
+                    single_order(unit, pickup[index++ % (sizeof(pickup) / sizeof(*pickup))], true);
+                }
+            }
+        }
         if (stores && !time) {
             position_squad(DC_TYPE_ORTU, (ivec2_t){8, 92}, true, false);
         }
@@ -1086,7 +1190,8 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
             for (const char *team = plan->targets; *team; ++team) {
                 mobj_t *target = targets[*team - '0'];
                 if (target) {
-                    position_squad(-1, DC_OccupiedPosition(target), false, plan->orders & BRING_COMMANDER);
+                    bool finish = plan->series == ALIEN && plan->number == 10 && time >= 1000 && !find_actor(1, MT_EXCOPOD);
+                    position_squad(-1, DC_OccupiedPosition(target), false, finish || (plan->orders & BRING_COMMANDER));
                     break;
                 }
             }
@@ -1126,6 +1231,7 @@ int main(int argc, char **argv) {
     objectives(model);
     openings(model);
     script_progress(model);
+    raid_vision(model);
     trip_wire(model);
     wildlife(model);
     found_city(model);

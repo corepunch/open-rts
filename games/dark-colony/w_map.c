@@ -210,24 +210,31 @@ const char *DC_PlayerName(int player) {
 
 static void alliances(level_t *map) {
     for (int a = 0; a < DC_PLAYER_COUNT; ++a) {
-        map->peace[a] = map->sight.allies[a] = UINT32_C(0x40000000) >> a;
+        map->peace[a] = map->sight.allies[a] = DC_PLAYER_SIGHT >> a;
         for (int b = 0; b < DC_PLAYER_COUNT; ++b) {
             bool peace = (map->alliance_offers[0][a] & (1u << b)) &&
                          (map->alliance_offers[0][b] & (1u << a));
             bool vision = (map->alliance_offers[1][a] & (1u << b)) &&
                           (map->alliance_offers[1][b] & (1u << a));
-            if (peace) map->peace[a] |= UINT32_C(0x40000000) >> b;
-            if (vision) map->sight.allies[a] |= UINT32_C(0x40000000) >> b;
+            if (peace) {
+                map->peace[a] |= DC_PLAYER_SIGHT >> b;
+            }
+            if (vision) {
+                map->sight.allies[a] |= DC_PLAYER_SIGHT >> b;
+            }
         }
     }
 }
 
 void DC_InitAlliances(level_t *map) {
-    for (int a = 0; a < DC_PLAYER_COUNT; ++a)
-        for (int b = 0; b < DC_PLAYER_COUNT; ++b)
-            if (map->sight.allies[a] & (UINT32_C(0x40000000) >> b))
+    for (int a = 0; a < DC_PLAYER_COUNT; ++a) {
+        for (int b = 0; b < DC_PLAYER_COUNT; ++b) {
+            if (map->sight.allies[a] & (DC_PLAYER_SIGHT >> b)) {
                 map->alliance_offers[0][a] |= 1u << b;
-    for (int a = 0; a < DC_PLAYER_COUNT; ++a) map->alliance_offers[1][a] = 1u << a;
+            }
+        }
+        map->alliance_offers[1][a] = 1u << a;
+    }
     alliances(map);
 }
 
@@ -611,9 +618,11 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
                 out->upgrades[type][team].weapon = info->upgrades[row].weapon;
                 out->upgrades[type][team].armor = info->upgrades[row].armor;
             }
-            for (int i = 0; i < info->allies_count && i < DC_PLAYER_COUNT; ++i)
-                if (info->allies[i] == 1)
-                    out->sight.allies[team] |= UINT32_C(0x40000000) >> i;
+            for (int i = 0; i < info->allies_count && i < DC_PLAYER_COUNT; ++i) {
+                if (info->allies[i] == 1) {
+                    out->sight.allies[team] |= DC_PLAYER_SIGHT >> i;
+                }
+            }
         }
         for (int i = 0; i < scenario->team_count && i < DC_PLAYER_COUNT; ++i)
             out->player_resources[i][0] = scenario->teams[i].money;
@@ -700,7 +709,7 @@ static bool team_city_anchor(const ScenarioTeam *team, ivec2_t *anchor) {
 void DC_AssignTeam(mobj_t *unit, int team) {
     unit->owner      = (uint8_t)team;
     unit->team       = (uint8_t)team;
-    unit->allegiance = !team ? ALLEGIANCE_PLAYER : (level.peace[0] & (UINT32_C(0x40000000) >> team)) ? ALLEGIANCE_ALLIED : ALLEGIANCE_ENEMY;
+    unit->allegiance = !team ? ALLEGIANCE_PLAYER : (level.peace[0] & (DC_PLAYER_SIGHT >> team)) ? ALLEGIANCE_ALLIED : ALLEGIANCE_ENEMY;
 }
 
 typedef struct {

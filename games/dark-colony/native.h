@@ -12,6 +12,14 @@ enum {
 };
 
 enum {
+    DC_RACE_HUMAN = 0,
+    DC_RACE_GRAY  = 1,
+};
+
+/* each seat occupies the next lower bit in the sight and peace masks */
+enum { DC_PLAYER_SIGHT = 0x40000000 };
+
+enum {
     DC_CAPTURE_NONE   = 0,
     DC_CAPTURE_UNIT   = 1,
     DC_CAPTURE_CREDIT = 2,
@@ -134,43 +142,50 @@ enum {
 
 enum {
     /* button IDs in MAINE for the DEPEND rows */
-    DC_UI_WARFOLD        =  41,
-    DC_UI_BREEDPOD       =  42,
-    DC_UI_GENESAC        =  43,
-    DC_UI_BROZAAR        =  46,
-    DC_UI_XENOWORT       =  47,
-    DC_UI_GRAY           =  48,
-    DC_UI_SYDEMON        =  50,
-    DC_UI_ATRIL          =  51,
-    DC_UI_GORREM         =  52,
-    DC_UI_GRAY_WEAPON    =  56,
-    DC_UI_SLOM           =  71,
-    DC_UI_BARRACKS       =  80,
-    DC_UI_SCIPOD         =  81,
-    DC_UI_ROBOFTR        =  82,
-    DC_UI_SCIPOD2        =  85,
-    DC_UI_ROBOFTR2       =  86,
-    DC_UI_EXPLOITER      =  87,
-    DC_UI_FIRESTORM      =  88,
-    DC_UI_TROOPER        =  89,
-    DC_UI_SENTINEL       =  90,
-    DC_UI_REAPER         =  91,
-    DC_UI_BARRAGER       =  93,
-    DC_UI_SARGE          =  94,
-    DC_UI_PODUPGRADE     =  97,
-    DC_UI_GENEUPGRADE    =  98,
-    DC_UI_GRAY_ARMOR     =  99,
-    DC_UI_TROOPER_WEAPON = 110,
-    DC_UI_TROOPER_ARMOR  = 112,
-    DC_UI_MIND_HIVE      = 205,
-    DC_UI_EXO_CENTER     = 206,
-};
-
-enum {
-    DC_UI_TROOPER_WEAPON_2 = 111,
-    DC_UI_TROOPER_ARMOR_2  = 113,
-    DC_UI_GRAY_WEAPON_2    = 100,
-    DC_UI_GRAY_ARMOR_2     = 68,
+    DC_UI_WARFOLD           =  41,
+    DC_UI_BREEDPOD          =  42,
+    DC_UI_GENESAC           =  43,
+    DC_UI_NEURHIVE          =  44,
+    DC_UI_BROZAAR           =  46,
+    DC_UI_XENOWORT          =  47,
+    DC_UI_GRAY              =  48,
+    DC_UI_ORTU              =  49,
+    DC_UI_SYDEMON           =  50,
+    DC_UI_ATRIL             =  51,
+    DC_UI_GORREM            =  52,
+    DC_UI_GRAY_WEAPON       =  56,
+    DC_UI_SY_DEMON_WEAPON   =  58,
+    DC_UI_GRAY_ARMOR_2      =  68,
+    DC_UI_SLOM              =  71,
+    DC_UI_SY_DEMON_ARMOR    =  72,
+    DC_UI_BARRACKS          =  80,
+    DC_UI_SCIPOD            =  81,
+    DC_UI_ROBOFTR           =  82,
+    DC_UI_RSCHBAY           =  83,
+    DC_UI_SCIPOD2           =  85,
+    DC_UI_ROBOFTR2          =  86,
+    DC_UI_EXPLOITER         =  87,
+    DC_UI_FIRESTORM         =  88,
+    DC_UI_TROOPER           =  89,
+    DC_UI_SENTINEL          =  90,
+    DC_UI_REAPER            =  91,
+    DC_UI_OSPREY            =  92,
+    DC_UI_BARRAGER          =  93,
+    DC_UI_SARGE             =  94,
+    DC_UI_PODUPGRADE        =  97,
+    DC_UI_GENEUPGRADE       =  98,
+    DC_UI_GRAY_ARMOR        =  99,
+    DC_UI_GRAY_WEAPON_2     = 100,
+    DC_UI_SY_DEMON_WEAPON_2 = 103,
+    DC_UI_SY_DEMON_ARMOR_2  = 104,
+    DC_UI_TROOPER_WEAPON    = 110,
+    DC_UI_TROOPER_WEAPON_2  = 111,
+    DC_UI_TROOPER_ARMOR     = 112,
+    DC_UI_TROOPER_ARMOR_2   = 113,
+    DC_UI_ZISP              = 134,
+    DC_UI_MEDI_CRAFT        = 135,
+    DC_UI_MIND_HIVE         = 205,
+    DC_UI_EXO_CENTER        = 206,
 };
 
 enum {
