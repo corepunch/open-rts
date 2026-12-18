@@ -151,7 +151,11 @@ int main(void) {
     CHECK(click(S(4, 1)));
     CHECK(find(N(1)) && find(N(2)) && find(N(3)) && find(N(4)));
     CHECK(!find(S(6, 1)) && !find(S(6, 2)) && !kind(MI_LIST, 0));
-    CHECK(currentmenu->numitems == 5 && M_MenuFind(currentmenu, -3)->rect.y == 348);
+    CHECK(currentmenu->numitems == 7 && M_MenuFind(currentmenu, -3)->rect.y == 348);
+    CHECK(click_id(21) && W2_RecordingPath() && click_id(21) && !W2_RecordingPath());
+    CHECK(click_id(20) && kind(MI_LIST, 0) && !kind(MI_LIST, 0)->rows);
+    press(SDLK_ESCAPE);
+    CHECK(find(N(1)));
     draw("2-single");
     /* Custom Scenario is MUDDAT 6001; its first scenario is built-in 220. */
     CHECK(click(N(3)));

@@ -237,6 +237,11 @@ int main(int argc, char **argv) {
     const char *play_demo = NULL, *record_demo = NULL, *attract_demo = NULL;
     demofile_t playback = {0}, recording = {0};
     bool demo_check = false, attract_playing = false;
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool menu_replay  = false;
+    bool menu_record  = false;
+    int  return_speed = 0;
+#endif
     bool software_renderer = false;
     int check_tics = 0, positional = 0;
     isize2_t window = {0, 0};
@@ -426,6 +431,25 @@ main_menu:
     }
 load_level:
     paused = false;
+#ifdef RTS_MODULE_WARCRAFT_2
+    const char *requested = W2_TakeReplay();
+    if (requested) {
+        menumap = NULL;
+        if (!G_OpenDemo(&playback, requested)) {
+            M_StartControlPanel(&app);
+            M_StartMessage("Cannot read the selected replay.");
+            goto main_menu;
+        }
+        menu_replay  = true;
+        return_speed = game_speed;
+        snprintf(map_name, sizeof(map_name), "%s", M_FileName(playback.map));
+    }
+    menu_record = false;
+    if (!playback.file && !record_demo && !netgame && !I_NetMenuSession() && !g_loadfile[0]) {
+        record_demo = W2_RecordingPath();
+        menu_record = record_demo != NULL;
+    }
+#endif
     if (playback.file) D_SetGameSpeed(playback.speed);
     app.cinematic_view = playback.file && playback.scene;
     app.cinematic_fog = app.cinematic_view;
@@ -440,6 +464,11 @@ load_level:
     int path_length = map_name[0] == '/' ?
         snprintf(map_path, sizeof(map_path), "%s", map_name) :
         snprintf(map_path, sizeof(map_path), "%s/%s", data_root, map_name);
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (menu_replay && (path_length < 0 || (size_t)path_length >= sizeof(map_path))) {
+        goto replay_failed;
+    }
+#endif
     if (path_length < 0 || (size_t)path_length >= sizeof(map_path)) {
         I_DriverLog("Map path is too long\n");
         M_Shutdown();
@@ -450,6 +479,11 @@ load_level:
     P_InitThinkers();
     if (!G_DoLoadLevel(map_path, &level) || !G_LoadLevelData(data_root, &level) || !P_InitSight()) {
         P_FreeLevel(&level);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_replay) {
+            goto replay_failed;
+        }
+#endif
         M_Shutdown();
         S_Shutdown();
         renderer_destroy(&renderer);
@@ -462,6 +496,13 @@ load_level:
     memset(&unit_sprite, 0, sizeof(unit_sprite));
     if (!W_LoadAssets(data_root, &level, sprite_name, &tileset, &unit_sprite)) {
         P_FreeLevel(&level);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_replay) {
+            R_FreeSprite(&unit_sprite);
+            R_FreeTileset(&tileset);
+            goto replay_failed;
+        }
+#endif
         M_Shutdown();
         S_Shutdown();
         renderer_destroy(&renderer);
@@ -630,9 +671,20 @@ load_level:
         }
     }
     uint64_t check_started = I_GetTicks64();
-    if (record_demo && !neterror[0] && !G_BeginRecording(&recording, record_demo, map_name, false, 0, signature)) {
+    const char *record_map = map_name;
+#ifdef RTS_MODULE_WARCRAFT_2
+    record_map = M_FileName(map_name);
+#endif
+    if (record_demo && !neterror[0] && !G_BeginRecording(&recording, record_demo, record_map, false, 0, signature)) {
         I_DriverLog("Could not record demo %s\n", record_demo);
-        snprintf(neterror, sizeof(neterror), "Demo recording failed");
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_record) {
+            HU_PushMessage(&chat_text, "Cannot write replay. Recording disabled.", 6000);
+        } else
+#endif
+        {
+            snprintf(neterror, sizeof(neterror), "Demo recording failed");
+        }
     }
     demorecording = recording.file ? &recording : NULL;
     bool demo_done = false;
@@ -920,7 +972,14 @@ load_level:
         printf("Demo check: gametic=%d consistency=%08x\n", gametic, G_Consistency());
     if (recording.file && !G_EndRecording(&recording, gametic)) {
         I_DriverLog("Demo recording failed: %s\n", record_demo);
-        exit_code = 1;
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_record) {
+            remove(record_demo);
+        } else
+#endif
+        {
+            exit_code = 1;
+        }
     }
     demorecording = NULL;
     record_demo = NULL;
@@ -938,6 +997,21 @@ load_level:
     R_FreeTileset(&tileset);
     P_FreeMobjList(&objects);
     P_FreeLevel(&level);
+#ifdef RTS_MODULE_WARCRAFT_2
+replay_return:
+    if (menu_replay && app.running) {
+        menu_replay = false;
+        D_SetGameSpeed(return_speed);
+        neterror[0] = 0;
+        app.cinematic_view = app.cinematic_fog = false;
+        M_ClearMenus();
+        M_StartControlPanel(&app);
+        if (exit_code) {
+            M_StartMessage("Replay data or game rules do not match.");
+        }
+        goto main_menu;
+    }
+#endif
     if (attract_playing && app.running) {
         if (exit_code) attract_demo = NULL;
         attract_playing = false;
@@ -957,6 +1031,13 @@ load_level:
     S_Shutdown();
     renderer_destroy(&renderer);
     return exit_code;
+#ifdef RTS_MODULE_WARCRAFT_2
+replay_failed:
+    G_CloseDemo(&playback);
+    D_QuitNetGame();
+    exit_code = 1;
+    goto replay_return;
+#endif
 network_failure:
     I_DriverLog("%s\n", neterror);
     if (check_tics || !app.running || menuerror) {

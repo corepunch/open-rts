@@ -397,6 +397,16 @@ static void open_single(void) {
                        item->id == 3 ? SDLK_c : SDLK_ESCAPE;
         item->routine = single_action;
     }
+    for (int i = 0; i < 2; ++i) {
+        menuitem_t *item = screen_add(&single_screen, MI_BUTTON, (irect_t){208, 384 + 36 * i, 224, 28});
+        item->id      = 20 + i;
+        item->hotkey  = i ? SDLK_r : SDLK_p;
+        item->routine = single_action;
+        const char *en = i ? (record_games ? "Record games: On" : "Record games: Off") : "Replays";
+        const char *ru = i ? (record_games ? "Запись игр: вкл" : "Запись игр: выкл") : "Повторы";
+        G_EncodeText(item->text, sizeof(item->text), russian ? ru : en);
+        bind_button(item, &art.widgets[1]);
+    }
     show(&single_screen.menu);
 }
 
@@ -1558,7 +1568,8 @@ static void result_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
 /* ── saved games (engine g_save.c, as Doom's) ────────────────────────────── */
 
 static int compare_saves(const void *a, const void *b) {
-    return strcasecmp(((const saveentry_t *)a)->info.name, ((const saveentry_t *)b)->info.name);
+    int result = strcasecmp(((const saveentry_t *)a)->info.name, ((const saveentry_t *)b)->info.name);
+    return picking_replay ? -result : result;
 }
 
 static void scan_saves(void) {
@@ -1566,8 +1577,31 @@ static void scan_saves(void) {
     DIR *dir = opendir(D_UserDirectory());
     if (!dir) return;
     struct dirent *ent;
-    while ((ent = readdir(dir)) && save_count < MAX_SAVES) {
+    while ((picking_replay || save_count < MAX_SAVES) && (ent = readdir(dir))) {
         size_t len = strlen(ent->d_name);
+        if (picking_replay) {
+            if (len > 9 && !strcasecmp(ent->d_name + len - 9, ".ortsdemo")) {
+                /* keep the latest numbered recordings even on an unsorted filesystem */
+                int slot = save_count;
+                if (slot == MAX_SAVES) {
+                    slot = 0;
+                    for (int i = 1; i < MAX_SAVES; ++i) {
+                        if (strcasecmp(saves[i].path, saves[slot].path) < 0) {
+                            slot = i;
+                        }
+                    }
+                    if (strcasecmp(ent->d_name, M_FileName(saves[slot].path)) <= 0) {
+                        continue;
+                    }
+                } else {
+                    ++save_count;
+                }
+                saveentry_t *row = &saves[slot];
+                M_PathJoin(row->path, sizeof(row->path), D_UserDirectory(), ent->d_name);
+                snprintf(row->info.name, sizeof(row->info.name), "%.*s", (int)(len - 9), ent->d_name);
+            }
+            continue;
+        }
         if (len < 5 || strcmp(ent->d_name + len - 4, ".sav")) continue;
         M_PathJoin(saves[save_count].path, sizeof(saves[0].path), D_UserDirectory(), ent->d_name);
         if (G_SaveInfo(saves[save_count].path, &saves[save_count].info)) ++save_count;
@@ -1583,6 +1617,7 @@ static const char *save_row(const menuitem_t *item, int row) {
 
 static void file_escape(menu_t *menu) {
     (void)menu;
+    picking_replay = false;
     if (playing() && file_return) show(file_return);
     else open_single();
 }
@@ -1617,6 +1652,12 @@ static void open_file(bool save, menu_t *back) {
             s->menu.itemOn = name_item;
         }
     } else if (list) s->menu.itemOn = (int)(list - s->items);
+    if (picking_replay) {
+        menuitem_t *caption = M_MenuFind(&s->menu, -1);
+        if (caption) {
+            G_EncodeText(caption->text, sizeof(caption->text), russian ? "Повторы" : "Replays");
+        }
+    }
     wire(s, file_action);
     menuitem_t *ok = M_MenuFind(&s->menu, -2);
     if (ok) ok->hotkey = SDLK_RETURN;
@@ -1639,6 +1680,15 @@ static bool valid_save_name(const char *name) {
 
 static void file_activate(void) {
     int row = file_selection();
+    if (picking_replay) {
+        if (row >= 0 && row < save_count) {
+            snprintf(selected_replay, sizeof(selected_replay), "%s", saves[row].path);
+            picking_replay = false;
+            menumap        = selected_replay;
+            M_ClearMenus();
+        }
+        return;
+    }
     if (saving) {
         if (name_item < 0) return;
         const char *name = file_screen.items[name_item].text;
@@ -2054,6 +2104,13 @@ static void single_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (item->id == 1) open_campaign();
     else if (item->id == 2) open_file(false, &single_screen.menu);
     else if (item->id == 3) open_setup();
+    else if (item->id == 20) {
+        picking_replay = true;
+        open_file(false, &single_screen.menu);
+    } else if (item->id == 21) {
+        record_games = !record_games;
+        open_single();
+    }
     else if (item->id == -3 && menu->escape) menu->escape(menu);
 }
 
