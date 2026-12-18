@@ -32,7 +32,7 @@ builds ladders. Dark Colony keeps its own hooks (custom purchase queue).
 
 | | features | ladder | notes |
 |---|---|---|---|
-| Dark Colony | all (no `develop` hook, so RESEARCH is inert) | race ladder, AI vs AI+ income | skirmish slots only |
+| Dark Colony | production, economy, scouting, attack and defense | race ladder, campaign weights and AI+ income | skirmish, LAN bots and SCN mode 3, including scripted activation |
 | Dark Reign | economy, production, defense, attack | one table of `{Freedom Guard id, Imperium id, count}`; faction read from the owner's crews/HQs | Imperium previously had no AI at all; applies in campaign missions too |
 | KKnD | all, including research | one table of `{Survivor id, Mutant id, count}` (ids do not pair by parity past row 43); faction read from the owner's units | a Drill Rig goal buys a Mobile Derrick when there is none to deploy (`kk_ai_owned` / `kk_ai_purchase`); research hook only fires for products with a tech level, none in `products.inc` today |
 | 7th Legion | economy, production, defense, attack | single ladder off the Mobile Base | |
@@ -57,7 +57,7 @@ With no game attached (`P_AiInit` only) the pre-existing generic
 ## What was wrong before (Dark Colony skirmish)
 
 - The interactive binary never ran the AI: with the custom sidebar only
-  `G_UpdateProduction` ran, and `DC_UpdateAI` only ticks for scripted missions.
+  `G_UpdateProduction` ran. The former `DC_UpdateAI` was limited to issuing harvest orders.
   A custom game against AI players did nothing for 10 simulated minutes (0
   purchases, 0 harvesters, frozen credits).
 - In the headless model `G_ModelAIProduction` hard-coded owner 1.

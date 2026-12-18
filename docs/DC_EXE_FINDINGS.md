@@ -8085,3 +8085,228 @@ the installed resources. It checks the unadvertised setup, one connected
 player in four reserved slots, name entry, exchange of both names, chat and
 the final roster. Initialize the keyboard event member in the SDL union
 so that the repeat flag is zero for a fresh key press.
+
+## Combined campaigns, combat and multiplayer (2026-12-18)
+
+This section supersedes the earlier claims about unsupported script forms,
+campaign owners, damage from direct fire and the menu placeholder. Earlier
+addresses in this file can refer to a different executable.
+
+### Evidence and reproduction
+
+| Input | SHA-256 |
+|---|---|
+| Russian DC.EXE | `1d626eb67245aafe4f3bdb76f5ae806715db780472b97a3e6458b7a340810161` |
+| English EXPENG/EXP/EXP.EXE | `9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9` |
+| Base GAMESTAT/GAMESTAT.TXT | `06a2e12f569a49854f5c6543930e72a68cae374b2dcbab0a283cde4ac345bdba` |
+| Expansion GAMESTAT/GAMESTAT.TXT | `2aed41af311514e9c1ac85394bc2b5eb91ef76a82195d3334d67a4e84d6b2334` |
+| Russian SCENARIO/MPLAYER/D2PLAY01.SCN | `35cce0ca2041ec6b9686bd00ebf41cea5c022dce8420905c604780e4d451b6fe` |
+
+Both inputs are 32-bit Windows executables. Addresses below are virtual
+addresses. EXP retains Watcom debug information. The register arguments,
+absolute table references and conditional branches were checked against
+disassembly, including cases where decompilation loses the argument values.
+The Russian build differs from the earlier `008052f5…` reference.
+
+**Observed in Wine.** A disposable copy of the Russian installation reached
+the menu and encyclopedia on a 640 by 480 Wine desktop inside Xvfb. The
+plain display failed to switch to 8-bit DirectDraw. With the AVI directory
+present the old player reported a missing codec at avi.c line 950. The menu
+comparison used the temporary copy without that directory. EXP requested
+the original CD. The expansion evidence below comes from static code, data
+and tests of this engine. No original gameplay timing trace was obtained.
+
+The combined installation has 30 campaign, 14 training and 16 expansion
+missions, 55 MPLAYER maps, seven EXTRA variants and one demo. The first
+106 declared GAMESTAT rows match the generated base table and the first
+106 rows in the 118-type expansion. The expansion also defines types for
+which the port has no actor. The Russian D2PLAY01 has infantry and leaders
+at both starting positions, two cities with towers, eight vents and a type
+37 research site. The previous 21-object fixture expected a Sarge and an
+Osprey. The movement test retains the original blocked cell at (68,76)
+and creates the test pair only on the edition without them.
+
+### Trigger execution
+
+**Confirmed.** Base `0x43aca4` and EXP `trigger_do 0x456977` scan 128
+numbered slots. Kind zero runs only with a nonzero remaining life count.
+An activation consumes one byte of lives after executing the commands
+(`0x43acd5`, `0x4569fe`). EXP `trigger_trip_wire 0x456a12` does the
+same for kind one (`0x456a8b`). Thus `norm 0` is dormant. Treating it as
+negation or treating the ID as a file position is disproven by HUMAN05,
+HUMAN11 and the two different completion orders in AERO06. HUMAN12 writes
+two lives and ALIEN08 writes 99.
+
+Base `0x43ae2c`, EXP `0x456b9f` and `0x458316` read the trigger
+definitions. EXP `loadmap 0x47339d` reads a byte per cell, shifts it left
+10 bits at `0x473cfc` and writes the reversed row at `0x473dc3–0x473de8`.
+The two leading MTG bytes are width and height. Offset
+`2 + (height - 1 - y) * width + x` gives the trigger ID. The movement
+paths at base `0x415033–0x41503e` and EXP `0x41e909–0x41e93c` dispatch
+that ID. A message, beacon or drop coordinate is insufficient to identify
+the region. AERO04 ID 1 covers 32 cells and COUN04 ID 6 covers 30.
+Of 127 trip definitions, 119 have cells. No cells were found for AERO01
+7/8/9, AERO02 10, ALIEN01 7, ALIEN04 13, HUMAN03 20 and HUMAN14 2.
+The port leaves those definitions inert until evidence of another source
+is found. It samples cell changes after movement, so it has no first-frame
+proximity activation.
+
+Base `0x439a24` and EXP `evaluate 0x4548e3` use a word stack. EXP
+reads object bytes +6 and +7 for type and side. The counter is game
+clock +0x52c shifted right four bits. The implementation uses the same
+16 by 66 ms boundary on the fixed 30 Hz clock. Comparisons are signed,
+arithmetic wraps to 16 bits, conjunction and disjunction are bitwise.
+Random draws use the simulation RNG. The native stat dispatches are
+`0x454dfb` and `0x454e40`. Stat arrays use player strides 0x30 and
+0x820. The latter has a 0x10 stride per type. EXP `0x455bd6` writes
+team zero, type statistic 2 for `setarray`. EXP `0x45acbb–0x45ad4a`
+increments the attacker's kills, victim losses and typed loss counter.
+`0x423146–0x4231cb` counts active dynamic objects of sides 0–7, including
+the training sight marker. `0x42349e` writes one minus the daylight
+phase. Initial money, mining and base credits feed cumulative income
+at `0x4266fd`, `0x41bd45/0x41bd91` and `0x423603`.
+
+**Port decisions.** ALIEN02 block 8 omits the life count. Treat it as one.
+HUMAN09 contains `b(1,3)&&==0`. Ignore the extra conjunction. The
+retail error paths for those two inputs remain unverified. The interpreter
+compiles expressions, validates argument counts, limits parser depth and
+checks stack and index bounds. The single-argument multiplayer bail form
+still delegates to multiplayer elimination.
+
+Before this change six campaigns won within six simulation ticks
+(HUMAN04/05/11 and ALIEN03/07/08). The old parser recorded 151 unsupported
+conditions and 160 unknown commands in 722 campaign blocks. The multiplayer
+scan also misread `newrate2` as `newrate` and dropped the random expressions.
+All 60 campaign scripts now parse without rejected instructions. See
+[the expansion cases](DC_COUNCIL_SCRIPTS.md) for separate outcome checks.
+
+### Ownership, combat and production
+
+**Confirmed.** EXP `mobiles_init 0x425ff8` stores the second AISlots pair
+as the city origin. Each of five city entries contains the building level
+and hit points. A negative-one health value selects the table default.
+The level minus one selects the upgrade. The list terminated by -1 before
+`%Depend` restricts products. The next list describes alliances. Campaign
+objects keep their scenario team number. An enemy slot need not be Gray.
+Native type 43 is a Sentinel, 49 a Medi-craft, and rows 69–76 are leaders.
+Base `0x438838–0x438850` converts type +0xfc to an 8.8 multiplier.
+EXP `0x41f398` checks Manhattan distance less than seven to each nonzero
+city anchor for ordinary mobile deployments. Commanders and specialized
+actions have exemptions. EXP `0x42a258` starts with 648 dynamic slots,
+subtracts the registered wildlife budget, occupants without a city and
+100 reserved slots, divides by producing cities and clamps to the per-game
+ceiling. The initial ceiling is 150. The over-limit release path at
+`0x41c6ce` returns the cost. The port counts its own active actors and
+production releases, which can differ from the original slot allocation.
+
+The weapon ID column is authoritative. WEAPSTAT has out-of-order rows.
+Direct hits use the MBULLET class factor before impact, armor and the
+daylight penalty. The older assumption that a 100-point infantry weapon
+takes 100 HP off another infantry unit was wrong. Its class factor is
+64/256 against infantry and 12/256 against buildings. Integer truncation
+gives 25 and 4 HP before the later factors. A zero multiplier excludes a
+target. Projectile splash retains its own factors.
+
+EXP `0x422b14–0x422b34` replenishes ability charge on 32-tick boundaries.
+`do_commander_effect 0x42014c` scans both layers, stores 20 plus the low
+four random bits at +0xd6 and a commander reference at +0xd8. The effect
+counts down at `0x422b6c`, bypasses scatter at `0x41ace3` and supplies
+the impact factor at `0x45bcad`. The port stores the rank multiplier at
+activation. `object_deploying 0x420c84` switches types 4/12 and 77/78.
+Secondary fire uses `0x421194` and `0x42133e`. Artillery uses the
+primary gun. The other actions require full charge. Sarge and Gorrem
+also require their second weapon upgrade.
+
+EXP `detonate_missile 0x45ae41` codes 5–7 give two Troopers, then add a
+Reaper and a Barrager by rank. Codes 8–10 request four, six or eight
+abductions from `get_close_guys 0x41fefe`. The port resolves removals at
+impact. The original uses pickup flights in batches of three. Blocking
+effects run at `0x45b4d6` every fourth missile step and damage occupants
+every 64 steps. `0x45be0e` calls the missile tick four times. Ground
+reservations clear after 0x348 steps. The engine tracks overlapping
+effects separately from permanent terrain. N1.FIN and HAZE.FIN are the
+NAPALM and BEES banks listed in ANIM.DAT. Secondary launch animations,
+precise frame dwell and the scripted abduction flight remain incomplete.
+
+### Economy, encounters and AI
+
+EXP `0x401b2d–0x401b87` installs quantity, flow, eruptions, renewal,
+storage and artifacts as statistic zero for indices 1 through 6. The
+activation paths at base `0x43a144` and EXP `0x455786` find a type 40
+vent by its exact SCN cell. The two rate commands have different argument
+order. `setmoney` restores stock. Type 37 sites register by coordinate,
+then accept ordered rewards at `0x45912a`, including `artifact` and
+`reinforce2` for side eight. `0x4591ba` takes the oldest entry.
+`research_check 0x41b0cc` tests a stationary 6/14 worker and city slot 4.
+The interval resets to 0x1c2 ticks. ARTF.FIN label POOPSTAND0 borrows
+LEFT.SPR cells 10–13. The merged campaign data has 241 artifact records
+at research sites. Four actors of types 65/67 and one type 68 are outside
+registered sites.
+
+EXP `guard_stuff 0x41ce8f` dispatches the sixth SCN object value to
+`do_capturable 0x41c466`. A 5-by-5 scan checks air before ground every
+fourth tick. Mode 1 hands a captive to player zero, mode 2 credits the
+collector with the object's HP and removes it. `0x45851f` increments a
+capture-event counter. The separate event array, respawning wildlife,
+exact cache placement, full artifact abilities and exceptional tower rules
+are still open. `0x4586ba` stores registration data in 0x28-byte rows.
+`0x458851` sums the fifth SCN value of the registered sources.
+
+EXP `ai_type` at 0x49edd4 points to Bozo, Banzai, Krusty and Passive
+(0x4a0d10, 0x4a0d3c, 0x4a0d90 and 0x4a0db4). `0x424c23` selects from
+weighted tasks. `0x424da1` schedules owners. The observed campaign AI
+modes are 0, 3 and 4. Mode 4 guards keep scripted routes. Mode 3 uses
+the existing economy and army planner. `init_kai 0x468c13`,
+`ai_krusty_msg 0x468e78`, `ai_get_type 0x4771ef` and
+`done_troops 0x4775f3` establish the four production weights used by
+the scripts. They multiply unit counts, and the lowest available score
+wins. The shared opening plan, wave dispatch and attack target of a group
+without a city are approximations. The original zone planner at 0x477bd9,
+attack at 0x47a7e9, defense at 0x47b2bb, capture at 0x47b8bd and scout
+at 0x47c0fe still need comparative traces.
+
+### Interface, saves and test coverage
+
+EXP `do_encyclopedia 0x402c24` reads three groups of 10, 10 and 5 entries.
+The text viewport starts at (20,106), size 238 by 356. The picture starts
+at (303,13) with a 33 ms step. Buttons 1, 2 and 11 choose the section,
+7/8 change entries and 9/10 pause and play. The Russian CD uses its own
+glyph encoding. Keep the text bytes and process color markers separately.
+
+New saves keep a versioned progress record and reconstruct instructions
+from the map's files. Version 1 archives contain 217300 bytes of parsed
+script data, including 64 records of 3060 bytes. The old format did not
+record all counters, conditional lives or activations. Migration can
+recover only recorded values. A pre-change HUMAN02 save at tick 300 was
+loaded, saved again and loaded successfully. The archived worker and AI
+state remain part of the engine save. Cross-platform original CD saves
+and original network sessions are outside this compatibility path.
+
+Run from the repository root with combined resources under data/DCOLONY.
+Set both SDL drivers to dummy. The quick suite checks starts and both
+introductory tutorials for each race. The full campaign test also issues
+normal purchases, movement, deployment, harvest and attack commands
+through victory on all 14 tutorials, HUMAN01, HUMAN06, HUMAN14, ALIEN01,
+ALIEN02, ALIEN05, ALIEN09 and ALIEN14. The 16 expansion end conditions
+are tested with injected losses in a separate function. These do not count
+as played victories. Trial orders on AERO01 lost the commander. On COUN04
+the tested ground group stalled near (35,56). These attempts establish
+neither impossibility nor a verified winning route. The remaining 38
+missions still require playthroughs.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make test-dark-colony
+make build/bin/tests/dark-colony/test_campaign build/bin/tests/dark-colony/test_lan_start
+build/bin/tests/dark-colony/test_campaign
+build/bin/tests/dark-colony/test_lan_start
+make test-network
+```
+
+The multiplayer tests distinguish human nodes from the eight simulation
+slots, including AI and AI+. The interactive UDP driver can predict empty
+commands for at most two seconds, then waits. Confirmed late input restores
+a checkpoint and replays the intervening ticks. The headless model remains
+a lockstep comparison. Direct loopback, lost, duplicated, reordered and
+delayed inputs are exercised separately. Neither a second physical host
+nor original DirectPlay interoperability was used.
