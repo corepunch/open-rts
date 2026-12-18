@@ -36,12 +36,12 @@ static void copy_trimmed_token(char *dst, size_t dst_size, const char *src, size
 }
 
 enum {
-    DARK_COLONY_SCN_MAX_TEAMS = 16,
-    DARK_COLONY_SCN_AI_SLOTS = 2,
-    DARK_COLONY_SCN_CITY_SLOTS = 7,
-    DARK_COLONY_SCN_CITY_VALUES = 12,
-    DARK_COLONY_SCN_LIST_VALUES = 32,
-    HABITATS = 25,
+    DARK_COLONY_SCN_AI_SLOTS     = 2,
+    DARK_COLONY_SCN_CITY_SLOTS   = 7,
+    DARK_COLONY_SCN_CITY_VALUES  = 12,
+    DARK_COLONY_SCN_LIST_VALUES  = 32,
+    DARK_COLONY_SCN_UPGRADE_ROWS = 8,
+    HABITATS                     = 25,
 };
 
 typedef struct {
@@ -65,7 +65,7 @@ typedef struct {
     int                               city_value_count;
     int                               city_values[DARK_COLONY_SCN_CITY_VALUES];
     int                               upgrade_count;
-    struct { uint8_t weapon, armor; } upgrades[8];
+    struct { uint8_t weapon, armor; } upgrades[DARK_COLONY_SCN_UPGRADE_ROWS];
 } ScenarioTeam;
 
 typedef struct {
@@ -77,17 +77,17 @@ typedef struct {
 } ScenarioObject;
 
 typedef struct {
-    char tileset_file[32];
-    int header_values[8];
-    int header_value_count;
-    ScenarioTeam teams[DARK_COLONY_SCN_MAX_TEAMS];
-    int team_count;
+    char            tileset_file[32];
+    int             header_values[8];
+    int             header_value_count;
+    ScenarioTeam    teams[DC_SCN_MAX_TEAMS];
+    int             team_count;
     ScenarioObject *objects;
     int             object_count;
     int             sources[HABITATS];
     int             source_count;
     bool            skirmish;
-    dc_skirmish_t setup;
+    dc_skirmish_t   setup;
 } ScenarioFile;
 
 static int parse_dark_colony_int_list(const char *token, int *out, int max_count) {
@@ -151,14 +151,15 @@ static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
     map->random_index = scenario->setup.seed; /* Native SCN load resets RNG. */
     for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
         const dc_skirmish_player_t *player = &scenario->setup.players[i];
-        ScenarioTeam *team = &scenario->teams[i];
-        team->active = player->type != DC_PLAYER_NONE;
-        team->number = i;
-        team->race = player->race;
-        team->ai = player->type == DC_PLAYER_HUMAN ? DC_AI_OFF : DC_AI_KRUSTY;
-        team->allies_count = 8;
-        for (int j = 0; j < DC_PLAYER_COUNT; ++j)
+        ScenarioTeam               *team   = &scenario->teams[i];
+        team->active       = player->type != DC_PLAYER_NONE;
+        team->number       = i;
+        team->race         = player->race;
+        team->ai           = player->type == DC_PLAYER_HUMAN ? DC_AI_OFF : DC_AI_KRUSTY;
+        team->allies_count = DC_PLAYER_COUNT;
+        for (int j = 0; j < DC_PLAYER_COUNT; ++j) {
             team->allies[j] = player->team == scenario->setup.players[j].team;
+        }
         map->player_colors[i] = player->color;
     }
     DC_ApplyAiIncome(map, &scenario->setup);
@@ -187,8 +188,7 @@ static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
 
 int DC_PlayerRace(int owner) {
     const ScenarioFile *scenario = level.native_data;
-    return scenario && owner >= 0 && owner < scenario->team_count ?
-        scenario->teams[owner].race : 0;
+    return scenario && owner >= 0 && owner < scenario->team_count ? scenario->teams[owner].race : DC_RACE_HUMAN;
 }
 
 bool DC_PlayerActive(int player) {
@@ -314,7 +314,7 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
 
         int team = DC_TEAM_SPAWNER, active = 0;
         if (sscanf(token, "TEAM %d %d", &team, &active) >= 1) {
-            if (team >= 0 && team < DARK_COLONY_SCN_MAX_TEAMS) {
+            if (team >= 0 && team < DC_SCN_MAX_TEAMS) {
                 current_team = team;
                 out->teams[team].number = team;
                 out->teams[team].active = active != 0;
@@ -335,8 +335,7 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
             continue;
         }
 
-        if (!object_mode && current_team >= 0 &&
-            current_team < DARK_COLONY_SCN_MAX_TEAMS) {
+        if (!object_mode && current_team >= 0 && current_team < DC_SCN_MAX_TEAMS) {
             ScenarioTeam *team_info = &out->teams[current_team];
             int values[DARK_COLONY_SCN_LIST_VALUES] = { 0 };
             int value_count = parse_dark_colony_int_list(token, values,
@@ -350,7 +349,7 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
             } else if (strcmp(section, "%TeamColour") == 0) {
                 /* like %Money, %Depend follows the values it identifies */
                 for (int i = 0; i < value_count && values[i] >= 0; ++i) {
-                    if (values[i] < 110) {
+                    if (values[i] < DC_DEPEND_ROWS) {
                         team_info->disabled[values[i]] = 1;
                     }
                 }
@@ -369,10 +368,14 @@ static bool scenario_load(const char *path, ScenarioFile *out) {
                     memcpy(team_info->city_values, values,
                            (size_t)team_info->city_value_count * sizeof(values[0]));
 
-                } else if (value_count >= 5 && team_info->upgrade_count < 8) {
+                } else if (value_count >= 5 && team_info->upgrade_count < DARK_COLONY_SCN_UPGRADE_ROWS) {
                     int row = team_info->upgrade_count++;
-                    if (values[2] >= 0 && values[2] <= 2) team_info->upgrades[row].weapon = values[2];
-                    if (values[3] >= 0 && values[3] <= 2) team_info->upgrades[row].armor = values[3];
+                    if (values[2] >= 0 && values[2] <= 2) {
+                        team_info->upgrades[row].weapon = values[2];
+                    }
+                    if (values[3] >= 0 && values[3] <= 2) {
+                        team_info->upgrades[row].armor = values[3];
+                    }
                 }
             }
             line = next;
@@ -611,12 +614,15 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
         }
         for (int team = 0; team < scenario->team_count && team < DC_PLAYER_COUNT; ++team) {
             const ScenarioTeam *info = &scenario->teams[team];
-            /* 0x419bc0 maps the eight SCN troop rows to native types. */
-            static const uint8_t types[2][8] = {{0,2,3,6,43,5,1,4},{8,10,11,14,44,13,9,12}};
+            /* 0x419bc0 maps the eight SCN troop rows to native types */
+            static const uint8_t types[DC_RACE_COUNT][DARK_COLONY_SCN_UPGRADE_ROWS] = {
+                [DC_RACE_HUMAN] = {DC_TYPE_TROOPER, DC_TYPE_REAPER,   DC_TYPE_BARRAGER, DC_TYPE_EXPLOITER, DC_TYPE_SENTINEL, DC_TYPE_OSPREY, DC_TYPE_FIRESTORM, DC_TYPE_SARGE},
+                [DC_RACE_GRAY]  = {DC_TYPE_GRAY,    DC_TYPE_SY_DEMON, DC_TYPE_ATRIL,    DC_TYPE_BROZAAR,   DC_TYPE_SLOM,     DC_TYPE_ORTU,   DC_TYPE_XENOWORT,  DC_TYPE_GORREM},
+            };
             for (int row = 0; row < info->upgrade_count; ++row) {
-                int type = types[info->race == 1][row];
+                int type = types[info->race == DC_RACE_GRAY][row];
                 out->upgrades[type][team].weapon = info->upgrades[row].weapon;
-                out->upgrades[type][team].armor = info->upgrades[row].armor;
+                out->upgrades[type][team].armor  = info->upgrades[row].armor;
             }
             for (int i = 0; i < info->allies_count && i < DC_PLAYER_COUNT; ++i) {
                 if (info->allies[i] == 1) {
@@ -662,13 +668,13 @@ uint16_t   DC_ScenarioActor(int type, int race) {
         return MT_NULL;
     }
     if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
-        return race == 1 ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER;
+        return race == DC_RACE_GRAY ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER;
     }
     if (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED) {
         return type == DC_TYPE_EXPLOITER_DEPLOYED ? MT_EXPLOITER : MT_SLUG;
     }
     if (type == DC_TYPE_TROOPER) {
-        return race == 1 ? MT_GREY : MT_TROOPER;
+        return race == DC_RACE_GRAY ? MT_GREY : MT_TROOPER;
     }
     for (int i = 0; i < num_actor_types; ++i) {
         if (actor_types[i].native_type_id == type) {
@@ -679,12 +685,16 @@ uint16_t   DC_ScenarioActor(int type, int race) {
 }
 
 static int city_unit_type_for_slot(int race, int slot) {
-    static const int city_types[2][15] = {
-        { 16, 17, 18, 20, 22, 81, 25, 25, 25, 25, 25, 25, 25, 0, 0 },
-        { 28, 29, 30, 32, 34, 81, 25, 25, 25, 25, 25, 25, 25, 0, 0 },
+    static const uint8_t city_types[DC_RACE_COUNT][DC_CITY_SLOT_COUNT] = {
+        [DC_RACE_HUMAN] = {DC_TYPE_EXO_CENTER, DC_TYPE_BARRACKS, DC_TYPE_ROBOT_FACTORY, DC_TYPE_SCIENCE_POD, DC_TYPE_RESEARCH_BAY, DC_TYPE_CITY_TOWER},
+        [DC_RACE_GRAY]  = {DC_TYPE_MIND_HIVE,  DC_TYPE_WAR_FOLD, DC_TYPE_GENE_SAC,      DC_TYPE_BREED_POD,   DC_TYPE_NEUR_HIVE,    DC_TYPE_CITY_TOWER},
     };
-    if (slot < 0 || slot >= 15) return 0;
-    return city_types[race == 1 ? 1 : 0][slot];
+    if ((unsigned)slot < DC_CITY_SLOT_COUNT) {
+        return city_types[race == DC_RACE_GRAY][slot];
+    }
+    /* preserve the remaining entries of the original lookup table */
+    enum { LAST_UNKNOWN_SLOT = 12 };
+    return slot >= DC_CITY_SLOT_COUNT && slot <= LAST_UNKNOWN_SLOT ? DC_TYPE_RNAT : 0;
 }
 
 int DC_CityActor(int race, int slot) {
@@ -791,7 +801,7 @@ bool        DC_BasePosition(int team, fixed3_t *out) {
     if (!scenario || (unsigned)team >= DC_PLAYER_COUNT || !scenario->teams[team].active || !team_city_anchor(&scenario->teams[team], &anchor) || !L_Contains(&level, anchor.x, anchor.y)) {
         return false;
     }
-    ivec2_t position = ivec2_add(ivec2_scale(anchor, 256), ivec2_scale(DC_CitySlotOffset(0), 8));
+    ivec2_t position = ivec2_add(ivec2_scale(anchor, 256), ivec2_scale(DC_CitySlotOffset(DC_CITY_CENTER), 8));
     if (!L_Contains(&level, position.x >> 8, position.y >> 8)) {
         return false;
     }
@@ -822,7 +832,7 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
         position.x >= 0 && position.x <= 0xffff ? position.x : (int16_t)position.x,
         position.y >= 0 && position.y <= 0xffff ? position.y : (int16_t)position.y,
     };
-    bool city_origin = city_slot >= 0 && city_slot < 6;
+    bool city_origin = city_slot >= 0 && city_slot < DC_CITY_SLOT_COUNT;
     u->core.position = (fixed3_t){ native.x * 256, native.y * 256,
                                    u->core.position.z };
     u->attack.target = NULL;
@@ -831,7 +841,7 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
     if (type == DC_TYPE_TROOPER && mobj_type == MT_GREY) {
         u->native_type_id = DC_TYPE_GRAY;
     } else if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
-        u->native_type_id = (race == 1 ? DC_TYPE_GRAY_COMMANDER : DC_TYPE_HUMAN_COMMANDER) + (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
+        u->native_type_id = (race == DC_RACE_GRAY ? DC_TYPE_GRAY_COMMANDER : DC_TYPE_HUMAN_COMMANDER) + (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
     }
     u->ability_charge = DC_INITIAL_CHARGE; /* DC.EXE 0x419d44: object byte +0x0a. */
     DC_AssignTeam(u, team);
@@ -858,9 +868,9 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
 }
 
 static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, ScenarioObject object) {
-    if (object.cell.x < 0 || object.cell.y < 0 || object.team < 0 || object.team >= DC_PLAYER_COUNT ||
-        object.type < 0 || object.type > 255 ||
-        units->dynamic_count >= MAX_OBJECTS - DYNAMIC_OBJECT_FIRST) return;
+    if (object.cell.x < 0 || object.cell.y < 0 || object.team < 0 || object.team >= DC_PLAYER_COUNT || object.type < 0 || object.type > UINT8_MAX || units->dynamic_count >= MAX_OBJECTS - DYNAMIC_OBJECT_FIRST) {
+        return;
+    }
     units->dynamic_count++;
     if (object.type == DC_TYPE_RESEARCH_SITE && scenario->skirmish && !scenario->setup.artifacts) {
         return;
@@ -876,8 +886,9 @@ static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, Sce
                                (ivec2_t){ FIXED_TILE_CENTER, FIXED_TILE_CENTER });
     int health = object.status;
     if (health < 0 && object.type < GAMESTAT_UNIT_COUNT) health = default_health_for_type(object.type);
-    if (race != 1 && object.type == DC_TYPE_EXO_CENTER)
+    if (race != DC_RACE_GRAY && object.type == DC_TYPE_EXO_CENTER) {
         spawn_object(units, DC_TYPE_CITY_TOWER, object.team, race, position, health, -1, 0);
+    }
     spawn_object(units, object.type, object.team, race, position, health, -1, object.capture);
 }
 
@@ -892,17 +903,18 @@ int load_dark_colony_initial_units(void) {
         ivec2_t anchor;
         if (!team_city_anchor(info, &anchor)) continue;
         for (int slot = 0; slot < DARK_COLONY_SCN_CITY_SLOTS; ++slot) {
-            bool tower = slot == 5 && info->city_values[0] > 0 &&
-                         info->city_values[10] <= 0;
-            if (!tower && (slot * 2 >= info->city_value_count || info->city_values[slot * 2] <= 0)) continue;
+            bool tower = slot == DC_CITY_TOWER && info->city_values[DC_CITY_CENTER * 2] > 0 && info->city_values[DC_CITY_TOWER * 2] <= 0;
+            if (!tower && (slot * 2 >= info->city_value_count || info->city_values[slot * 2] <= 0)) {
+                continue;
+            }
             int type = city_unit_type_for_slot(info->race, slot);
-            if ((slot == 2 || slot == 3) && info->city_values[slot * 2] == 2) {
+            if ((slot == DC_CITY_FACTORY || slot == DC_CITY_SCIENCE) && info->city_values[slot * 2] == 2) {
                 ++type;
             }
             /* DC.EXE 0x4412d4: city anchor * 256 + authored slot offset * 8. */
             ivec2_t position = ivec2_add(ivec2_scale(anchor, 256), ivec2_scale(DC_CitySlotOffset(slot), 8));
             if (position.x < 0 || position.y < 0 || type <= 0) continue;
-            int health = slot < 5 && slot * 2 + 1 < info->city_value_count ? info->city_values[slot * 2 + 1] : -1;
+            int health = slot < DC_CITY_MODULE_COUNT && slot * 2 + 1 < info->city_value_count ? info->city_values[slot * 2 + 1] : -1;
             spawn_object(&units, type, team, info->race, position, health < 0 ? default_health_for_type(type) : health, slot, 0);
         }
     }

@@ -481,13 +481,13 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
 static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDefinition *product, uint16_t actor_id) {
     int slot;
     switch (actor_id) {
-    case MT_EXCOPOD:         case MT_ALIEN_MINDHIVE:  slot = 0; break;
-    case MT_BRRKPOD:         case MT_ALIEN_WARHIVE:   slot = 1; break;
+    case MT_EXCOPOD:         case MT_ALIEN_MINDHIVE:  slot = DC_CITY_CENTER;   break;
+    case MT_BRRKPOD:         case MT_ALIEN_WARHIVE:   slot = DC_CITY_BARRACKS; break;
     case MT_ROBOPOD:         case MT_ROBOPOD2:
-    case MT_ALIEN_BRDRHIVE:  case MT_ALIEN_BRDRHIVE2: slot = 2; break;
+    case MT_ALIEN_BRDRHIVE:  case MT_ALIEN_BRDRHIVE2: slot = DC_CITY_FACTORY;  break;
     case MT_SCNCPOD:         case MT_SCNCPOD2:
-    case MT_ALIEN_MINDHIVE2: case MT_ALIEN_MINDHIVE3: slot = 3; break;
-    case MT_RSCHPOD:         case MT_ALIEN_RSCHIVE:   slot = 4; break;
+    case MT_ALIEN_MINDHIVE2: case MT_ALIEN_MINDHIVE3: slot = DC_CITY_SCIENCE;  break;
+    case MT_RSCHPOD:         case MT_ALIEN_RSCHIVE:   slot = DC_CITY_RESEARCH; break;
     default: return false;
     }
     mobj_t *previous = NULL;
@@ -507,7 +507,7 @@ static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDe
         }
     }
     ivec2_t  offset   = DC_CitySlotOffset(slot);
-    ivec2_t  delta    = ivec2_scale(ivec2_sub(offset, DC_CitySlotOffset(0)), 8 * 256);
+    ivec2_t  delta    = ivec2_scale(ivec2_sub(offset, DC_CitySlotOffset(DC_CITY_CENTER)), 8 * 256);
     fixed3_t position = fixed3_add(base, (fixed3_t){delta.x, delta.y, 0});
     mobj_t  *building = P_SpawnMobj(position, actor_id);
     if (!building) {

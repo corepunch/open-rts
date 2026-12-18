@@ -441,9 +441,11 @@ static bool        pull_lobby(void)          {
     }
     const int     joined = I_NetPlayerCount();
     dc_skirmish_t shared = {.storage = opt[0], .artifacts = opt[1], .erupting = opt[2], .renewable = opt[3], .flow = opt[4], .quantity = opt[5], .rank = opt[6], .seed = opt[7]};
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
         const netseat_t *seat = M_NetSeat(i);
-        if (!seat || seat->race > 1 || seat->type > DC_PLAYER_NONE || seat->color > 7 || seat->team > 7) return false;
+        if (!seat || seat->race >= DC_RACE_COUNT || seat->type > DC_PLAYER_NONE || seat->color >= DC_PLAYER_COUNT || seat->team >= DC_PLAYER_COUNT) {
+            return false;
+        }
         if (!doomcom || (i < doomcom->numplayers) != (seat->type == DC_PLAYER_HUMAN)) {
             return false;
         }
@@ -1603,8 +1605,8 @@ static void activate(app_t *app, int id) {
                 first_scene %= council_count[race];
                 council_choice();
             }
-            items[23].visible = race == 0;
-            items[26].visible = race == 1;
+            items[23].visible = race == DC_RACE_HUMAN;
+            items[26].visible = race == DC_RACE_GRAY;
             animate(race ? 26 : 23, MANIM_LOOP);
         } else if (id == COUNCIL_BUTTON && campaign == COUNCIL_WARS) {
             first_scene = (first_scene + 1) % council_count[race];
