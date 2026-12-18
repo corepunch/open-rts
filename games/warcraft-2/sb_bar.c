@@ -986,7 +986,9 @@ static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t rec
     for (int i = 0; i < hudview.unit_count; ++i) {
         const mobj_t *unit = hudview.units[i];
         int pud;
-        if (!unit || unit->remove || unit->hp <= 0 || !P_VisibleToPlayer(unit)) continue;
+        if (!unit || unit->remove || unit->hp <= 0 || (!P_VisibleToPlayer(unit) && !W2_Revealed(unit))) {
+            continue;
+        }
         pud = (int)unit->type_id - 1;
         if (pud >= 0 && pud < W2_TYPE_COUNT && (mobjinfo[pud + 1].w2.flags & W2_CRITTER)) continue;
         if (pud < 0 || pud >= W2_TYPE_COUNT) continue;

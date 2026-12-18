@@ -1608,7 +1608,8 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
 #ifdef RTS_MODULE_WARCRAFT_2
     unsigned event = e->type;
     /* finish a pending selection first when the mouse buttons overlap */
-    bool order = event == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT && app->dragging_select;
+    bool classic = W2_ClassicMouse();
+    bool order   = !classic && event == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT && app->dragging_select;
     if (order) {
         event = SDL_MOUSEBUTTONUP;
     }
@@ -1677,7 +1678,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                 app->dragging_select = true;
                 app->selection_rect = (irect_t){ app->mouse_down.x, app->mouse_down.y, 0, 0 };
             } else if (e->button.button == SDL_BUTTON_RIGHT) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                if (!classic) {
+#else
                 if (R_Policy()->input == INPUT_RIGHT_CLICK_ORDERS) {
+#endif
                     ivec2_t mouse;
                     R_WindowToRenderPt(app, e->button.x, e->button.y, &mouse.x, &mouse.y);
                     order_selected_at(app, map, units, unit_count, fallback_sprite, cache,
@@ -1728,7 +1733,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
 #ifndef RTS_ORDER_MODIFIERS
                     !additive &&
 #endif
+#ifdef RTS_MODULE_WARCRAFT_2
+                    classic) {
+#else
                     !(R_Policy()->input == INPUT_RIGHT_CLICK_ORDERS)) {
+#endif
                     for (int i = 0; i < unit_count; ++i) {
                         if (P_MobjIsSelected(units[i]) && units[i]->owner == consoleplayer && units[i]->hp > 0) {
                             order_selected_at(app, map, units, unit_count, fallback_sprite,

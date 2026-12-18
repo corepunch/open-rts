@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
+#include "i_platform.h"
 #include "warcraft-2.h"
 #include "w2_local.h"
 #include "w_media.h"
@@ -148,7 +149,9 @@ static screen_t title_screen, game_screen, single_screen, campaign_screen, setup
                 result_screen, stats_screen, file_screen, dialog_screen, brief_screen;
 static char data_root[1024];
 static app_t *front_app;
-static int resources_mode, launch_resources;
+static int        resources_mode, launch_resources;
+static w2_setup_t custom_settings;
+static bool       random_start;
 static char launch_path[1200];
 static struct { char file[1200]; char label[160]; w2_pud_info_t info; int archive; } entries[MAX_SCENARIOS];
 static int entry_count;
@@ -159,17 +162,60 @@ static menu_t *options_return, *file_return;
 static int button_race = 1; /* widget art of the screen being built; the front end is orc */
 static saveentry_t saves[MAX_SAVES];
 static int save_count, name_item;
-static bool saving;
+static bool saving, picking_replay, record_games;
+static char selected_replay[1200];
+
+const char *W2_TakeReplay(void) {
+    if (!selected_replay[0]) {
+        return NULL;
+    }
+    static char path[sizeof(selected_replay)];
+    memcpy(path, selected_replay, sizeof(path));
+    selected_replay[0] = 0;
+    return path;
+}
+
+const char *W2_RecordingPath(void) {
+    if (!record_games || !D_UserDirectory()[0]) {
+        return NULL;
+    }
+    static char path[1200];
+    struct stat status;
+    for (int i = 1; i <= 9999; ++i) {
+        M_PathJoin(path, sizeof(path), D_UserDirectory(), M_va("game-%04d.ortsdemo", i));
+        if (stat(path, &status) != 0 && errno == ENOENT) {
+            return path;
+        }
+    }
+    return NULL;
+}
 static char credits_text[3072], briefing_text[4096], objective_text[2048];
 enum { NUM_RESOURCES = 4 };
-/* Engine ranges on the native sliders. Sound and music are gamesettings;
- * CD, mouse and keyboard speeds are stored only. Fog, mouse style and the
- * minimap lines are the screen dialog's radios, stored and not applied. */
+/* local display and sound preferences never alter a peer's simulation */
 static int saved_sound, saved_music, saved_speed, saved_cd, cd_volume = 10;
 static int mouse_speed = 10, key_speed = 10;
 static int speech_on = 1, ack_on = 1, building_on = 1, cd_music_on = 1;
 static int mouse_style, fog_mode, map_info, show_tips = 1, key_page;
 enum { CONFIRM_SURRENDER = 1, CONFIRM_RESTART, CONFIRM_MENU, CONFIRM_QUIT, CONFIRM_LOBBY, CONFIRM_CUSTOM };
+bool  W2_ClassicMouse(void) {
+    return mouse_style == 1;
+}
+
+bool  W2_MapTerrain(void)   {
+    return !map_info;
+}
+
+bool  W2_Voice(int event) {
+    if (event == SE_ACK || event == SE_ACK_ATTACK || event == SE_SELECT) {
+        return ack_on;
+    }
+    return (event != SE_WORK_COMPLETE && event != SE_READY) || building_on;
+}
+
+float W2_ScrollSpeed(bool mouse) {
+    return (mouse ? mouse_speed : key_speed) / 10.0f;
+}
+
 static int confirm_kind;
 static bool brief_from_menu, brief_orc;
 static int brief_level;
@@ -546,9 +592,12 @@ static void describe_choice(char *out, size_t size) {
 static void setup_action(menu_t *menu, menuitem_t *item, menuaction_t action);
 static void pick_action(menu_t *menu, menuitem_t *item, menuaction_t action);
 
-/* Custom game setup is MUDDAT 6001 in single player (0x15d58). Only the
- * starting resources are carried into the game; the other choices show
- * the map's own settings and stay disabled until the engine applies them. */
+static const char *strategy_row(const menuitem_t *item, int row) {
+    (void)item;
+    return W2_OptionText(8, row);
+}
+
+/* MUDDAT 6001 uses race index 2 for the map default */
 static void open_setup(void) {
     if (!chosen.name[0]) {
         scan_builtin();
@@ -568,11 +617,37 @@ static void open_setup(void) {
     for (size_t i = 0; i < sizeof(dropdowns) / sizeof(dropdowns[0]); ++i) {
         menuitem_t *item = M_MenuFind(&s->menu, dropdowns[i].id);
         if (!item) continue;
-        bool resources = dropdowns[i].id == 4;
-        bind_choice(item, dropdowns[i].choices, resources ? resources_mode : dropdowns[i].id == 10 ? 2 : 0,
-                    setup_action);
-        item->enabled = resources && item->enabled;
+        int value = 0;
+        switch (dropdowns[i].id) {
+        case 10: value = custom_settings.race ? custom_settings.race - 1 : 2; break;
+        case  7: value = custom_settings.opponents; break;
+        case  4: value = resources_mode; break;
+        case  8: value = custom_settings.terrain; break;
+        case  6: value = custom_settings.start; break;
+        case  5: value = !random_start; break;
+        }
+        bind_choice(item, dropdowns[i].choices, value, setup_action);
+        if (item->id == 5) {
+            item->visible = true;
+            item->rect    = (irect_t){44, 374, 124, 22};
+            menuitem_t *caption = screen_add(s, MI_STATIC, (irect_t){40, 353, 154, 18});
+            caption->font = small();
+            G_EncodeText(caption->text, sizeof(caption->text), russian ? "Стартовые позиции" : "Start locations");
+        }
+        item->enabled = true;
     }
+    menuitem_t *caption  = screen_add(s, MI_STATIC,   (irect_t){220, 353, 154, 18});
+    menuitem_t *strategy = screen_add(s, MI_DROPDOWN, (irect_t){224, 374, 143, 22});
+    caption->font = small();
+    G_EncodeText(caption->text, sizeof(caption->text), russian ? "Стратегия ИИ" : "AI strategy");
+    native_rows(strategy);
+    strategy->id         = 14;
+    strategy->routine    = setup_action;
+    strategy->row        = strategy_row;
+    strategy->rows       = 5;
+    strategy->value      = custom_settings.strategy;
+    strategy->popup_rows = 5;
+    strategy->font       = small();
     menuitem_t *line = M_MenuFind(&s->menu, 11);
     if (line) describe_choice(line->text, sizeof(line->text));
     for (int i = 1; i < s->menu.numitems; ++i) {
@@ -688,6 +763,13 @@ static void set_launch_path(const char *path) {
 
 static void start_level(const char *path, bool apply_resources) {
     w2_set_net_races(NULL);
+    if (apply_resources) {
+        custom_settings.stock      = resources_mode;
+        custom_settings.fog        = fog_mode;
+        custom_settings.shuffle    = random_start ? 1 + I_GetTicks64() % 255 : 0;
+        custom_settings.difficulty = profile.difficulty;
+    }
+    W2_Configure(apply_resources ? &custom_settings : NULL);
     W2_SetDifficulty(profile.difficulty);
     set_launch_path(path);
     launch_resources = apply_resources ? resources_mode : 0;
@@ -755,7 +837,10 @@ static void restore_settings(void) {
     gamesettings.music = saved_music;
     cd_volume = saved_cd;
     S_SetVolume(saved_sound * 10);
-    D_SetGameSpeed(saved_speed);
+    S_SetMusicVolume(saved_music * saved_cd);
+    if (!netgame && !demorecording) {
+        D_SetGameSpeed(saved_speed);
+    }
 }
 
 static void show_parent(menu_t *menu) {
@@ -868,10 +953,12 @@ static void load_objectives(int index) {
         const char *text = NULL;
         switch (index) {
         case 2: text = russian ? "-\x8e\xe1\xa2\xae\xa1\xae\xa4\xa8\xe2\xec \xa2\xe1\xa5\xe5 \xe3\xe6\xa5\xab\xa5\xa2\xe8\xa8\xe5 \xab\xe3\xe7\xad\xa8\xaa\xae\xa2\n-\x84\xae\xe1\xe2\xa0\xa2\xa8\xe2\xec \xe1\xaf\xa0\xe1\xa5\xad\xad\xae\xa3\xae \xab\xe3\xe7\xad\xa8\xaa\xa0 \xaa \xaa\xe0\xe3\xa3\xe3" : "-Free all surviving archers\n-Bring a rescued archer to the circle"; break;
+        case 15: text = russian ? "-\x93\xad\xa8\xe7\xe2\xae\xa6\xa8\xe2\xec \xa7\xa0\xac\xae\xaa\n-\x87\xa0\xe5\xa2\xa0\xe2\xa8\xe2\xec \xa8\xab\xa8 \xe3\xad\xa8\xe7\xe2\xae\xa6\xa8\xe2\xec \xe0\xe3\xad\xad\xeb\xa9 \xaa\xa0\xac\xa5\xad\xec" : "-Destroy the castle\n-Capture or destroy the Runestone"; break;
         case 18: text = russian ? "-\x91\xae\xa1\xe0\xa0\xe2\xec \xe3 \xaa\xe0\xe3\xa3\xa0 \xe1\xe0\xa0\xa7\xe3 \xe7\xa5\xe2\xeb\xe0\xa5\xe5 \xe1\xaf\xa0\xe1\xa5\xad\xad\xeb\xe5 \xaa\xe0\xa5\xe1\xe2\xec\xef\xad" : "-Gather four rescued peasants together at the circle"; break;
         case 37: text = russian ? "-\x87\xa0\xe5\xa2\xa0\xe2\xa8\xe2\xec \xab\xae\xa3\xae\xa2\xae \xa4\xe0\xa0\xaa\xae\xad\xae\xa2" : "-Capture the Dragon Roost"; break;
         case 41: text = russian ? "-\x8f\xae\xe1\xe2\xe0\xae\xa8\xe2\xec \xaf\xef\xe2\xec \xa2\xa5\xe0\xe4\xa5\xa9\n-\x8f\xae\xe2\xae\xaf\xa8\xe2\xec \xab\xa8\xad\xaa\xae\xe0\xeb\x2c \xed\xe1\xac\xa8\xad\xe6\xeb \xa8 \xe2\xe0\xa0\xad\xe1\xaf\xae\xe0\xe2\xeb \xaf\xe0\xae\xe2\xa8\xa2\xad\xa8\xaa\xa0" : "-Build five shipyards\n-Sink the enemy battleships, destroyers and transports"; break;
         case 46: text = russian ? "-\x90\xa0\xa7\xa3\xe0\xae\xac\xa8\xe2\xec \xa2\xe1\xa5 \xe2\xe0\xa8 \xa0\xe0\xac\xa8\xa8 \xa2\xe0\xa0\xa3\xa0\n-\x82\xe1\xa5 \xaf\xef\xe2\xec \xa3\xa5\xe0\xae\xa5\xa2 \xa4\xae\xab\xa6\xad\xeb \xa2\xeb\xa6\xa8\xe2\xec" : "-Destroy all three enemy forces\n-All five heroes must survive"; break;
+        case 50: text = russian ? "-\x93\xad\xa8\xe7\xe2\xae\xa6\xa8\xe2\xec \xaf\xae\xe0\xe2\xa0\xab\n-\x8a\xa0\xa4\xa3\xa0\xe0 \xa4\xae\xab\xa6\xa5\xad \xa2\xeb\xa6\xa8\xe2\xec" : "-Destroy the Dark Portal\n-Khadgar must survive"; break;
         case 51: text = russian ? "-\x93\xad\xa8\xe7\xe2\xae\xa6\xa8\xe2\xec \xa2\xe1\xa5 \xe1\xa8\xab\xeb \xaf\xe0\xae\xe2\xa8\xa2\xad\xa8\xaa\xa0" : "-Defeat all enemy forces"; break;
         }
         if (text) {
@@ -1020,7 +1107,11 @@ static void open_speed(void) {
     button_race = playing() ? side() : 1;
     if (!native_scene(&dialog_screen, 3050, playing() ? NULL : &art.dimmed, game_panel(), sound_cancel)) return;
     menu_t *m = &dialog_screen.menu;
-    bind_slider(M_MenuFind(m, 1), 10, 200, game_speed);
+    menuitem_t *speed = M_MenuFind(m, 1);
+    bind_slider(speed, 10, 200, game_speed);
+    if (speed && netgame && consoleplayer != 0) {
+        speed->enabled = false;
+    }
     bind_slider(M_MenuFind(m, 2), 0, 10, mouse_speed);
     bind_slider(M_MenuFind(m, 3), 0, 10, key_speed);
     wire(&dialog_screen, speed_action);
@@ -1033,7 +1124,14 @@ static void open_screen_dialog(void) {
     if (!native_scene(&dialog_screen, 3049, playing() ? NULL : &art.dimmed, game_panel(), show_dialog)) return;
     menu_t *m = &dialog_screen.menu;
     set_radio(m, 1, 5, 4, mouse_style == 0);
-    set_radio(m, 2, 1, 2, fog_mode == 0);
+    set_radio(m, 2, 1, 2, !level.w2_match.setup.fog);
+    if (netgame || demorecording) {
+        menuitem_t *on  = M_MenuFind(m, 1);
+        menuitem_t *off = M_MenuFind(m, 2);
+        if (on && off) {
+            on->enabled = off->enabled = false;
+        }
+    }
     set_radio(m, 3, 7, 8, map_info == 0);
     wire(&dialog_screen, screen_action);
     show(m);
@@ -1044,6 +1142,7 @@ static void sound_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
         if (item->id == 1) gamesettings.music = item->value;
         else if (item->id == 2) { gamesettings.sound = item->value; S_SetVolume(item->value * 10); }
         else if (item->id == 3) cd_volume = item->value;
+        S_SetMusicVolume(gamesettings.music * cd_volume);
         return;
     }
     if (action != MA_ACTIVATE || item->kind == MI_CHECK) return;
@@ -1060,9 +1159,17 @@ static void sound_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
 }
 
 static void speed_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
-    if (item->kind == MI_SLIDER && action == MA_CHANGE && item->id == 1) D_SetGameSpeed(item->value);
+    if (item->kind == MI_SLIDER && action == MA_CHANGE && item->id == 1 && !netgame && !demorecording) {
+        D_SetGameSpeed(item->value);
+    }
     if (action != MA_ACTIVATE) return;
     if (item->id == -2) {
+        menuitem_t *speed = M_MenuFind(menu, 1);
+        if (speed && speed->enabled && speed->value != game_speed && (!netgame || !consoleplayer)) {
+            if (!G_QueueTiccmd(&(ticcmd_t){.order = TC_SPEED, .product = speed->value})) {
+                return;
+            }
+        }
         menuitem_t *mouse = M_MenuFind(menu, 2), *keys = M_MenuFind(menu, 3);
         if (mouse) mouse_speed = mouse->value;
         if (keys) key_speed = keys->value;
@@ -1076,7 +1183,11 @@ static void screen_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (item->id == -2) {
         menuitem_t *mouse = M_MenuFind(menu, 5), *fog = M_MenuFind(menu, 1), *info = M_MenuFind(menu, 7);
         if (mouse) mouse_style = mouse->value ? 0 : 1;
-        if (fog) fog_mode = fog->value ? 0 : 1;
+        if (fog && !netgame && !demorecording) {
+            fog_mode = fog->value ? 0 : 1;
+            level.w2_match.setup.fog = fog_mode;
+            P_UpdateSight();
+        }
         if (info) map_info = info->value ? 0 : 1;
     }
     if (item->id == -2 || item->id == -3) show_dialog(menu);
@@ -1253,6 +1364,7 @@ static void open_end_menu(menu_t *menu, menuitem_t *item, menuaction_t action) {
 static void reload_level(void) {
     const w2_mission_t *mission = level.mission;
     if (mission) W2_SetCampaign(mission->campaign.number, mission->campaign.orc);
+    W2_Configure(&level.w2_match.setup);
     W2_SetDifficulty(W2_Difficulty());
     W2_SetStartResources(launch_resources);
     set_launch_path(level.map_path);
@@ -1541,7 +1653,7 @@ static void file_activate(void) {
     }
     if (row < 0 || row >= save_count) return;
     saveinfo_t info;
-    if (!G_SaveInfo(saves[row].path, &info)) {
+    if (!W2_PrepareSave(saves[row].path, &info)) {
         M_StartMessage("The saved game is damaged or belongs to other game data.");
         return;
     }
@@ -1610,6 +1722,10 @@ void          G_SaveExtra(void *out) {
 }
 
 bool          G_LoadExtra(const void *data, size_t size) {
+    return w2_load_extra(data, size, true);
+}
+
+bool          w2_load_extra(const void *data, size_t size, bool migrate) {
     extra_t extra;
     if (size < sizeof(extra)) return false;
     memcpy(&extra, data, sizeof(extra));
@@ -1649,6 +1765,9 @@ bool          G_LoadExtra(const void *data, size_t size) {
             return false;
         }
         memcpy(&saved, (const uint8_t *)data + size - tail, sizeof(saved));
+        if (migrate && extra.campaign_level == 8 && !extra.campaign_orc) {
+            w2_migrate_rebels(&saved);
+        }
         if (!w2_scripts_restore(&saved)) {
             return false;
         }
@@ -1717,6 +1836,17 @@ static int net_slot_race(int map_index, int player) {
 static void net_commit(void) {
     int races[8];
     for (int i = 0; i < 8; ++i) races[i] = M_NetPlayerRace(i);
+    w2_setup_t settings = {0};
+    M_NetOptions(&settings, offsetof(w2_setup_t, race));
+    settings.difficulty = settings.difficulty < 5 ? settings.difficulty + 1 : 2;
+    if (settings.stock > 3 || !W2_ValidSetup(&settings)) {
+        settings = (w2_setup_t){.difficulty = 2};
+    }
+    for (int i = 0; i < 8; ++i) {
+        const netseat_t *seat = M_NetSeat(i);
+        settings.teams[i] = seat && seat->type ? seat->team : 0;
+    }
+    W2_Configure(&settings);
     w2_set_net_races(races);
 }
 static void net_style_button(menuitem_t *item) {
@@ -1746,6 +1876,92 @@ static void net_style_list(menuitem_t *list, menuitem_t *bar) {
 static void net_style_label(menuitem_t *item) {
     item->font = large();
 }
+const bitmapfont_t *W2_SessionFont(void) {
+    return small();
+}
+
+bool                W2_Russian(void) {
+    return russian;
+}
+
+static const char  *diplomacy_row(const menuitem_t *item, int row) {
+    return W2_OptionText(item->id >= 8 ? 7 : 6, row);
+}
+
+static void         change_relation(menu_t *menu, menuitem_t *item, menuaction_t action) {
+    (void)menu;
+    if (action == MA_ACTIVATE && item->id == -2) {
+        M_ClearMenus();
+    } else if (action == MA_CHANGE && item->kind == MI_DROPDOWN) {
+        ticcmd_t cmd = {.order = item->id >= 8 ? TC_SHARE_SIGHT : TC_ALLY, .target = item->id % 8, .product = item->value};
+        if (!G_QueueTiccmd(&cmd)) {
+            M_StartMessage("Order queue full");
+        }
+    }
+}
+
+static void         close_relations(menu_t *menu) {
+    (void)menu;
+    M_ClearMenus();
+}
+
+void                W2_OpenDiplomacy(void) {
+    if (!netgame || !front_app || (unsigned)consoleplayer >= 8) {
+        return;
+    }
+    screen_t *s = &dialog_screen;
+    screen_begin(s, NULL, close_relations);
+    int count = 0;
+    for (int i = 0; i < 8; ++i) {
+        count += i != consoleplayer && G_PlayerSide(i);
+    }
+    int         height = 118 + 33 * count;
+    int         top    = (480 - height) / 2;
+    menuitem_t *panel  = screen_add(s, MI_STATIC, (irect_t){104, top, 432, height});
+    panel->sheet   = &art.panel[side()][W2_PANEL_SCENARIO];
+    panel->opaque  = true;
+    panel->stretch = true;
+    menuitem_t *title = screen_add(s, MI_STATIC, (irect_t){112, top + 14, 416, 26});
+    title->font  = large();
+    title->align = MALIGN_CENTER;
+    G_EncodeText(title->text, sizeof(title->text), russian ? "Дипломатия" : "Diplomacy");
+    int y = top + 48;
+    for (int i = 0; i < 8; ++i) {
+        if (i == consoleplayer || !G_PlayerSide(i)) {
+            continue;
+        }
+        const char *name = I_NetPlayerName(i);
+        menuitem_t *text = screen_add(s, MI_STATIC, (irect_t){118, y, 135, 24});
+        text->font = small();
+        text->rect.y += 4;
+        snprintf(text->text, sizeof(text->text), "%s", name && *name ? name : M_va(D_PlayerIsHuman(i) ? "Player %d" : "AI %d", i + 1));
+        for (size_t n = strlen(text->text); n && text->font && V_TextWidth(text->font, text->text) > 130; --n) {
+            text->text[n - 1] = 0;
+        }
+        uint32_t mask = UINT32_C(0x40000000) >> i;
+        int relation  = level.w2_match.crazy[consoleplayer] & mask ? 3 : G_AllianceMasks(&level)[consoleplayer] & mask ? 1 : level.w2_match.neutral[consoleplayer] & mask ? 2 : 0;
+        for (int j = 0; j < 2; ++j) {
+            menuitem_t *pick = screen_add(s, MI_DROPDOWN, (irect_t){258 + 132 * j, y, 126, 24});
+            native_rows(pick);
+            pick->id      = i + 8 * j;
+            pick->row     = diplomacy_row;
+            pick->routine = change_relation;
+            pick->font    = small();
+            pick->rows    = j ? 2 : 4;
+            pick->value   = j ? !!(level.sight.allies[i] & (UINT32_C(0x40000000) >> consoleplayer)) : relation;
+        }
+        y += 33;
+    }
+    menuitem_t *back = screen_add(s, MI_BUTTON, (irect_t){208, top + height - 46, 224, 28});
+    back->id      = -2;
+    back->routine = change_relation;
+    back->hotkey  = SDLK_RETURN;
+    G_EncodeText(back->text, sizeof(back->text), russian ? "В игру" : "Back to game");
+    bind_button(back, &art.widgets[1]);
+    menuinlevel = true;
+    show(&s->menu);
+}
+
 static void net_back(app_t *app) {
     (void)app;
     open_title();
@@ -1814,7 +2030,17 @@ static void start_chosen(void) {
 
 static void setup_action(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (item->kind == MI_DROPDOWN) {
-        if (action == MA_CHANGE && item->id == 4) resources_mode = item->value;
+        if (action == MA_CHANGE) {
+            switch (item->id) {
+            case 14: custom_settings.strategy  = item->value; break;
+            case 10: custom_settings.race      = item->value == 2 ? 0 : item->value + 1; break;
+            case  7: custom_settings.opponents = item->value; break;
+            case  4: resources_mode            = item->value; break;
+            case  8: custom_settings.terrain   = item->value; break;
+            case  6: custom_settings.start     = item->value; break;
+            case  5: random_start              = item->value == 0; break;
+            }
+        }
         return;
     }
     if (action != MA_ACTIVATE) return;
@@ -1918,6 +2144,10 @@ bool G_InitMenus(app_t *app, const char *root) {
     memset(&chosen, 0, sizeof(chosen));
     scenario_type = size_filter = 0;
     resources_mode = launch_resources = 0;
+    picking_replay = record_games = false;
+    selected_replay[0] = 0;
+    custom_settings = (w2_setup_t){0};
+    random_start = false;
     W2_SetCampaign(0, false);
     if (!w2_load_menu_art(root, &art))
         fprintf(stderr, "warcraft-2: menu art was not loaded\n");

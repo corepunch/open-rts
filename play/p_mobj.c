@@ -610,7 +610,11 @@ bool P_CanTarget(const mobj_t *attacker, const mobj_t *victim) {
                                          (attacker->traits & MF_REPAIR)) &&
             (!gameinfo || !gameinfo->can_target || gameinfo->can_target(attacker, victim));
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool hostile = W2_Hostile(attacker, victim);
+#else
     bool hostile = !P_IsAlly(attacker, victim);
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     if (attacker->sc.queue.active == TC_ATTACK && attacker->sc.queue.forced &&
         attacker->sc.queue.target == victim->id && attacker->sc.queue.target_owner == victim->owner)
@@ -774,10 +778,16 @@ void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
         (target->move_only && P_HasMoveOrder(target))) return;
 #endif
     mobj_t *enemy = target->attack.target;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if ((target->traits & MF_ATTACK) && !source->remove && (!enemy || enemy->remove || enemy->hp <= 0 || !W2_Hostile(target, enemy))) {
+        target->attack.target = source;
+    }
+#else
     if ((target->traits & MF_ATTACK) && source && source != target &&
         !source->remove && source->hp > 0 && !P_IsAlly(target, source) &&
         (!enemy || enemy->remove || enemy->hp <= 0 || P_IsAlly(target, enemy)))
         target->attack.target = source;
+#endif
 }
 
 void P_DamageMobj(mobj_t *target, mobj_t *source, int damage) {
@@ -796,6 +806,11 @@ void P_DamageMobj(mobj_t *target, mobj_t *source, int damage) {
 #endif
     if (target->info && target->info->damage_action) target->info->damage_action(target);
     G_UnitDamaged(target, source, old_hp);
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (target->owner == consoleplayer && source && W2_Hostile(target, source)) {
+        W2_LastEvent(target);
+    }
+#endif
     if (target->owner == consoleplayer && source && source->owner != consoleplayer)
         S_ActorSound(target, SE_ATTACKED);
     if (target->hp > 0) {
@@ -1717,11 +1732,16 @@ static void tick_actor(mobj_t *u) {
             enemy && !enemy->remove && enemy->hp > 0 &&
 #ifdef RTS_MODULE_STARCRAFT
             P_CanTarget(u, enemy) &&
+#elif defined(RTS_MODULE_WARCRAFT_2)
+            W2_Hostile(u, enemy) &&
 #else
             !P_IsAlly(u, enemy) &&
 #endif
             P_VisibleTo(u, enemy)) {
             fixed2_t goal = fixed3_xy(enemy->core.position);
+#ifdef RTS_MODULE_WARCRAFT_2
+            goal = W2_AttackApproach(u, enemy, goal);
+#endif
             if (!within_attack_range(u, enemy, mobj_attack_range(u, enemy)) &&
                 (!moving || !ivec2_equal(fixed2_cell(u->movement.goal), fixed2_cell(goal))))
                 moving = P_MoveUnitTo(map, u, goal);

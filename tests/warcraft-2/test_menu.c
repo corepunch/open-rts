@@ -166,8 +166,12 @@ int main(void) {
     press(SDLK_END);
     press(SDLK_RETURN);
     CHECK(M_MenuFind(currentmenu, 12)->value == 4);
-    CHECK(!M_MenuFind(currentmenu, 10)->enabled && M_MenuFind(currentmenu, 10)->value == 2);
-    CHECK(!M_MenuFind(currentmenu, 5)->visible);
+    CHECK(M_MenuFind(currentmenu, 10)->enabled && M_MenuFind(currentmenu, 10)->value == 2);
+    CHECK(M_MenuFind(currentmenu, 5)->visible && M_MenuFind(currentmenu, 5)->enabled);
+    CHECK(click_id(14));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(M_MenuFind(currentmenu, 14)->value == 4);
     draw("3-setup");
 
     /* The picker: built-in names from STRDAT 63, no Players filter in single player. */
@@ -347,6 +351,19 @@ int main(void) {
     draw("9-host");
     CHECK(click(S(38, 3)));
     CHECK(find(S(45, 19)) && find(S(9, 2)) && I_NetMenuSession());
+    CHECK(M_MenuFind(currentmenu, 30) && M_MenuFind(currentmenu, 40) && M_MenuFind(currentmenu, 45));
+    CHECK(click_id(30));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(M_NetSeat(0)->team == 8);
+    CHECK(click_id(40));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(click_id(46));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    uint8_t lobby[16] = {0};
+    CHECK(M_NetOptions(lobby, sizeof(lobby)) && lobby[0] == 3 && lobby[6] == 4);
     draw("9b-lobby");
     press(SDLK_ESCAPE);
     CHECK(find(S(38, 3)) && find(S(38, 1)) && !I_NetMenuSession());
@@ -693,6 +710,18 @@ int main(void) {
         W2_SetCampaign(0, false);
         CHECK(G_DoLoadLevel("data/WAR2/ARENA.PUD", &level));
         CHECK(P_LoadThings(NULL) > 0);
+        SDL_Event key = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F9}};
+        CHECK(W2_SessionEvent(&key) && menuactive);
+        draw("diplomacy");
+        press(SDLK_ESCAPE);
+        CHECK(!menuactive);
+        key.key.keysym.sym = SDLK_RETURN;
+        CHECK(W2_SessionEvent(&key) && W2_Typing());
+        SDL_Event message = {.text = {.type = SDL_TEXTINPUT, .text = "Hi!"}};
+        CHECK(W2_SessionEvent(&message));
+        CHECK(W2_SessionEvent(&key) && !W2_Typing());
+        CHECK(chat_text.count && strstr(chat_text.messages[chat_text.count - 1].text, "Hi!"));
+        G_ClearTiccmds();
         /* a surviving scout must not keep an eliminated human in play */
         mobj_t *scout = P_SpawnMobj((fixed3_t){0}, MT_FLYING_MACHINE);
         CHECK(scout);

@@ -52,7 +52,14 @@ static int buildings(void) {
 
 int        main(void) {
     G_InitGame();
+    W2_SetLegacy(true);
     RTS_RUN(masks());
+    W2_SetLegacy(false);
+    level.width = level.height = 8;
+    CHECK(P_InitSight());
+    P_RevealSight((ivec2_t){0, 0}, 2, level.sight.allies[0], false);
+    CHECK(seen(2, 2) && !seen(3, 0));
+    P_FreeLevel(&level);
     RTS_RUN(buildings());
     puts("PASS: nine CD sight masks, map edges, construction and tower centre");
     return 0;

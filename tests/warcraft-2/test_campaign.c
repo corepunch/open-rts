@@ -877,6 +877,20 @@ static int     save_opening(const char *root, const char *path) {
     CHECK(model && rts_game_model_load(model, &config));
     const w2_mission_t *mission = level.mission;
     CHECK(mission && mission->campaign.number == number && mission->campaign.orc == orc);
+    if (!orc && number == 8 && w2_expansion_strings()) {
+        /* cc26c530 saved three opponents and no program for the rebels */
+        w2_scripts_t old = mission->scripts;
+        CHECK(old.player[4].pc && old.player[0].pc);
+        old.player[4] = (w2_script_t){0};
+        old.signature = UINT32_C(0xdba2bff0);
+        old.player[0].wait = 123;
+        w2_scripts_t corrupt = old;
+        corrupt.signature ^= 1;
+        w2_migrate_rebels(&corrupt);
+        CHECK(!w2_scripts_restore(&corrupt));
+        w2_migrate_rebels(&old);
+        CHECK(old.signature == mission->scripts.signature && old.player[4].pc == mission->scripts.player[4].pc && old.player[0].wait == 123);
+    }
     if (!orc && number == 12) {
         CHECK(consoleplayer == 1 && completed(MT_MAGE, 1) && completed(MT_HUMAN_TRANSPORT, 0));
         CHECK(!W2_Banned(consoleplayer, G_ModelProductByClassType(model, RTS_PRODUCT_UPGRADE, W2_UPGRADE_POLYMORPH)));

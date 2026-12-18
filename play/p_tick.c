@@ -111,6 +111,10 @@ void P_Ticker(void) {
     P_RunThinkers();
     P_SyncDepositStructures(&level);
     P_SeparateUnits(&level);
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_TickOrders();
+    W2_UpdateBases();
+#endif
     /* Advance the native environment clock on cumulative 66 ms boundaries,
      * independently of the engine's 30 Hz thinker clock. */
     int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);

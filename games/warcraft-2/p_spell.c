@@ -83,10 +83,10 @@ static bool    valid_target(const mobj_t *unit, int spell, const mobj_t *target)
 }
 
 bool           W2_SpellEnemy(const mobj_t *caster, const mobj_t *target) {
-    if (!caster || !target || caster->owner >= 8 || target->team >= 8 || caster->owner == target->owner || target->allegiance == ALLEGIANCE_NEUTRAL || (target->traits & MF_NOBLOCKMAP) || P_IsAlly(caster, target)) {
+    if (!caster || !target || caster->owner >= 8 || target->team >= 8 || caster->owner == target->owner || target->allegiance == ALLEGIANCE_NEUTRAL || (target->traits & MF_NOBLOCKMAP)) {
         return false;
     }
-    return !(level.w2_match.neutral[caster->owner] & (UINT32_C(0x40000000) >> target->team));
+    return W2_Hostile(caster, target);
 }
 
 /* the position callback in spells.lua weighs the priority of neighbours

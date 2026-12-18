@@ -91,6 +91,9 @@ bool G_ConstructOrder(mobj_t *builder, int type, ivec2_t cell) {
     if (!builder || builder->owner != consoleplayer || type < 0) return false;
     ticcmd_t cmd = { .order = TC_CONSTRUCT, .product = type, .count = 1, .units = { builder->id },
                      .position = fixed3_from_fixed2(fixed2_cell_center(cell), 0) };
+#ifdef RTS_MODULE_WARCRAFT_2
+    cmd.queued = (I_GetModState() & KMOD_SHIFT) != 0;
+#endif
     return G_QueueTiccmd(&cmd);
 }
 
@@ -129,6 +132,11 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
         if (!netgame || player == 0) D_SetGameSpeed(cmd->product);
         return;
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (W2_ChangeRelation(player, cmd) || W2_HandleOrder(player, cmd)) {
+        return;
+    }
+#endif
     if (G_GameCommand(player, cmd)) return;
     mobj_t *units[MAXCOMMANDUNITS], *target = NULL;
     int count = 0;
@@ -271,7 +279,7 @@ const char *const g_consistency_names[CONSISTENCY_COUNT] = {
 
 /* Doom samples mo->x or rndindex. Hash every mobj and the RTS economy, one
  * subsystem at a time so a mismatch can say where it started; local
- * selection, fog exploration, render caches and pointers are excluded. */
+ * selection, the displayed fog bit, render caches and pointers are excluded. */
 void G_ConsistencyVector(uint32_t out[CONSISTENCY_COUNT]) {
     uint32_t hash;
 #define BEGIN() hash = UINT32_C(2166136261)

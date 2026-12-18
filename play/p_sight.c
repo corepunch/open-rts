@@ -24,7 +24,11 @@ static bool cell_in_sight(fixed3_t position) {
 
 /* Forget what is in sight again, then remember every other side's structure in sight now. */
 static void update_memory(void) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (W2_Legacy() || consoleplayer < 0 || consoleplayer >= 8) {
+#else
     if (R_Policy()->memory != MEMORY_STRUCTURES || consoleplayer < 0 || consoleplayer >= 8) {
+#endif
         memory_count = 0;
         return;
     }
@@ -44,7 +48,14 @@ static void update_memory(void) {
     }
 }
 
+#ifdef RTS_MODULE_WARCRAFT_2
+static uint32_t known_by[8];
+#endif
+
 bool P_InitSight(void) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    memset(known_by, 0, sizeof(known_by));
+#endif
     memory_count = 0;
     if (level.width <= 0 || level.height <= 0 ||
         (size_t)level.width > SIZE_MAX / sizeof(uint32_t) / (size_t)level.height)
@@ -56,6 +67,27 @@ bool P_InitSight(void) {
     return level.sight.cells != NULL;
 }
 
+#ifdef RTS_MODULE_WARCRAFT_2
+/* bits 8..15 retain every player's explored tiles. Bit 31 is the
+ * local projection used by the renderer and by earlier saves. */
+#define W2_KNOWN UINT32_C(0xff00)
+
+bool W2_Explored(int owner, int x, int y) {
+    return (unsigned)owner < 8 && L_Contains(&level, x, y) && level.sight.cells && (level.sight.cells[L_Index(&level, x, y)] & (UINT32_C(0x8000) >> owner));
+}
+
+void W2_RefreshExplored(void) {
+    if (!level.sight.cells || (unsigned)consoleplayer >= 8 || W2_Legacy()) {
+        return;
+    }
+    uint32_t mask = UINT32_C(0x8000) >> consoleplayer;
+    for (int i = 0; i < level.width * level.height; ++i) {
+        uint32_t bits = level.sight.cells[i] & ~SIGHT_EXPLORED;
+        level.sight.cells[i] = bits | (bits & mask ? SIGHT_EXPLORED : 0);
+    }
+}
+#endif
+
 static void reveal_sight(ivec2_t origin, int radius, uint32_t mask, bool airborne, bool detector) {
     if (!level.sight.cells || radius < 1) return;
     uint32_t explored = mask & level.sight.allies[consoleplayer] ? SIGHT_EXPLORED : 0;
@@ -66,7 +98,15 @@ static void reveal_sight(ivec2_t origin, int radius, uint32_t mask, bool airborn
 #ifdef RTS_MODULE_WARCRAFT_2
     /* CD 0x82004 selects a square mask with zero, one or two corners
      * clipped per axis. The larger temporary vision spell uses the radial path. */
-    if (radius <= 9) {
+    if (!W2_Legacy()) {
+        explored |= mask >> 15;
+        for (int team = 0; team < 8; ++team) {
+            if (mask & (UINT32_C(0x40000000) >> team)) {
+                explored |= known_by[team];
+            }
+        }
+    }
+    if (W2_Legacy() && radius <= 9) {
         int clip = (radius >= 2) + (radius >= 5);
         for (int dy = -radius; dy <= radius; ++dy) {
             int cut  = abs(dy) + clip - radius;
@@ -134,12 +174,43 @@ void P_RevealSight(ivec2_t origin, int radius, uint32_t mask, bool airborne) {
 void P_UpdateSight(void) {
     if (!level.sight.cells) return;
     size_t count = (size_t)level.width * level.height;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (!W2_Legacy()) {
+        for (int team = 0; team < 8; ++team) {
+            known_by[team] = 0;
+            for (int viewer = 0; viewer < 8; ++viewer) {
+                if (level.sight.allies[viewer] & (UINT32_C(0x40000000) >> team)) {
+                    known_by[team] |= UINT32_C(0x8000) >> viewer;
+                }
+            }
+        }
+        if (level.w2_match.setup.reveal == 2) {
+            for (size_t i = 0; i < count; ++i) {
+                level.sight.cells[i] = SIGHT_EXPLORED | W2_KNOWN | UINT32_C(0x7f800000);
+            }
+            memory_count = 0;
+            return;
+        }
+    }
+#endif
     if (R_Policy()->sight == SIGHT_OPEN) {
         for (size_t i = 0; i < count; ++i) level.sight.cells[i] = SIGHT_EXPLORED | UINT32_C(0x7f800000);
         memory_count = 0;
         return;
     }
-    for (size_t i = 0; i < count; ++i) level.sight.cells[i] &= SIGHT_EXPLORED;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (!W2_Legacy()) {
+        uint32_t known = level.w2_match.setup.reveal ? W2_KNOWN | SIGHT_EXPLORED : 0;
+        for (size_t i = 0; i < count; ++i) {
+            level.sight.cells[i] = (level.sight.cells[i] & (SIGHT_EXPLORED | W2_KNOWN)) | known;
+        }
+    } else
+#endif
+    {
+        for (size_t i = 0; i < count; ++i) {
+            level.sight.cells[i] &= SIGHT_EXPLORED;
+        }
+    }
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;
         if (actor->remove || actor->hp <= 0 || !actor->info || actor->team >= 8) continue;
@@ -187,6 +258,13 @@ void P_UpdateSight(void) {
         }
         reveal_sight(origin, radius, mask, airborne, detector);
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (level.w2_match.setup.fog && !W2_Legacy()) {
+        for (size_t i = 0; i < count; ++i) {
+            level.sight.cells[i] |= (level.sight.cells[i] & W2_KNOWN) << 15;
+        }
+    }
+#endif
     update_memory();
 }
 

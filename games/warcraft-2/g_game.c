@@ -136,6 +136,9 @@ bool               G_DoLoadLevel(const char *path, level_t *out) {
     if (!load || !w2_load_pud(load, out)) {
         return false;
     }
+    /* the menu reuses the process across games and replays */
+    W2_SeedCombat(0x9E3779B9u);
+    P_RestorePlanSequence(0);
     if (campaign.number) {
         W2_SetCampaign(campaign.number, campaign.orc);
     }
@@ -146,6 +149,7 @@ bool               G_DoLoadLevel(const char *path, level_t *out) {
         P_FreeLevel(out);
         return false;
     }
+    W2_BeginMatch(out);
     const w2_pud_t *pud = out->native_data;
     /* single player watches the OWNR 5 slot. Sight and allegiance both read
      * consoleplayer after this returns. */

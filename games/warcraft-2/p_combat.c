@@ -191,7 +191,7 @@ fixed2_t        W2_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t g
  * of the same owner, including when a worker or a building was hit. The
  * row search in 0x18650 starts three rows above the expanded footprint. */
 void            W2_AlertDefenders(mobj_t *victim, mobj_t *source) {
-    if (!source || source->remove || source->hp <= 0 || victim->owner >= 8 || source->owner >= 8 || victim->type_id > W2_TYPE_COUNT || source->type_id > W2_TYPE_COUNT || victim->owner == source->owner || P_IsAlly(victim, source) || !P_VisibleTo(victim, source)) {
+    if (!source || source->remove || source->hp <= 0 || victim->owner >= 8 || source->owner >= 8 || victim->type_id > W2_TYPE_COUNT || source->type_id > W2_TYPE_COUNT || victim->owner == source->owner || !W2_Hostile(victim, source) || !P_VisibleTo(victim, source)) {
         return;
     }
     bool computer = !D_PlayerIsHuman(victim->owner);

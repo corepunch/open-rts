@@ -148,7 +148,7 @@ static bool decode(const uint8_t *wire, size_t size) {
  * addressed tic packets so joiners only need one reachable UDP endpoint. */
 enum { SESSION_MAGIC = 0x4f525453,
 #ifdef RTS_ROLLBACK
-       SESSION_VERSION = 10,
+       SESSION_VERSION = 11,
 #else
        SESSION_VERSION = 9,
 #endif

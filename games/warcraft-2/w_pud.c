@@ -74,7 +74,26 @@ static bool take_section(const uint8_t **p, const uint8_t *end,
 }
 
 /* Menu-chosen starting stock, per Wargus wc2.lua: gold, lumber, oil. */
-static int start_resources;
+static int        start_resources;
+static w2_setup_t next_setup;
+
+bool W2_ValidSetup(const w2_setup_t *setup) {
+    for (int i = 0; i < 8; ++i) {
+        if (setup->teams[i] > 8) {
+            return false;
+        }
+    }
+    return setup->stock <= 4 && setup->start <= 1 && setup->fog <= 1 && setup->reveal <= 2 && setup->difficulty <= 5 && setup->opponents <= 8 && setup->strategy <= 4 && setup->race <= 2 && setup->terrain <= 4 && setup->campaign <= W2_LAST_LEVEL && setup->orc <= 1;
+}
+
+void W2_Configure(const w2_setup_t *options) {
+    next_setup = options ? *options : (w2_setup_t){0};
+    W2_SetStartResources(next_setup.stock);
+    W2_SetDifficulty(next_setup.difficulty);
+    if (next_setup.campaign) {
+        W2_SetCampaign(next_setup.campaign, next_setup.orc);
+    }
+}
 /* Lobby races copied before the session setup is wiped. -1 is unset. */
 static int net_races[MAXPLAYERS];
 static bool net_races_set;
@@ -177,6 +196,122 @@ void w2_apply_net_seats(level_t *out) {
     }
     if (consoleplayer >= 0 && consoleplayer < MAXPLAYERS) pud->view_player = consoleplayer;
     point_at_start(out, pud);
+}
+
+/* preserve the map's authored resources and position for each seat.
+ * A random solo start is chosen once and carried by the replay header. */
+void W2_BeginMatch(level_t *map) {
+    w2_mission_t *mission = map->mission;
+    w2_pud_t     *pud     = map->native_data;
+    w2_match_t   *match   = &map->w2_match;
+    w2_setup_t    setup   = next_setup;
+    next_setup = (w2_setup_t){0};
+    if (!mission || !pud || W2_Legacy()) {
+        return;
+    }
+    setup.difficulty = mission->difficulty;
+    setup.campaign   = mission->campaign.number;
+    setup.orc        = mission->campaign.orc;
+    match->setup     = setup;
+    for (int i = 0; i < 8; ++i) {
+        map->player_colors[i] = i;
+    }
+    if (mission->campaign.number) {
+        return;
+    }
+    map->player_teams = netgame;
+    int seats[8], count = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (pud->owners[i] == 4 || pud->owners[i] == 5) {
+            seats[count++] = i;
+        }
+    }
+    if (!netgame && count && setup.shuffle && pud->view_player >= 0) {
+        pud->owners[pud->view_player] = 4;
+        pud->view_player = seats[(setup.shuffle - 1) % count];
+        pud->owners[pud->view_player] = 5;
+    }
+    if (setup.terrain && setup.terrain <= 4) {
+        pud->era = setup.terrain - 1;
+        snprintf(map->tileset_name, sizeof(map->tileset_name), "%s", era_names[pud->era]);
+    }
+    int    bots    = 0;
+    int    humans  = netgame && doomcom ? doomcom->numplayers : 1;
+    int    local   = pud->view_player;
+    bool   enabled = setup.strategy || setup.opponents || setup.start || setup.shuffle || setup.race;
+    bool   remove[8] = {false};
+    int    spawn[8];
+    for (int i = 0; i < 8; ++i) {
+        spawn[i] = -1;
+        if (pud->owners[i] != 4 && pud->owners[i] != 5) {
+            continue;
+        }
+        bool person = netgame ? i < humans : i == local;
+        if (!person && enabled) {
+            if (setup.opponents && (setup.opponents == 8 || bots >= setup.opponents)) {
+                remove[i] = true;
+                pud->owners[i] = 3;
+                continue;
+            }
+            pud->owners[i] = 4;
+            static const uint8_t plans[] = {W2_AI_LAND, W2_AI_SEA, W2_AI_AIR, W2_AI_PASSIVE};
+            if (setup.strategy && setup.strategy <= sizeof(plans)) {
+                pud->ai[i] = plans[setup.strategy - 1];
+            }
+            ++bots;
+        }
+        if (!netgame && person && (setup.race == 1 || setup.race == 2)) {
+            pud->sides[i] = setup.race - 1;
+        }
+    }
+    for (int i = 0; i < pud->unit_count; ++i) {
+        w2_pud_unit_t *u = &pud->units[i];
+        int            p = u->player;
+        if (p >= 8) {
+            continue;
+        }
+        if (remove[p]) {
+            u->type = UINT8_MAX;
+            continue;
+        }
+        if (!netgame && p == local && setup.race) {
+            uint8_t twin;
+            int side = paired_race(u->type, &twin);
+            if (side >= 0 && side != pud->sides[p]) {
+                u->type = twin;
+            }
+        }
+        if (!setup.start || (pud->owners[p] != 4 && pud->owners[p] != 5)) {
+            continue;
+        }
+        bool marker = u->type == MT_HUMAN_START_LOCATION - 1 || u->type == MT_ORC_START_LOCATION - 1;
+        if (marker || spawn[p] < 0 || u->type == MT_PEASANT - 1 || u->type == MT_PEON - 1) {
+            spawn[p] = i;
+        }
+        u->type = UINT8_MAX;
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (spawn[i] >= 0) {
+            pud->units[spawn[i]].type = (pud->sides[i] == 1 ? MT_PEON : MT_PEASANT) - 1;
+        }
+        if (netgame) {
+            match->configured = true;
+            match->allies[i] |= UINT32_C(0x40000000) >> i;
+            for (int j = 0; j < 8; ++j) {
+                if (setup.teams[i] && setup.teams[i] == setup.teams[j]) {
+                    match->allies[i]     |= UINT32_C(0x40000000) >> j;
+                    map->sight.allies[i] |= UINT32_C(0x40000000) >> j;
+                }
+            }
+        }
+    }
+    if (!netgame && setup.shuffle && (unsigned)local < 8) {
+        if (spawn[local] >= 0) {
+            map->camera = (fvec2_t){pud->units[spawn[local]].x, pud->units[spawn[local]].y};
+        } else {
+            point_at_start(map, pud);
+        }
+    }
 }
 
 static void apply_start_resources(level_t *out, const w2_pud_t *pud) {
@@ -364,8 +499,10 @@ bool       G_LoadLevelData(const char *root, level_t *map) {
     if (!w2_archive_open(&archive, path)) {
         return true;
     }
-    bool use_units    = true;
-    bool use_upgrades = true;
+    /* explicit map patches were applied by G_DoLoadLevel. A standard
+     * game uses the Wargus definitions, v1 recordings use the CD tables. */
+    bool use_units    = W2_Legacy();
+    bool use_upgrades = W2_Legacy();
     for (int i = 0; i < g_rulepatch.count; ++i) {
         use_units    &= g_rulepatch.entries[i].table != W2_PATCH_UNIT;
         use_upgrades &= g_rulepatch.entries[i].table != W2_PATCH_UPGRADE;
@@ -831,7 +968,7 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
         }
         for (int i = 0; i < unit_count && ready; ++i) {
             int type = units[i] ? units[i]->type_id : 0;
-            if (type > 0 && type <= W2_TYPE_COUNT && mobjinfo[type].name) {
+            if (type > 0 && type <= W2_TYPE_COUNT && type != MT_HUMAN_WALL && type != MT_ORC_WALL && mobjinfo[type].name) {
                 ready = cache->sprites[type - 1] != NULL;
             }
         }
@@ -856,6 +993,9 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
     for (int i = 0; i < unit_count; ++i) {
         const mobj_t *unit = units[i];
         if (!unit || unit->type_id == 0 || unit->type_id > W2_TYPE_COUNT) continue;
+        if (unit->type_id == MT_HUMAN_WALL || unit->type_id == MT_ORC_WALL) {
+            continue;
+        }
         int type = unit->type_id - 1;
         const char *name = mobjinfo[unit->type_id].name;
         if (!name || R_CacheFind(cache, name)) continue;
@@ -878,6 +1018,9 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
 }
 
 bool w2_cache_unit_sprite(const char *root, spritecache_t *cache, int pud) {
+    if (pud == MT_HUMAN_WALL - 1 || pud == MT_ORC_WALL - 1) {
+        return true;
+    }
     if (!cache || pud < 0 || pud >= W2_TYPE_COUNT || !mobjinfo[pud + 1].name) return false;
     if (R_CacheFind(cache, mobjinfo[pud + 1].name)) return true;
     if (cache->count >= MAX_DECORATION_SPRITES) return false;
