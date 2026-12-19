@@ -9706,3 +9706,31 @@ cells east used to take the intervening, undetected mine from 800 to
 763 HP and leave the target intact. Exercise this with test_projectiles,
 test_fog and test_support_combat. Timed area blasts retain their
 own damage and impact rules.
+
+### Type resolution, animation and saves
+
+Use EXP mobiles_init 0x425ff8 and the type +0x114 partner for SCN
+race conversion. HTRAIN7 has four type 46 mines at (63,32..35) on
+a Human seat. The conversion was previously applied only to skirmishes.
+The trigger operand and resulting race must agree for a type change.
+Keep row identity for LIGHT objects sharing one animation, credits for
+the three smaller or larger stores, and ranks sharing a commander pose.
+Unsupported external actors report the map, source, ID and coordinates.
+
+Both LIGHT FINs have a single six-tick entry in their front sequence,
+at indices 1 and 14 respectively. The other entries have default time.
+Apply the existing cumulative FIN frame conversion. The PCFO sheet
+has one image before the stand pose. The saucer's SAWS.FIN stand and
+move intervals are 475..478 and 479..484. Explicit EXP/SCENARIO paths
+can request expansion actors outside the two campaign directories.
+test_skirmish enumerates the base and expansion IDs, creates the
+additional actors and resolves their complete visible state ranges.
+
+ORTSDC1 v8 appends states after the v7 boundary. The two common LIGHT
+sheets precede the expansion sprite bank. Restore the old numbering
+when checking earlier state signatures, then translate saved sprite
+IDs at load. The actor stride is unchanged. The new simulation slot
+uses two alignment bytes before the field masks. A vent reuses the
+site timer, since the two actor roles are disjoint. Both fields are
+initialized on migration. Verified by saving at tick 200 with caddb09f,
+loading in v8 and advancing to 230 on HUMAN02, AERO01 and COUN04.

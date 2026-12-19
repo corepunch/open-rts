@@ -902,7 +902,11 @@ static void            reinforce(Context *ctx, const int *args, int count, bool 
     for (int i = 3; i + 1 < count && size < DROPSHIP_MAX_PAYLOAD_TYPES; i += 2) {
         int type = args[i];
         int n    = args[i + 1];
-        if (n <= 0 || n > UINT8_MAX || !DC_ScenarioActor(type, DC_PlayerRace(team))) {
+        if (n <= 0 || n > UINT8_MAX) {
+            continue;
+        }
+        if (!DC_ScenarioActor(type, DC_PlayerRace(team))) {
+            DC_UnhandledType("reinforce", type, spot);
             continue;
         }
         if (ship) {
@@ -966,8 +970,10 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         mobj_t *unit = unit_at(a, b);
         if (unit) {
             uint16_t type = DC_ScenarioActor(c, DC_PlayerRace(unit->team));
-            if (type && P_MorphMobj(unit, type)) {
-                unit->native_type_id = (uint16_t)c;
+            if (!type) {
+                DC_UnhandledType("newtype", c, (ivec2_t){a, b});
+            } else if (P_MorphMobj(unit, type)) {
+                unit->native_type_id = DC_ActorType(unit, c);
             }
         }
         break;

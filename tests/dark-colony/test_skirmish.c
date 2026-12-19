@@ -2,10 +2,58 @@
 #include "info.h"
 #include "dark-colony.h"
 #include "dc_local.h"
+#include "gamestat.h"
 #include <assert.h>
 #include <stdio.h>
 
-static void economy(RtsGameModel *model) {
+static void scenario_types(RtsGameModel *model) {
+    for (int type = 0; type < GAMESTAT_UNIT_COUNT; ++type) {
+        for (int race = 0; race < DC_RACE_COUNT; ++race) {
+            assert((DC_ScenarioActor(type, race) == MT_NULL) == (type == DC_TYPE_PETRA7_VENT));
+        }
+    }
+    assert(!DC_ScenarioActor(-1, DC_RACE_HUMAN));
+    assert(!DC_ScenarioActor(DC_TYPE_VATO, DC_RACE_HUMAN));
+    assert(!DC_ScenarioActor(DC_TYPE_FIELD, DC_RACE_HUMAN));
+    assert(DC_ScenarioActor(DC_TYPE_CARRY_ALL, DC_RACE_GRAY) == MT_GRAY_CARRY_ALL);
+    assert(DC_ScenarioActor(DC_TYPE_GRAY_CARRY_ALL, DC_RACE_HUMAN) == MT_CARRY_ALL);
+    const int extra[] = {
+        DC_TYPE_CARRY_ALL, DC_TYPE_HUMAN_ESCORT, DC_TYPE_RESEARCH_POD_2, DC_TYPE_DEFENSE_NODE_2, DC_TYPE_DEFENSE_NODE_3,
+        DC_TYPE_LIGHT_1, DC_TYPE_LIGHT_2, DC_TYPE_LIGHT_3, DC_TYPE_LIGHT_4, DC_TYPE_LIGHT_5, DC_TYPE_LIGHT_6,
+        DC_TYPE_LIGHT_7, DC_TYPE_LIGHT_8, DC_TYPE_LIGHT_9, DC_TYPE_LIGHT_10, DC_TYPE_LIGHT_11, DC_TYPE_LIGHT_12,
+        DC_TYPE_PCFORMAT, DC_TYPE_FUEL_500, DC_TYPE_ENERGY_5000, DC_TYPE_ENERGY_10000, DC_TYPE_SAUCER,
+    };
+    mobj_t *objects[sizeof(extra) / sizeof(*extra)];
+    for (size_t i = 0; i < sizeof(extra) / sizeof(*extra); ++i) {
+        int     id   = extra[i];
+        mobj_t *unit = DC_SpawnReinforcement(0, 20, 20, id);
+        assert(unit && unit->native_type_id == id);
+        assert(unit->hp == dc_gamestat_units[id].values[GAMESTAT_UNIT_HEALTH]);
+        assert(unit->speed == DC_SPEED(dc_gamestat_units[id].values[GAMESTAT_UNIT_SPEED]));
+        assert(!!(unit->traits & MF_ATTACK) == (id == DC_TYPE_DEFENSE_NODE_2));
+        objects[i] = unit;
+    }
+    spritecache_t *cache = calloc(1, sizeof(*cache));
+    assert(cache && R_InitSprites("data/DCOLONY", &level, objects, sizeof(extra) / sizeof(*extra), cache));
+    for (size_t i = 0; i < sizeof(extra) / sizeof(*extra); ++i) {
+        const state_t       *state = &states[objects[i]->core.state_id];
+        const spritesheet_t *sheet = R_StateSprite(cache, gameinfo, state->sprite, NULL);
+        assert(sheet && state->frame + P_StateFrames(state) <= sheet->spritedef.numframes);
+    }
+    R_FreeSpriteCache(cache);
+    free(cache);
+    if (DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+        RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/AEROGEN/AERO01.MAP"};
+        assert(rts_game_model_load(model, &config));
+        for (int type = GAMESTAT_UNIT_COUNT; type < DC_TYPE_COUNCIL_COUNT; ++type) {
+            assert(DC_ScenarioActor(type, DC_RACE_HUMAN));
+        }
+        assert(!DC_ScenarioActor(DC_TYPE_COUNCIL_COUNT, DC_RACE_HUMAN));
+        assert(DC_TurnSpeed(DC_TYPE_VATO) == 25 && DC_TurnSpeed(DC_TYPE_SCID) == 10);
+    }
+}
+
+static void economy(RtsGameModel *model)        {
     const char        *map    = "SCENARIO/MPLAYER/D2PLAY01.MAP";
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = map};
     dc_skirmish_t      setup  = {.quantity = 8, .flow = 4, .storage = 1, .artifacts = 2, .erupting = 1, .renewable = 1};
@@ -206,6 +254,7 @@ int main(void) {
     config.map_path = "SCENARIO/HUMAN/HUMAN01.MAP";
     assert(rts_game_model_load(model, &config));
     assert(!level.player_teams && !DC_LevelSkirmish(&level));
+    scenario_types(model);
     mixed_queue(model);
     economy(model);
     rts_game_model_destroy(model);

@@ -564,7 +564,7 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
       .max_hp = 800, .armor_class = 7,
       .attack = { .range = FIXED_FROM_INT(1), .damage = 1300, .cooldown_ms = 150 * 66,
                   .projectile_type = MT_MINE_BLAST, .health_cost = 300 } },
-    /* Only these rows acquire their stats from EXP/GAMESTAT/GAMESTAT.TXT. */
+    /* scenario objects use their own GAMESTAT rows even on a shared sheet */
 #define SCENARIO(id_, row_, sheet_) { .id = MT_##id_, .native_type_id = row_, .name = #id_, .sprite_name = "SPRITES/" #sheet_ ".SPR" }
     SCENARIO(HUMAN_COMMANDER,  DC_TYPE_HUMAN_COMMANDER,   TRSC),
     SCENARIO(GRAY_COMMANDER,   DC_TYPE_GRAY_COMMANDER,    GRAY),
@@ -597,7 +597,21 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
     SCENARIO(RNAT,             DC_TYPE_RNAT,              RNAT),
     SCENARIO(SPID,             DC_TYPE_SPID,              SPID),
     SCENARIO(GRUB,             DC_TYPE_GRUB,              GRUB),
+    SCENARIO(CARRY_ALL,        DC_TYPE_CARRY_ALL,         ATRIL),
+    SCENARIO(GRAY_CARRY_ALL,   DC_TYPE_GRAY_CARRY_ALL,    ATRIL),
+    SCENARIO(ESCORT,           DC_TYPE_HUMAN_ESCORT,      ATRIL),
+    SCENARIO(RSCHIV2,          DC_TYPE_RESEARCH_POD_2,    ALBU),
+    SCENARIO(NODE2,            DC_TYPE_DEFENSE_NODE_2,    RNAT),
+    SCENARIO(NODE3,            DC_TYPE_DEFENSE_NODE_3,    ATRIL),
+    SCENARIO(PCFO,             DC_TYPE_PCFORMAT,          PCFO),
+    SCENARIO(FUEL_500,         DC_TYPE_FUEL_500,          FUEL),
+    SCENARIO(ENERGY_5000,      DC_TYPE_ENERGY_5000,       FILL),
+    SCENARIO(ENERGY_10000,     DC_TYPE_ENERGY_10000,      FILL),
+    { .id = MT_ONEF,   .native_type_id = DC_TYPE_LIGHT_1, .name = "ONEF", .sprite_name = "ANIMATE/LIGHT1F.FIN" },
+    { .id = MT_TWOF,   .native_type_id = DC_TYPE_LIGHT_4, .name = "TWOF", .sprite_name = "ANIMATE/LIGHT2F.FIN" },
+    { .id = MT_SAUCER, .native_type_id = DC_TYPE_SAUCER,  .name = "SAUC", .sprite_name = "ANIMATE/SAWS.FIN" },
 #undef SCENARIO
+    /* only the final twelve rows use EXP/GAMESTAT/GAMESTAT.TXT */
     { .id = MT_VATO,        .native_type_id = DC_TYPE_VATO,           .name = "VATO",          .sprite_name = "SPRITES/VATO.SPR" },
     { .id = MT_URUR,        .native_type_id = DC_TYPE_URUR,           .name = "URUR",          .sprite_name = "SPRITES/URUR.SPR" },
     { .id = MT_PIMP,        .native_type_id = DC_TYPE_PIMP,           .name = "PIMP",          .sprite_name = "SPRITES/PIMP.SPR" },
@@ -767,7 +781,7 @@ void G_InitGame(void) {
         if (actor->speed) {
             actor->traits |= MF_MOBILE;
         }
-        if (actor->armor_class == DC_ARMOR_AIR) {
+        if (actor->armor_class == DC_ARMOR_AIR || actor->id == MT_RSCHIV2) {
             actor->traits |= MF_FLY;
         }
         DC_ConfigureWeapon(actor, gun);

@@ -8,11 +8,15 @@
 /* Keep the original table intact even in a combined installation. Only
  * expansion maps consume the additional rows of the DC_TYPE_COUNCIL_COUNT-entry retail file. */
 static uint8_t gun_sound[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
+static uint8_t turn_speed[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
 static int     primary[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
 
 static const char *council_table(const char *path) {
     if (!path) return NULL;
     for (const char *dir = strchr(path, '/'); dir; dir = strchr(dir + 1, '/')) {
+        if (!strncasecmp(dir, "/EXP/SCENARIO/", 14)) {
+            return M_va("%.*s/EXP/GAMESTAT/GAMESTAT.TXT", (int)(dir - path), path);
+        }
         if (!strncasecmp(dir, "/SCENARIO/AEROGEN/", 18) || !strncasecmp(dir, "/SCENARIO/COUNCIL/", 18)) {
             int length = (int)(dir - path);
             if (length >= 4 && !strncasecmp(dir - 4, "/EXP", 4)) {
@@ -40,6 +44,13 @@ uint16_t DC_CouncilActor(int native_type)  {
     for (int i = num_actor_types - 1; i >= 0 && actor_types[i].id >= MT_VATO; --i)
         if (actor_types[i].native_type_id == native_type) return actor_types[i].id;
     return MT_NULL;
+}
+
+int      DC_TurnSpeed(unsigned type)       {
+    if (type < GAMESTAT_UNIT_COUNT) {
+        return dc_gamestat_units[type].values[GAMESTAT_UNIT_TURN_SPEED];
+    }
+    return DC_CouncilActor(type) ? turn_speed[type - GAMESTAT_UNIT_COUNT] : 0;
 }
 
 int      DC_CouncilWeapon(unsigned type)   {
@@ -79,9 +90,9 @@ bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors,
         if (index >= count || actors[index].native_type_id != native_type) continue;
         mobjtype_t *actor = &actors[index++];
         char sprite[9];
-        int speed, day, night, weapon, layer, hp;
-        if (sscanf(start, "%8s %*d %*d %d %d %d %d %*d %*d %*d %*d %d %d",
-                   sprite, &speed, &day, &night, &weapon, &layer, &hp) != 7 ||
+        int turn, speed, day, night, weapon, layer, hp;
+        if (sscanf(start, "%8s %*d %d %d %d %d %d %*d %*d %*d %*d %d %d",
+                   sprite, &turn, &speed, &day, &night, &weapon, &layer, &hp) != 8 || turn < 0 || turn > UINT8_MAX ||
             strcasecmp(sprite, actor->id == MT_TRANSMITTER ? "SCID" : actor->name) ||
             speed < 0 || speed > 255 || day < 0 || day > 255 ||
             night < 0 || night > 255 || hp <= 0) {
@@ -103,8 +114,9 @@ bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors,
         actor->sight.night = night;
         DC_ConfigureWeapon(actor, weapon);
         unsigned slot = native_type - GAMESTAT_UNIT_COUNT;
-        primary[slot]   = weapon;
-        gun_sound[slot] = 0;
+        turn_speed[slot] = (uint8_t)turn;
+        primary[slot]    = weapon;
+        gun_sound[slot]  = 0;
         for (int i = 0; i < GAMESTAT_WEAPON_COUNT; ++i) {
             if (dc_gamestat_weapons[i].id == weapon) {
                 gun_sound[slot] = (uint8_t)(dc_gamestat_weapons[i].sound + 1);
