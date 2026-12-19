@@ -17,9 +17,41 @@ mobj_t *DC_Occupant(ivec2_t cell, bool airborne, bool buried) {
         if (unit->remove || unit->hp <= 0 || (unit->traits & (MF_NOBLOCKMAP | MF_MISSILE)) ||
             !!(unit->traits & MF_FLY) != airborne ||
             !!(unit->traits & MF_LANDMINE) != buried) continue;
-        if (ivec2_equal(cell, DC_OccupiedPosition(unit))) return unit;
+        ivec2_t at = DC_OccupiedPosition(unit);
+        // EXP Sync_Building 0x45f90d uses four cells per module. Slot 5 owns no cells.
+        if (unit->type_id == MT_CITY_TOWER || unit->type_id == MT_PIMPTOWR) {
+            continue;
+        }
+        if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
+            int top = at.y - ((unit->type_id == MT_BRRKPOD || unit->type_id == MT_ALIEN_WARHIVE) ? 2 : 0);
+            if ((unsigned)(at.x - cell.x) <= 1 && (unsigned)(cell.y - top) <= 1) {
+                return unit;
+            }
+        } else if (ivec2_equal(cell, at)) {
+            return unit;
+        }
     }
     return NULL;
+}
+
+// EXP find_clear_spot 0x4259de expands a square in X, Y order on the requested layer.
+bool DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out) {
+    int limit = level.width > level.height ? level.width : level.height;
+    for (int r = 0; r < limit; ++r) {
+        for (int x = origin.x - r; x <= origin.x + r; ++x) {
+            for (int y = origin.y - r; y <= origin.y + r; ++y) {
+                ivec2_t cell = {x, y};
+                if (abs(x - origin.x) != r && abs(y - origin.y) != r) {
+                    continue;
+                }
+                if (L_Contains(&level, x, y) && (airborne || L_IsWalkable(&level, x, y)) && !DC_Occupant(cell, airborne, false) && !DC_ExitReserved(cell, airborne)) {
+                    *out = cell;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 mobj_t *DC_StoreArtifact(ivec2_t cell, int type) {
@@ -50,18 +82,15 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type) {
     if (!type_id) {
         return NULL;
     }
-    mobj_t *unit = P_SpawnMobj(fixed3_zero(), type_id);
-    if (!unit) return NULL;
-    int spawn_x = gx;
-    int spawn_y = gy;
-    if (map) {
-        if (spawn_x < 0) spawn_x = 0;
-        if (spawn_x >= map->width) spawn_x = map->width - 1;
-        if (spawn_y < 0) spawn_y = 0;
-        if (spawn_y >= map->height) spawn_y = map->height - 1;
+    const mobjtype_t *info = actor_type_by_id(type_id);
+    ivec2_t           cell = {gx, gy};
+    if (!info || !L_Contains(map, gx, gy) || !DC_FindClearSpot(cell, (info->traits & MF_FLY) != 0, &cell)) {
+        return NULL;
     }
-    unit->core.position = fixed3_with_xy(unit->core.position,
-        fixed2_cell_center((ivec2_t){ spawn_x, spawn_y }));
+    mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center(cell), 0), type_id);
+    if (!unit) {
+        return NULL;
+    }
     DC_AssignTeam(unit, team);
     if (unit->owner == consoleplayer && (unit->traits & MF_SELECTABLE)) {
         bool has_selected_player = false;

@@ -50,6 +50,17 @@ static void economy(RtsGameModel *model) {
     DC_TickSupport(451);
     assert(site->special.artifact_count == 4 && site->special.artifacts[0] == 64);
     assert(((mobj_t *)thinkercap.prev)->type_id == MT_LENS);
+    ivec2_t origin = DC_OccupiedPosition(site);
+    assert(DC_Occupant(origin, true, false)->type_id == MT_LENS);
+    for (int tick = 0; tick < 5 * DC_RESEARCH_TICKS; ++tick) {
+        DC_TickSupport(452 + tick);
+    }
+    assert(site->remove && site->special.artifact_count == 0);
+    for (int i = 0; i < 4; ++i) {
+        ivec2_t cell = ivec2_add(origin, (ivec2_t){i / 3 - 1, i % 3 - 1});
+        mobj_t *item = DC_Occupant(cell, true, false);
+        assert(item && item->native_type_id == DC_TYPE_MAKTOR + i);
+    }
 
     mobj_t *carrier = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(67, 68), 0), MT_TURRET_CARRIER);
     assert(carrier && !P_Deploy(carrier));
@@ -81,6 +92,31 @@ static void economy(RtsGameModel *model) {
     assert(level.player_resources[0][0] == balance - 1500);
     G_ProductionTicker(5000);
     assert(level.player_resources[0][0] == balance);
+}
+
+static void mixed_queue(RtsGameModel *model) {
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/MPLAYER/D2PLAY01.MAP"};
+    assert(rts_game_model_load(model, &config));
+    level.player_resources[0][0] = 20000;
+    const int orders[] = {DC_UI_BARRACKS, DC_UI_SCIPOD, DC_UI_ROBOFTR, DC_UI_REAPER, DC_UI_REAPER, DC_UI_ROBOFTR2, DC_UI_REAPER, DC_UI_FIRESTORM, DC_UI_REAPER};
+    for (int i = 0; i < 9; ++i) {
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = orders[i]});
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
+        if (i < 3 || i == 5) {
+            for (int tic = 0; tic < 320; ++tic) {
+                assert(rts_game_model_tick(model, RTS_TICK_MS));
+            }
+        }
+        if (i == 5) {
+            assert(G_CountPlannedActors(0, MT_REAPER) == 2);
+        }
+    }
+    const mobj_t *factory = G_FindProducer(0, G_ModelProductByUIId(NULL, DC_UI_FIRESTORM));
+    assert(factory && factory->type_id == MT_ROBOPOD2);
+    assert(factory->production && factory->production->queue_count == 3);
+    assert(P_ProductionItem(factory->production, 0).actor_id == MT_REAPER);
+    assert(P_ProductionItem(factory->production, 1).actor_id == MT_TURRET_CARRIER);
+    assert(P_ProductionItem(factory->production, 2).actor_id == MT_REAPER);
 }
 
 int main(void) {
@@ -157,6 +193,7 @@ int main(void) {
     config.map_path = "SCENARIO/HUMAN/HUMAN01.MAP";
     assert(rts_game_model_load(model, &config));
     assert(!level.player_teams && !DC_LevelSkirmish(&level));
+    mixed_queue(model);
     economy(model);
     rts_game_model_destroy(model);
     puts("PASS: skirmish ownership, races, colors, alliances, commander rank, resources and campaign isolation");

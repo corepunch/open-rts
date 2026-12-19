@@ -5,6 +5,7 @@
 #include "native.h"
 
 #define RTS_MODULE_DARK_COLONY 1
+#define RTS_AUTHORED_EXIT 1
 #define RTS_ROLLBACK 1
 #define RTS_ROLLBACK_DIAGNOSTICS 1
 #define RTS_MAX_PRODUCTION_QUEUE 50
