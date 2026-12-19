@@ -14,24 +14,26 @@ ivec2_t DC_OccupiedPosition(const mobj_t *unit)                            {
     return fixed2_cell(fixed3_xy(unit->core.position));
 }
 
+irect_t DC_OccupiedBounds(const mobj_t *unit)                             {
+    ivec2_t at = DC_OccupiedPosition(unit);
+    // EXP Sync_Building 0x45f90d uses four cells per module. Slot 5 owns no cells.
+    if (unit->type_id == MT_CITY_TOWER || unit->type_id == MT_PIMPTOWR) {
+        return (irect_t){0};
+    }
+    if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
+        int top = at.y - ((unit->type_id == MT_BRRKPOD || unit->type_id == MT_ALIEN_WARHIVE) ? 2 : 0);
+        return (irect_t){at.x - 1, top, 2, 2};
+    }
+    return (irect_t){at.x, at.y, 1, 1};
+}
+
 mobj_t *DC_Occupant(ivec2_t cell, bool airborne, bool buried)              {
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
         mobj_t *unit = (mobj_t *)th;
-        if (unit->remove || unit->hp <= 0 || (unit->traits & (MF_NOBLOCKMAP | MF_MISSILE)) ||
-            !!(unit->traits & MF_FLY) != airborne ||
-            !!(unit->traits & MF_LANDMINE) != buried) continue;
-        ivec2_t at = DC_OccupiedPosition(unit);
-        // EXP Sync_Building 0x45f90d uses four cells per module. Slot 5 owns no cells.
-        if (unit->type_id == MT_CITY_TOWER || unit->type_id == MT_PIMPTOWR) {
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || (unit->traits & (MF_NOBLOCKMAP | MF_MISSILE)) || !!(unit->traits & MF_FLY) != airborne || !!(unit->traits & MF_LANDMINE) != buried) {
             continue;
         }
-        if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) {
-            int top = at.y - ((unit->type_id == MT_BRRKPOD || unit->type_id == MT_ALIEN_WARHIVE) ? 2 : 0);
-            if ((unsigned)(at.x - cell.x) <= 1 && (unsigned)(cell.y - top) <= 1) {
-                return unit;
-            }
-        } else if (ivec2_equal(cell, at)) {
+        if (irect_contains(DC_OccupiedBounds(unit), cell)) {
             return unit;
         }
     }

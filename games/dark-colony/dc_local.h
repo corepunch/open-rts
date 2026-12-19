@@ -121,6 +121,8 @@ int            DC_CouncilWeapon(unsigned type);
 int            DC_CouncilGunSound(unsigned type);
 bool           DC_InitialDependency(int team, int row);
 bool           DC_BasePosition(int team, fixed3_t *out);
+mobj_t        *DC_MissileHit(const mobj_t *shot);
+irect_t        DC_OccupiedBounds(const mobj_t *unit);
 bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel);
 bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out);
 bool           DC_ExitReserved(ivec2_t cell, bool airborne);

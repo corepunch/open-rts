@@ -9674,3 +9674,35 @@ further tech tree options was found. The names alone do not enable
 them. The source of the assertion at widget.c line 152 on the first
 hand-combined UK + expansion installation remains unclear. The supplied
 ReBuild resource layout worked with the same original English executable.
+
+### Projectile contacts in Dark Colony and Council Wars
+
+**Confirmed.** EXP.EXE 9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9
+uses Check_Animation_Size at 0x434ed3 and Get_Sizeof_Animation_Set
+at 0x435014 to union the directional poses. Load_Object_Types at
+0x45353b enforces at least 96 in each direction for a ground actor.
+The same limits do not apply to a flyer.
+
+Read each type's four signed 32-bit bounds at +0x48..+0x54 with
+stride 0x118 after starting the first mission. ENGEXP.EXE 2b07ba0d
+uses base 0x4fb7e8. UK DC.EXE 65028ee7 uses 0x4f1880. The first
+106 records agreed exactly. All values are divisible by eight, so
+the table in p_weapon.c stores whole pixels. For example the Trooper
+has bounds (-128,-96)..(96,344) in native 8.8 coordinates. Verify
+the table location via race +4, flying +0x60, concealment +0x68
+and the troop/Gray partner at +0x114.
+
+EXP tick_missiles at 0x45b7cc samples after movement. Check_For_Hit
+at 0x44a146 visits a 3 by 3 square in X then Y order, testing the air
+layer when the weapon class allows, then ground and buried. Concealment
+requires the observer bit at +0xca. The score starts at one, adds one
+per aligned axis and three for a matching mobile rectangle. in_rect
+at 0x44bbcb excludes the upper edges. City slots occupy the authored
+cells to the left of their reference X and at that X. Using X and
+X+1 blocked the factory gate on AERO01.
+
+**Reproduced.** A Xenowort at (10.5,10.5) firing at a Trooper four
+cells east used to take the intervening, undetected mine from 800 to
+763 HP and leave the target intact. Exercise this with test_projectiles,
+test_fog and test_support_combat. Timed area blasts retain their
+own damage and impact rules.

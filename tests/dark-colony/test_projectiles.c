@@ -65,6 +65,17 @@ int main(void) {
     CHECK(!projectile());
     P_FreeThinkers();
 
+    // a buried mine with no detector coverage cannot absorb the shot
+    source = spawn(MT_XENO_TOWER, 10, 10, 0);
+    target = spawn(MT_TROOPER,    14, 10, 1);
+    blocker = spawn(MT_HUMAN_MINE, 12, 10, 1);
+    CHECK(!P_Detectors(blocker) && P_SpawnMissile(source, target, MT_XENO_BOLT));
+    for (int tic = 0; tic < 45; ++tic) {
+        P_Ticker();
+    }
+    CHECK(blocker->hp == blocker->max_hp && target->hp < target->max_hp);
+    P_FreeThinkers();
+
     // LunaTek is tested at impact, including shots already in flight
     source = spawn(MT_XENO_TOWER, 10, 10, 0);
     target = spawn(MT_TROOPER,    13, 10, 0);
