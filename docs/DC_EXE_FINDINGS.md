@@ -9853,3 +9853,40 @@ on both sides without purchases. D8PLAY07 exists in the UK sets.
 All 55 common maps repeated deterministically over 90 turns. As before,
 D4PLAY09 gave different results in the two installations and each
 agreed with its own repeat. Keep the existing compatibility check.
+
+### Campaign and multiplayer regression checks
+
+The test player uses the scenario's objectives and issues ordinary
+commands. The movement change invalidated routes which relied on
+formation offsets. Change only the test orders to intercept the
+incoming drones outside the third training wire, clear the longer
+HUMAN06 approach and reach the HUMAN11 extraction cells. Use Ortu
+for ALIEN04, ranged Gorrem for ALIEN11 and COUN07, and reserve the
+aircraft for the transmitter and counterattacks on COUN08. Use the
+returning commander's actual rank when choosing an assault. No mission
+in the simulation receives special damage, orders, timing or resources.
+
+**Verified in open-rts.** The 60 individual runs and the same 60 maps
+in six ordered careers ended in victory. The latter runs hand off the
+debrief records and check rank, kills, medals and experience. The two
+base commanders finished at rank 3 and the two CW commanders at rank 1.
+The checks exercise the simulation. Human input, cutscenes and routing
+through each debrief screen require separate verification.
+
+```sh
+make test-dark-colony-campaign test-dark-colony-continuity
+build/bin/tests/dark-colony/test_ai_skirmish
+build/bin/tests/dark-colony/test_dropship
+```
+
+All nine WASM modules built with wasm-release. The nine edition sets
+passed 941 map startups. Local ABI 3 hosts completed UDP sessions with
+two, four and eight WASM instances and equal checksums within each
+session at gametic 240. The 19 native network cases also passed,
+including loss, duplicate packets, reordering and takeover. Run the
+network menu test separately from unrelated simultaneous discovery
+tests. During one instrumented run its first advertised session was
+not the expected test session. Three isolated reruns and the complete
+isolated sanitizer suite passed. No two-machine test was performed.
+The other eight games retained their caddb09f results on 275 native
+cases, including 20 pre-existing nonzero results.
