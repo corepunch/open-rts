@@ -9025,3 +9025,98 @@ Run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/tests/dark-colony/tes
 with a local installation. It checks all six workers, their assigned
 deposits and the end of their patrols after 20 seconds. The check passed
 on all nine installed resource profiles.
+
+## Full campaigns against Krusty (2026-12-19)
+
+**Verified in open-rts.** The combined RU/EN installation completed 60
+distinct fresh starts in a single run of the campaign target. This
+supersedes the 37 wins recorded with the first Krusty-only build.
+The standard test accounts for 25 victories and the 35 individual
+`--play` invocations each account for one. The separate tests that
+inject script events contribute zero victories to this count.
+
+The 23 recovered routes below use normal purchases, research, harvest,
+deployment, movement and attack orders. The test player knows the
+scenario layout, checks the world state and acts every five seconds,
+with one-second aircraft control during raids. These are repeatable
+solutions in open-rts. They do not measure human difficulty, establish
+carryover across a complete campaign or prove retail AI equivalence.
+The opposing controller, map objectives, costs and combat rules stayed
+unchanged.
+
+**Test strategy.** Keep workers on productive deposits, reserve a
+different destination for each idle worker, and wait for a basic
+defense before buying the factory. The mixed force replaces missing
+infantry alongside Reapers or Sy-Demons. Research armor before weapons.
+The human walker upgrade buttons 118–121 map to DEPEND rows 67–70
+and native unit 2 in the product and upgrade tables. For isolated slots
+that Sy-Demons cannot reach, switch to ranged reinforcements. The switch
+times describe when the test player places these orders.
+
+| Mission | Target owners in order | Production | Victory tick |
+|---|---|---|---:|
+| HUMAN05 | 2, 1 | walkers | 58350 |
+| HUMAN07 | 2, 3 | walkers | 48000 |
+| HUMAN08 | 3, 2 | mixed | 54000 |
+| HUMAN09 | 1, 2, 4 | walkers | 51300 |
+| HUMAN12 | 2, 1 | walkers | 47100 |
+| HUMAN13 | 3, 1, 2 | mixed | 40650 |
+| ALIEN03 | 1 | walkers to 800 s | 49800 |
+| ALIEN04 | 1, 2 | walkers to 1380 s | 78450 |
+| ALIEN06 | 2 | mixed | 62550 |
+| ALIEN07 | 7, 2, 1 | walkers to 1140 s | 56100 |
+| ALIEN08 | 7 | walkers | 52650 |
+| ALIEN10 | 1 | mixed | 51420 |
+| ALIEN11 | 1 | walkers to 2100 s | 84300 |
+| ALIEN13 | 2, 1 | mixed | 50700 |
+| AERO03 | 2, 3 | walkers | 40800 |
+| AERO04 | 5, 2 | walkers | 42900 |
+| AERO05 | 2, 3 | walkers | 47250 |
+| AERO06 | 2, 1, 7 | mixed | 56700 |
+| AERO07 | 3, 4, 2 | mixed | 61950 |
+| COUN02 | 1 | mixed | 67050 |
+| COUN05 | 5, 2 | mixed | 75000 |
+| COUN07 | 5, 7, 4 | mixed | 56850 |
+| COUN08 | 3, 2, 1, 4, 7 | walkers | 31650 |
+
+**Observed distinctions and failed approaches.**
+
+* ALIEN11.TRO block 13 turns on the player's passive income only above
+  1000 credits. Free the Gorrem near (40,10) and (118,42) and use their
+  siphons on the workers at (23,6) and (75,24). In the successful run a
+  Brozaar was already available at second 100.
+* The early loss of the first worker in HUMAN13 and AERO04 was avoidable.
+  The initial SCN deposits at (39,135) and (51,7) hold 60000 and 45000
+  respectively. A guard at (41,134) or (53,8) protects extraction while
+  the new deposits open. AERO04 also sends the commander to the crash site.
+* ALIEN07.TRO block 12 removes the alliance with owner 1 after the other two
+  opponents fall. Engage 7 and 2 before turning against 1.
+* Counting native row zero as a Trooper also counted rocket smoke.
+  An AERO07 trace first diverged at second 275 with MT_ROCKET_SMOKE
+  (one HP, native row zero). Counting actual infantry actor types let
+  the test player order the missing reinforcements.
+* In COUN02 an immediate retreat won at tick 80401. Waiting three
+  seconds before giving that order lost the fight. A second solution
+  absorbs the opening battle, rebuilds with infantry and Sy-Demons,
+  then attacks after 1150 seconds. The test uses the latter route,
+  which requires no first-tick intervention.
+* COUN08.TRO block 8 awards Vato for the transmitter. Blocks 10–14
+  send drops to (7,66) when each control center falls. Return
+  Vato for a minute after each loss of an enemy center, then resume
+  the raid. The one minute is a choice by the test player.
+
+**Edition checks.** HUMAN09.TRO in the English ReBuild sets has
+`b(1,3)==0` where the other installations have `b(1,3)&&==0`.
+Both forms worked with the existing parser. HUMAN09, HUMAN10 and
+ALIEN11 finished at the same respective ticks on all nine profiles.
+AERO04, AERO07, COUN02 and COUN08 did so on all three expansion
+profiles. These 39 repeat runs are separate from the 60-map count.
+
+Reproduce from the root with a combined installation in `data/DCOLONY`.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make test-dark-colony-campaign TEST_JOBS=8
+build/bin/tests/dark-colony/test_campaign --play=ALIEN11.MAP
+build/bin/tests/dark-colony/test_campaign --play=COUN08.MAP
+```
