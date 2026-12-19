@@ -90,7 +90,7 @@ mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
                 fixed3_t offset = {(int16_t)SDL_SwapLE16(point->x) * (8 * 256),
                                   -(int16_t)SDL_SwapLE16(point->y) * (8 * 256), 0};
                 shot->core.position = fixed3_add(shot->core.position, offset);
-                shot->missile.wait = elapsed * 4;
+                shot->missile.wait = elapsed * DC_MISSILE_STEPS;
                 if (shot->missile.wait) shot->traits &= ~MF_RENDERABLE;
                 DC_ScatterMissile(shot, target->core.position);
                 if (!first) first = shot;
@@ -102,7 +102,13 @@ mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
     }
     if (!count) {
         first = P_SpawnMissile(source, target, type);
-        if (first) DC_ScatterMissile(first, target->core.position);
+        if (first) {
+            // EXP Fire_Missile 0x45a878 consumes the phase even without weave
+            if (!first->info->missile.weave) {
+                (void)P_DC_Random();
+            }
+            DC_ScatterMissile(first, target->core.position);
+        }
     }
     return first;
 }
@@ -181,6 +187,10 @@ void DC_TickField(mobj_t *field) {
 }
 
 bool DC_SecondaryImpact(mobj_t *shot) {
+    // tick_missiles consumes a draw even for one impact animation
+    if (shot->type_id == MT_XENO_BOLT || shot->type_id == MT_TOWER_ROCKET || shot->type_id == MT_SCOUT_BOMB) {
+        (void)P_DC_Random();
+    }
     if (shot->type_id != MT_CANNONBALL || !shot->special.bombard) {
         return false;
     }

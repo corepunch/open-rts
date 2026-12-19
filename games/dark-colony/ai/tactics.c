@@ -32,7 +32,7 @@ enum {
 
 static int      classify(const mobj_t *unit)                                                            {
     unsigned type = unit->native_type_id;
-    if (unit->traits & MF_HARVESTER) {
+    if ((unit->traits & (MF_HARVESTER | MF_MOBILE)) == (MF_HARVESTER | MF_MOBILE)) {
         return DC_TYPE_EXPLOITER;
     }
     if (type < DC_TYPE_EXO_CENTER) {
@@ -81,10 +81,13 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
     int        n = 0;
     for (int i = 0; i < count && n < DC_MAX_TROOPS; ++i) {
         mobj_t *u = units[i];
-        if (u->remove || u->hp <= 0 || u->owner != t->owner || u->waypoints.count || u->capturable || P_MobjIsHidden(u) || (u->traits & (MF_MISSILE | MF_NOBLOCKMAP)) || (!(u->traits & MF_HARVESTER) && !(u->traits & MF_MOBILE))) {
+        if (u->remove || u->hp <= 0 || u->owner != t->owner || u->waypoints.count || u->capturable || P_MobjIsHidden(u) || (u->traits & (MF_MISSILE | MF_NOBLOCKMAP))) {
             continue;
         }
-        if (!(u->traits & (MF_ATTACK | MF_HARVESTER)) && classify(u) == OTHER_SLOT) {
+        // EXP ai_get_type 0x4771ef includes utility actors in class eight,
+        // even when a stationary member cannot follow the order.
+        bool utility = u->type_id == MT_ESCORT || u->type_id == MT_RSCHIV2 || u->type_id == MT_NODE2 || u->type_id == MT_NODE3 || u->type_id == MT_SAUCER;
+        if (!utility && (!(u->traits & (MF_HARVESTER | MF_MOBILE)) || (!(u->traits & (MF_ATTACK | MF_HARVESTER)) && classify(u) == OTHER_SLOT))) {
             continue;
         }
         int pos = n++;
@@ -105,7 +108,7 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
             // keep the unassigned tail in slot order when casualties open a hole
             memmove(t->units + kept + 1, t->units + kept, (size_t)(j - kept) * sizeof(*t->units));
             t->units[kept] = u;
-            ivec2_t pos    = DC_OccupiedPosition(u);
+            ivec2_t pos    = fixed2_cell(fixed3_xy(u->core.position));
             if (m.x != pos.x || m.y != pos.y) {
                 m.x       = pos.x;
                 m.y       = pos.y;
@@ -161,7 +164,7 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
         }
         --quota[task][slot];
         int     group = task == DC_ATTACK || task == DC_DEFEND ? choose(t, task, slot) : 0;
-        ivec2_t cell  = DC_OccupiedPosition(u);
+        ivec2_t cell  = fixed2_cell(fixed3_xy(u->core.position));
         a->members[j] = (dc_member_t){.id = u->id, .task = task, .group = group, .x = cell.x, .y = cell.y, .slot = slot};
         account(t, &a->members[j]);
     }
@@ -197,9 +200,10 @@ static void     capture(Turn *t)                                                
             waiting  = i;
             m->order = 0;
         } else if ((unsigned)unit->harvest.target < (unsigned)t->map->resource_vent_count) {
-            int zone = DC_ZoneAt(t->zones, t->map, t->map->resource_vents[unit->harvest.target].cell);
-            int home = t->army->defense[0].destination;
-            if (unit->harvest.phase != HARVEST_PHASE_MINING && m->stopped < CAPTURE_LIMIT && DC_RouteThreat(t->zones, t->intel, t->owner, home, zone, NULL) > 0) {
+            int zone  = DC_ZoneAt(t->zones, t->map, t->map->resource_vents[unit->harvest.target].cell);
+            int home  = t->army->defense[0].destination;
+            int start = DC_ZoneAt(t->zones, t->map, fixed2_cell(fixed3_xy(unit->core.position)));
+            if (unit->harvest.phase != HARVEST_PHASE_MINING && m->stopped < CAPTURE_LIMIT && DC_RouteThreat(t->zones, t->intel, t->owner, start, zone, NULL) > 0) {
                 if (P_MoveUnitTo(t->map, unit, center(t->zones, home))) {
                     unit->harvest.phase  = HARVEST_PHASE_NONE;
                     unit->harvest.target = -1;
@@ -220,7 +224,9 @@ static void     capture(Turn *t)                                                
     int     dest   = 0;
     for (int i = 0; i < t->map->resource_vent_count; ++i) {
         const resourcevent_t *vent = &t->map->resource_vents[i];
-        if (!P_VentOpenTo(t->map, vent, worker)) {
+        // EXP capture_handle only considers an empty ground slot,
+        // even when an allied army owns the existing extractor.
+        if (!P_VentOpenTo(t->map, vent, worker) || DC_Occupant(vent->cell, false, false) || DC_ExitReserved(vent->cell, false)) {
             continue;
         }
         int zone = DC_ZoneAt(t->zones, t->map, vent->cell);
@@ -242,9 +248,10 @@ static void     capture(Turn *t)                                                
 
 /* EXP 0x47b2bb patrols near home on one draw in sixteen, then adds
  * or removes defense groups as the capture roster changes. */
-static void     defend(Turn *t)                                                                         {
+static bool     defend(Turn *t)                                                                         {
     dc_group_t *groups = t->army->defense;
-    if (!(P_DC_Random() & 15)) {
+    bool        patrol = !(P_DC_Random() & 15);
+    if (patrol) {
         int divisor = 1;
         for (int z = 1; z < DC_ZONES - 1; ++z) {
             if (t->zones->distance[t->owner][z] < 2 && P_DC_Random() % divisor == 0) {
@@ -279,6 +286,7 @@ static void     defend(Turn *t)                                                 
         }
         groups[free_group++] = (dc_group_t){.zone = groups[0].zone, .destination = z};
     }
+    return patrol;
 }
 
 /* EXP 0x47a3b3. The first highest score wins. No unobserved actor
@@ -392,32 +400,28 @@ static void     attack(Turn *t)                                                 
 
 /* EXP 0x4867cd lets late arrivals catch up while joined troops wait
  * for each other. Stragglers eventually stop holding up the column. */
-static void     march(Turn *t, int task, int index, dc_group_t *group)                                  {
+static void     march(Turn *t, int task, int index, dc_group_t *group, bool patrol)                     {
     if (!group->destination || !group->zone) {
         return;
     }
     bool wait = false;
-    int  size = 0;
     for (int i = 0; i < t->army->count; ++i) {
         dc_member_t *m = &t->army->members[i];
         if (m->task != task || m->group != index) {
             continue;
         }
         mobj_t *unit     = t->units[i];
-        int     zone     = DC_ZoneAt(t->zones, t->map, DC_OccupiedPosition(unit));
+        ivec2_t cell     = fixed2_cell(fixed3_xy(unit->core.position));
+        int     zone     = DC_ZoneAt(t->zones, t->map, cell);
         int     distance = DC_ZoneDistance(t->zones, zone, group->zone);
         if (m->slot == DC_TYPE_FIRESTORM && distance < 3 && m->stopped > DEPLOY_DELAY && P_Deploy(unit)) {
             continue;
         }
-        if (distance < 4) {
+        if (distance < 4 && !patrol) {
             m->joined = 1;
         } else if (m->joined && m->stopped < STOP_LIMIT) {
             wait = true;
         }
-        ++size;
-    }
-    if (!size) {
-        return;
     }
     if (!wait && group->zone != group->destination) {
         int next = task == DC_ATTACK && group->status == DC_ADVANCE ? t->routes->next[index][group->zone] : 0;
@@ -435,19 +439,26 @@ static void     march(Turn *t, int task, int index, dc_group_t *group)          
             continue;
         }
         mobj_t *unit = t->units[i];
-        ivec2_t cell = DC_OccupiedPosition(unit);
+        ivec2_t cell = fixed2_cell(fixed3_xy(unit->core.position));
         int     zone = DC_ZoneAt(t->zones, t->map, cell);
         if (task == DC_DEFEND && (t->intel[zone].conflict || (unit->attack.target && P_CanTarget(unit, unit->attack.target)))) {
             ++rallied;
         }
-        if (unit->attack.target || unit->waypoints.count || !(unit->traits & MF_MOBILE)) {
+        if (unit->attack.target || unit->waypoints.count) {
             continue;
         }
         bool stalled = !P_HasMoveOrder(unit) && zone != group->zone && m->stopped >= STOP_LIMIT;
-        if ((!stalled && m->order == group->zone) || (wait && DC_ZoneDistance(t->zones, zone, group->zone) < 4)) {
+        if ((!stalled && m->order == group->zone) || (wait && !patrol && DC_ZoneDistance(t->zones, zone, group->zone) < 4)) {
             continue;
         }
-        if (P_MoveUnitTo(t->map, unit, center(t->zones, group->zone))) {
+        if (!(unit->traits & MF_MOBILE)) {
+            // a stationary member accepts the destination but resumes
+            // guarding in place when the order reaches its slot
+            unit->movement.goal        = center(t->zones, group->zone);
+            unit->special.guard_wait   = 0;
+            unit->special.guard_checks = 0;
+            m->order                   = group->zone;
+        } else if (P_MoveUnitTo(t->map, unit, center(t->zones, group->zone))) {
             // EXP 0x486b00 and 0x486b22 use move-only to rejoin a waiting group.
             unit->move_only = wait && m->joined;
             m->order        = group->zone;
@@ -612,15 +623,15 @@ void            DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *c
         capture(&t);
     }
     if (ctx->features & AI_FEATURE_DEFENSE) {
-        defend(&t);
+        bool patrol = defend(&t);
         for (int i = 0; i < DC_GUARD_GROUPS; ++i) {
-            march(&t, DC_DEFEND, i, &t.army->defense[i]);
+            march(&t, DC_DEFEND, i, &t.army->defense[i], patrol && !i);
         }
     }
     if (ctx->features & AI_FEATURE_ATTACK) {
         attack(&t);
         for (int i = 0; i < DC_ATTACK_GROUPS; ++i) {
-            march(&t, DC_ATTACK, i, &t.army->attack[i]);
+            march(&t, DC_ATTACK, i, &t.army->attack[i], false);
         }
         scout(&t);
     }

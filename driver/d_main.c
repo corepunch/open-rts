@@ -874,12 +874,22 @@ load_level:
             int before_production_count = unit_count;
             bool production_spawned;
             /* Every game's computer players buy through the universal AI. */
-            if (!frozen && !app.cinematic_view) P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
+            bool after_production = ai.game && ai.game->after_production;
+            if (!frozen && !app.cinematic_view && !after_production) {
+                P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
+            }
             production_spawned = !frozen && G_UpdateProduction(&level, units, &unit_count, RTS_TICK_MS);
             P_FreeMobjList(&objects);
             objects = P_ListMobjs();
             units = objects.items;
             unit_count = objects.count;
+            if (!frozen && !app.cinematic_view && after_production) {
+                P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
+                P_FreeMobjList(&objects);
+                objects    = P_ListMobjs();
+                units      = objects.items;
+                unit_count = objects.count;
+            }
             if (production_spawned || unit_count != before_production_count) {
                 if (!R_InitSprites(data_root, &level,
                                          units, unit_count,

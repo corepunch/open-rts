@@ -11,7 +11,12 @@ static sightmemory_t memory[SIGHT_MEMORY_MAX];
 static int memory_count;
 
 int P_SightMemory(const sightmemory_t **out) {
-    if (out) *out = memory;
+    if (gameinfo && gameinfo->recall_sight) {
+        memory_count = gameinfo->recall_sight(memory, SIGHT_MEMORY_MAX);
+    }
+    if (out) {
+        *out = memory;
+    }
     return memory_count;
 }
 
@@ -230,6 +235,7 @@ static void reveal_sight(ivec2_t origin, int radius, uint32_t mask, bool airborn
         }
         return;
     }
+    uint32_t forget = gameinfo && (explored & SIGHT_EXPLORED) ? gameinfo->sight_history : 0;
     if (radius > SIGHT_MAX_RADIUS) return;
     int distance = radius * radius;
     bool clipped = origin.x < radius || origin.y < radius ||
@@ -250,9 +256,10 @@ static void reveal_sight(ivec2_t origin, int radius, uint32_t mask, bool airborn
         }
         int index = base + L_Index(&level, offset.x, offset.y);
         uint16_t flags = level.tile_flags ? level.tile_flags[index] : MAP_SIGHT_PASS;
-        level.sight.cells[index] |= explored;
-        if (!(flags & MAP_SIGHT_NEAR) || sightnodes[i].depth < 2)
+        level.sight.cells[index] = (level.sight.cells[index] & ~forget) | explored;
+        if (!(flags & MAP_SIGHT_NEAR) || sightnodes[i].depth < 2) {
             level.sight.cells[index] |= mask;
+        }
         i = airborne || (flags & MAP_SIGHT_PASS) ? i + 1 : sightnodes[i].end;
     }
 }
@@ -297,8 +304,9 @@ void P_UpdateSight(void) {
     } else
 #endif
     {
+        uint32_t keep = SIGHT_EXPLORED | (gameinfo ? gameinfo->sight_history : 0);
         for (size_t i = 0; i < count; ++i) {
-            level.sight.cells[i] &= SIGHT_EXPLORED;
+            level.sight.cells[i] &= keep;
         }
     }
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
@@ -355,7 +363,11 @@ void P_UpdateSight(void) {
         }
     }
 #endif
-    update_memory();
+    if (gameinfo && gameinfo->observe_sight && (unsigned)consoleplayer < 8) {
+        gameinfo->observe_sight();
+    } else {
+        update_memory();
+    }
 }
 
 int P_SightBrightness(const level_t *map, ivec2_t cell) {
@@ -390,7 +402,8 @@ bool P_VisibleToPlayer(const mobj_t *mobj) {
     if (!G_ViewerSees(mobj, consoleplayer, consoleplayer)) return false;
     if (cloaked_from(mobj, consoleplayer, consoleplayer)) return false;
     if (!level.sight.cells) return true;
-    return (object_sight(mobj) & level.sight.allies[consoleplayer]) != 0;
+    bool visible = (object_sight(mobj) & level.sight.allies[consoleplayer]) != 0;
+    return gameinfo && gameinfo->viewer_sight ? gameinfo->viewer_sight(mobj, visible) : visible;
 }
 
 bool P_VisibleTo(const mobj_t *observer, const mobj_t *target) {

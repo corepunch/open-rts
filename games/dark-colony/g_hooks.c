@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "dark-colony.h"
 #include "info.h"
+#include "gamestat.h"
 #include "dc_local.h"
 
 /* Dark Colony's share of the engine's game hooks: alliances and purchases
@@ -33,19 +34,21 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
 }
 
 /* EXP vent_check switches the two harvesters to EDPLY and SDPL */
-unsigned G_ArmorClass(const mobj_t *unit) {
+unsigned G_ArmorClass(const mobj_t *unit)                                    {
     if ((unit->traits & MF_HARVESTER) && (unit->harvest.phase == HARVEST_PHASE_MINING || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED)) {
         return DC_ARMOR_EXTRACTOR;
     }
     return unit->info ? unit->info->armor_class : 0;
 }
 
-bool     P_IsAlly(const mobj_t *a, const mobj_t *b) {
+bool     P_IsAlly(const mobj_t *a, const mobj_t *b)                          {
     if (!a || !b) {
         return false;
     }
+    // EXP mobiles_init sets both wildlife-to-player entries in the
+    // peace table and leaves the wildlife diagonal clear.
     if (a->team == DC_TEAM_WILDLIFE || b->team == DC_TEAM_WILDLIFE) {
-        return a->team == b->team;
+        return a->team < DC_PLAYER_COUNT || b->team < DC_PLAYER_COUNT;
     }
     // EXP tick_missiles 0x45b9d5 reads the shooter's current LunaTek timer at impact.
     const mobj_t *shooter = (a->traits & MF_MISSILE) && a->target ? a->target : a;
@@ -74,7 +77,24 @@ fixed2_t G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal) {
     return goal;
 }
 
-bool     G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
+// EXP set_visible_map samples each native type at the start of the turn.
+// Script transports belong to neutral seat 8 until a passenger lands.
+bool     G_SightRadius(const mobj_t *actor, int *radius)                     {
+    if (!level.native_data) {
+        return true;
+    }
+    if (actor->type_id == MT_DROPSHIP || actor->capturable || DC_IsEffect(actor)) {
+        return false;
+    }
+    if (actor->native_type_id < GAMESTAT_UNIT_COUNT) {
+        const int *row    = dc_gamestat_units[actor->native_type_id].values;
+        int        weight = level.daylight.weight;
+        *radius = (weight * row[GAMESTAT_UNIT_OBS_NIGHT] + (256 - weight) * row[GAMESTAT_UNIT_OBS_DAY]) >> 8;
+    }
+    return true;
+}
+
+bool     G_NonPlayerSight(const mobj_t *observer, const mobj_t *target)      {
     if (observer->team != DC_TEAM_WILDLIFE || !observer->info || target->team >= DC_PLAYER_COUNT) {
         return false;
     }
@@ -82,7 +102,7 @@ bool     G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
     return fixed2_distance_squared64(fixed3_xy(observer->core.position), fixed3_xy(target->core.position)) <= fixed_sq64(FIXED_FROM_INT(range));
 }
 
-bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
+bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent)      {
     if (!map->native_data) {
         return false;
     }
@@ -117,7 +137,7 @@ bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
     return true;
 }
 
-bool     G_UnitCommandable(const mobj_t *unit) {
+bool     G_UnitCommandable(const mobj_t *unit)                               {
     if (unit->capturable || unit->allegiance == ALLEGIANCE_NEUTRAL) {
         return false;
     }
@@ -125,7 +145,7 @@ bool     G_UnitCommandable(const mobj_t *unit) {
     return unit->harvest.phase != HARVEST_PHASE_MINING || (unsigned)vent >= (unsigned)level.resource_vent_count || !level.resource_vents[vent].active || DC_CanUndeploy();
 }
 
-bool G_GameCommand(int player, const ticcmd_t *cmd) {
+bool G_GameCommand(int player, const ticcmd_t *cmd)                                                      {
     switch (cmd->order) {
     case TC_ALLY:
     case TC_SHARE_SIGHT:
@@ -175,7 +195,7 @@ bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units, in
     return true;
 }
 
-void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, bool late) {
+void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, bool late)                  {
     if (late || cmd->order == TC_MODE || cmd->order == TC_BUILD) {
         return;
     }
@@ -184,6 +204,10 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
         if ((unit->traits & MF_HARVESTER) && unit->harvest.phase == HARVEST_PHASE_MINING && (cmd->order == TC_MOVE || cmd->order == TC_ORDER || cmd->order == TC_HARVEST || cmd->order == TC_STOP || cmd->order == TC_WAYPOINT || cmd->order == TC_PATH)) {
             unit->native_type_id = unit->info->native_type_id;
         }
+        if (cmd->order == TC_STOP && unit->type_id != MT_DROPSHIP && unit->native_type_id != DC_TYPE_FIELD) {
+            unit->special.active_x = (uint16_t)(unit->core.position.x / DC_NATIVE_SCALE);
+            unit->special.active_y = (uint16_t)(unit->core.position.y / DC_NATIVE_SCALE);
+        }
         if (unit->type_id != MT_DROPSHIP && unit->special.bombard) {
             unit->special.bombard = false;
             unit->special.ground  = (fixed2_t){0};
@@ -191,7 +215,10 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
     }
 }
 
-void G_FreeLevelData(level_t *map) { DC_FreeWeapons(map); }
+void G_FreeLevelData(level_t *map)                                                                       {
+    DC_FreeWeapons(map);
+    DC_FreeLighting();
+}
 
 const uint32_t *G_AllianceMasks(const level_t *map) { return map->peace; }
 
@@ -201,8 +228,14 @@ bool DC_DynamicSlot(const mobj_t *unit)        {
 
 // EXP 0x4234d3 runs the wildlife orders before the mobile slot scan.
 void G_ClockBegin(int64_t clock)               {
+    if (!(clock % DC_SIGHT_PERIOD)) {
+        P_UpdateSight();
+    }
     if (!(clock % DC_FAUNA_PERIOD)) {
         DC_TickWildlife(clock == DC_FAUNA_PERIOD);
+    }
+    if (!(clock % DC_TRIGGER_PERIOD)) {
+        DC_RunTriggers();
     }
     if (!level.native_data) {
         return;
@@ -250,9 +283,6 @@ void G_ClockBegin(int64_t clock)               {
 void G_ClockEnd(int64_t before, int64_t clock) {
     if (clock == before) {
         return;
-    }
-    if (!(clock % DC_SIGHT_PERIOD)) {
-        P_UpdateSight();
     }
     DC_TickSupport(clock);
     if (!level.mission) {

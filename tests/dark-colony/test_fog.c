@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "info.h"
 #include "gamestat.h"
+#include "dc_local.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -314,6 +315,76 @@ static void check_render(void) {
     V_FreeScreen();
 }
 
+// use the observed slot codes from the scout flyby, including the
+// research site which is recorded before its icon becomes available.
+static void check_memory(void) {
+    G_InitGame();
+    P_InitThinkers();
+    clear_sight();
+    level.daylight = (daylight_t){0};
+    resourcevent_t vent = {.cell = {18, 11}, .attachment = FIXED2_LIT(18.5, 11.5), .rate = 15, .amount = 15000, .active = true};
+    level.resource_vents      = &vent;
+    level.resource_vent_count = 1;
+    mobj_t *scout  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(17.5, 10.5), 0), MT_SCOUT);
+    mobj_t *well   = P_SpawnMobj(fixed3_from_fixed2(vent.attachment, 0), MT_VENT);
+    mobj_t *tower  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(20.5, 11.5), 0), MT_XENO_TOWER);
+    mobj_t *site   = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(21.5,  8.5), 0), MT_RESEARCH_SITE);
+    mobj_t *patrol = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(17.5, 11.5), 0), MT_GREY);
+    assert(scout && well && tower && site && patrol);
+    well->resource_vent_index = 0;
+    well->team = site->team = DC_TEAM_RESEARCH;
+    tower->owner = tower->team = patrol->owner = patrol->team = 2;
+    A_DC_Vent(well);
+    P_UpdateSight();
+    assert(P_VisibleToPlayer(tower) && P_VisibleToPlayer(well) && !P_VisibleToPlayer(site));
+    assert(((sight(18, 11) >> 10) & 255) == 16);
+    assert(((sight(20, 11) >> 10) & 255) == 34);
+    assert(((sight(21,  8) >> 10) & 255) == 8);
+    assert(!P_SightMemory(NULL));
+    scout->core.position = fixed3_from_fixed2(FIXED2_LIT(3.5, 3.5), 0);
+    P_UpdateSight();
+    const sightmemory_t *images = NULL;
+    assert(P_SightMemory(&images) == 2);
+    assert(images[0].type_id == MT_VENT && images[1].type_id == MT_XENO_TOWER && images[1].team == 2);
+    assert(!P_VisibleToPlayer(tower) && !P_VisibleToPlayer(well));
+    assert(!images[1].id && !images[1].hp && images[1].core.frame == states[S_XDEPLOY_STND1].frame);
+    vent.active = false;
+    P_RemoveMobj(tower);
+    assert(P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(3.5, 4.5), 0), MT_RSCHPOD));
+    P_UpdateSight();
+    assert(P_SightMemory(&images) == 3 && images[0].type_id == MT_RESEARCH_SITE);
+    patrol->core.position = fixed3_from_fixed2(FIXED2_LIT(20.5, 10.5), 0);
+    level.sight.allies[0] |= PLAYER >> 2;
+    P_UpdateSight();
+    assert(P_VisibleToPlayer(site) && !P_SightMemory(NULL));
+    assert(!(sight(18, 11) & gameinfo->sight_history) && !(sight(20, 11) & gameinfo->sight_history));
+    level.sight.allies[0] = PLAYER;
+    P_UpdateSight();
+    assert(P_SightMemory(&images) == 1 && images[0].type_id == MT_RESEARCH_SITE);
+    level.resource_vents      = NULL;
+    level.resource_vent_count = 0;
+    P_FreeThinkers();
+
+    // seeing just one corner identifies a city module. An upgrade
+    // outside sight must not replace its last observed picture.
+    clear_sight();
+    scout = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(22.5, 30.5), 0), MT_SCOUT);
+    mobj_t *factory = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(31, 30), 0), MT_ROBOPOD);
+    assert(scout && factory);
+    DC_AssignTeam(factory, 2);
+    P_UpdateSight();
+    assert((sight(30, 30) & PLAYER) && !(sight(31, 30) & PLAYER) && P_VisibleToPlayer(factory));
+    scout->core.position = fixed3_from_fixed2(FIXED2_LIT(3.5, 3.5), 0);
+    P_UpdateSight();
+    P_ApplyActorTypeDefaults(factory, actor_type_by_id(MT_ROBOPOD2));
+    assert(!P_VisibleToPlayer(factory));
+    assert(P_SightMemory(&images) == 1 && images[0].type_id == MT_ROBOPOD);
+    scout->core.position = fixed3_from_fixed2(FIXED2_LIT(22.5, 30.5), 0);
+    P_UpdateSight();
+    assert(P_VisibleToPlayer(factory) && !P_SightMemory(NULL));
+    P_FreeThinkers();
+}
+
 int main(void) {
     for (int i = 0; i < num_actor_types; ++i) {
         const mobjtype_t *type = &actor_types[i];
@@ -421,6 +492,7 @@ int main(void) {
     assert(R_FogSample(diagonal, (ivec2_t){30, 30}) == 14);
     check_render();
     check_render_equivalence();
+    check_memory();
     P_FreeLevel(&level);
     assert(!level.sight.cells && !level.tile_flags);
     assert(G_DoLoadLevel("data/DCOLONY/SCENARIO/HUMAN/HUMAN01.MAP", &level));

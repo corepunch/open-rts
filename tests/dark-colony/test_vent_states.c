@@ -235,10 +235,12 @@ int main(void) {
     assert(sheet);
     R_MapPositionToScreen(&app, &level, beacon->core.position, &screen.x, &screen.y);
     app.cam = fvec2_add(app.cam, fvec2_sub((fvec2_t){320, 320}, screen));
+    label = DC_FINLabel(&fin, "BEACSTAND14");
+    assert(label);
     for (int frame = 0; frame < 2; ++frame) {
-        assert(beacon->core.frame == sheet->numlumps + frame);
+        assert(beacon->core.frame == sheet->numlumps + SDL_SwapLE16(label->start) + frame);
         spritedirection_t expected = {0};
-        assert(DC_FINFrame(&fin, frame, &expected));
+        assert(DC_FINFrame(&fin, SDL_SwapLE16(label->start) + frame, &expected));
         const spritelayer_t *layers = sheet->spritedef.spriteframes[beacon->core.frame].directions[0].layers;
         for (int i = 0; i <= frame; ++i) {
             const spritelayer_t *a = &layers[i], *b = &expected.layers[i];
@@ -247,7 +249,7 @@ int main(void) {
             assert(a->layer == b->layer && a->remap == b->remap && a->intensity == b->intensity);
         }
         assert(!layers[frame + 1].sprite_name[0]);
-        assert(beacon->core.tics == (frame ? 4 : 2));
+        assert(beacon->core.tics == 4);
         draw(&app, surface, &tiles, cache, beacon);
         if (!frame) memcpy(first, surface->pixels, bytes);
         else {
@@ -255,7 +257,10 @@ int main(void) {
             assert(!SDL_SaveBMP(surface, "/private/tmp/beacon-lit.bmp"));
         }
         free(expected.layers);
-        tick(beacon->core.tics);
+        // advance this isolated FIN sequence independently of the map clock
+        for (int tick = 0; tick < 4; ++tick) {
+            assert(P_TickMobjState(beacon));
+        }
     }
     assert(beacon->core.state_id == S_BEAC_STAND1);
     DC_FreeFIN(&fin);

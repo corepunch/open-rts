@@ -277,6 +277,7 @@ int main(void) {
             level.daylight.phase =
                 dc_gamestat_units[attacker->native_type_id].values[GAMESTAT_UNIT_RACE];
             CHECK(P_Attack(attacker));
+            P_RunMissiles(DC_MISSILE_STEPS);
             int hit = damages[i][tier] * (i < 4 ? 25 : 50) / 100;
             CHECK(victim->hp == victim->max_hp - hit * victim->info->defense[tier] / 256);
             CHECK(level.upgrades[victim->native_type_id][1].weapon == 0);
@@ -295,6 +296,7 @@ int main(void) {
         level.daylight.phase = daylight[i].phase;
         CHECK(DC_DaylightDamage(attacker,100) == daylight[i].damage);
         CHECK(P_Attack(attacker));
+        P_RunMissiles(DC_MISSILE_STEPS);
         CHECK(victim->hp == victim->max_hp - 25 * daylight[i].damage / 100);
         P_FreeThinkers();
     }
@@ -308,10 +310,12 @@ int main(void) {
     CHECK(shot->core.position.x==source->core.position.x);
     CHECK(shot->core.position.y==source->core.position.y+19*2048);
     fixed3_t origin=shot->core.position;
-    for (int tick=0; tick<16; ++tick) P_Ticker();
-    CHECK(shot->missile.age==0 && shot->core.position.x==origin.x && shot->core.position.y==origin.y);
-    for (int tick=0; tick<2; ++tick) P_Ticker();
-    CHECK(shot->missile.age==1);
+    for (int step = 0; step < 2; ++step) {
+        P_RunMissiles(DC_MISSILE_STEPS);
+    }
+    CHECK(shot->missile.age == 0 && !shot->missile.wait && !memcmp(&shot->core.position, &origin, sizeof(origin)));
+    P_RunMissiles(DC_MISSILE_STEPS);
+    CHECK(shot->missile.age == DC_MISSILE_STEPS);
     P_FreeThinkers();
     DC_FreeWeapons(&level);
     const int artillery[]={MT_THUNDERBOLT,MT_ATRIL};
@@ -340,6 +344,7 @@ int main(void) {
     infantry->attack.target = target;
     int hp = target->hp;
     CHECK(P_Attack(infantry));
+    P_RunMissiles(DC_MISSILE_STEPS);
     CHECK(target->hp == hp - 25 * 170 / 256);
     /* A projectile cannot reserve the ground layer or hide its occupant. */
     mobj_t *empty_shot = P_SpawnMobj((fixed3_t){12*FIXED_ONE,12*FIXED_ONE,0},MT_SCOUT_BOMB);
@@ -379,12 +384,20 @@ int main(void) {
     CHECK(!P_Deploy(rival));
     DC_TickIncome(DC_EXO_PERIOD);
     CHECK(vent.amount == 4975 && level.player_resources[0][0] == 12 && level.player_resources[1][0] == 12);
-    CHECK(P_Deploy(scout) && !worker->special.link && (scout->traits & MF_ATTACK));
+    CHECK(P_Deploy(scout) && !worker->special.link && !(scout->traits & MF_ATTACK));
+    for (int turn = 1; turn <= 4; ++turn) {
+        DC_TickSupport(turn);
+    }
+    CHECK(scout->native_type_id == DC_TYPE_SARGE && (scout->traits & MF_ATTACK));
     DC_TickIncome(DC_EXO_PERIOD);
     CHECK(vent.amount == 4950 && level.player_resources[0][0] == 12 && level.player_resources[1][0] == 37);
     CHECK(P_Deploy(rival) && rival->native_type_id == DC_TYPE_GORREM_SIPHON);
     worker->harvest.phase = HARVEST_PHASE_NONE;
-    DC_TickSupport(1);
+    for (int turn = 1; turn < 24; ++turn) {
+        DC_TickSupport(turn);
+        CHECK(rival->native_type_id == DC_TYPE_GORREM_SIPHON);
+    }
+    DC_TickSupport(24);
     CHECK(!rival->special.link && rival->native_type_id == DC_TYPE_GORREM && (rival->traits & MF_MOBILE));
     level.resource_vents      = NULL;
     level.resource_vent_count = 0;

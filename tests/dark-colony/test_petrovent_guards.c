@@ -59,8 +59,10 @@ int main(void) {
     trooper->owner = 0;
     trooper->allegiance = ALLEGIANCE_PLAYER;
     int hp = trooper->hp;
-    for (int tic = 0; tic < RTS_TICRATE && trooper->hp == hp; ++tic)
+    // allow the active step to finish, then aim and deliver a projectile
+    for (int tic = 0; tic < 3 * RTS_TICRATE && trooper->hp == hp; ++tic) {
         assert(rts_game_model_tick(model, RTS_TICK_MS));
+    }
     assert(trooper->hp < hp);
     rts_game_model_destroy(model);
     puts("PASS: Human02 guards patrol the petrovent and fight an approaching player");

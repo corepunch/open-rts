@@ -69,10 +69,26 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
     if (!W_ReadFile(path, &file)) return false;
     uint32_t hash = checksum(file.bytes, file.size);
     W_FreeFile(&file);
-    const int count = version >= 8 ? NUM_DC_STATES : version >= 7 ? NUM_DC_V7_STATES : version >= 3 ? NUM_DC_V6_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
+    const int count = version >= 9 ? NUM_DC_STATES : version >= 8 ? NUM_DC_V8_STATES : version >= 7 ? NUM_DC_V7_STATES : version >= 3 ? NUM_DC_V6_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
     for (int i = 0; i < count; ++i) {
         const state_t *state = &states[i];
         state_t legacy;
+        if (version < 9 && (i == S_SLUG_WORK1 || i == S_BEAC_STAND1 || i == S_BEEK_IDLE)) {
+            // reproduce the earlier frame ranges and delays when verifying an archive
+            static const int16_t beacon_tics[] = {2, 4};
+            legacy = *state;
+            if (i == S_SLUG_WORK1) {
+                legacy           = states[S_SLUG_RETRACT1];
+                legacy.nextstate = S_SLUG_WORK1;
+            } else if (i == S_BEAC_STAND1) {
+                legacy.frame      = 2;
+                legacy.tics       = 0;
+                legacy.frame_tics = beacon_tics;
+            } else {
+                legacy.frame = 66;
+            }
+            state = &legacy;
+        }
         if (version < 7 && i >= S_LENS_IDLE && i <= S_PORT_MOVE) {
             legacy            = *state;
             legacy.count      = 1;
@@ -100,7 +116,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 8) ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 9) ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -194,7 +210,7 @@ bool DC_SaveInfo(const char *path, dc_saveinfo_t *info) {
 bool DC_SaveGame(const char *path, const char *name, const app_t *app,
                  const AiContext *ai, const hudtext_t *hud) {
     if (netgame || !level.map_path[0] || !level.blocked || !level.sight.cells) return false;
-    save_t save = {.magic = "ORTSDC1", .version = 8, .header_size = sizeof(save),
+    save_t save = {.magic = "ORTSDC1", .version = 9, .header_size = sizeof(save),
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
@@ -315,6 +331,30 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
             unit->speed   = type_info(unit->type_id)->speed;
         }
         unit->info = type_info(unit->type_id);
+        if (save.version < 9 && unit->type_id == MT_DROPSHIP) {
+            unit->team       = DC_TEAM_NEUTRAL;
+            unit->allegiance = ALLEGIANCE_NEUTRAL;
+        }
+        if (save.version < 9 && unit->type_id != MT_DROPSHIP) {
+            if (unit->native_type_id != DC_TYPE_FIELD) {
+                unit->special.transition    = 0;
+                unit->special.blood_pending = 0;
+                unit->special.blood_wait    = 0;
+                unit->special.active_x      = (uint16_t)(unit->movement.goal.x / DC_NATIVE_SCALE);
+                unit->special.active_y      = (uint16_t)(unit->movement.goal.y / DC_NATIVE_SCALE);
+            }
+            if (unit->type_id == MT_SCOUT || unit->type_id == MT_ORTU || unit->type_id == MT_MEDI_CRAFT || unit->type_id == MT_ZISP || unit->type_id == MT_AVII || unit->type_id == MT_AIRD || unit->type_id == MT_SHRI || unit->type_id == MT_VATO || unit->type_id == MT_URUR) {
+                unit->core.position.z = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE;
+            }
+            unit->special.rejoin     = 0;
+            unit->movement.path.goal = unit->movement.goal;
+            if (unit->core.state_id == S_SLUG_WORK1 || unit->core.state_id == S_BEAC_STAND1 || unit->core.state_id == S_BEEK_IDLE) {
+                const state_t *state   = &states[unit->core.state_id];
+                unit->core.state_frame = (unsigned)unit->core.state_frame % P_StateFrames(state);
+                unit->core.frame       = state->frame + unit->core.state_frame;
+                unit->core.tics        = P_StateTics(state, unit->core.state_frame);
+            }
+        }
         if (save.version < 8 && unit->type_id != MT_DROPSHIP) {
             unit->special.slot = 0;
             if (unit->type_id == MT_VENT) {

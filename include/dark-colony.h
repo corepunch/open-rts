@@ -176,8 +176,7 @@ void A_DC_Damage(mobj_t *target);
 int P_DC_BloodStates(uint16_t native_type, int out[7]);
 
 
-bool DC_StartDropship(int team, ivec2_t origin,
-                      const DropshipPayload *payload, int payload_count);
+mobj_t *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload *payload, int payload_count);
 
 typedef enum {
     MISSION_ACTIVE, MISSION_WON, MISSION_LOST, MISSION_ALLY_LOST,

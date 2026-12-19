@@ -1,6 +1,6 @@
 #include "engine.h"
 #include "info.h"
-#include "dark-colony.h"
+#include "dc_local.h"
 #include <assert.h>
 
 static void screenshot(app_t *app, SDL_Surface *surface, tileset_t *tiles,
@@ -23,8 +23,14 @@ static void hit(mobj_t *building, int remaining_hp) {
     /* MBULLET class zero against a city has a five percent 8.8 factor */
     assert(DC_DirectFactor(&attacker, building) == 12);
     building->hp = remaining_hp + (attacker.info->attack.damage * 12 >> 8);
-    assert(P_Attack(&attacker));
+    // isolate the health transition from flight past other city slots
+    assert(P_CanTarget(&attacker, building));
+    P_DamageMobj(building, &attacker, attacker.info->attack.damage * DC_DirectFactor(&attacker, building) >> 8);
     assert(building->hp == remaining_hp);
+    for (int step = 0; step < 256 && building->special.blood_pending; ++step) {
+        DC_TickBlood(building);
+    }
+    assert(!building->special.blood_pending);
     mobj_t *sparks = (mobj_t *)thinkercap.prev;
     assert(sparks->type_id == MT_BLOOD);
     assert(!memcmp(&sparks->core.position, &building->core.position, sizeof(fixed3_t)));

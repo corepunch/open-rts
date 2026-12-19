@@ -115,6 +115,12 @@ void              DC_ArmyChanged(level_t *map, int owner);
 void              DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count);
 void              DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner);
 
+void           DC_TerrainLighting(tileset_t *tileset);
+const uint8_t *DC_SpriteColors(unsigned team);
+int            DC_TeamColor(unsigned team);
+void           DC_InitSight(gameinfo_t *game);
+void           DC_FreeLighting(void);
+void           DC_RunTriggers(void);
 void           DC_NextCareer(const char *map, dc_career_t career);
 dc_career_t    DC_Debrief(bool victory, int scene);
 int            DC_CommanderType(int team, int type);
@@ -130,6 +136,7 @@ bool           DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal);
 bool           DC_NextStep(mobj_t *unit, ivec2_t *cell);
 bool           DC_Yield(mobj_t *unit, int direction);
 int            DC_TurnSpeed(unsigned type);
+fixed2_t       DC_ActiveGoal(const mobj_t *unit);
 bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel);
 bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out);
 bool           DC_ExitReserved(ivec2_t cell, bool airborne);
@@ -142,6 +149,14 @@ void           DC_TickArtifact(mobj_t *unit);
 ivec2_t        DC_Direction(uint8_t heading);
 uint8_t        DC_Heading(int x, int y);
 bool           DC_Pivot(mobj_t *unit, uint8_t goal, int speed);
+static inline bool DC_IsSiphon(const mobj_t *unit) {
+    return unit->native_type_id == DC_TYPE_SARGE_SIPHON || unit->native_type_id == DC_TYPE_GORREM_SIPHON;
+}
+
+bool           DC_CanLook(const mobj_t *unit);
+bool           DC_WithinRange(const mobj_t *unit, const mobj_t *target, fixed_t range);
+void           DC_TickGuard(mobj_t *unit);
+void           DC_TickBlood(mobj_t *unit);
 void           DC_TickDropship(mobj_t *ship);
 int            DC_SeatAI(const level_t *map, int owner);
 bool           DC_DynamicSlot(const mobj_t *unit);

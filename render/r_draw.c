@@ -219,7 +219,8 @@ static const uint8_t *terrain_light(const level_t *map, const tileset_t *tileset
 
 void R_DrawLevel(app_t *app, const level_t *map, const tileset_t *tileset) {
     R_SetLevelPalette(tileset);
-    const uint8_t *light = terrain_light(map, tileset);
+    bool           shade = tileset->fog_rows && map->sight.cells && (!app->cinematic_view || app->cinematic_fog);
+    const uint8_t *light = shade ? NULL : terrain_light(map, tileset);
     int cell_w = app_cell_w(app);
     int cell_h = app_cell_h(app);
     int tile_w = app_tile_w(app, tileset);
@@ -1073,7 +1074,13 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
             ground_dst.y += (int)lroundf(fixed_to_float(u->core.position.z) * app_cell_h(app));
             R_RenderSpriteShadow(app, source, part->lump, ground_dst, part_flags);
         }
-        if (source->shadowmap && part->layer == 2) continue;
+        if (source->shadowmap && part->layer == 2) {
+            continue;
+        }
+        // FIN mirrored spans start at x + width and include that pixel
+        if (game_info && game_info->state_coord_mode == RTS_STATE_COORDS_FIN_TOP_LEFT && (part_flags & RTS_FRAME_FLIP_X)) {
+            ++part_dst.x;
+        }
         if (R_RenderIndexedBlend(app, source, part->lump, part_dst,
                                  part_flags, part->layer)) continue;
         /* DC.EXE queues object team color separately from FIN remap,
@@ -1081,6 +1088,9 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
         int translation = game_info && game_info->mobj_palette ? game_info->mobj_palette(u) :
             level.player_teams && u->team < 8 ? level.player_colors[u->team] : u->team;
         uint32_t part_flip = (part_flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
+        if (part->layer == 3 && game_info && game_info->ground_lights && (!app->cinematic_view || app->cinematic_fog)) {
+            continue;
+        }
         if (part->layer == 3) {
             const uint8_t *team = R_PaletteMap(source, translation);
             const uint8_t *table = additive_table(source, team, part->intensity);
@@ -1090,7 +1100,12 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
                                    table, part_flip);
             continue;
         }
-        R_DrawSprite(source, part->lump, translation, NULL, &part_dst, part_flip, part->intensity);
+        const uint8_t *colors = game_info && game_info->sprite_colors ? game_info->sprite_colors(translation) : NULL;
+        if (colors) {
+            V_DrawSpriteCell((ivec2_t){part_dst.x, part_dst.y}, source, part->lump, colors, part_flip);
+        } else {
+            R_DrawSprite(source, part->lump, translation, NULL, &part_dst, part_flip, part->intensity);
+        }
     }
 }
 
@@ -1270,7 +1285,9 @@ static void draw_sight_memory(app_t *app, const level_t *map, const spritecache_
         const mobjtype_t *info = P_ActorType(m->type_id);
         if (!info) continue;
         ivec2_t cell = {m->core.position.x >> FIXED_FRAC_BITS, m->core.position.y >> FIXED_FRAC_BITS};
-        if (!L_Contains(map, cell.x, cell.y) || P_SightBrightness(map, cell) >= 16) continue;
+        if (!L_Contains(map, cell.x, cell.y) || ((!game_info || !game_info->recall_sight) && P_SightBrightness(map, cell) >= 16)) {
+            continue;
+        }
         mobj_t image = {.type_id = m->type_id, .info = info, .traits = MF_RENDERABLE, .team = m->team,
                         .owner = m->owner, .hp = 1, .max_hp = 1, .core = m->core};
         image.attack.aim = m->aim;
@@ -1372,6 +1389,10 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
                           mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
                           const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
     if (!app || !map) return;
+    if (tileset && tileset->fog_rows && map->sight.cells && (!app->cinematic_view || app->cinematic_fog)) {
+        const uint8_t *lights = game_info && game_info->ground_lights ? game_info->ground_lights(app, map, units, unit_count, cache) : NULL;
+        R_ShadeTerrain(app, map, tileset, lights);
+    }
     render_unit_overlays(app, map, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_shadow : NULL);
     unitoverlaydrawf_t overlays = game_info ?

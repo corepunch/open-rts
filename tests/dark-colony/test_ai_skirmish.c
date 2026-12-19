@@ -27,7 +27,9 @@ static void census(int owner, census_t *c) {
     mobjlist_t l = P_ListMobjs();
     for (int i = 0; i < l.count; ++i) {
         const mobj_t *m = l.items[i];
-        if (m->owner != owner || m->remove || m->hp <= 0 || m->type_id == MT_VENT) continue;
+        if (m->owner != owner || m->remove || m->hp <= 0 || m->type_id == MT_VENT || DC_IsEffect(m)) {
+            continue;
+        }
         if (m->traits & MF_MOBILE) c->units++; else c->buildings++;
         if (m->traits & MF_HARVESTER) c->harvesters++;
         if (m->traits & MF_ATTACK) c->attackers++;
@@ -394,7 +396,7 @@ static int test_zone_routes(void) {
     }
     intel[2].team = DC_TEAM_PLAYER;
     REQUIRE(DC_ZoneDistance(&zones, 1, 3) == 2, "two next hops");
-    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3, NULL) == 1 + 3 + 4 + 5 + 6, "three rings, counted once, friendly zone excluded");
+    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3, NULL) == 1 + 3 + 4 + 5, "two rings, counted once, friendly zone and third ring excluded");
     zones.file.bytes[2 * DC_ZONES + 3] = 1;
     REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3, NULL) < 0 && DC_ZoneDistance(&zones, 1, 3) == UINT8_MAX, "cyclic next hops rejected");
     REQUIRE(DC_ArmyStrength((int[DC_AI_CLASSES]){[DC_TYPE_TROOPER] = 3, [DC_TYPE_REAPER] = 2}) == 59, "EXP 0x47a21d uses integer MBULLET ratios");
@@ -457,7 +459,7 @@ static int test_blocked_worker(void) {
     }
     // advance the decision clock in isolation to keep the worker stationary
     mobjlist_t units = P_ListMobjs();
-    for (int check = 0; check <= 11; ++check) {
+    for (int check = 1; check <= 12; ++check) {
         DC_KrustyTurn(ai, &level, 3, units.items, units.count);
         REQUIRE(P_AiStats(ai, 3)->harvest_orders == (check < 11 ? 1 : 2), "reconsider a blocked vent after eleven stationary checks");
     }

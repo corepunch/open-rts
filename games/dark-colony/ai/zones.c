@@ -107,10 +107,11 @@ int         DC_ZoneDistance(const dc_zones_t *zones, int start, int end)        
     return UINT8_MAX;
 }
 
-/* EXP 0x479b42 expands the path twice after marking its immediate
- * neighbors. Count the remaining hostile force in each zone only once. */
+// EXP get_threat 0x479b42 counts each hostile zone once.
 int         DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end, const uint8_t *next)     {
-    enum { RINGS = 3 };
+    // the copy at 0x479e60 restores the first ring to the output.
+    // 0x479e7c reads the original input again, repeating the second ring.
+    enum { RINGS = 2 };
     bool    seen[DC_ZONES] = {0};
     uint8_t near[DC_ZONES];
     int     count          = 0;
@@ -220,7 +221,7 @@ static int  strength(int type, int count, int *air)                             
     if (gun < 0) {
         return -1;
     }
-    int armor = type < GAMESTAT_UNIT_COUNT ? dc_gamestat_units[type].values[GAMESTAT_UNIT_FLY] : actor_type_by_id(DC_CouncilActor(type))->armor_class;
+    int armor = type < GAMESTAT_UNIT_COUNT ? dc_gamestat_units[type].values[GAMESTAT_UNIT_FLY] : (int)actor_type_by_id(DC_CouncilActor(type))->armor_class;
     if ((unsigned)armor >= GAMESTAT_MBULLET_COLS) {
         return 0;
     }
@@ -310,7 +311,9 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
         if (u->team != owner && ((level.peace[owner] & (DC_PLAYER_SIGHT >> u->team)) || !P_VisibleTo(&eye, u))) {
             continue;
         }
-        ivec2_t cell = DC_OccupiedPosition(u);
+        // EXP ai_compute_zones 0x477bd9 records the visible position.
+        // The reserved step may already be outside this observer's sight.
+        ivec2_t cell = fixed2_cell(fixed3_xy(u->core.position));
         if (!L_Contains(&level, cell.x, cell.y)) {
             continue;
         }

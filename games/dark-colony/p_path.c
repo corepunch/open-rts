@@ -189,7 +189,10 @@ static bool     search(const level_t *map, const dc_zones_t *zones, const mobj_t
                 continue;
             }
             node_t *dest = &nodes[id];
-            int     cost = distance + costs[row][d];
+            // EXP probe_square charges the south entry for a northwest
+            // neighbour approached around a blocked western cell.
+            enum { SOUTH = 1, WEST = 3, NORTHWEST = 6 };
+            int cost = distance + costs[row][d == NORTHWEST && next[WEST] < 0 ? SOUTH : d];
             if (dest->stamp == work->stamp) {
                 // an equal cost replaces the parent and moves the entry to the head
                 if (dest->cost < cost) {
@@ -241,6 +244,19 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
     ivec2_t           wanted = fixed2_cell(goal);
     bool              air    = (unit->traits & MF_FLY) != 0;
     navpath_t         route  = {0};
+    // EXP move_one_square completes the reserved leg before taking +0xa6/+0xa8.
+    if (!air && unit->special.remaining && P_HasMoveOrder(unit)) {
+        // keep only the reserved leg. Even a repeat order starts a new search.
+        navpath_t *path = &unit->movement.path;
+        if (path->current < path->count) {
+            path->count    = path->current + 1;
+            path->goal     = path->points[path->current];
+            path->complete = true;
+        }
+        unit->special.rejoin = 0;
+        unit->movement.goal  = goal;
+        return true;
+    }
     wanted.x = SDL_clamp(wanted.x, 0, map->width - 1);
     wanted.y = SDL_clamp(wanted.y, 0, map->height - (air && map->height >= 3 ? 3 : 1));
     ivec2_t chosen = wanted;
@@ -275,6 +291,27 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
     return true;
 }
 
+// keep the tail after a local bypass. EXP 0x41d8c4 remembers the
+// junction to see if a shorter route there opens on the following step.
+static bool     rejoin(mobj_t *unit, const dc_zones_t *zones, int resume)                            {
+    navpath_t *route = &unit->movement.path;
+    navpath_t  local = {.goal = route->goal};
+    if (!zones || !search(&level, zones, unit, fixed2_cell(route->points[resume]), true, &local)) {
+        return false;
+    }
+    unit->special.rejoin = local.complete ? (uint8_t)local.count : 0;
+    int tail = route->count - resume - 1;
+    if (local.complete && local.count + tail < STEPS) {
+        memcpy(local.points + local.count, route->points + resume + 1, (size_t)tail * sizeof(*local.points));
+        local.count   += tail;
+        local.complete = route->complete;
+    } else {
+        local.complete = false;
+    }
+    *route = local;
+    return true;
+}
+
 bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                                             {
     const dc_zones_t *zones = DC_Zones(&level);
     navpath_t        *route = &unit->movement.path;
@@ -283,61 +320,74 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
         --unit->movement.stuck_tics;
         return false;
     }
-    if (route->current >= route->count && !DC_PlanRoute(&level, unit, unit->movement.goal)) {
-        P_ClearMove(unit);
-        return false;
-    }
-    if (!route->count) {
-        P_ClearMove(unit);
-        return false;
-    }
-    *cell = fixed2_cell(route->points[route->current]);
-    ivec2_t delta = ivec2_sub(*cell, start);
-    if (abs(delta.x) > 1 || abs(delta.y) > 1) {
-        // an older save can contain a long leg from the shared planner
+    if (route->current >= route->count) {
         if (!DC_PlanRoute(&level, unit, unit->movement.goal)) {
             P_ClearMove(unit);
-            return false;
-        }
-        *cell = fixed2_cell(route->points[0]);
-    }
-    if (free_step(unit, *cell)) {
-        return true;
-    }
-    int resume = route->current + 1;
-    while (resume < route->count && !free_step(unit, fixed2_cell(route->points[resume]))) {
-        ++resume;
-    }
-    if (resume == route->count) {
-        if (unit->harvest.phase != HARVEST_PHASE_NONE) {
-            return false;
-        }
-        int     dx     = (int)(P_DC_Random() % 3) - 1;
-        ivec2_t offset = {dx, (int)(P_DC_Random() % 3) - 1};
-        ivec2_t goal   = ivec2_add(fixed2_cell(unit->movement.goal), offset);
-        if (!DC_PlanRoute(&level, unit, fixed2_cell_center(goal))) {
-            P_ClearMove(unit);
         }
         return false;
     }
-    navpath_t local = {.goal = route->goal};
-    if (zones && search(&level, zones, unit, fixed2_cell(route->points[resume]), true, &local)) {
-        int tail = route->count - resume - 1;
-        if (local.complete && local.count + tail < STEPS) {
-            memcpy(local.points + local.count, route->points + resume + 1, (size_t)tail * sizeof(*local.points));
-            local.count   += tail;
-            local.complete = route->complete;
+    if (unit->special.rejoin && unit->special.rejoin <= route->count) {
+        int resume = unit->special.rejoin - 1;
+        if (ivec2_equal(start, fixed2_cell(route->points[resume]))) {
+            unit->special.rejoin = 0;
         } else {
-            local.complete = false;
+            rejoin(unit, zones, resume);
         }
-        *route = local;
-    } else {
+    }
+    // move_many_squares continues the state loop on a successful bypass
+    enum { MAX_PROBES = 10 };
+    for (int attempt = 0; attempt < MAX_PROBES; ++attempt) {
+        *cell = fixed2_cell(route->points[route->current]);
+        ivec2_t delta = ivec2_sub(*cell, start);
+        if (abs(delta.x) > 1 || abs(delta.y) > 1) {
+            // an older save can contain a long leg from the shared planner
+            if (!DC_PlanRoute(&level, unit, unit->movement.goal)) {
+                P_ClearMove(unit);
+                return false;
+            }
+            continue;
+        }
+        if (free_step(unit, *cell)) {
+            return true;
+        }
+        int resume = route->current + 1;
+        while (resume < route->count && !free_step(unit, fixed2_cell(route->points[resume]))) {
+            ++resume;
+        }
+        if (resume == route->count) {
+            if (unit->harvest.phase != HARVEST_PHASE_NONE) {
+                return false;
+            }
+            if (ivec2_equal(start, fixed2_cell(route->points[resume - 1]))) {
+                P_ClearMove(unit);
+                return false;
+            }
+            int     dx     = (int)(P_DC_Random() % 3) - 1;
+            ivec2_t offset = {dx, (int)(P_DC_Random() % 3) - 1};
+            ivec2_t goal   = ivec2_add(fixed2_cell(unit->movement.goal), offset);
+            if (!DC_PlanRoute(&level, unit, fixed2_cell_center(goal))) {
+                P_ClearMove(unit);
+                return false;
+            }
+            if (ivec2_equal(start, fixed2_cell(unit->movement.goal))) {
+                P_ClearMove(unit);
+                unit->movement.order_arrived = true;
+                // Handle_Block popped the move and did not push another one.
+                DC_TickGuard(unit);
+                return false;
+            }
+            continue;
+        }
+        if (rejoin(unit, zones, resume)) {
+            continue;
+        }
         mobj_t *blocker = DC_Occupant(*cell, false, false);
         if (blocker && P_IsAlly(unit, blocker)) {
             int d = direction(ivec2_sub(*cell, start));
             DC_Yield(blocker, d > 4 ? d - 1 : d);
         }
-        unit->movement.stuck_tics = PUSH_WAIT;
+        break;
     }
+    unit->movement.stuck_tics = PUSH_WAIT;
     return false;
 }

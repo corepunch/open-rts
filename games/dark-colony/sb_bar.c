@@ -289,8 +289,27 @@ static void purchase(menu_t *menu, menuitem_t *item, menuaction_t action) {
 
 /* ── drawing ────────────────────────────────────────────────────────────── */
 
-static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *units, int unit_count,
-                               irect_t rect) {
+// EXP Compute_Overhead_Map 0x45177e uses the brightest team ramp
+// entry except for color five. Resources and research sites use white.
+static void minimap_marker(const level_t *map, irect_t clip, fixed3_t position, unsigned type, unsigned team)      {
+    enum { FIRST_RAMP = 96, RAMP_LENGTH = 6, SPECIAL_COLOR = 5, SPECIAL_INDEX = 67 };
+    ivec2_t cell = fixed2_cell(fixed3_xy(position));
+    if (!L_Contains(map, cell.x, cell.y)) {
+        return;
+    }
+    int color = DC_TeamColor(team);
+    int index = color == SPECIAL_COLOR ? SPECIAL_INDEX : FIRST_RAMP + color * RAMP_LENGTH;
+    if (type == MT_VENT || type == MT_RESEARCH_SITE) {
+        index = V_NearestIndex(0xffffffffu);
+    } else if (team >= DC_PLAYER_COUNT) {
+        return;
+    }
+    int x = (cell.x * clip.w + map->width / 2) / map->width;
+    int y = (L_ScreenY(map, cell.y) * clip.h + map->height / 2) / map->height;
+    V_DrawPoint((ivec2_t){clip.x + SDL_min(x, clip.w - 1), clip.y + SDL_min(y, clip.h - 1)}, index);
+}
+
+static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *units, int unit_count, irect_t rect) {
     if (!app || !map || map->width <= 0 || map->height <= 0) return;
     dc_ui_fill(rect, 0xff040809u);
     irect_t clip = { rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6 };
@@ -305,23 +324,16 @@ static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *un
         }
     }
     R_DrawMinimapFog(map, clip);
-    for (int i = 0; i < map->resource_vent_count; ++i) {
-        const resourcevent_t *vent = &map->resource_vents[i];
-        if (!P_SightBrightness(map, vent->cell)) continue;
-        int x = clip.x + vent->cell.x * clip.w / map->width;
-        int y = clip.y + (int)(L_ScreenY(map, vent->cell.y) * clip.h / map->height);
-        irect_t dot = { x - 1, y - 1, 3, 3 };
-        dc_ui_fill(dot, vent->active ? 0xff59e2b8u : 0xff445654u);
+    const sightmemory_t *images = NULL;
+    int                  count  = P_SightMemory(&images);
+    for (int i = 0; i < count; ++i) {
+        minimap_marker(map, clip, images[i].core.position, images[i].type_id, images[i].team);
     }
     for (int i = 0; i < unit_count; ++i) {
-        fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
-        if (!P_VisibleToPlayer(units[i]) || units[i]->remove ||
-            position.x < 0.0f || position.y < 0.0f) continue;
-        int x = clip.x + (int)(position.x * (float)clip.w / (float)map->width);
-        int y = clip.y + (int)(L_ScreenYF(map, position.y) *
-                                (float)clip.h / (float)map->height);
-        irect_t dot = { x - 1, y - 1, 2, 2 };
-        dc_ui_fill(dot, units[i]->owner == consoleplayer ? 0xffdad687u : 0xffcc4448u);
+        const mobj_t *unit = units[i];
+        if (P_VisibleToPlayer(unit) && !DC_IsEffect(unit)) {
+            minimap_marker(map, clip, unit->core.position, unit->type_id, unit->team);
+        }
     }
     int world_right = G_WorldViewportWidth(app);
     cell_t tl = R_ScreenToGrid(app, 0, 0);
@@ -338,7 +350,7 @@ static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *un
 }
 
 /* 0x4097f8: the click area is (519,7), 96x84; the picture sits 3 pixels in. */
-static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r) {
+static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r)                                    {
     (void)item;
     dc_ui_draw_minimap(menu->app, &level, hudview.units, hudview.unit_count,
                        (irect_t){r.x + 3, r.y, r.w - 4, r.h - 4});
@@ -421,7 +433,7 @@ static void refresh(menu_t *menu) {
             control(h, base + 2)->value = !!(h->recipients & (1u << player));
             for (int state = 0; state < MS_STATES; ++state)
                 control(h, base + 5)->look[state].palette = 16 * 8 +
-                    (level.player_teams ? level.player_colors[player] : player);
+                    DC_TeamColor(player);
         }
     } else if (h->tab == 2) {
         for (int i = 0; i < 6; ++i) control(h, options[i])->visible = true;

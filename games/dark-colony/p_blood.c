@@ -1,4 +1,4 @@
-#include "dark-colony.h"
+#include "dc_local.h"
 #include "engine.h"
 #include "info.h"
 #include "gamestat.h"
@@ -219,7 +219,7 @@ static const struct { const char *name; int state; } blood_labels[] = {
 
 /* 0x4385a8 / 0x438df2: exact type-prefix lookup in the common FIN label
  * namespace, probing even numeric facings and packing only families A-G. */
-int P_DC_BloodStates(uint16_t native_type, int out[7]) {
+int  P_DC_BloodStates(uint16_t native_type, int out[7]) {
     if (native_type >= GAMESTAT_UNIT_COUNT) return 0;
     int count = 0;
     for (char family = 'A'; family <= 'G'; ++family) {
@@ -236,13 +236,29 @@ int P_DC_BloodStates(uint16_t native_type, int out[7]) {
     return count;
 }
 
-void A_DC_Damage(mobj_t *target) {
-    A_DC_BuildingStand(target);
-    if (P_MobjIsHidden(target)) return;
+// EXP do_unit 0x422a6b keeps one pending hit at +0xc7. Draw the
+// next variant only when the previous overlay's last frame has ended.
+void DC_TickBlood(mobj_t *target)                       {
+    dc_special_t *s = &target->special;
+    if (s->blood_wait) {
+        --s->blood_wait;
+        return;
+    }
+    if (!s->blood_pending) {
+        return;
+    }
+    s->blood_pending = 0;
     int variants[7];
     int count = P_DC_BloodStates(target->native_type_id, variants);
-    if (!count) return;
+    if (!count || P_MobjIsHidden(target)) {
+        return;
+    }
     int first = variants[P_DC_Random() % count];
+    int delay = 0;
+    for (int i = 1; i < P_StateFrames(&states[first]); ++i) {
+        delay += P_StateTics(&states[first], i);
+    }
+    s->blood_wait = (delay * 1000 + WORLD_CLOCK_MS * RTS_TICRATE / 2) / (WORLD_CLOCK_MS * RTS_TICRATE);
     mobj_t *blood = P_SpawnMobj(target->core.position, MT_BLOOD);
     if (!blood) return;
     blood->core.angle = target->core.angle;
@@ -251,4 +267,15 @@ void A_DC_Damage(mobj_t *target) {
     /* 0x423c34 resets frame/timer to zero; 0x423dd0 advances to +1
      * before loading the first delay. A one-frame label ends immediately. */
     P_SetMobjStateFrame(blood, first, 1);
+}
+
+void A_DC_Damage(mobj_t *target)                        {
+    A_DC_BuildingStand(target);
+    if (P_MobjIsHidden(target) || DC_DROP_FLIGHT(target) || DC_IsEffect(target)) {
+        return;
+    }
+    target->special.blood_pending = 1;
+    if (!level.native_data) {
+        DC_TickBlood(target);
+    }
 }

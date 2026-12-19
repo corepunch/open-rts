@@ -759,18 +759,20 @@ bool rts_game_model_tick(RtsGameModel *model, int dt_ms) {
     bool old_arrived[model->objects.count ? model->objects.count : 1];
     int old_count = model->objects.count;
     for (int i = 0; i < old_count; ++i) {
-        old_ids[i] = model->objects.items[i]->id;
-        old_types[i] = model->objects.items[i]->type_id;
-        old_owners[i] = model->objects.items[i]->owner;
-        old_hp[i] = model->objects.items[i]->hp;
-        old_state[i] = model->objects.items[i]->core.state_id;
-        old_arrived[i] = model->objects.items[i]->movement.order_arrived;
+        // a projectile or a fading impact is never a unit casualty
+        const mobj_t *unit = model->objects.items[i];
+        old_ids[i]     = unit->id;
+        old_types[i]   = unit->type_id;
+        old_owners[i]  = unit->owner;
+        old_hp[i]      = gameinfo && gameinfo->is_effect && gameinfo->is_effect(unit) ? 0 : unit->hp;
+        old_state[i]   = unit->core.state_id;
+        old_arrived[i] = unit->movement.order_arrived;
     }
     bool frozen = G_WorldFrozen();
     if (!frozen) P_Ticker();
     refresh_model_objects(model);
-    bool after_mission = model->ai.game && model->ai.game->after_mission;
-    if (!frozen && !after_mission) {
+    bool after_production = model->ai.game && model->ai.game->after_production;
+    if (!frozen && !after_production) {
         P_AiTick(&model->ai, &level, model->objects.items, model->objects.count, gameinfo, dt_ms);
     }
     G_MissionTicker(&level, model->objects.items, &model->objects.count,
@@ -778,13 +780,13 @@ bool rts_game_model_tick(RtsGameModel *model, int dt_ms) {
     refresh_model_objects(model);
     G_OutcomeTicker(model->objects.items, model->objects.count);
     if (!frozen) {
-        if (after_mission) {
-            P_AiTick(&model->ai, &level, model->objects.items, model->objects.count, gameinfo, dt_ms);
-        }
         G_ProductionTicker(dt_ms);
     }
-
     refresh_model_objects(model);
+    if (!frozen && after_production) {
+        P_AiTick(&model->ai, &level, model->objects.items, model->objects.count, gameinfo, dt_ms);
+        refresh_model_objects(model);
+    }
     HU_Ticker(&model->hud, (float)dt_ms / 1000.0f);
     HU_Ticker(&chat_text, (float)dt_ms / 1000.0f);
     for (int i = 0; i < old_count; ++i) {
@@ -952,7 +954,7 @@ bool rts_game_model_snapshot(const RtsGameModel *model, RtsRenderSnapshot *out) 
         const mobj_t *src = model->objects.items[i];
         RtsRenderUnit *dst = &out->units[i];
         dst->position = fvec2_from_fixed2(fixed3_xy(src->core.position));
-        dst->move_goal = fvec2_from_fixed2(src->movement.goal);
+        dst->move_goal = fvec2_from_fixed2(gameinfo && gameinfo->active_goal ? gameinfo->active_goal(src) : src->movement.goal);
         dst->type_id = src->type_id;
         dst->owner = src->owner;
         dst->traits = src->traits;

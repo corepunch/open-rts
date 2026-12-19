@@ -6,6 +6,78 @@
 #include <assert.h>
 #include <stdio.h>
 
+// ENGEXP types 7 and 15 have movement and stop orders. A click in
+// either direction leaves both units active when the carrier departs.
+static void carry_all(RtsGameModel *model)      {
+    for (int race = 0; race < DC_RACE_COUNT; ++race) {
+        RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN01.MAP"};
+        assert(rts_game_model_load(model, &config));
+        fixed3_t start   = fixed3_from_fixed2(FIXED2_LIT(22.5, 3.5), 0);
+        fixed3_t origin  = fixed3_from_fixed2(FIXED2_LIT(24.5, 3.5), 0);
+        fixed3_t away    = fixed3_from_fixed2(FIXED2_LIT(26.5, 3.5), 0);
+        mobj_t  *carrier = P_SpawnMobj(origin, DC_ScenarioActor(DC_TYPE_CARRY_ALL, race));
+        mobj_t  *trooper = P_SpawnMobj(start,  DC_ScenarioActor(DC_TYPE_TROOPER, race));
+        assert(carrier && trooper);
+        assert((carrier->traits & (MF_MOBILE | MF_SELECTABLE | MF_FLY | MF_ATTACK)) == (MF_MOBILE | MF_SELECTABLE));
+        assert(!P_IsTransport(carrier) && !P_BoardOrder(trooper, carrier) && !P_BoardOrder(carrier, trooper));
+        assert(!P_UnloadOrder(carrier, fixed3_xy(away)));
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_ORDER, .count = 1, .units = {trooper->id}, .position = origin});
+        for (int i = 0; i < 90; ++i) {
+            assert(rts_game_model_tick(model, RTS_TICK_MS));
+        }
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_ORDER, .count = 1, .units = {carrier->id}, .position = trooper->core.position});
+        for (int i = 0; i < 90; ++i) {
+            assert(rts_game_model_tick(model, RTS_TICK_MS));
+        }
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_ORDER, .count = 1, .units = {carrier->id}, .position = away});
+        for (int i = 0; i < 180; ++i) {
+            assert(rts_game_model_tick(model, RTS_TICK_MS));
+        }
+        assert(!P_PassengerCount(carrier) && !P_MobjIsHidden(trooper) && !trooper->transport.boarded);
+        assert(ivec2_equal(DC_OccupiedPosition(carrier), fixed2_cell(fixed3_xy(away))));
+        assert(!ivec2_equal(DC_OccupiedPosition(carrier), DC_OccupiedPosition(trooper)));
+    }
+}
+
+// ENGEXP do_capturable at daylight 2252 awards all three credits.
+// The spent slots stay out of collision and cannot pay out a second time.
+static void capture_stores(RtsGameModel *model) {
+    const char *map = "SCENARIO/AEROGEN/AERO01.MAP";
+    if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+        return;
+    }
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = map};
+    assert(rts_game_model_load(model, &config));
+    for (int i = 0; i < DC_COMMANDER_RANKS; ++i) {
+        assert(DC_CommanderType(0, DC_TYPE_HUMAN_COMMANDER + i) == DC_TYPE_HUMAN_COMMANDER);
+        assert(DC_CommanderType(2, DC_TYPE_GRAY_COMMANDER  + i) == DC_TYPE_GRAY_COMMANDER);
+    }
+    const int types[] = {DC_TYPE_FUEL_500, DC_TYPE_ENERGY_5000, DC_TYPE_ENERGY_10000};
+    uint32_t  ids[3];
+    for (int i = 0; i < 3; ++i) {
+        mobj_t *store = DC_SpawnReinforcement(0, 11 + i * 2, 12, types[i]);
+        assert(store && DC_SpawnReinforcement(0, 11 + i * 2, 10, DC_TYPE_CARRY_ALL));
+        store->capturable = DC_CAPTURE_CREDIT;
+        ids[i]            = store->id;
+    }
+    for (int tick = 0; tick < 302; ++tick) {
+        assert(rts_game_model_tick(model, RTS_TICK_MS));
+        int turn = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        assert(level.player_resources[0][0] == (turn < 2 ? 0 : 15500));
+        for (int i = 0; i < 3; ++i) {
+            const mobj_t *store = P_MobjById(ids[i]);
+            if (turn < 2 + DC_ROT_TURNS) {
+                assert(store && !store->remove);
+                if (turn >= 2) {
+                    assert(store->capturable == DC_CAPTURE_SPENT && (store->traits & MF_NOBLOCKMAP));
+                }
+            } else {
+                assert(!store || store->remove);
+            }
+        }
+    }
+}
+
 static void scenario_types(RtsGameModel *model) {
     for (int type = 0; type < GAMESTAT_UNIT_COUNT; ++type) {
         for (int race = 0; race < DC_RACE_COUNT; ++race) {
@@ -214,9 +286,9 @@ int main(void) {
             ++bases[actor->owner];
             assert(actor->type_id == (setup.players[actor->owner].race ? MT_ALIEN_MINDHIVE : MT_EXCOPOD));
         }
-        if (actor->native_type_id >= 69 && actor->native_type_id <= 76) {
+        if (actor->native_type_id >= DC_TYPE_HUMAN_COMMANDER && actor->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
             commanders[actor->owner] = actor;
-            assert(actor->native_type_id == (setup.players[actor->owner].race ? 76 : 72));
+            assert(actor->native_type_id == (setup.players[actor->owner].race ? DC_TYPE_GRAY_COMMANDER_MAX : DC_TYPE_HUMAN_COMMANDER_MAX));
             assert(actor->type_id == (setup.players[actor->owner].race ? MT_GRAY_COMMANDER : MT_HUMAN_COMMANDER));
         }
     }
@@ -255,6 +327,8 @@ int main(void) {
     assert(rts_game_model_load(model, &config));
     assert(!level.player_teams && !DC_LevelSkirmish(&level));
     scenario_types(model);
+    carry_all(model);
+    capture_stores(model);
     mixed_queue(model);
     economy(model);
     rts_game_model_destroy(model);

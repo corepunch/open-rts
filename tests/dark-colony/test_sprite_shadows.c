@@ -160,7 +160,7 @@ int main(void) {
     assert(load_render_tables("data/DCOLONY", "JUNGLE"));
     assert(load_dark_colony_sprite("data/DCOLONY/SPRITES/TRSC.SPR", &sprite, NULL));
     assert(sprite.shadowmap[232] == 143 && sprite.palette[232] == 0xff1f4b33);
-    assert(sprite.palette[143] == 0xff032727 && sprite.source_palette[143] == 0xff032727);
+    assert(sprite.palette[143] == 0xff002727 && sprite.source_palette[143] == 0xff032727);
     I_SetPalette(sprite.palette);
     memset(screens[0].pixels, 232, 64u * 64u);
     irect_t cell = sprite.cells[0].rect;
@@ -168,8 +168,8 @@ int main(void) {
     read_screen(pixels);
     int shaded = 0;
     for (int i = 0; i < 64 * 64; ++i) {
-        assert(pixels[i] == 0xff1f4b33 || pixels[i] == 0xff032727);
-        shaded += pixels[i] == 0xff032727;
+        assert(pixels[i] == 0xff1f4b33 || pixels[i] == 0xff002727);
+        shaded += pixels[i] == 0xff002727;
     }
     assert(shaded > 0);
     R_FreeSprite(&sprite);

@@ -33,8 +33,19 @@ typedef struct {
     };
     uint8_t  artifact_count;
     uint8_t  artifacts[10];
+    uint8_t  rejoin;
     uint16_t slot;
-    uint32_t blocked[2];
+    // the field coverage mask and ordinary actor state are mutually exclusive
+    union {
+        uint32_t blocked[2];
+        struct {
+            uint8_t  blood_wait;
+            uint8_t  blood_pending;
+            uint16_t transition;
+            uint16_t active_x;
+            uint16_t active_y;
+        };
+    };
     uint8_t  habitat;
     uint8_t  confused;
     uint8_t  rebounds;
@@ -71,6 +82,7 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
 
 #define MOBJ_GAME_CLEAR_MOVE(actor) do { \
     if (!DC_DROP_FLIGHT(actor)) { \
+        (actor)->special.rejoin    = 0; \
         (actor)->special.remaining = 0; \
     } \
 } while (0)
@@ -87,6 +99,9 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
         HASH(route_->count); \
         HASH(route_->current); \
         HASH(route_->complete); \
+        HASH(route_->goal.x); \
+        HASH(route_->goal.y); \
+        HASH((actor)->special.rejoin); \
         HASH((actor)->movement.stuck_tics); \
         for (int step_ = route_->current; step_ < route_->count; ++step_) { \
             HASH(route_->points[step_].x); \
@@ -134,6 +149,15 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
         for (int axis = 0; axis < 3; ++axis) { \
             HASH((actor)->special.velocity[axis]); \
         } \
+    } \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->native_type_id != DC_TYPE_FIELD && ((actor)->special.blood_pending || (actor)->special.blood_wait)) { \
+        HASH((actor)->special.blood_pending); \
+        HASH((actor)->special.blood_wait); \
+    } \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->native_type_id != DC_TYPE_FIELD && ((actor)->special.transition || (actor)->special.active_x || (actor)->special.active_y)) { \
+        HASH((actor)->special.transition); \
+        HASH((actor)->special.active_x); \
+        HASH((actor)->special.active_y); \
     } \
     if (!DC_DROP_FLIGHT(actor) && (actor)->special.link) { \
         HASH((actor)->special.link); \

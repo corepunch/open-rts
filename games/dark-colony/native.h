@@ -7,7 +7,8 @@ enum {
     DC_TEAM_SPAWNER  = -1,
     DC_TEAM_PLAYER   =  0,
     DC_PLAYER_COUNT  =  8,
-    DC_TEAM_RESEARCH =  8,
+    DC_TEAM_NEUTRAL  =  8,
+    DC_TEAM_RESEARCH = DC_TEAM_NEUTRAL,
     DC_TEAM_WILDLIFE =  9,
 };
 
@@ -39,6 +40,7 @@ enum {
     DC_CAPTURE_NONE   = 0,
     DC_CAPTURE_UNIT   = 1,
     DC_CAPTURE_CREDIT = 2,
+    DC_CAPTURE_SPENT  = 3,
 };
 
 enum {
@@ -271,6 +273,7 @@ enum {
     DC_INITIAL_CHARGE    = 64,
     DC_NATIVE_SCALE      = 256,
     DC_FLIGHT_HEIGHT     = 600,
+    DC_MISSILE_STEPS     = 4,
     DC_SHIP_TURNS        = 50,
     DC_SHIP_SPEED        = 50,
     DC_SHIP_LIMIT        = 8,
@@ -282,6 +285,8 @@ enum {
     DC_TRIGGER_PERIOD    = 8,
     DC_FAUNA_PERIOD      = 8,
     DC_SIGHT_PERIOD      = 16,
+    DC_CAPTURE_PERIOD    = 4,
+    DC_ROT_TURNS         = 150,
     DC_EXO_PERIOD        = 16,
     DC_AIRCRAFT_DECAY    = 5,
     DC_VENT_DAMAGE       = 270,

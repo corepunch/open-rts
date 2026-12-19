@@ -1,4 +1,4 @@
-#include "dark-colony.h"
+#include "dc_local.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -138,10 +138,12 @@ static void decode_palette(const uint8_t palette[256][3], uint32_t colors[256]) 
 }
 
 typedef struct {
-    bool valid;
+    bool     valid;
     uint32_t palette[256];
-    uint8_t selector5[256 * 256];
-    uint8_t shadowmap[256];
+    uint8_t  selector5[256 * 256];
+    uint8_t  shadowmap[256];
+    uint8_t  light[256 * 256];
+    uint8_t  teams[DC_PLAYER_COUNT][256];
 } RenderTables;
 
 static RenderTables render_tables;
@@ -245,12 +247,23 @@ bool load_render_tables(const char *data_root, const char *tileset_name) {
     decode_palette(header->palette, render_tables.palette);
     W_FreeFile(&bts);
 
+    // use the full eight-bit display palette when present. BTS stores
+    // six bits per channel and cannot reproduce the individual ramps.
+    spritesheet_t gif = {0};
+    if (W_LoadGIFTexture(M_va("%s/%s.GIF", data_root, tileset_name), &gif)) {
+        memcpy(render_tables.palette, gif.source_palette, sizeof(render_tables.palette));
+        render_tables.palette[0] = 0;
+        R_FreeSprite(&gif);
+    }
     blob_t rmp;
     if (!W_ReadFile(M_va("%s/%s.RMP", data_root, tileset_name), &rmp)) return false;
     if (rmp.size < 3 * 256 * 256) {
         W_FreeFile(&rmp);
         return false;
     }
+    // EXP drawspritelist selects bank two at ambient intensity 16
+    memcpy(render_tables.light, rmp.bytes, sizeof(render_tables.light));
+    memcpy(render_tables.teams, rmp.bytes + (2 * 256 + 16 * 8) * 256, sizeof(render_tables.teams));
     memcpy(render_tables.selector5, rmp.bytes + 256 * 256,
            sizeof(render_tables.selector5));
     /* DC.EXE 0x45bb0b selects AH=0x48 in the first RMP bank. */
@@ -356,6 +369,17 @@ static bool load_cell(dc_spr_t *spr, int index,
     cell->bounds = cell->rect;
     cell->ground_point = (ivec2_t){ cell->rect.w / 2, cell->rect.h };
     return true;
+}
+
+const uint8_t *DC_SpriteColors(unsigned team)         {
+    return render_tables.valid && team < DC_PLAYER_COUNT ? render_tables.teams[team] : NULL;
+}
+
+void           DC_TerrainLighting(tileset_t *tileset) {
+    memcpy(tileset->palette, render_tables.palette, sizeof(tileset->palette));
+    memcpy(tileset->light_rows, render_tables.light + 16 * 8 * 256, sizeof(tileset->light_rows));
+    tileset->light_row_count = 8;
+    tileset->fog_rows        = render_tables.light;
 }
 
 static bool load_cells(dc_spr_t *spr, spritesheet_t *out, const uint32_t palette[256]) {

@@ -131,6 +131,7 @@ struct ScriptState {
     unsigned      capacity;
     unsigned      errors;
     bool          outcome;
+    bool          scanned;
     blob_t        grid;
     ScriptMessage messages[64];
     int           message_count;
@@ -172,11 +173,14 @@ void                DC_NextCareer(const char *map, dc_career_t career) {
 
 int                 DC_CommanderType(int team, int type) {
     const ScriptState *script = active_script(&level);
-    if (!script || team != DC_TEAM_PLAYER || type < DC_TYPE_HUMAN_COMMANDER || type > DC_TYPE_GRAY_COMMANDER_MAX || !script->progress.career.rank) {
+    if (type < DC_TYPE_HUMAN_COMMANDER || type > DC_TYPE_GRAY_COMMANDER_MAX) {
         return type;
     }
-    int base = type < DC_TYPE_GRAY_COMMANDER ? DC_TYPE_HUMAN_COMMANDER : DC_TYPE_GRAY_COMMANDER;
-    return base + script->progress.career.rank;
+    // mob_set_troop 0x4251f4 chooses the seat's rank, including rank zero.
+    const dc_skirmish_t *setup = DC_LevelSkirmish(&level);
+    int                  base  = type < DC_TYPE_GRAY_COMMANDER ? DC_TYPE_HUMAN_COMMANDER : DC_TYPE_GRAY_COMMANDER;
+    int                  rank  = setup ? setup->rank : team == DC_TEAM_PLAYER && script ? script->progress.career.rank : 0;
+    return base + rank;
 }
 
 /* EXP do_win_game 0x40482c and 0x405548. Unlike the loss counters,
@@ -468,6 +472,7 @@ bool           DC_RestoreMission(const void *data, size_t size) {
     if (!script || !DC_ValidateMissionArchive(data, size)) {
         return false;
     }
+    script->scanned = false;
     Progress *p = &script->progress;
     if (size == ROUTED_SIZE || size == TACTICAL_SIZE || size == sizeof(*p) || size == offsetof(Progress, career)) {
         if ((unsigned)legacy_value(data, offsetof(Progress, council)) != p->council) {
@@ -891,6 +896,14 @@ static mobj_t         *unit_at(int x, int y) {
     return NULL;
 }
 
+static void            launch(Context *ctx, int team, ivec2_t origin, const DropshipPayload *payload, int count) {
+    mobj_t *ship = DC_StartDropship(team, origin, payload, count);
+    if (ship && ctx->script->scanned) {
+        // the launch turn samples height 50 in this turn's object loop
+        ++ship->drop.vertical;
+    }
+}
+
 static void            reinforce(Context *ctx, const int *args, int count, bool ship) {
     int             team = args[0];
     ivec2_t         spot = {args[1], args[2]};
@@ -920,11 +933,11 @@ static void            reinforce(Context *ctx, const int *args, int count, bool 
         }
     }
     if (size) {
-        DC_StartDropship(team, spot, payload, size);
+        launch(ctx, team, spot, payload, size);
     }
 }
 
-static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const int *args, int count) {
+static void            activate(Context *ctx, bool messages, Opcode op, const int *args, int count) {
     ScriptState *script = ctx->script;
     Progress    *p      = &script->progress;
     level_t     *map    = ctx->map;
@@ -933,7 +946,7 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
     int          c      = count > 2 ? args[2] : 0;
     switch (op) {
     case MSG: {
-        if (hud && (unsigned)c <= UINT8_MAX && script_message(script, c)) {
+        if (messages && (unsigned)c <= UINT8_MAX && script_message(script, c)) {
             enqueue(script, c, a, args[3], args[4]);
         }
         break;
@@ -1072,7 +1085,7 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
                 mobj_t *unit = ctx->units[i];
                 if (!unit->remove && unit->hp > 0 && unit->team == a && unit->native_type_id >= DC_TYPE_HUMAN_COMMANDER && unit->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
                     DropshipPayload pickup = {DC_PICKUP, (int)unit->id};
-                    DC_StartDropship(b, DC_OccupiedPosition(unit), &pickup, 1);
+                    launch(ctx, b, DC_OccupiedPosition(unit), &pickup, 1);
                     break;
                 }
             }
@@ -1086,7 +1099,7 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
     }
 }
 
-static void            run(Context *ctx, int id, hudtext_t *hud) {
+static void            run(Context *ctx, int id, bool messages) {
     const Trigger *block = &ctx->script->triggers[id];
     Progress      *p     = &ctx->script->progress;
     int            stack[STACK_LIMIT];
@@ -1111,7 +1124,7 @@ static void            run(Context *ctx, int id, hudtext_t *hud) {
             continue;
         }
         if (ins.op > TEST) {
-            activate(ctx, hud, ins.op, args, ins.args);
+            activate(ctx, messages, ins.op, args, ins.args);
             continue;
         }
         if (top >= STACK_LIMIT) {
@@ -1202,7 +1215,7 @@ unsigned               DC_ScriptErrors(const ScriptState *script) {
     return script ? script->errors : 1;
 }
 
-void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t *const *units, int *unit_count, hudtext_t *hud, int dt_ms) {
+static void  update_script(ScriptState *script, level_t *map, mobj_t *const *units, int *unit_count, bool messages, int dt_ms, bool early) {
     if (!script || !map || !unit_count || script->progress.state != MISSION_ACTIVE || dt_ms <= 0 || !script->length) {
         return;
     }
@@ -1218,9 +1231,12 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
      * still observe each cell crossing between these scans. */
     enum { INTERVAL = DC_TRIGGER_PERIOD * WORLD_CLOCK_MS * RTS_TICRATE };
     uint32_t previous = p->clock / INTERVAL;
-    p->clock += dt_ms == RTS_TICK_MS ? 1000u : (uint32_t)dt_ms * RTS_TICRATE;
+    if (early || !script->scanned) {
+        p->clock += dt_ms == RTS_TICK_MS ? 1000u : (uint32_t)dt_ms * RTS_TICRATE;
+    }
+    script->scanned     = early;
     bool           scan = p->clock / INTERVAL != previous;
-    const uint8_t *grid = script->grid.bytes;
+    const uint8_t *grid = early ? NULL : script->grid.bytes;
     if (!scan && !grid) {
         return;
     }
@@ -1254,7 +1270,7 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
             unit->trip_cell = (uint16_t)(at + 1);
             if (previous && previous != unit->trip_cell && grid[at + 2] && grid[at + 2] < TRIGGERS) {
                 ctx.entrant = unit;
-                run(&ctx, grid[at + 2], hud);
+                run(&ctx, grid[at + 2], messages);
             }
         }
     }
@@ -1264,20 +1280,35 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
     ctx.entrant = NULL;
     for (int id = 0; id < TRIGGERS; ++id) {
         if (p->lives[id]) {
-            run(&ctx, id, hud);
+            run(&ctx, id, messages);
         }
     }
 }
 
-MissionState           DC_ScriptState(const ScriptState *script) {
+// EXP Tick 0x4234db issues periodic orders between fauna and do_unit.
+// keep trip wires on the completed positions and advance the clock once.
+void         DC_RunTriggers(void)                                                                                                          {
+    ScriptState *script = active_script(&level);
+    if (script && script->length && script->progress.state == MISSION_ACTIVE) {
+        mobjlist_t units = P_ListMobjs();
+        update_script(script, &level, units.items, &units.count, true, RTS_TICK_MS, true);
+        P_FreeMobjList(&units);
+    }
+}
+
+void         DC_UpdateScript(ScriptState *script, level_t *map, mobj_t *const *units, int *unit_count, hudtext_t *hud, int dt_ms)          {
+    update_script(script, map, units, unit_count, hud != NULL, dt_ms, false);
+}
+
+MissionState DC_ScriptState(const ScriptState *script)                                                                                     {
     return script ? (MissionState)script->progress.state : MISSION_ACTIVE;
 }
 
-bool                   DC_ScriptDecidesOutcome(const ScriptState *script) {
+bool         DC_ScriptDecidesOutcome(const ScriptState *script)                                                                            {
     return script && script->outcome;
 }
 
-void                   DC_FreeScript(ScriptState *script) {
+void         DC_FreeScript(ScriptState *script)                                                                                            {
     if (script) {
         W_FreeFile(&script->grid);
         free(script->code);
