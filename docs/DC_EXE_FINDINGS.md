@@ -9460,3 +9460,117 @@ scripts that use research include both random and predefined rewards.
 The first two AERO01 births now agree in turn and position in dc-compare
 --turns. The next Sy-Demon was at 80 versus 64 in this intermediate
 build. Do not equate release duration with time spent waiting for a gate.
+
+### Cell steps, AI timing and live transport measurements
+
+**Evidence.** Use the UK DC.EXE and ENGEXP.EXE fingerprints above for
+the live recordings. For the new ENGEXP.EXE observation use the English
+expansion overlay, the original data disc as a CD drive and a 640 by 480
+Wine desktop. Select Human, New Campaign and To Battle, then give no
+orders. The sampled world began at day offset 2250. For this build
+the advancing random-table index is at 0x4792e4. Read the world turn
+at +0x94c. The first transport is in slot 7, stride 0xdc, array +0x7d48.
+Sample its X, Y, Z words at +0, +4, +2 and heading at +9. The original
+leaves dormant records allocated after departure. Compare active turns.
+
+**Confirmed.** EXP 0x419b24 pivots by the type's turn speed. At 0x419f11
+the leg length is the displacement projected onto the integer sine and
+cosine vector divided by 2048, then divided by speed. Each component of
+velocity is truncated independently. 0x41a185 pops the movement state
+on a separate turn. The direction routine 0x45a3c4 handles equal absolute
+coordinates separately as an exact eighth turn (1024/8192), so the final zero in
+the earlier atan table gave an incorrect horizontal direction on exact
+diagonals. 0x45ea77 builds the return links straight then diagonal, giving
+diagonal then straight travel forwards. 0x4258a3 initializes flight Z at
+600 in 8.8 coordinates. The port had 400 for artifacts.
+
+EXP 0x41d2df consumes a random value when guard acquisition fails and
+another for a permitted random turn when the low nibble is zero.
+0x41d334 and 0x41d346 request sleeps of 15 and 45, with a separate
+zero-count pop at 0x419ddc. The 30 idle Gray soldiers in HUMAN01
+consume the first 30 draws. EXP ai_tick 0x424da1 checks +0xbbc for all
+eight slots. AERO01 seat 7 is inactive and has a passive descriptor.
+Ignoring it left the index at 49 versus 50 on turn 4 despite identical
+scout destinations (89,39), (5,34), (91,96). With guard draws and
+that descriptor, indices at 4, 8, 12 and 16 match 50, 63, 65 and 86.
+The first observed differing index is at turn 23. Its cause is still
+unconfirmed. In capture_handle 0x47ba43 a stationary mobile worker
+releases +0x11 after ten unchanged checks. Previously a stationary
+AERO01 Brozaar kept zone 91 through 70 simulated decisions.
+
+The same Brozaar in an unrestricted AERO01 now first translates at
+turn 11, reaches Y 23216 at 30, and contributes to the balance of 30
+at 86. The countdown includes the reserved vent on approach. Original
+vent_check 0x41b4ab owns a timer at the deposit. In the port it travels
+with the worker, so worker substitution mid-docking remains unverified.
+In a D8PLAY01 four-seat test, alternating between a blocked axial leg
+and the steering detour left one worker at (7,51) aiming for (3,49).
+Keeping the detour for that route restored mining. It bought 32 products
+in fourteen simulated minutes versus four when trapped.
+
+**Transport.** EXP 0x4226aa has eight simultaneous slots per side and
+draws X then Y approach signs. GAMESTAT rows 92/93 have initial angle
+216, speed 50 and turn speed 10. The register arguments at 0x4229d7
+and 0x4229fc give acceleration 6 and velocity zero. 0x421746 and
+0x421845 evaluate base height plus 3 times the squared counter. The
+bases are 600 and 1200. 0x421ff7 snaps to the target after a leg and
+chooses the next clear cell around the original destination. The
+saucer's SAUCMOVE0 is in SAWS.FIN at 479–484.
+
+| Opening | Matched coordinates and heading | Passenger turns |
+|---|---|---|
+| UK HUMAN01 | 120 samples, 16–135 | 80, 89, 105, 112, 135 |
+| ENGEXP AERO01 | 161 samples, 16–176, including Z | 82, 103, 119, 126 |
+
+All nine landing types and cells matched. All eight balances matched
+on both overlapping samples through turn 305. The first three hostile
+releases on AERO01 matched turns 23, 50 and 64. The following Gray
+was at 127 instead of 115. A matching opening is not evidence that
+later guard decisions, congestion, collision bounds or every third-party
+edition follow identical paths. Preserve the shared planner for terrain,
+formations and local detours. The direct stepper handles aircraft and
+individual clear ground legs. The original fixed-slot order, the exact
+response to congestion and simultaneous air destinations remain partial.
+
+### Artifact motion, archives and checks
+
+All nine profiles have identical artifact FINs and speed 47 for types
+63–67. At constant eastward speed the former model advanced 712/256
+cells over 30 presentation tics but showed one pose. A flight with
+displacement (19,9) headed straight to the goal. The new implementation
+uses the ground-independent route above, separate reservations and
+midpoint drawing. The first diagonal translation advances (33,33) in
+native units. Unarmed craft can settle beside a stationary friendly.
+The five MOVE0 sequences have 4, 4, 5, 23 and 4 frames respectively.
+Toxx and Portalis have singleton MOVE0, twelve-frame standing cycles
+and distinct attack sequences. Their two death labels reside in
+TOXX.FIN. Maktor and HYYK descend by twice the type speed, 94, reaching
+zero in seven reductions from 600. The previous five reductions followed
+from the engine height override. Screen projection and angle-specific
+animation timing have not been compared across every original build.
+
+ORTSDC1 version 7 preserves the old object stride. The 60-byte payload
+union carries either ship stages and leg counters or guard and cell
+state. Hash the active fields and keep raw pointers out of saves.
+Read old signatures with the previous pose counts and sprite numbers.
+A native v6 save made at tick 53 by revision 43a3794f on AERO01
+resumed for 500 tics with a single delivered commander. Old flights
+resume at the saved goal because the prior format stored no descent
+clock. No change was required to mcview ABI 3 or the wire protocol.
+
+Reproduce with test_route_movement, test_dropship, test_drop_fin_states,
+test_ai_skirmish, test_support_combat and the menu save round trip.
+For a repeatable, address-free diagnostic including the random index,
+motion, targeting, queue gates, upgrades and assignment order, run
+
+```sh
+make PLATFORM=embedded MOVIES=1 dc-compare
+tool=build/movies/dc-compare
+"$tool" --detail "$CW" SCENARIO/AEROGEN/AERO01.MAP 305 > /tmp/aero01.detail
+"$tool" --detail "$CW" SCENARIO/AEROGEN/AERO01.MAP 305 /tmp/aero01.detail
+```
+
+A 90-turn comparison of the 55 MPLAYER maps from the combined and
+UK + CW data sets matched on 54. D4PLAY09 differs in 54 MAP bytes and
+six PTH bytes. Its SCN title also differs in case. Each data set matched
+its own repeat. Keep the existing map compatibility check.

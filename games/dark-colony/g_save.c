@@ -49,7 +49,7 @@ static const mobjtype_t *type_info(uint16_t type) {
 bool G_SavedObjectValid(const mobj_t *unit) {
     if (unit->type_id == MT_DROPSHIP) {
         const dc_drop_t *drop = &unit->drop;
-        return (unsigned)drop->payload_count <= DROPSHIP_MAX_PAYLOAD_TYPES && (unsigned)drop->payload_index <= (unsigned)drop->payload_count && drop->released_count >= 0 && drop->released_count <= DROPSHIP_MAX_PAYLOAD_TYPES * UINT8_MAX;
+        return drop->stage <= DC_SHIP_ASCEND && drop->vertical <= DC_SHIP_TURNS && (unsigned)drop->payload_count <= DROPSHIP_MAX_PAYLOAD_TYPES && (unsigned)drop->payload_index <= (unsigned)drop->payload_count && drop->released_count >= 0 && drop->released_count <= DROPSHIP_MAX_PAYLOAD_TYPES * UINT8_MAX;
     }
     if (unit->type_id == MT_RESEARCH_SITE) {
         return unit->special.artifact_count <= sizeof(unit->special.artifacts);
@@ -62,13 +62,24 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
     if (!W_ReadFile(path, &file)) return false;
     uint32_t hash = checksum(file.bytes, file.size);
     W_FreeFile(&file);
-    const int count = version >= 3 ? NUM_DC_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
+    const int count = version >= 7 ? NUM_DC_STATES : version >= 3 ? NUM_DC_V6_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
     for (int i = 0; i < count; ++i) {
         const state_t *state = &states[i];
+        state_t legacy;
+        if (version < 7 && i >= S_LENS_IDLE && i <= S_PORT_MOVE) {
+            legacy            = *state;
+            legacy.count      = 1;
+            legacy.tics       = -1;
+            legacy.action     = NULL;
+            legacy.frame_tics = NULL;
+            state             = &legacy;
+        }
         int fields[] = {i, state->sprite, state->frame, state->count, state->tics,
                         state->nextstate, state->group};
         if (version == 1 && fields[1] >= SPR_VATO) {
             fields[1] -= NUMSPRITES - SPR_ARTF;
+        } else if (version < 7 && fields[1] >= SPR_VATO) {
+            --fields[1];
         }
         hash = (hash ^ checksum(fields, sizeof(fields))) * UINT32_C(16777619);
         for (int j = 0; j < P_StateFrames(state); ++j)
@@ -82,7 +93,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 6) ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 7) ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -130,6 +141,9 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         savedmobj_t record;
         memcpy(&record, records + (size_t)i * sizeof(record), sizeof(record));
         const mobj_t *object = &record.object;
+        if (record.production && (unsigned)record.queue.queue_count > RTS_MAX_PRODUCTION_QUEUE) {
+            goto fail;
+        }
         if (!object->id || !type_info(object->type_id) || !G_SavedObjectValid(object) || object->info || object->target ||
             object->attack.target || object->harvest.base || object->production ||
             object->thinker.next || object->thinker.prev || object->thinker.function ||
@@ -166,7 +180,7 @@ bool DC_SaveInfo(const char *path, dc_saveinfo_t *info) {
 bool DC_SaveGame(const char *path, const char *name, const app_t *app,
                  const AiContext *ai, const hudtext_t *hud) {
     if (netgame || !level.map_path[0] || !level.blocked || !level.sight.cells) return false;
-    save_t save = {.magic = "ORTSDC1", .version = 6, .header_size = sizeof(save),
+    save_t save = {.magic = "ORTSDC1", .version = 7, .header_size = sizeof(save),
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
@@ -265,6 +279,17 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
                 unit->core.sprite_id += NUMSPRITES - SPR_ARTF;
             }
         }
+        if (save.version >= 2 && save.version < 7 && unit->core.sprite_id >= SPR_SAWS) {
+            ++unit->core.sprite_id;
+        }
+        if (save.version < 7 && unit->type_id != MT_DROPSHIP) {
+            // v6 reserved these last eight bytes for dropships only
+            memset((uint8_t *)&unit->special + offsetof(dc_special_t, guard_wait), 0, sizeof(dc_special_t) - offsetof(dc_special_t, guard_wait));
+        }
+        if (save.version < 7 && unit->core.state_id >= S_LENS_IDLE && unit->core.state_id <= S_PORT_MOVE) {
+            unit->core.tics = P_StateTics(&states[unit->core.state_id], 0);
+            unit->core.position.z = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE;
+        }
         if (save.version == 1 && !save.info.skirmish && unit->team < DC_PLAYER_COUNT && unit->allegiance != ALLEGIANCE_NEUTRAL) {
             unit->owner = unit->team;
         }
@@ -273,6 +298,15 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
             unit->speed   = type_info(unit->type_id)->speed;
         }
         unit->info = type_info(unit->type_id);
+        if (save.version < 7 && unit->type_id == MT_DROPSHIP) {
+            unit->traits             = MF_RENDERABLE | MF_FLY | MF_NOBLOCKMAP;
+            unit->speed              = unit->info->speed;
+            unit->movement.order_id  = 0;
+            unit->drop.stage         = unit->drop.payload_index < unit->drop.payload_count ? DC_SHIP_ALIGN : DC_SHIP_ASCEND;
+            unit->core.state_id      = S_DROP_MOVE1;
+            unit->core.state_frame   = 0;
+            unit->core.tics          = P_StateTics(&states[S_DROP_MOVE1], 0);
+        }
         if (unit->type_id == MT_EXPLOITER && unit->speed == FIXED_LIT(3.5)) {
             unit->speed = unit->info->speed;
         }

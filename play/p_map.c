@@ -251,18 +251,16 @@ uint8_t *P_IdleBlockers(const level_t *map, const mobj_t *exclude, uint32_t orde
 }
 
 static void adopt_route(mobj_t *unit, const navpath_t *path) {
+    P_ClearMove(unit);
     unit->movement.path = *path;
     unit->movement.goal = path->goal;
-    unit->movement.stuck_tics = unit->movement.replans = 0;
-    unit->movement.plan_pending = false;
     unit->movement.order_arrived = false;
     unit->core.momentum = fixed3_zero();
 }
 
 static void defer_route(mobj_t *unit, fixed2_t goal) {
-    unit->movement.path = (navpath_t){0};
+    P_ClearMove(unit);
     unit->movement.goal = goal;
-    unit->movement.stuck_tics = unit->movement.replans = 0;
     unit->movement.plan_pending = true;
     unit->movement.plan_seq = ++plan_sequence;
     unit->movement.order_arrived = false;

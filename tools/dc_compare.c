@@ -152,11 +152,17 @@ static bool     snapshot(FILE *reference)                                       
 
 /* compare no-input openings on the native clock. IDs are local to
  * each run. Pair initial actors by owner, type and 8.8 coordinates. */
-static bool     timeline(FILE *reference, int turn)                                            {
+static bool     timeline(FILE *reference, int turn, bool detail)                                            {
     char line[256];
     snprintf(line, sizeof(line), "tick %d %d %d\n", turn, level.daylight.tics, level.daylight.phase);
     if (!emit(reference, line)) {
         return false;
+    }
+    if (detail) {
+        snprintf(line, sizeof(line), "world %u %u %08x\n", level.random_index, G_LevelOutcome(), G_Consistency());
+        if (!emit(reference, line)) {
+            return false;
+        }
     }
     for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
         snprintf(line, sizeof(line), "team %d %d\n", owner, level.player_resources[owner][0]);
@@ -188,6 +194,38 @@ static bool     timeline(FILE *reference, int turn)                             
         if (!emit(reference, line)) {
             return false;
         }
+        if (!detail) {
+            continue;
+        }
+        ivec2_t cell = DC_OccupiedPosition(unit);
+        snprintf(line, sizeof(line), "motion %u %d %d %d %d %d %d %u %u %d %d %d %d\n", unit->id, unit->core.position.z / SCALE, cell.x, cell.y, unit->movement.goal.x / SCALE, unit->movement.goal.y / SCALE, unit->core.frame, unit->movement.order_id, unit->attack.target ? unit->attack.target->id : 0, unit->harvest.phase, unit->harvest.target, unit->harvest.timer_ms, unit->move_only);
+        if (!emit(reference, line)) {
+            return false;
+        }
+        const production_t *q = unit->production;
+        if (q) {
+            for (int i = 0; i < q->queue_count; ++i) {
+                productionitem_t item = P_ProductionItem(q, i);
+                snprintf(line, sizeof(line), "queue %u %d %d %d %d %d %d\n", unit->id, i, item.product_type, i ? item.time_ms : q->time_left_ms, q->blocked, q->cell.x, q->cell.y);
+                if (!emit(reference, line)) {
+                    return false;
+                }
+            }
+        }
+    }
+    if (detail) {
+        for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
+            for (size_t type = 0; type < sizeof(level.upgrades) / sizeof(*level.upgrades); ++type) {
+                unsigned weapon = level.upgrades[type][owner].weapon;
+                unsigned armor  = level.upgrades[type][owner].armor;
+                if (weapon || armor) {
+                    snprintf(line, sizeof(line), "research %d %zu %u %u\n", owner, type, weapon, armor);
+                    if (!emit(reference, line)) {
+                        return false;
+                    }
+                }
+            }
+        }
     }
     return true;
 }
@@ -209,9 +247,10 @@ int             main(int argc, char **argv) {
         I_ShutdownSound();
         return failures != 0;
     }
-    bool turns = argc > 1 && !strcmp(argv[1], "--turns");
+    bool detail = argc > 1 && !strcmp(argv[1], "--detail");
+    bool turns  = detail || (argc > 1 && !strcmp(argv[1], "--turns"));
     if ((argc != 5 && argc != 6) || (!turns && strcmp(argv[1], "--trace"))) {
-        fputs("dc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --turns ROOT MAP TURNS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
+        fputs("dc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --turns|--detail ROOT MAP TURNS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
         return 2;
     }
     char *end   = NULL;
@@ -228,13 +267,13 @@ int             main(int argc, char **argv) {
     RtsGameModel      *model   = rts_game_model_create();
     int64_t limit = turns ? ((int64_t)ticks * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000 : ticks;
     int     last  = 0;
-    bool    ok    = limit <= INT_MAX && model && rts_game_model_load(model, &options) && (turns ? timeline(reference, 0) : snapshot(reference));
+    bool    ok    = limit <= INT_MAX && model && rts_game_model_load(model, &options) && (turns ? timeline(reference, 0, detail) : snapshot(reference));
     for (int64_t i = 1; ok && i <= limit; ++i) {
         capture.now = 1000000 + (uint64_t)i * 1000000 / RTS_TICRATE;
         ok = rts_game_model_tick(model, RTS_TICK_MS);
         int turn = (int)(i * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE));
         if (ok && (!turns || turn != last)) {
-            ok = turns ? timeline(reference, turn) : snapshot(reference);
+            ok = turns ? timeline(reference, turn, detail) : snapshot(reference);
         }
         last = turn;
     }

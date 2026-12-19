@@ -396,7 +396,7 @@ bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
 
 // EXP 0x425057, indexed by GAMESTAT queue and gate. The barracks FIN
 // handoff retains its authored subcell position inside the release cell.
-static fixed2_t release_point(const mobj_t *producer, int actor) {
+static fixed2_t release_point(const mobj_t *producer, int actor)                                                                                                                  {
     ivec2_t origin = fixed2_cell(fixed3_xy(producer->core.position));
     ivec2_t delta  = {0};
     fixed3_t base;
@@ -416,7 +416,7 @@ static fixed2_t release_point(const mobj_t *producer, int actor) {
     return fixed2_cell_center(ivec2_add(origin, delta));
 }
 
-bool DC_ExitReserved(ivec2_t cell, bool airborne) {
+bool            DC_ExitReserved(ivec2_t cell, bool airborne)                                                                                                                      {
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *maker = (const mobj_t *)th;
         if (th->function != P_MobjThinker || maker->remove || maker->hp <= 0 || !maker->production) {
@@ -435,7 +435,7 @@ bool DC_ExitReserved(ivec2_t cell, bool airborne) {
 
 // Only ask a stationary friendly occupant of the gate to yield. Nearby
 // units keep their orders. Hostile occupants can pin a production queue.
-static bool clear_gate(const mobj_t *producer, ivec2_t cell, bool air) {
+static bool     clear_gate(const mobj_t *producer, ivec2_t cell, bool air)                                                                                                        {
     mobj_t *unit = DC_Occupant(cell, air, false);
     if (!unit) {
         return L_Contains(&level, cell.x, cell.y) && (air || L_IsWalkable(&level, cell.x, cell.y));
@@ -449,7 +449,7 @@ static bool clear_gate(const mobj_t *producer, ivec2_t cell, bool air) {
     return false;
 }
 
-void G_ProductionBegin(int elapsed_ms) {
+void            G_ProductionBegin(int elapsed_ms)                                                                                                                                 {
     DC_RunPurchases();
     int64_t clock  = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
     int64_t before = ((int64_t)leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
@@ -494,7 +494,7 @@ void G_ProductionBegin(int elapsed_ms) {
     }
 }
 
-bool G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer, const StaticProductDefinition *product, const mobj_t *new_unit, fixed2_t *out) {
+bool            G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer, const StaticProductDefinition *product, const mobj_t *new_unit, fixed2_t *out) {
     (void)model;
     if (!producer || !product || !new_unit || !out || product->product_class != RTS_PRODUCT_UNIT) {
         return false;

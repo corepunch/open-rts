@@ -155,6 +155,17 @@ static void     capture(Turn *t)                                                
             continue;
         }
         mobj_t *unit = t->units[i];
+        // EXP 0x47ba43 releases the zone on the eleventh stationary check.
+        // An attached extractor is already a different native type.
+        if (unit->harvest.phase == HARVEST_PHASE_TO_MINE && m->stopped >= CAPTURE_LIMIT) {
+            P_ClearMove(unit);
+            unit->movement.order_id = 0;
+            unit->harvest.phase     = HARVEST_PHASE_NONE;
+            unit->harvest.target    = -1;
+            unit->harvest.timer_ms  = 0;
+            unit->harvest.base      = NULL;
+            m->stopped              = 0;
+        }
         if (unit->harvest.phase == HARVEST_PHASE_NONE) {
             waiting  = i;
             m->order = 0;

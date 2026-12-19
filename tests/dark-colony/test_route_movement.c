@@ -5,7 +5,7 @@
 
 #include <stdio.h>
 
-static int routes_move_units(void) {
+static int routes_move_units(void)                              {
     const char *tag = "route_movement";
     gameinfo = NULL;
     level = (level_t){ .width = 16, .height = 16 };
@@ -99,7 +99,62 @@ static int unit_turns_before_moving(int type, const char *stem) {
     return 0;
 }
 
+static int artifact_flight(void)                                {
+    RtsGameModel       *model  = rts_game_model_create();
+    RtsGameModelConfig  config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/MPLAYER/D2PLAY01.MAP"};
+    RTS_CHECK(model && rts_game_model_load(model, &config), "flight", "load D2PLAY01");
+    static const int types[]  = {MT_LENS, MT_MAKT, MT_LUNA, MT_HYYK, MT_TEKT};
+    static const int cycles[] = {4, 4, 5, 23, 4};
+    const fixed2_t   start    = FIXED2_LIT(56.5, 62.5);
+    const fixed2_t   goal     = FIXED2_LIT(75.5, 71.5);
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); ++i) {
+        mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(start, 0), types[i]);
+        RTS_CHECK(unit && unit->speed == DC_SPEED(47), "flight", "native speed");
+        RTS_CHECK(unit->core.position.z == DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE, "flight", "initial height");
+        unit->core.angle = 0;
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_MOVE, .count = 1, .units = {unit->id}, .position = fixed3_from_fixed2(goal, 0)});
+        int      first   = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        unsigned frames  = 0;
+        bool     reached = false;
+        for (int tick = 0; tick < 600; ++tick) {
+            RTS_CHECK(rts_game_model_tick(model, RTS_TICK_MS), "flight", "advance flight");
+            const mobjcore_t *core = &unit->core;
+            int               turn = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) - first;
+            if (turn == 1) {
+                RTS_CHECK((core->angle >> 24) == DC_FLIGHT_TURN && core->position.x == start.x, "flight", "turn before advancing");
+                RTS_CHECK(DC_Occupant((ivec2_t){57, 63}, true, false) == unit, "flight", "reserve destination during turn");
+            }
+            if (turn == 4 && core->momentum.x) {
+                RTS_CHECK(core->position.x == start.x + 33 * DC_NATIVE_SCALE && core->position.y == start.y + 33 * DC_NATIVE_SCALE, "flight", "diagonal first in native precision");
+                fixed3_t midpoint = gameinfo->draw_position(unit);
+                RTS_CHECK(midpoint.x > start.x && midpoint.x < core->position.x, "flight", "render between world steps");
+            }
+            if (core->state_id == mobjinfo[types[i]].seestate) {
+                RTS_CHECK(core->state_frame >= 0 && core->state_frame < cycles[i], "flight", "travel frame bounds");
+                frames |= 1u << core->state_frame;
+            }
+            if (unit->movement.order_arrived) {
+                reached = fixed2_equal(fixed3_xy(core->position), goal);
+                break;
+            }
+        }
+        RTS_CHECK(reached && frames == (1u << cycles[i]) - 1, "flight", "complete animated journey");
+        P_RemoveMobj(unit);
+    }
+    mobj_t *first  = P_SpawnMobj(fixed3_from_fixed2(goal, 0), MT_LENS);
+    mobj_t *second = P_SpawnMobj(fixed3_from_fixed2(start, 0), MT_MAKT);
+    RTS_CHECK(first && second && P_MoveUnitTo(&level, second, goal), "flight", "approach occupied destination");
+    for (int i = 0; i < 600 && !second->movement.order_arrived; ++i) {
+        RTS_CHECK(rts_game_model_tick(model, RTS_TICK_MS), "flight", "advance second artifact");
+    }
+    ivec2_t gap = ivec2_sub(DC_OccupiedPosition(first), DC_OccupiedPosition(second));
+    RTS_CHECK(second->movement.order_arrived && (gap.x || gap.y) && abs(gap.x) <= 1 && abs(gap.y) <= 1, "flight", "land beside the first artifact");
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 int main(void) {
+    RTS_RUN(artifact_flight());
     RTS_RUN(routes_move_units());
     RTS_RUN(unit_turns_before_moving(MT_EXPLOITER, "EXPL"));
     RTS_RUN(unit_turns_before_moving(MT_THUNDERBOLT, "BARR"));

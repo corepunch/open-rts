@@ -2,15 +2,23 @@
 #define OPEN_RTS_GAMES_DARK_COLONY_MOBJ_DATA_H
 
 enum { DROPSHIP_MAX_PAYLOAD_TYPES = 5 };
+enum { DC_SHIP_LEGACY, DC_SHIP_DESCEND, DC_SHIP_TURN, DC_SHIP_MOVE, DC_SHIP_ALIGN, DC_SHIP_UNLOAD, DC_SHIP_ASCEND };
 typedef struct { int type; int count; } DropshipPayload;
 
 typedef struct {
     ivec2_t         origin;
     DropshipPayload payload[DROPSHIP_MAX_PAYLOAD_TYPES];
-    int             payload_count;
-    int             payload_index;
+    uint8_t         payload_count;
+    uint8_t         stage;
+    uint8_t         vertical;
+    uint8_t         heading;
+    uint8_t         payload_index;
+    uint8_t         reserved;
+    uint16_t        steps;
     int             released_count;
 } dc_drop_t;
+
+_Static_assert(sizeof(dc_drop_t) == 60, "preserve saved payload offsets");
 
 /* a dropship carries passengers and never executes ordinary ground
  * orders. Keep the existing stride even in wasm32 saves. */
@@ -30,6 +38,14 @@ typedef struct {
     uint16_t distance;
     int16_t  velocity[3];
     uint32_t link;
+    uint8_t  guard_wait;
+    uint8_t  guard_checks;
+    uint8_t  guard_facing;
+    uint8_t  turning;
+    uint8_t  cell_x;
+    uint8_t  cell_y;
+    uint8_t  heading;
+    uint8_t  remaining;
 } dc_special_t;
 
 _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor stride");
@@ -46,6 +62,12 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
     uint8_t  capturable; \
     uint16_t trip_cell;
 
+#define MOBJ_GAME_CLEAR_MOVE(actor) do { \
+    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER) { \
+        (actor)->special.remaining = 0; \
+    } \
+} while (0)
+
 #define MOBJ_GAME_CHECKSUM(HASH, actor) do { \
     HASH((actor)->ability_charge); \
     HASH((actor)->repair_wait); \
@@ -58,9 +80,13 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
         for (int item = 0; item < (actor)->special.artifact_count && item < 10; ++item) { \
             HASH((actor)->special.artifacts[item]); \
         } \
-    } else if ((actor)->native_type_id == DC_TYPE_DROPSHIP) { \
+    } else if ((actor)->native_type_id == DC_TYPE_DROPSHIP || (actor)->native_type_id == DC_TYPE_SAUCER) { \
         HASH((actor)->drop.origin.x); \
         HASH((actor)->drop.origin.y); \
+        HASH((actor)->drop.stage); \
+        HASH((actor)->drop.vertical); \
+        HASH((actor)->drop.heading); \
+        HASH((actor)->drop.steps); \
         HASH((actor)->drop.payload_index); \
         HASH((actor)->drop.payload_count); \
         HASH((actor)->drop.released_count); \
@@ -75,7 +101,7 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
         HASH((actor)->special.ground.x); \
         HASH((actor)->special.ground.y); \
     } \
-    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && ((actor)->special.habitat || (actor)->special.confused || (actor)->special.rebounds || (actor)->special.distance)) { \
+    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && ((actor)->special.habitat || (actor)->special.confused || (actor)->special.rebounds || (actor)->special.distance)) { \
         HASH((actor)->special.habitat); \
         HASH((actor)->special.confused); \
         HASH((actor)->special.rebounds); \
@@ -85,8 +111,20 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
             HASH((actor)->special.velocity[axis]); \
         } \
     } \
-    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->special.link) { \
+    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && (actor)->special.link) { \
         HASH((actor)->special.link); \
+    } \
+    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && ((actor)->special.guard_wait || (actor)->special.guard_checks || (actor)->special.turning)) { \
+        HASH((actor)->special.guard_wait); \
+        HASH((actor)->special.guard_checks); \
+        HASH((actor)->special.turning); \
+        HASH((actor)->special.guard_facing); \
+    } \
+    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && (actor)->special.remaining) { \
+        HASH((actor)->special.cell_x); \
+        HASH((actor)->special.cell_y); \
+        HASH((actor)->special.heading); \
+        HASH((actor)->special.remaining); \
     } \
     if ((actor)->trip_cell || (actor)->capturable) { \
         HASH(((uint32_t)(actor)->capturable << 16) | (actor)->trip_cell); \

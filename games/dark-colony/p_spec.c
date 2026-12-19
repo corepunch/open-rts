@@ -368,7 +368,7 @@ static void capture(mobj_t *actor) {
 
 /* EXP.EXE 0x41b0cc restarts the entire interval when the worker or
  * the research module leaves. The same site can hold several rewards. */
-static void research(mobj_t *site) {
+static void research(mobj_t *site)        {
     dc_special_t *state = &site->special;
     if (state->artifact_count > sizeof(state->artifacts)) {
         return;
@@ -392,11 +392,52 @@ static void research(mobj_t *site) {
     }
 }
 
+// EXP guard_stuff 0x41d2df and object_asleep 0x419ddc. The direction
+// lottery runs on a guard check, even for weapons on a fixed mount.
+static void idle_guard(mobj_t *unit)      {
+    enum { SHORT_CHECKS = 3, SHORT_SLEEP = 15, LONG_SLEEP = 45 };
+    dc_special_t *s = &unit->special;
+    if (!level.native_data || !(unit->traits & MF_ATTACK) || unit->native_type_id >= GAMESTAT_UNIT_COUNT || unit->capturable || (unit->traits & MF_MISSILE)) {
+        return;
+    }
+    if (unit->attack.target || P_HasMoveOrder(unit) || unit->waypoints.count || s->bombard) {
+        s->guard_wait   = 0;
+        s->guard_checks = 0;
+        s->turning      = 0;
+        return;
+    }
+    if (s->guard_wait) {
+        --s->guard_wait;
+        return;
+    }
+    const int *row = dc_gamestat_units[unit->native_type_id].values;
+    if (s->turning) {
+        s->turning = !DC_Pivot(unit, s->guard_facing, row[GAMESTAT_UNIT_TURN_SPEED]);
+        if (s->turning) {
+            return;
+        }
+    }
+    if (!(P_DC_Random() & 15) && !row[DC_COLUMN_STATIONARY] && row[GAMESTAT_UNIT_TURN_SPEED]) {
+        s->guard_facing = (uint8_t)P_DC_Random();
+        s->turning      = 1;
+    }
+    s->guard_wait = (s->guard_checks < SHORT_CHECKS ? SHORT_SLEEP : LONG_SLEEP) + 1;
+    if (s->guard_checks < SHORT_CHECKS) {
+        ++s->guard_checks;
+    }
+}
+
 void        DC_TickSupport(int64_t clock) {
     int64_t phase = level.daylight.duration ? level.daylight.tics : clock;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;
         if (th->function != P_MobjThinker || actor->remove || actor->hp <= 0) {
+            continue;
+        }
+        if (actor->type_id == MT_DROPSHIP) {
+            fixed3_t before = actor->core.position;
+            DC_TickDropship(actor);
+            actor->core.momentum = fixed3_sub(actor->core.position, before);
             continue;
         }
         if (actor->type_id == MT_NAPALM || actor->type_id == MT_DISEASE) {
@@ -414,14 +455,16 @@ void        DC_TickSupport(int64_t clock) {
             research(actor);
             continue;
         }
-        if (actor->type_id != MT_DROPSHIP && (actor->special.distance || actor->core.state_id == S_MAKT_LOWER || actor->core.state_id == S_HYYK_BOUNCE)) {
+        if (actor->special.distance || actor->core.state_id == S_MAKT_LOWER || actor->core.state_id == S_HYYK_BOUNCE) {
+            fixed3_t before = actor->core.position;
             DC_TickArtifact(actor);
+            actor->core.momentum = fixed3_sub(actor->core.position, before);
             continue;
         }
         if (actor->capturable && !(clock & 3)) {
             capture(actor);
         }
-        if (actor->remove || actor->type_id == MT_DROPSHIP) {
+        if (actor->remove) {
             continue;
         }
         /* EXP guard_stuff calls vent_check at 0x41cf99. A single stop
@@ -457,6 +500,7 @@ void        DC_TickSupport(int64_t clock) {
         if ((guard || extra) && (actor->traits & MF_ATTACK)) {
             A_Look(actor);
         }
+        idle_guard(actor);
         if (actor->type_id != MT_MEDI_CRAFT && actor->type_id != MT_ZISP) {
             continue;
         }

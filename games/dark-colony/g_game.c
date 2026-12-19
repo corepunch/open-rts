@@ -393,7 +393,7 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
         .name = "Dropship",
         .sprite_name = "SPRITES/DROP.SPR",
         .traits = MF_RENDERABLE | MF_MOBILE | MF_FLY,
-        .speed = FIXED_FROM_INT(4),
+        .speed = DC_SPEED(DC_SHIP_SPEED),
         .max_hp = 800,
     },
     {
@@ -685,7 +685,21 @@ bool DC_TakeSkirmish(const char *map, dc_skirmish_t *setup) {
     return matches;
 }
 
-static void dc_draw_fog(app_t *app, const level_t *map, const tileset_t *tileset) {
+// display the midpoint on the first of two presentation tics. The
+// underlying positions and collision decisions stay on the world clock.
+static fixed3_t draw_position(const mobj_t *unit)                                     {
+    fixed3_t position = unit->core.position;
+    bool     ship     = unit->type_id == MT_DROPSHIP;
+    bool     step     = unit->special.remaining && unit->special.remaining != DC_LOCAL_DETOUR;
+    if (ship || step || unit->special.distance || unit->core.state_id == S_HYYK_BOUNCE || unit->core.state_id == S_MAKT_LOWER) {
+        position.x -= unit->core.momentum.x / 2;
+        position.y -= unit->core.momentum.y / 2;
+        position.z -= unit->core.momentum.z / 2;
+    }
+    return position;
+}
+
+static void     dc_draw_fog(app_t *app, const level_t *map, const tileset_t *tileset) {
     (void)tileset;
     R_DrawFog(app, map);
 }
@@ -759,11 +773,13 @@ void G_InitGame(void) {
         DC_ConfigureWeapon(actor, gun);
     }
     memcpy(runtime_states, states, sizeof(runtime_states));
-    runtime_info             = game_info;
-    runtime_info.states      = runtime_states;
-    runtime_info.sound       = &dc_soundinfo;
-    runtime_info.draw_fog    = dc_draw_fog;
-    runtime_info.player_left = handoff;
+    runtime_info               = game_info;
+    runtime_info.states        = runtime_states;
+    runtime_info.sound         = &dc_soundinfo;
+    runtime_info.draw_fog      = dc_draw_fog;
+    runtime_info.move_step     = DC_MoveStep;
+    runtime_info.draw_position = draw_position;
+    runtime_info.player_left   = handoff;
     initialized = true;
 }
 
