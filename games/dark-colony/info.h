@@ -233,6 +233,8 @@ typedef enum {
     SPR_ARTF, SPR_N1, SPR_HAZE, SPR_SAWS,
     NUM_DC_V7_SPRITES,
     SPR_LIGHT1F = NUM_DC_V7_SPRITES, SPR_LIGHT2F,
+    NUM_DC_V10_SPRITES,
+    SPR_BLEED2 = NUM_DC_V10_SPRITES,
     NUMSPRITES,
     /* The original sprite and state counts are also compatibility boundaries. */
     SPR_VATO = NUMSPRITES, SPR_URUR, SPR_PIMP, SPR_SCID, SPR_HORN, SPR_CARR, SPR_CARB, SPR_SNAK, SPR_PIMPTOWR,

@@ -147,7 +147,7 @@ const uint8_t *DC_SpriteColors(unsigned team);
 int            DC_TeamColor(unsigned team);
 void           DC_InitSight(gameinfo_t *game);
 void           DC_FreeLighting(void);
-void           DC_RunTriggers(void);
+unsigned       DC_RunTriggers(int64_t clock);
 void           DC_NextCareer(const char *map, dc_career_t career);
 dc_career_t    DC_Debrief(bool victory, int scene);
 int            DC_CommanderType(int team, int type);
