@@ -8991,3 +8991,37 @@ The previous 60-map victory count belongs to an older controller.
 An unsuccessful sequence of commands is a regression in test coverage.
 It establishes neither an unwinnable mission nor parity with retail.
 Keep those failures visible in the full campaign target.
+
+## Scripted harvesters in ALIEN11 and HUMAN10 (2026-12-19)
+
+**Confirmed.** The English Council Wars EXP.EXE (SHA-256
+`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`)
+clears the waypoint field at +0xc6 on completion in `move_way_point`
+(0x41ecb6). The call from `guard_stuff` at 0x41cf99 to `vent_check`
+(0x41b4ab) examines the ground occupant through the low ten bits of
+the cell. The tests at 0x41b6a2 and 0x41b6ab recognize Exploiter (6)
+and Brozaar (14). The deployment paths write 0x32 at 0x41b6bb and
+0x41b720 and use the deployed types 47 and 48 described above.
+
+**Reproduced.** ALIEN11.TRO block 1 sets player income to zero and
+sends three Exploiters to (75,24), (63,21) and (23,6). They reached
+all three cells in open-rts but looped on a single waypoint. The
+allocator correctly ignored units on patrol. Between seconds 20 and
+100 the workers stayed in HARVEST_PHASE_NONE, leaving no mining target
+for either rescued Gorrem. Player funds stayed at 803, below the 1500
+needed for a Brozaar. Increasing AI income or changing the rescue trigger
+would leave the idle workers in place.
+
+**Implementation and limits.** Hand an arrived single-point order on a
+yielding deposit to the normal harvest command. Release the waypoint only
+on success. Preserve multi-point patrols and stops away from vents such
+as ALIEN06 (76,5). HUMAN10.TRO also sends three Brozaars to producing
+vents at (67,100), (33,69) and (124,64). Two other stops there are on
+initially inactive vents. The handoff can run when a deposit activates.
+The engine uses its existing docking and extraction times. The exact
+retail countdown and other waypoint modes remain unverified.
+
+Run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/tests/dark-colony/test_campaign --quick`
+with a local installation. It checks all six workers, their assigned
+deposits and the end of their patrols after 20 seconds. The check passed
+on all nine installed resource profiles.

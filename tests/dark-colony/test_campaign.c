@@ -137,6 +137,34 @@ static void    openings(RtsGameModel *model) {
     printf("PASS: %d campaign openings and isolated defeats, all expressions and command names recognized\n", total);
 }
 
+/* a single scripted stop on a deposit must release the worker to mine.
+ * In ALIEN11 these are also the only targets for the first two Gorrem. */
+static void    scripted_harvest(RtsGameModel *model) {
+    static const struct {
+        const char *path;
+        int         team;
+        int         type;
+        ivec2_t     vents[3];
+    } cases[] = {
+        {"SCENARIO/ALIEN/ALIEN11.MAP", 1, MT_EXPLOITER, {{75,  24}, {63, 21}, { 23,  6}}},
+        {"SCENARIO/HUMAN/HUMAN10.MAP", 2, MT_SLUG,      {{67, 100}, {33, 69}, {124, 64}}}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        load(model, cases[i].path);
+        tick(model, 20 * RTS_TICRATE);
+        for (size_t j = 0; j < sizeof(cases[i].vents) / sizeof(*cases[i].vents); ++j) {
+            ivec2_t       cell   = cases[i].vents[j];
+            const mobj_t *worker = DC_Occupant(cell, false, false);
+            assert(worker && worker->team == cases[i].team && worker->type_id == cases[i].type);
+            assert(!worker->waypoints.count && worker->harvest.phase == HARVEST_PHASE_MINING);
+            assert((unsigned)worker->harvest.target < (unsigned)level.resource_vent_count);
+            const resourcevent_t *vent = &level.resource_vents[worker->harvest.target];
+            assert(ivec2_equal(vent->cell, cell) && vent->occupant == worker->id);
+        }
+    }
+    puts("PASS: scripted Exploiters and Brozaars mine the six assigned vents");
+}
+
 static void    first_training(RtsGameModel *model, int race) {
     const char *map = race ? "SCENARIO/TEST/ATRAIN1.MAP" : "SCENARIO/TEST/HTRAIN1.MAP";
     load(model, map);
@@ -1627,6 +1655,7 @@ int main(int argc, char **argv) {
     assert(model && (argc == 1 || quick));
     objectives(model);
     openings(model);
+    scripted_harvest(model);
     script_progress(model);
     raid_vision(model);
     trip_wire(model);
