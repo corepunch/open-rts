@@ -9574,3 +9574,41 @@ A 90-turn comparison of the 55 MPLAYER maps from the combined and
 UK + CW data sets matched on 54. D4PLAY09 differs in 54 MAP bytes and
 six PTH bytes. Its SCN title also differs in case. Each data set matched
 its own repeat. Keep the existing map compatibility check.
+
+### Command-only campaign verification after flight and city changes
+
+**Verified with the simulation.** All 60 scenarios were won from a fresh
+start. The same 60 were won in six ordered runs with commander progress
+from each preceding debrief. The test player knows the objectives and
+the map and uses ordinary commands. An independent opening and defeat
+suite still manipulates fixtures to isolate triggers. A victory in the
+command runs does not rely on those fixtures. The game rules contain no
+map-specific timing compensations for these routes.
+
+* A three-second commander-loss fixture could run before a passenger
+  arrived. Allow the initial landing to complete before testing defeat.
+* In the third tutorials the final drone could cross the loss trigger
+  before dying. Deploy mines along the approach. In COUN04 cross wire
+  6 before stopping to shoot so the enemy commander can be picked up.
+* In ALIEN04, AERO07 and COUN07 the test player trains artillery behind
+  its initial screen and orders fire on the city within range. In COUN07
+  the returning commander guards home while the line covers the well.
+* AERO08 block 12 lands an artillery force by the player's base. Keep
+  attacking side six until Urur appears, then cover the retreat. In
+  COUN08 intercept the landings around (7,66) before resuming the raid.
+  COUN07 and COUN08 completed at 61800 and 29550 tics with the returning
+  commander. AERO08 completed at 61800 fresh and 51900 in series.
+
+Reproduce with test_campaign --play=COUN04.MAP or --series=COUN, or
+the test-dark-colony-campaign and test-dark-colony-continuity make targets
+with the dummy SDL video driver. Opening and career runs use the combined
+Russian base and English expansion. The nine edition smoke tests exercise
+loading and 120 tics, not complete playthroughs of each localization.
+
+The separate resync test once saw the client quit at tic 130 before the
+host reached it. The host then correctly handed the slot to an AI,
+counting an extra resync at tic 129. The test now coordinates completion
+through a pipe and damages the building once even if the same gametic is
+polled more than once. All 19 network checks and sixteen additional lossy
+resync runs passed. Real loopback UDP between ABI 3 WASM instances reached
+tic 240 with matching hashes in both two- and eight-peer sessions.
