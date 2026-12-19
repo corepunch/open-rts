@@ -45,25 +45,24 @@ in MPLAYER. Keep both copies.
 See the [object table](DC_COUNCIL_OBJECTS.md), [script conditions and
 limitations](DC_COUNCIL_SCRIPTS.md) and [sound banks](DC_COUNCIL_AUDIO.md).
 The combined menu and direct mission selection are engine features.
-[Native order tests](DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
-reach victory on each of the 16 expansion maps. Separate tests check the
-debrief transitions, retries, saves and restoration. An uninterrupted
-interactive playthrough remains unverified. Original UK and Russian DC
-reached the HUMAN01 landing in Wine. The English expansion reached AERO01
-using the supplied disc data. See the [edition results](DC_EXE_FINDINGS.md#edition-comparison-and-reproduction-2026-12-19).
+The [earlier campaign run](DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
+used a different AI. See [current tactical checks](DC_EXE_FINDINGS.md#krusty-field-orders-and-mission-checks-2026-12-19)
+for the scope of the order-driven victories with Krusty.
 
-## Economy and campaign continuity
+## Computer opponents and campaign continuity
 
-The race selection screen has a campaign economy switch. **AI OPEN-RTS**
-retains the tested campaign opening plans. **AI KRUSTY** uses the original
-economic goals, troop priorities and owner clock. The latter is also the
-default for skirmish and LAN AI seats. AI+ keeps the double income rule.
-Scouting, defense and coordinated attacks still differ from the original.
-The campaign setting, rank, experience and medals follow the commander
-into the next briefing and into new open-rts saves. Loading a previous
-save starts with an empty service record. Standalone maps start fresh.
-Packaged editions use their own save prefixes, with `classic` retaining
-the original unprefixed filenames.
+Campaigns, training, skirmishes and LAN use the same Krusty controller.
+The campaign screen only asks for race, leader name and, in Council Wars,
+the starting mission. A scenario can keep guards on patrol, turn AI on
+during play or change troop weights. A LAN host can still select AI or
+AI+ per seat. AI+ receives twice the income with the same decision logic.
+
+Rank, experience and medals follow the commander into the next briefing.
+Opening an earlier open-rts save discards the obsolete AI selector. When
+there is no archived tactical state, the controller builds its roster and
+observations from the restored battlefield. New saves keep those decisions
+and last sightings. Packaged editions retain their own save prefixes, with
+`classic` keeping unprefixed filenames.
 
 ## Movies
 
