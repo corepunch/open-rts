@@ -821,6 +821,7 @@ void G_InitGame(void) {
     runtime_info.can_retaliate = can_retaliate;
     runtime_info.within_range  = DC_WithinRange;
     runtime_info.draw_position = draw_position;
+    runtime_info.draw_angle    = DC_SpriteAngle;
     runtime_info.player_left   = handoff;
     DC_InitSight(&runtime_info);
     initialized = true;
@@ -862,7 +863,10 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
             scenario -= 4;
         }
         *scenario = '\0';
-        if (!DC_LoadWeapons(out, root)) { P_FreeLevel(out); return false; }
+        if (!DC_LoadWeapons(out, root) || !DC_LoadAnimations(out, root)) {
+            P_FreeLevel(out);
+            return false;
+        }
     }
     out->mission = load_mission(path);
     out->destroy_mission = destroy_mission;

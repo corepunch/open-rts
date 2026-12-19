@@ -114,7 +114,7 @@ bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent)      {
             unit->harvest.timer_ms = 0;
         } else if (!unit->harvest.timer_ms) {
             unit->harvest.timer_ms = DC_ATTACH_TICKS * WORLD_CLOCK_MS;
-            if (unit->type_id == MT_EXPLOITER) {
+            if (unit->native_type_id == DC_TYPE_EXPLOITER) {
                 unit->core.angle = dc_direction_to_angle(DC_DOCK_DIRECTION);
             }
         }
@@ -216,6 +216,7 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
 }
 
 void G_FreeLevelData(level_t *map)                                                                       {
+    DC_FreeAnimations(map);
     DC_FreeWeapons(map);
     DC_FreeLighting();
 }
@@ -247,6 +248,9 @@ void G_ClockBegin(int64_t clock)               {
     thinker_t *pending           = NULL;
     for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
         mobj_t *unit = (mobj_t *)p;
+        if (p->function == P_MobjThinker && !unit->remove) {
+            DC_AdvanceAnimation(unit);
+        }
         if (!DC_DynamicSlot(unit)) {
             continue;
         }
@@ -281,12 +285,18 @@ void G_ClockBegin(int64_t clock)               {
 }
 
 void G_ClockEnd(int64_t before, int64_t clock) {
-    if (clock == before) {
-        return;
+    if (clock != before) {
+        DC_TickSupport(clock);
+        if (!level.mission) {
+            DC_TickIncome(clock);
+        }
     }
-    DC_TickSupport(clock);
-    if (!level.mission) {
-        DC_TickIncome(clock);
+    if (level.animations) {
+        for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+            if (p->function == P_MobjThinker && !((mobj_t *)p)->remove) {
+                DC_ShowAnimation((mobj_t *)p);
+            }
+        }
     }
 }
 

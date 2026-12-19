@@ -7,6 +7,8 @@
  * tables, then link individually allocated mobjs. IDs preserve RTS references.
  * These versioned engine saves are deliberately distinct from retail saves. */
 
+enum { SAVE_VERSION = 10 };
+
 typedef struct {
     char magic[8];
     uint32_t version, header_size, object_size, body_size, checksum, signature;
@@ -47,6 +49,9 @@ static const mobjtype_t *type_info(uint16_t type) {
 }
 
 bool G_SavedObjectValid(const mobj_t *unit) {
+    if (unit->type_id != MT_PRODUCTION_RELEASE && (unit->anim.sequence >= DC_ANIM_COUNT || unit->anim.mode > DC_ANIM_HOLD)) {
+        return false;
+    }
     const navpath_t *route = &unit->movement.path;
     if ((unsigned)route->current > (unsigned)route->count || (unsigned)route->count > NAV_MAX_WAYPOINTS || (unit->type_id == MT_VENT && unit->special.dock_ticks > DC_ATTACH_TICKS)) {
         return false;
@@ -99,6 +104,14 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
         }
         int fields[] = {i, state->sprite, state->frame, state->count, state->tics,
                         state->nextstate, state->group};
+        if (version < 10) {
+            // old city rows selected the next module's art on ALBU.
+            if (i == S_ALIEN_MINDHIVE_STND || i == S_ALIEN_MINDHIVE3_STND) {
+                fields[2] = 33;
+            } else if (i == S_ALIEN_MINDHIVE2_STND) {
+                fields[2] = 35;
+            }
+        }
         if (version == 1 && fields[1] >= SPR_VATO) {
             fields[1] -= NUMSPRITES - SPR_ARTF;
         } else if (version < 8 && fields[1] >= SPR_VATO) {
@@ -116,7 +129,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 9) ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > SAVE_VERSION) ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -210,7 +223,7 @@ bool DC_SaveInfo(const char *path, dc_saveinfo_t *info) {
 bool DC_SaveGame(const char *path, const char *name, const app_t *app,
                  const AiContext *ai, const hudtext_t *hud) {
     if (netgame || !level.map_path[0] || !level.blocked || !level.sight.cells) return false;
-    save_t save = {.magic = "ORTSDC1", .version = 9, .header_size = sizeof(save),
+    save_t save = {.magic = "ORTSDC1", .version = SAVE_VERSION, .header_size = sizeof(save),
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
@@ -331,6 +344,15 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
             unit->speed   = type_info(unit->type_id)->speed;
         }
         unit->info = type_info(unit->type_id);
+        if (save.version < 10) {
+            // a scripted city replacement keeps the city slot's elevation.
+            if (unit->type_id == MT_PIMPTOWR && ivec2_equal(unit->core.render_offset, (ivec2_t){0})) {
+                unit->core.position.z = mobjinfo[MT_PIMPTOWR].spawnz;
+            }
+            if (unit->core.state_id == S_ALIEN_MINDHIVE_STND || unit->core.state_id == S_ALIEN_MINDHIVE2_STND || unit->core.state_id == S_ALIEN_MINDHIVE3_STND) {
+                unit->core.frame = states[unit->core.state_id].frame + unit->core.state_frame % states[unit->core.state_id].count;
+            }
+        }
         if (save.version < 9 && unit->type_id == MT_DROPSHIP) {
             unit->team       = DC_TEAM_NEUTRAL;
             unit->allegiance = ALLEGIANCE_NEUTRAL;

@@ -59,12 +59,12 @@ static void infantry_fire(mobj_t *unit) {
 const state_t states[NUM_DC_STATES] = {
     { 0, 0, 0, -1, NULL, S_NULL, 0, NULL },
     /* ALBU */
-    [S_ALIEN_MINDHIVE_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE_STND, 1, NULL },
+    [S_ALIEN_MINDHIVE_STND] = { SPR_ALBU, 30, 2, 8, NULL, S_ALIEN_MINDHIVE_STND, 1, NULL },
     [S_ALIEN_WARHIVE_STND] = { SPR_ALBU, 43, 4, 0, NULL, S_ALIEN_WARHIVE_STND, 1, TICS(5,4,5,5) },
     [S_ALIEN_BRDRHIVE_STND] = { SPR_ALBU, 41, 2, 8, NULL, S_ALIEN_BRDRHIVE_STND, 1, NULL },
     [S_ALIEN_BRDRHIVE2_STND] = { SPR_ALBU, 47, 4, 0, NULL, S_ALIEN_BRDRHIVE2_STND, 1, TICS(8,5,6,9) },
-    [S_ALIEN_MINDHIVE2_STND] = { SPR_ALBU, 35, 2, 8, NULL, S_ALIEN_MINDHIVE2_STND, 1, NULL },
-    [S_ALIEN_MINDHIVE3_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE3_STND, 1, NULL },
+    [S_ALIEN_MINDHIVE2_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE2_STND, 1, NULL },
+    [S_ALIEN_MINDHIVE3_STND] = { SPR_ALBU, 35, 2, 8, NULL, S_ALIEN_MINDHIVE3_STND, 1, NULL },
     [S_ALIEN_RSCHIVE_STND] = { SPR_ALBU, 40, 1, -1, NULL, S_ALIEN_RSCHIVE_STND, 1, NULL },
     [S_BIOHIVBLOODA0_26] = { SPR_ALBU, 56, 9, 4, NULL, S_NULL, 0, NULL },
     [S_BIOHIVBLOODB0_35] = { SPR_ALBU, 65, 8, 4, NULL, S_NULL, 0, NULL },
@@ -1051,7 +1051,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     WILD(SALY, 0), WILD(AVII, DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE), WILD(RNAT, 0),
     WILD(SPID, 0), WILD(GRUB, 0),                   WILD(SNAK, 0),
 #undef WILD
-    [MT_PIMPTOWR] = {.spawnstate = S_PIMPTOWR_STAND},
+    [MT_PIMPTOWR] = {.spawnstate = S_PIMPTOWR_STAND, .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE},
     [MT_CARB]     = {.spawnstate = S_CARB_STAND, .seestate = S_CARB_MOVE, .deathstate = S_CARB_DIE},
     [MT_CARC]     = {.spawnstate = S_CARC_STAND, .seestate = S_CARC_MOVE, .deathstate = S_CARC_DIE},
     [MT_CARD]     = {.spawnstate = S_CARD_STAND, .seestate = S_CARD_MOVE, .deathstate = S_CARD_DIE},

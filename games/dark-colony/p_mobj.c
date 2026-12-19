@@ -115,6 +115,7 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
         unit->core.angle = (angle_t)dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_HEADING] << 24;
     }
     unit->ability_charge = DC_INITIAL_CHARGE;
+    DC_AdvanceAnimation(unit);
     return unit;
 }
 
@@ -182,6 +183,7 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
             ++unit->movement.path.current;
         }
         *travel = true;
+        DC_SetAnimation(unit, DC_ANIM_MOVE, DC_ANIM_LOOP);
         return true;
     }
     if (!state->remaining) {
@@ -241,6 +243,7 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
         state->cell_x    = next.x;
         state->cell_y    = next.y;
     }
+    DC_SetAnimation(unit, DC_ANIM_MOVE, DC_ANIM_LOOP);
     if (!DC_Pivot(unit, state->heading, turn) || state->remaining == 1) {
         return true;
     }
@@ -307,6 +310,7 @@ void           A_DC_Drop(mobj_t *ship)                                          
         }
     }
     if (drop->payload_index == drop->payload_count) {
+        DC_SetAnimation(ship, DC_ANIM_STAND, DC_ANIM_LOOP);
         drop->stage           = DC_SHIP_ASCEND;
         drop->vertical        = 0;
         ship->core.position.z = ship_height(ship);
@@ -354,6 +358,7 @@ void           DC_TickDropship(mobj_t *ship)                                    
             return;
         }
         drop->stage = DC_SHIP_MOVE;
+        DC_SetAnimation(ship, DC_ANIM_MOVE, DC_ANIM_LOOP);
     }
     if (drop->stage == DC_SHIP_MOVE) {
         if (drop->steps) {

@@ -857,7 +857,8 @@ static int unit_frame_for_view(const spritesheet_t *sprite, const mobj_t *unit,
     (void)ticks;
     bool has_state_frames = game_info && game_info->states && game_info->state_count > 0;
     int logical_frame = has_state_frames ? unit->core.frame : 0;
-    int lump = sprite_lump_for_frame(sprite, logical_frame, unit->core.angle, flip);
+    angle_t angle = game_info && game_info->draw_angle ? game_info->draw_angle(unit) : unit->core.angle;
+    int     lump  = sprite_lump_for_frame(sprite, logical_frame, angle, flip);
     return lump >= 0 ? lump : 0;
 }
 
@@ -1186,7 +1187,8 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
     }
     int logical_frame = game_info && game_info->states && game_info->state_count > 0 ?
         u->core.frame : 0;
-    int rotation = sprite_rotation_for_frame(sprite, logical_frame, u->core.angle);
+    angle_t angle    = game_info && game_info->draw_angle ? game_info->draw_angle(u) : u->core.angle;
+    int     rotation = sprite_rotation_for_frame(sprite, logical_frame, angle);
     const spriteframe_t *spriteframe = rotation >= 0 ?
         &sprite->spritedef.spriteframes[logical_frame] : NULL;
     const spritelayer_t *parts = spriteframe ?

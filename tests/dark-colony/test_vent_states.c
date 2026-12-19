@@ -1,6 +1,6 @@
 #include "engine.h"
 #include "info.h"
-#include "dark-colony.h"
+#include "dc_local.h"
 
 #include <assert.h>
 
@@ -46,19 +46,37 @@ static void check_harvester_attachment(uint16_t type, int harvest_state, int wor
     for (int tic = 0; tic < deploy_tics && unit->core.state_id != work_state; ++tic)
         P_Ticker();
     const state_t *work = &states[work_state];
+    assert(unit->anim.sequence == DC_ANIM_STAND && unit->anim.mode == DC_ANIM_LOOP);
+    // a completed deployment switches to the worker's own FIN clock.
+    // cover the wrap, including the one-turn GLIT frame on the Exploiter.
+    int displayed = unit->anim.frame;
+    int timer     = unit->anim.timer;
+    int turn      = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    for (int step = 0; step < 2 * P_StateFrames(work); ++step) {
+        assert(unit->core.frame == work->frame + displayed);
+        assert(unit->anim.frame == displayed && unit->anim.timer == timer);
+        turn += timer + 1;
+        tick((turn * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000 - leveltime);
+        displayed = (displayed + 1) % P_StateFrames(work);
+        timer     = type == MT_EXPLOITER && !displayed ? 0 : 1;
+    }
+    // also verify the isolated state actions used without a loaded level.
+    assert(P_SetMobjState(unit, work_state));
     for (int cycle = 0; cycle < 2; ++cycle) {
         for (int frame = 0; frame < P_StateFrames(work); ++frame) {
             assert(unit->harvest.phase == HARVEST_PHASE_MINING);
             assert(unit->core.state_id == work_state && unit->core.state_frame == frame);
             assert(unit->core.frame == work->frame + frame);
             assert(unit->core.tics == P_StateTics(work, frame));
-            tick(P_StateTics(work, frame));
+            for (int tic = 0; tic < P_StateTics(work, frame); ++tic) {
+                assert(P_TickMobjState(unit));
+            }
         }
     }
     assert(unit->core.state_id == work_state && unit->core.state_frame == 0);
     assert(vent->core.state_id == S_VENT_ATTACHED && P_MobjIsHidden(vent));
     P_RemoveMobj(unit);
-    P_Ticker();
+    tick(2);
     assert(active(vent) && !P_MobjIsHidden(vent));
 }
 
@@ -133,9 +151,11 @@ int main(void) {
         }
         assert(part >= 4 && !layers[part].sprite_name[0]);
         int raw = expected.ticks ? expected.ticks : 15;
-        native += (raw + 3) * 15 / 100;
-        int boundary = (native * 66 * 30 + 500) / 1000;
-        assert(vent->core.tics == boundary - elapsed);
+        // the reset frame starts at zero. Later frames load their full delay.
+        int duration = native ? (raw + 3) * 15 / 100 : 1;
+        native += duration;
+        int boundary = (native * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000;
+        assert(vent->anim.timer == duration - 1);
         draw(&app, surface, &tiles, cache, vent);
         assert(memcmp(bare, surface->pixels, bytes));
         if (frame == SDL_SwapLE16(label->start)) memcpy(first, surface->pixels, bytes);
@@ -143,11 +163,15 @@ int main(void) {
             assert(memcmp(first, surface->pixels, bytes));
             assert(!SDL_SaveBMP(surface, "/private/tmp/vent-active.bmp"));
         }
-        tick(boundary - elapsed);
+        for (int tic = elapsed; tic < boundary; ++tic) {
+            assert(vent->core.frame == sheet->numlumps + frame);
+            tick(1);
+        }
         elapsed = boundary;
         free(expected.layers);
     }
     assert(vent->core.state_id == S_VENT_ACTIVE1);
+    assert(vent->core.frame == sheet->numlumps + SDL_SwapLE16(label->start) && vent->anim.timer == 3);
     DC_FreeFIN(&fin);
 
     mobj_t *exploiter = P_SpawnMobj(fixed3_from_fixed2(resource->attachment, 0), MT_EXPLOITER);

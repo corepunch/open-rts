@@ -1,6 +1,6 @@
 #include "engine.h"
 #include "info.h"
-#include "dark-colony.h"
+#include "dc_local.h"
 
 /* EXP Load_Animation_Set maps 16 suffixes to 32 slots. At a tie
  * the lower direction is one half-step closer to an authored slot. */
@@ -25,13 +25,17 @@ void A_DC_Vent(mobj_t *actor) {
             const mobj_t *unit = (const mobj_t *)th;
             if (!unit->remove && unit->hp > 0 && (unit->traits & MF_HARVESTER) &&
                 unit->harvest.target == actor->resource_vent_index &&
-                unit->harvest.phase == HARVEST_PHASE_MINING) {
+                (unit->harvest.phase == HARVEST_PHASE_MINING || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED)) {
                 state = S_VENT_ATTACHED;
                 break;
             }
         }
     }
     P_MobjSetHidden(actor, state != S_VENT_ACTIVE1);
+    if (state != S_VENT_ATTACHED) {
+        actor->core.angle = 0;
+    }
+    DC_SetAnimation(actor, DC_ANIM_STAND, state == S_VENT_ACTIVE1 ? DC_ANIM_LOOP : DC_ANIM_OFF);
     if (actor->core.state_id != state) P_SetMobjState(actor, state);
 }
 

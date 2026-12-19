@@ -373,6 +373,7 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
                 P_ClearMove(unit);
                 unit->movement.order_arrived = true;
                 // Handle_Block popped the move and did not push another one.
+                DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
                 DC_TickGuard(unit);
                 return false;
             }
@@ -389,5 +390,6 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
         break;
     }
     unit->movement.stuck_tics = PUSH_WAIT;
+    DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
     return false;
 }

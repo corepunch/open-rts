@@ -10121,3 +10121,103 @@ was replayed in the original. No transport changes or network session
 are part of this comparison. The menu, save format and 22050 Hz mixer
 remain engine choices. The separate CW packages include four 44100 Hz
 tracks. Missing PP.AVI and output device latency are outside scope.
+
+## Main FIN channel, motion and docking (2026-12-19)
+
+### Evidence and timebase
+
+The English ENGEXP.EXE and symbol-bearing EXP.EXE builds are the ones
+fingerprinted under “World turns, orders and fog” above. These conclusions
+concern world objects. The interface and movies have their own clocks.
+The original recordings include an unmodified AERO01 opening and copies
+with additional SCN rows. Read world +0x94c before and after the object
+array and discard a torn sample. In each 0xdc-byte slot read the DWORD
+set pointer at +0x14, frame at +0x18, timer at +0x19 and mode at +0x1a.
+The other two channels start at +0x1c and +0x24.
+
+**Confirmed.** EXP Load_Animation 0x43451a substitutes 15 for a zero
+delay, then uses integer `15 * (delay + 3) / 100`. The timer is a byte
+on the 66 ms world clock. ENGEXP Set_Animation 0x4262ac zeroes frame
+and timer only on a change of set or mode. On the next call to
+Update_Animation 0x426468 a zero timer advances the index *before*
+loading and decrementing the new delay. End of strip wraps for mode 0,
+disables mode 1 by selecting mode 2, or holds the last frame for mode 3.
+A reset therefore displays frame zero for one turn, even when later
+laps hold that frame for several turns. City slots become active in
+their first turn. SCN mobile slots already have an active set on entry.
+Converting a fixed chain to rounded 30 Hz delays lost this distinction.
+
+**Confirmed.** Load_Animation_Set at ENGEXP 0x426054 looks up suffix
+`(28 - facing) & 15` and fills 32 slots by searching offsets at 0x4795ec
+in the order 0, +1, -1, +2, -2, etc. Ticker 0x41951c and renderer
+0x439414 address even slots with
+`2 * (((heading + 8) & 255) >> 4)`. On a tie the larger numeric suffix
+modulo 16 wins. STAND never searches SHUF in this lookup. The standalone
+sprite rotations for state actions remain available. On a level the
+main channel selects the actual FIN row and the drawing and picking
+paths use that authored row without applying a second heading change.
+An eight-frame GRAYMOVE12 survives a seven-frame GRAYMOVE0. ATRILMOVE12
+has nine frames versus ten at suffix 0. The stable cycles in world turns
+are GRAYMOVE12 16, SLUGMOVE12 7, SCYTMOVE12 16, ATRILMOVE12 21,
+SDPLSTAND14 8, WARHIVESTAND0 8, BRDRHIVSTAND0 8, DROPMOVE0 20,
+URURSTAND12 16 and PIMPSTAND0 5.
+
+The update uses the heading entering the turn. The draw uses the
+heading after orders. EXP start_moving_one_square 0x419f11 selects MOVE
+before rotation, move_one_square 0x41a185 keeps it through the pop and
+Handle_Block 0x41dc42 selects STAND before a blocked wait. In AERO01
+slot 155 enters GRAYMOVE14 at turn 5 without translation, reaches
+GRAYMOVE12 frame 7 on turns 18–19 and wraps at 20. Slot 166 displays
+ATRILMOVE12 frame 8 on 351 and wraps at 353. Saly 187 waits on 349
+and resumes on 354. If a direction change leaves an index outside the
+new range, the port displays its first safe row and lets the next
+update test the actual index. The displayed pixels of those 297
+out-of-label samples in the reference remain unknown.
+
+### City, aircraft and workers
+
+**Confirmed.** GAMESTAT prefixes for 28, 32 and 33 are BIOHIV, MINDHIV
+and MNDHIV2. The corresponding ALBU.FIN STAND0 starts are 0, 3 and 5,
+after 30 SPR cells. This corrects the switched spawn rows and the
+old isolated layout assertions. In AERO01 the neutral drop ship uses
+DROPSTAND0 on turns 16–73, DROPMOVE0 on 74–125 and DROPSTAND0 again
+on 126–176. The initial heading and payload logic are independent of
+this cycle. ENGEXP 0x41b5fd initializes height 600 from the flying
+column, including an independently placed PIMPTOWR. A script replacing
+the city tower keeps its city placement.
+
+EXP vent_check 0x41b4ab primes its counter to 50 on a vacant turn,
+copies the worker heading to the vent at 0x41b77c and selects the
+worker's DEPLOY (mode 1) and the vent's disabled STAND (mode 2).
+The earlier assumption of 50 turns for every placement was disproved.
+On a copy of AERO01 append SCN rows `8 44 6 0 -1 0`, `8 44 40 15 15000`,
+`14 44 14 2 -1 0` and `14 44 40 15 15000`. Initially the two counter
+words at object +0x46 are 0xffff. At turn 1 both workers deploy at
+headings 160 and 128. The Exploiter enters EDPLYSTAND2 at turn 40.
+A worker later than the vent in slot order already advances the new
+set on the attachment turn. In the stock opening Brozaar 160 has
+frame 0 at turn 82 and enters SDPLSTAND14 on 109. Slot 209 has
+frame 1 on turn 2171. For the authored EDPLYSTAND14 pose, the GLIT
+and body-only frames last one and two world turns respectively.
+
+### Checks
+
+Run the headless test_animation, test_dropship, test_drop_fin_states,
+test_multiplayer_units and test_vent_states with combined data, plus
+`make test-layout`. The 12 supplemental placements in test_animation
+use the same order as the SCN variant. The original SCID first draws
+heading 89 on the third guard check and pivots by ten starting at turn
+52. VATO and URUR draw the guard check but have the stationary flag.
+Falling through the base GAMESTAT bound had suppressed these draws.
+
+An independent FIN decode compared each layer by source, cell, offset,
+remap, intensity, layer and flags, retaining duplicates. The identical
+206647 usable primary-channel observations on turns 2–3010 went from
+68332 unequal observations at 7ffd4f95 to zero. The 2388 expansion
+observations on turns 2–200 went from 467 unequal to zero. The row
+indices and countdowns match on these samples as well. This is a
+check of the primary layer commands, not a whole-screen pixel score.
+Version 10 of ORTSDC1 uses the previous producer-reference word for
+the four cursor bytes on ordinary actors. The separate release effect
+keeps its producer reference. Older city signatures are verified using
+their original frame numbers.
