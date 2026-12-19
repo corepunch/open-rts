@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "info.h"
+#include "dc_local.h"
 #include "t_local.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -107,10 +108,49 @@ static int text_fields(const spritecache_t *sprites) {
     return 0;
 }
 
+/* block 2 pushes the scan countdown in reverse file order. The
+ * twelve messages must keep independent expiry times and navigation. */
+static void message_history(RtsGameModel *model) {
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/ALIEN/ALIEN09.MAP"};
+    assert(rts_game_model_load(model, &config));
+    hudtext_t messages = {0};
+    mobj_t   *leader   = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){108, 13}), 0), MT_GRAY_COMMANDER);
+    assert(leader);
+    for (int i = 0; i < 2; ++i) {
+        leader->core.position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){108 + i, 13}), 0);
+        mobjlist_t units = P_ListMobjs();
+        G_MissionTicker(&level, units.items, &units.count, &messages, RTS_TICK_MS);
+        P_FreeMobjList(&units);
+    }
+    static const int ids[] = {1, 13, 10, 11, 2, 12, 8, 3, 7, 9, 4, 5};
+    dc_history_t    *log   = DC_History();
+    uint32_t         hash  = G_Consistency();
+    assert(log && log->count == sizeof(ids) / sizeof(*ids));
+    for (int i = 0; i < log->count; ++i) {
+        assert(log->cursor == i && log->items[i].id == ids[i]);
+        int      palette = 0;
+        uint32_t end     = log->start + 1000u * log->items[i].seconds;
+        assert(!*DC_Message(log->start, 0, NULL));
+        assert(*DC_Message(log->start + 200, -1, &palette));
+        assert(palette == 31 * 8 + 2 && log->cursor == i);
+        DC_Message(end, 0, NULL);
+        assert(log->cursor == i);
+        DC_Message(end + 1, 0, NULL);
+    }
+    assert(log->cursor == 11 && log->items[11].seconds == DC_READ);
+    int palette = 0;
+    assert(*DC_Message(log->start, -1, &palette) && log->cursor == 10 && palette == 10 * 8 + 2);
+    assert(*DC_Message(log->start,  1, &palette) && log->cursor == 11);
+    assert(!*DC_Message(log->start, 1, &palette) && log->cursor == 12);
+    assert(G_Consistency() == hash);
+}
+
 int main(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN02.MAP"};
-    assert(model && rts_game_model_load(model, &config));
+    assert(model);
+    message_history(model);
+    assert(rts_game_model_load(model, &config));
     if (level.destroy_mission) level.destroy_mission(level.mission);
     level.mission = NULL; level.destroy_mission = NULL;
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);

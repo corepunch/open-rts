@@ -109,12 +109,12 @@ int         DC_ZoneDistance(const dc_zones_t *zones, int start, int end)        
 
 /* EXP 0x479b42 expands the path twice after marking its immediate
  * neighbors. Count the remaining hostile force in each zone only once. */
-int         DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end)                          {
+int         DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end, const uint8_t *next)     {
     enum { RINGS = 3 };
     bool    seen[DC_ZONES] = {0};
     uint8_t near[DC_ZONES];
     int     count          = 0;
-    for (int z = start; ; z = zones->file.bytes[z * DC_ZONES + end]) {
+    for (int z = start; ; z = next ? next[z] : zones->file.bytes[z * DC_ZONES + end]) {
         if (!z || seen[z]) {
             return -1;
         }
@@ -146,6 +146,71 @@ int         DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel,
         }
     }
     return threat;
+}
+
+/* EXP find_new_path 0x479479. Visiting the open list in insertion
+ * order resolves equal costs the same way as scanning its byte links. */
+bool        DC_Detour(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end, int strength, uint8_t *next)   {
+    enum { WEIGHT = 10, UNREACHED = 0xfffe, CLOSED = 0xffff };
+    uint16_t cost[DC_ZONES];
+    uint8_t  previous[DC_ZONES] = {0};
+    uint8_t  link[DC_ZONES]     = {0};
+    if (start <= 0 || start >= DC_ZONES || end <= 0 || end >= DC_ZONES) {
+        return false;
+    }
+    for (int i = 0; i < DC_ZONES; ++i) {
+        cost[i] = UNREACHED;
+    }
+    int head    = start;
+    cost[start] = 0;
+    while (head) {
+        int      from = head;
+        uint8_t *best = NULL;
+        for (int i = head; link[i]; i = link[i]) {
+            if (cost[link[i]] < cost[from]) {
+                best = &link[i];
+                from = link[i];
+            }
+        }
+        if (from == end) {
+            memset(next, 0, DC_ZONES);
+            for (int i = end; i != start; i = previous[i]) {
+                next[previous[i]] = i;
+            }
+            return true;
+        }
+        if (best) {
+            *best = link[from];
+        } else {
+            head = link[from];
+        }
+        int base   = cost[from];
+        cost[from] = CLOSED;
+        for (int i = zones->links[from]; i > 0; --i) {
+            int z = zones->neighbors[from][i - 1];
+            if (!z || cost[z] == CLOSED) {
+                continue;
+            }
+            int danger = 0;
+            for (int j = 0; j < zones->links[z]; ++j) {
+                const dc_influence_t *area = &intel[zones->neighbors[z][j]];
+                if (area->team != owner) {
+                    danger += area->force;
+                }
+            }
+            int score = base + 1 + WEIGHT * danger / (strength > 0 ? strength : 1);
+            if (score >= cost[z]) {
+                continue;
+            }
+            if (cost[z] == UNREACHED) {
+                link[z] = head;
+                head    = z;
+            }
+            cost[z]     = score;
+            previous[z] = from;
+        }
+    }
+    return false;
 }
 
 /* EXP 0x47a21d multiplies before division and uses the class slot,
@@ -186,6 +251,26 @@ int         DC_ArmyStrength(const int *counts)                                  
     return total;
 }
 
+/* EXP 0x477bd9 maintains independent winners for firepower, aircraft
+ * and anti-aircraft fire. An equal exchange leaves the newcomer at zero. */
+static void oppose(dc_influence_t *area, uint8_t *side, int *power, int team, int value)                                                  {
+    if (value <= 0) {
+        return;
+    }
+    if (!*power || *side == team) {
+        *side   = team;
+        *power += value;
+        return;
+    }
+    area->conflict = true;
+    if (*power > value) {
+        *power -= value;
+    } else {
+        *side  = team;
+        *power = value - *power;
+    }
+}
+
 static void observe(dc_influence_t *area, int type, int team, int owner)                                                                 {
     int air   = 0;
     int value = strength(type, 1, &air);
@@ -195,25 +280,10 @@ static void observe(dc_influence_t *area, int type, int team, int owner)        
         }
         return;
     }
-    if (team != owner) {
-        area->air += air;
-        if (type < GAMESTAT_UNIT_COUNT && dc_gamestat_units[type].values[GAMESTAT_UNIT_FLY] == DC_ARMOR_AIR) {
-            area->flying += value;
-        }
-    }
-    if (value > 0) {
-        if (area->force && team != area->team) {
-            area->conflict = true;
-            if (area->force > value) {
-                area->force -= value;
-                return;
-            }
-            value -= area->force;
-            area->force = 0;
-        }
-        area->team   = team;
-        area->force += value;
-    }
+    bool flying = type < GAMESTAT_UNIT_COUNT ? dc_gamestat_units[type].values[DC_COLUMN_FLYING] != 0 : (actor_type_by_id(DC_CouncilActor(type))->traits & MF_FLY) != 0;
+    oppose(area, &area->team,        &area->force,  team, value);
+    oppose(area, &area->air_team,    &area->air,    team, air);
+    oppose(area, &area->flying_team, &area->flying, team, flying ? value : 0);
 }
 
 /* last sighting per original object slot at KAI+0x1202. Use stable

@@ -146,9 +146,15 @@ static bool dc_ai_tick(AiContext *ctx, level_t *map, int owner, mobj_t *const *u
     int64_t slot   = (int64_t)leveltime * 1000 / (SLOT_CLOCKS * WORLD_CLOCK_MS * RTS_TICRATE);
     int64_t before = ((int64_t)leveltime - 1) * 1000 / (SLOT_CLOCKS * WORLD_CLOCK_MS * RTS_TICRATE);
     if (ctx->features && slot != before && (slot == 1 || (slot - 1) % DC_PLAYER_COUNT == owner)) {
-        // ai_player_tick 0x424c23 draws even with a single task.
-        (void)P_DC_Random();
-        DC_KrustyTurn(ctx, map, owner, units, count);
+        /* EXP 0x424d3f draws even for passive_eval (zero weight).
+         * A human or an empty seat has no descriptor and consumes none. */
+        bool active = ctx->teams[owner].level != AI_LEVEL_NONE;
+        if (active || DC_SeatAI(map, owner) == DC_AI_GUARD) {
+            (void)P_DC_Random();
+        }
+        if (active) {
+            DC_KrustyTurn(ctx, map, owner, units, count);
+        }
     }
     return true;
 }
@@ -161,6 +167,7 @@ static const AiGameInterface dc_ai_interface = {
     .name          = "dark-colony",
     .features      = AI_FEATURE_ALL,
     .after_mission = true,
+    .script_idle   = true,
     .player_level  = dc_ai_level,
     .owned         = dc_ai_owned,
     .can_purchase  = dc_ai_can_purchase,

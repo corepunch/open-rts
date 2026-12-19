@@ -181,7 +181,10 @@ static int test_interactive_loop(int race) {
     for (int t = 0; t < 12 * 60 * TICKS_PER_SECOND; ++t) {
         P_Ticker();
         mobjlist_t objects = P_ListMobjs();
-        P_AiTick(&ai, &level, objects.items, objects.count, gameinfo, (int)(RTS_TICK_MS * 1000));
+        G_MissionTicker(&level, objects.items, &objects.count, NULL, RTS_TICK_MS);
+        P_FreeMobjList(&objects);
+        objects = P_ListMobjs();
+        P_AiTick(&ai, &level, objects.items, objects.count, gameinfo, RTS_TICK_MS);
         G_ModelUpdateProduction(&level, objects.items, &objects.count, RTS_TICK_MS);
         P_FreeMobjList(&objects);
     }
@@ -391,10 +394,19 @@ static int test_zone_routes(void) {
     }
     intel[2].team = DC_TEAM_PLAYER;
     REQUIRE(DC_ZoneDistance(&zones, 1, 3) == 2, "two next hops");
-    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3) == 1 + 3 + 4 + 5 + 6, "three rings, counted once, friendly zone excluded");
+    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3, NULL) == 1 + 3 + 4 + 5 + 6, "three rings, counted once, friendly zone excluded");
     zones.file.bytes[2 * DC_ZONES + 3] = 1;
-    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3) < 0 && DC_ZoneDistance(&zones, 1, 3) == UINT8_MAX, "cyclic next hops rejected");
+    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3, NULL) < 0 && DC_ZoneDistance(&zones, 1, 3) == UINT8_MAX, "cyclic next hops rejected");
     REQUIRE(DC_ArmyStrength((int[DC_AI_CLASSES]){[DC_TYPE_TROOPER] = 3, [DC_TYPE_REAPER] = 2}) == 59, "EXP 0x47a21d uses integer MBULLET ratios");
+    /* two equal-length paths with unequal enemy pressure */
+    uint8_t path[DC_ZONES] = {0};
+    zones.neighbors[1][1] = 4;
+    zones.links[1]        = 2;
+    zones.neighbors[4][0] = 3;
+    zones.neighbors[2][1] = 6;
+    zones.links[2]        = 2;
+    REQUIRE(DC_Detour(&zones, intel, DC_TEAM_PLAYER, 1, 3, 10, path) && path[1] == 4 && path[4] == 3, "avoid the exposed approach");
+    REQUIRE(!DC_Detour(&zones, intel, DC_TEAM_PLAYER, 1, 8, 10, path), "unreachable alternative");
     free(zones.file.bytes);
     return 0;
 }
@@ -405,6 +417,29 @@ static int test_determinism(void) {
     REQUIRE(a == b && ca == cb && xa.units == xb.units && xa.buildings == xb.buildings,
             "identical setups produce identical AI decisions (required for lockstep play)");
     REQUIRE(a != 0, "the fingerprint covers real decisions");
+    return 0;
+}
+
+/* HUMAN01 has four passive seats. The first AI turn visits all of
+ * them, then one per turn even though none may issue a field order. */
+static int test_passive_schedule(void) {
+    RtsGameModel       *model  = rts_game_model_create();
+    RtsGameModelConfig  config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN01.MAP"};
+    REQUIRE(model && rts_game_model_load(model, &config), "guard-only map loads");
+    mobjlist_t units = P_ListMobjs();
+    AiContext *ai    = rts_game_model_ai(model);
+    uint8_t    start = level.random_index;
+    for (int tick = 1; tick <= 16; ++tick) {
+        leveltime = tick;
+        P_AiTick(ai, &level, units.items, units.count, gameinfo, RTS_TICK_MS);
+        int draws = tick < 8 ? 0 : tick < 16 ? 4 : 5;
+        REQUIRE(level.random_index == (uint8_t)(start + draws), "passive task draws follow the owner cursor");
+    }
+    for (int i = 1; i <= 4; ++i) {
+        REQUIRE(DC_SeatAI(&level, i) == DC_AI_GUARD && !DC_Army(&level, i)->count && !P_AiStats(ai, i)->purchases, "no strategic orders for guards");
+    }
+    P_FreeMobjList(&units);
+    rts_game_model_destroy(model);
     return 0;
 }
 
@@ -483,6 +518,7 @@ int main(void) {
     rc |= test_zone_routes();
     rc |= test_tactical_restore();
     rc |= test_determinism();
+    rc |= test_passive_schedule();
     rc |= test_campaign_roles();
     rc |= test_map_sweep();
     if (!rc) puts("PASS: skirmish AI builds, attacks, scales AI+ income, honors toggles and alliances");

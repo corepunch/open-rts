@@ -9177,3 +9177,64 @@ ALIEN11.TRO block 1 now leaves 800 instead of 803 on the first income
 turn. Run test_exo_income, test_results, test_fog and test_skirmish.
 The old COUN04 test player's timing failed after changing visibility.
 Retest against the complete tactical changes before claiming a new win.
+
+### Krusty task slots, sightings and movement
+
+**Confirmed.** EXP ai_type at 0x49edd4 points to Passive at 0x4a0db4.
+The descriptor at 0x4a0da4 has a weight function 0x46b80d returning
+zero. 0x424d2b and 0x424d3f evaluate the descriptor and draw regardless
+of weight. The 60 SCNs contain 87 active passive seats on 39 maps
+(excluding DEMO). HUMAN01 consumes four draws at world turn 4 and
+one at turn 8. This does not grant those players autonomous orders.
+
+0x477bd9 retains separate owners and net strength for anti-air fire,
+total firepower and flying units. Use the actual aerial flag (GAMESTAT
+column 12) for the latter. 0x47c19e moves a scout from approach (5)
+to bombing (6). 0x45ac83 sets the hit flag at +0xc9. 0x47c30b–0x47c32b
+tests a random draw masked by 63 and the hit flag, clearing the flag
+after use. 0x47c98d and 0x47c99e displace a reconnaissance destination
+by the low nibble minus eight on each axis. A full table cycle bounds
+blocked-map retries. Wildlife 0x4588d1 rolls both coordinates again
+outside the map and issues order 7. Stock troop-weight messages work
+independently of these decisions.
+
+0x469af2 stores message 13 as (percent * 256) / 100. At 0x47a4e5
+the product of the route threat and that value triggers the optional
+search at 0x479479. Its edge cost is one plus ten times the adjacent
+hostile strength divided by group strength (minimum denominator one).
+Preserve selected next hops through saves and rollback only when the
+option is used. No stock script was found to enable this branch.
+The path test uses a synthetic fork and an unreachable destination.
+The port still uses stable IDs and its own collision and formation
+solver. Comparing final positions cannot establish identical per-unit
+paths or timing of a blocked command.
+
+**Harvesters.** EXP vent_check at 0x41b6bb and 0x41b720 resets the
+counter to 50. Wait for 50 native turns at an active vent, keeping the
+timer when the same order is repeated. The port tracks the docking
+order on the worker. A worker swap during attachment and precise
+retail retraction frames still need a live comparison.
+
+### Trigger action order and the message strip
+
+**Confirmed.** EXP get_trigger 0x456b9f prepends an action at 0x45824e
+and stores the last head at 0x4582ff. Activation follows the link at
++0x18 at 0x456964 (base 0x43ac92). Reverse commands within each
+trigger at load, keeping each operand expression intact. Otherwise
+ALIEN09 block 2 begins with the exit instruction instead of the scan.
+Of 430 msg actions, 60 blocks on 32 maps contain multiple messages.
+
+Base 0x448fbc / EXP 0x46bb07 retain 16 entries. EXP 0x45590a loads
+argument five, 0x448a5e multiplies by 1000 and compares against
+gameGetTime (0x40ee88, timeGetTime). 0x448a7f marks a read message
+with FF. 0x4489e7 uses brightness 31 or 10 and a 200 ms blink in each
+second. 0x447e02 dispatches MAINE buttons 147 and 149 to 0x46bdec
+and 0x46bd8c. The previous eight-entry generic HUD retained eight
+permanent notices and exposed only the last. ORTSDC1 v6 appends local
+history with relative time. IDs and display time stay outside the
+lockstep state. Versions 1–5 remain readable.
+
+Run test_ai_skirmish, test_vent_states, test_campaign, test_hud and
+test_menu_actions. They cover the guard draws, route choice, delayed
+docking, ALIEN09's twelve-entry countdown, navigation and history
+restore. test_campaign without --play covers the first 25 routes.

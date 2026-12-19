@@ -558,7 +558,12 @@ static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
         int level = game->player_level ? game->player_level(map, t) : AI_LEVEL_NONE;
         if (level != team->level) team->plan_loaded = false;
         team->level = level;
-        if (level == AI_LEVEL_NONE) continue;
+        if (level == AI_LEVEL_NONE) {
+            if (game->script_idle && game->script) {
+                game->script(ctx, map, t, units, unit_count, false);
+            }
+            continue;
+        }
         /* Stagger owners so one tick never thinks for every player. */
         bool think    = (ctx->think_counter + t) % interval == 0;
         bool scripted = game->script && game->script(ctx, map, t, units, unit_count, think);

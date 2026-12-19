@@ -1,6 +1,8 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "dark-colony.h"
+#include "dc_local.h"
+#include "i_platform.h"
 #include "info.h"
 #include "gamestat.h"
 
@@ -20,6 +22,7 @@ enum {
 
 /* MAINE text fields: in_text 79 (the pointer's label above Build), 148 (the
  * message strip), 234 (days, set by 0x437824) and scount 75 (money). */
+enum { PREVIOUS_MESSAGE = 147, NEXT_MESSAGE = 149 };
 enum { FIELD_LABEL, FIELD_MESSAGE, FIELD_DAYS, FIELD_MONEY, NUMFIELDS };
 static const int field_ids[NUMFIELDS] = {79, 148, 234, 75};
 static const int field_items[NUMFIELDS] = {LABEL, MESSAGE, DAYS, STATUS};
@@ -221,6 +224,10 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     case 62: DC_OpenQuitDialog(menu->app); break;
     case 64: DC_OpenOptionsDialog(menu->app); break;
     case 63: DC_OpenSave(menu->app); break;
+    case PREVIOUS_MESSAGE:
+    case NEXT_MESSAGE:
+        DC_Message(I_GetTicks(), id == PREVIOUS_MESSAGE ? -1 : 1, NULL);
+        break;
     case 151: h->allies = true; break;
     case 202: DC_OpenObjectives(menu->app); break;
     case 196: G_QueueTiccmd(&(ticcmd_t){.order = TC_PAUSE}); break;
@@ -436,6 +443,11 @@ static void refresh(menu_t *menu) {
         int count = dc_commands(units, unit_count, ids);
         for (int i = 0; i < count; ++i) control(h, ids[i])->visible = true;
     }
+    const dc_history_t *history = DC_History();
+    if (history && history->count) {
+        control(h, PREVIOUS_MESSAGE)->visible = true;
+        control(h, NEXT_MESSAGE)->visible     = true;
+    }
     /* A hotkey works whether or not its control is on the open tab. */
     for (int id = 0; id < NUMCONTROLS; ++id) {
         menuitem_t *item = control(h, id);
@@ -464,12 +476,16 @@ static void refresh(menu_t *menu) {
             snprintf(label, 40, "%s", dc_selected_building_label(h->selected));
         }
     }
-    /* in_text 148, the strip under the world: the newest HUD message. */
-    const hudtext_t *messages = hudview.messages;
-    char *message = h->items[MESSAGE].text;
-    if (messages && messages->count > 0)
-        snprintf(message, 62, "%s", messages->messages[messages->count - 1].text);
-    else message[0] = '\0';
+    /* in_text 148 shares the strip with transient order feedback */
+    const hudtext_t  *messages = hudview.messages;
+    const HudMessage *last     = messages && messages->count ? &messages->messages[messages->count - 1] : NULL;
+    menuitem_t       *strip    = &h->items[MESSAGE];
+    int               palette  = h->fields[FIELD_MESSAGE].palette;
+    const char       *notice   = last && last->ttl_ms >= 0 ? last->text : DC_Message(I_GetTicks(), 0, &palette);
+    snprintf(strip->text, 62, "%.61s", notice ? notice : last ? last->text : "");
+    for (int state = 0; state < MS_STATES; ++state) {
+        strip->look[state].palette = palette;
+    }
     /* in_text 234: days since the start, set by 0x437824. */
     uint64_t clock = (uint64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
     int days = level.daylight.duration > 0 ?

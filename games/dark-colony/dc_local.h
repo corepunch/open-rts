@@ -8,6 +8,25 @@ enum { DC_PICKUP = -1, DC_PICKUP_GROUP = 3 };
 
 enum { DC_MEDAL_COUNT = 6 };
 
+enum { DC_HISTORY_SIZE = 16, DC_READ = 255, DC_BLINK = 1 };
+
+typedef struct {
+    uint8_t id;
+    uint8_t color;
+    uint8_t style;
+    uint8_t seconds;
+} dc_notice_t;
+
+typedef struct {
+    uint32_t    start;
+    uint8_t     count;
+    uint8_t     cursor;
+    dc_notice_t items[DC_HISTORY_SIZE];
+} dc_history_t;
+
+dc_history_t *DC_History(void);
+const char   *DC_Message(uint32_t now, int step, int *palette);
+
 typedef struct {
     uint32_t kills;
     uint16_t experience;
@@ -49,6 +68,7 @@ typedef struct {
 
 enum { DC_CAPTURE, DC_DEFEND, DC_ATTACK, DC_SCOUT, DC_TASKS };
 enum { DC_ADVANCE, DC_REGROUP, DC_CHOOSE, DC_STATION };
+enum { DC_SEARCH = 4, DC_BOMB_RUN, DC_BOMBING };
 
 typedef struct {
     uint8_t zone, destination, status;
@@ -64,17 +84,26 @@ typedef struct {
 } dc_army_t;
 
 typedef struct {
+    uint32_t threshold;
+    uint8_t  next[DC_ATTACK_GROUPS][DC_ZONES];
+} dc_routes_t;
+
+typedef struct {
     int     force;
     int     flying;
     int     air;
     uint8_t team;
+    uint8_t air_team;
+    uint8_t flying_team;
     uint8_t unarmed;
     bool    conflict;
 } dc_influence_t;
 
 uint8_t           DC_ZoneAt(const dc_zones_t *zones, const level_t *map, ivec2_t cell);
 int               DC_ZoneDistance(const dc_zones_t *zones, int start, int end);
-int               DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end);
+int               DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end, const uint8_t *next);
+bool              DC_Detour(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end, int strength, uint8_t *next);
+dc_routes_t      *DC_Routes(level_t *map, int owner);
 int               DC_ArmyStrength(const int *counts);
 void              DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_army_t *army, int owner, mobj_t *const *units, int count);
 void              DC_BuildZones(dc_zones_t *zones, const level_t *map, const ivec2_t *starts);
@@ -99,6 +128,7 @@ bool           DC_StartArtifact(mobj_t *unit);
 void           A_DC_Artifact(mobj_t *unit);
 void           DC_TickArtifact(mobj_t *unit);
 ivec2_t        DC_Direction(uint8_t heading);
+int            DC_SeatAI(const level_t *map, int owner);
 bool           DC_IsEffect(const mobj_t *unit);
 bool           DC_TroopLimitReached(int owner);
 uint16_t       DC_ScenarioActor(int type, int race);

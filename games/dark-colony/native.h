@@ -47,6 +47,8 @@ enum {
     DC_AI_GUARD   = 4,
 };
 
+enum { DC_AI_ROUTE_RISK = 13 };
+
 /* IDs stored in the type byte of SCN, TRO and GAMESTAT. MT_* instead
  * indexes the engine's actor table and can represent several native IDs. */
 enum {
@@ -217,6 +219,7 @@ enum {
 };
 
 enum {
+    DC_COLUMN_FLYING        = 12,
     DC_COLUMN_RECHARGE      = 24,
     DC_COLUMN_INSPIRATION   = 25,
     DC_COLUMN_RECIPIENTS    = 26,
@@ -244,6 +247,8 @@ enum {
     DC_EXO_PERIOD        = 16,
     DC_AIRCRAFT_DECAY    = 5,
     DC_VENT_DAMAGE       = 270,
+    DC_ATTACH_TICKS      = 50,
+    DC_DOCK_DIRECTION    = 6,
     DC_INSPIRATION_COST  = 32,
     DC_RESEARCH_TICKS    = 450,
     DC_ARMOR_AIR         = 2,
