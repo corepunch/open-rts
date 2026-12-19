@@ -306,6 +306,10 @@ test-rustfront-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/rustfront/test_campaign
 
 # play campaign missions with ordinary orders, one process per route
 DC_CAMPAIGN_MISSIONS := HUMAN03 HUMAN04 HUMAN05 HUMAN07 HUMAN08 HUMAN09 HUMAN10 HUMAN12 HUMAN13 HUMAN15 ALIEN03 ALIEN04 ALIEN06 ALIEN07 ALIEN08 ALIEN10 ALIEN11 ALIEN12 ALIEN13 ALIEN15 AERO01 AERO02 AERO03 AERO04 AERO05 AERO06 AERO07 AERO08 COUN01 COUN02 COUN03 COUN05 COUN06 COUN07 COUN08
+.PHONY: test-dark-colony-continuity
+test-dark-colony-continuity: $(TEST_RUNNER) $(BIN_DIR)/tests/dark-colony/test_campaign
+	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(foreach s,HUMAN ALIEN HTRAIN ATRAIN AERO COUN,$(BIN_DIR)/tests/dark-colony/test_campaign@--series=$(s))
+
 .PHONY: test-dark-colony-campaign
 test-dark-colony-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/dark-colony/test_campaign
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(BIN_DIR)/tests/dark-colony/test_campaign $(foreach m,$(DC_CAMPAIGN_MISSIONS),$(BIN_DIR)/tests/dark-colony/test_campaign@--play=$(m).MAP)
@@ -550,7 +554,7 @@ $(BIN_DIR)/test_network: $(NETWORK_TEST_OBJS) $(dark-colony_TEST_ENGINE_OBJS) | 
 	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
 .PHONY: test-network
-NETWORK_TEST_CASES := $(addprefix $(BIN_DIR)/test_network@,--commands --session --lan-discovery \
+NETWORK_TEST_CASES := $(addprefix $(BIN_DIR)/test_network@,--commands --session --lan-discovery --handoff \
     $(addprefix --mode-,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14))
 QUICK_NETWORK_TEST_CASES := $(addprefix $(BIN_DIR)/test_network@,--commands --session --lan-discovery \
     $(addprefix --mode-,3 4 6 12))

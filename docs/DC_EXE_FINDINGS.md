@@ -9357,3 +9357,41 @@ Team lines give seat and credits. Actor lines carry ID, team, type, X, Y,
 HP, charge, state, frame, task, task order and heading. Coordinates use
 8.8 units. The final state fields are engine-specific. The original
 per-simulation-tic --trace mode remains available.
+
+### Campaign continuity with the revised simulation
+
+**Verified.** With the combined Russian base and English expansion, a
+single fresh-start suite won 60 distinct scenarios. Six further runs
+completed all 60 maps in series order with their returning commanders.
+Only the career record is carried, through the same DC_Debrief and
+DC_NextCareer functions used by To Battle. Check the previous record
+after every load, including the failed-mission view used for retries.
+The two base commanders finished at internal rank 3, with 43 and 51
+personal kills. The expansion commanders finished at ranks 2 and 1,
+with 38 and 31. Both training commanders finished at rank 1.
+
+The earlier COUN04 timing failure is superseded by a winning route.
+HUMAN04 and ALIEN03 exposed a genuine gap in the previous test player:
+a promoted commander no longer matched the first native type of the
+class. Select leaders by actor class. On ALIEN06 clear the two damaged
+towers overlooking (5,73) to secure a second well. On AERO08 return
+the ground force before the scripted landing and continue the raid
+with Urur. Rank-specific staging, when needed, is confined to the test
+player. No progression, resources or victories are injected into these
+battles. This is a model-level playthrough with normal commands. The
+test of debrief buttons and final screens remains separate.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make test-dark-colony-campaign TEST_JOBS=8
+make test-dark-colony-continuity TEST_JOBS=6
+build/bin/tests/dark-colony/test_campaign --series=ALIEN
+build/bin/tests/dark-colony/test_campaign --play=COUN04.MAP
+```
+
+All nine profiles passed the opening suite. The 39 cross-edition
+replays of seven missions matched their respective victory ticks.
+All 80 native tests, 80 sanitizer tests and 19 network checks passed.
+The comparison of the other eight modules covered 275 tests with
+identical exit status before and after, including 20 pre-existing
+nonzero results.
