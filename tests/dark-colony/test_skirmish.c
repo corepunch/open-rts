@@ -56,12 +56,27 @@ static void economy(RtsGameModel *model) {
     carrier->core.position = fixed3_from_fixed2(FIXED2_LIT(67, 67), 0);
     assert(P_Deploy(carrier));
     assert(!DC_TroopLimitReached(0));
-    for (int i = 0; i < 150; ++i) {
-        assert(P_SpawnMobj(fixed3_zero(), MT_TROOPER));
+    assert(actor_type_by_id(MT_EXPLOITER)->speed == DC_SPEED(40));
+    assert(actor_type_by_id(MT_SLUG)->speed == DC_SPEED(40));
+    assert(actor_type_by_id(MT_TROOPER)->speed == DC_SPEED(25));
+    mobj_t *last = NULL;
+    for (int i = 0; i < DC_MAX_TROOPS && !DC_TroopLimitReached(0); ++i) {
+        last = P_SpawnMobj(fixed3_zero(), MT_TROOPER);
+        assert(last);
     }
+    assert(last && DC_TroopLimitReached(0));
+    P_RemoveMobj(last);
+    assert(P_SpawnMobj(fixed3_zero(), MT_ROCKET_SMOKE));
+    assert(!DC_TroopLimitReached(0));
+    int funds = level.player_resources[0][0];
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = DC_UI_EXPLOITER});
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
+    G_ProductionTicker(5000);
+    assert(level.player_resources[0][0] == funds - 1500);
+    level.player_resources[0][0] = funds;
     assert(DC_TroopLimitReached(0) && !DC_TroopLimitReached(1));
     int balance = level.player_resources[0][0];
-    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = 87});
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = DC_UI_EXPLOITER});
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     assert(level.player_resources[0][0] == balance - 1500);
     G_ProductionTicker(5000);

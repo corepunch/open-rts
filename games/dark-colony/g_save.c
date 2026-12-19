@@ -248,6 +248,9 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
             unit->speed   = type_info(unit->type_id)->speed;
         }
         unit->info = type_info(unit->type_id);
+        if (unit->type_id == MT_EXPLOITER && unit->speed == FIXED_LIT(3.5)) {
+            unit->speed = unit->info->speed;
+        }
         objects[i]->thinker.function = record.removed ? NULL : P_MobjThinker;
         if (record.production) {
             objects[i]->production = malloc(sizeof(record.queue));

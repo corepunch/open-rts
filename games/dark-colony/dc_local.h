@@ -99,6 +99,7 @@ bool           DC_StartArtifact(mobj_t *unit);
 void           A_DC_Artifact(mobj_t *unit);
 void           DC_TickArtifact(mobj_t *unit);
 ivec2_t        DC_Direction(uint8_t heading);
+bool           DC_IsEffect(const mobj_t *unit);
 bool           DC_TroopLimitReached(int owner);
 uint16_t       DC_ScenarioActor(int type, int race);
 void           DC_BeginScript(level_t *map);

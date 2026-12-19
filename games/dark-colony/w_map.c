@@ -761,6 +761,12 @@ typedef struct {
 
 /* EXP.EXE 0x42a258 reserves space for the registered fauna, neutral
  * objects and the non-producing factions before dividing by active cities. */
+/* EXP Drop_Smoke 0x45aa34 uses the missile pool. Visuals and release
+ * animations have thinkers here but never occupy a retail troop slot. */
+bool        DC_IsEffect(const mobj_t *unit) {
+    return (unit->traits & MF_MISSILE) || unit->type_id == MT_ROCKET_SMOKE || unit->type_id == MT_PRODUCTION_RELEASE || unit->type_id == MT_BLOOD || unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE;
+}
+
 bool        DC_TroopLimitReached(int owner) {
     const ScenarioFile *scenario = level.native_data;
     if (!scenario || (unsigned)owner >= DC_PLAYER_COUNT) {
@@ -778,7 +784,7 @@ bool        DC_TroopLimitReached(int owner) {
     }
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *unit = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || (unit->traits & MF_MISSILE) || unit->type_id == MT_VENT || unit->type_id == MT_CITY_TOWER || unit->type_id == MT_PIMPTOWR || unit->type_id == MT_BLOOD || unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE) {
+        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || DC_IsEffect(unit) || unit->type_id == MT_VENT || unit->type_id == MT_CITY_TOWER || unit->type_id == MT_PIMPTOWR) {
             continue;
         }
         if (unit->type_id >= MT_SALY && unit->type_id <= MT_SNAK && unit->special.habitat) {
