@@ -108,6 +108,12 @@ void P_FreeMobjList(mobjlist_t *list) {
 void P_Ticker(void) {
     P_SyncBuildingBlocking();
     P_NavRunPlans(&level);
+    /* run world-turn orders before visiting individual thinkers */
+    int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    int64_t clock  = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    if (clock != before) {
+        G_ClockBegin(clock);
+    }
     P_RunThinkers();
     P_SyncDepositStructures(&level);
     P_SeparateUnits(&level);
@@ -115,11 +121,6 @@ void P_Ticker(void) {
     W2_TickOrders();
     W2_UpdateBases();
 #endif
-    /* Advance the native environment clock on cumulative 66 ms boundaries,
-     * independently of the engine's 30 Hz thinker clock. */
-    int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-    int64_t clock = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-    if (clock != before) G_ClockBegin(clock);
     daylight_t *day = &level.daylight;
     if (clock != before && day->duration > 0) {
         if (++day->tics > day->duration) {

@@ -331,6 +331,23 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count, fix
 }
 
 void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int unit_count, fixed2_t goal_position, const fixed2_t *destinations) {
+    // modules with cell occupancy resolve congestion as the order advances
+    if (gameinfo && gameinfo->cell_route && map->native_data) {
+        uint32_t order = next_move_order_id();
+        for (int i = 0; i < unit_count; ++i) {
+            mobj_t *unit = units[i];
+            if (unit->hp <= 0 || !(unit->traits & MF_MOBILE)) {
+                continue;
+            }
+            unit->harvest.target   = -1;
+            unit->harvest.timer_ms = 0;
+            unit->harvest.phase    = HARVEST_PHASE_NONE;
+            if (gameinfo->cell_route(map, unit, destinations ? destinations[i] : goal_position)) {
+                unit->movement.order_id = order;
+            }
+        }
+        return;
+    }
     int selected_count = 0;
     for (int i = 0; i < unit_count; ++i) {
         if (units[i]->hp <= 0 || (units[i]->traits & MF_MOBILE) == 0) continue;
@@ -446,6 +463,13 @@ void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int unit_count
 
 bool P_MoveUnitTo(const level_t *map, mobj_t *unit, fixed2_t goal_position) {
     if (!map || !unit || unit->hp <= 0 || (unit->traits & MF_MOBILE) == 0) return false;
+    if (gameinfo && gameinfo->cell_route && map->native_data) {
+        bool accepted = gameinfo->cell_route(map, unit, goal_position);
+        if (accepted && (unit->traits & MF_FLY)) {
+            unit->movement.order_id = next_move_order_id();
+        }
+        return accepted;
+    }
     unit->core.momentum = fixed3_zero();
     if (unit->traits & MF_FLY) {
 #ifdef RTS_MODULE_WARCRAFT_2

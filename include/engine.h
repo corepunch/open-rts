@@ -917,10 +917,14 @@ struct gameinfo_s {
      * carrier dies: the game may bail them out (RF) or kill them (WC2). */
     bool (*can_board)(const struct mobj_s *passenger, const struct mobj_s *carrier);
     void (*on_carrier_lost)(struct mobj_s *passenger, struct mobj_s *carrier);
+    /* optional game-defined collision at a projectile sample */
+    struct mobj_s *(*missile_hit)(const struct mobj_s *shot);
+    /* a native cell route owns occupancy, corners and group arrival */
+    bool           (*cell_route)(const level_t *map, struct mobj_s *unit, fixed2_t goal);
     /* a game may handle one movement step and choose the travel animation */
-    bool     (*move_step)(struct mobj_s *unit, fixed2_t goal, bool final, bool *travel);
+    bool           (*move_step)(struct mobj_s *unit, fixed2_t goal, bool final, bool *travel);
     /* optional sub-tick presentation shared by picking, overlays and drawing */
-    fixed3_t (*draw_position)(const struct mobj_s *unit);
+    fixed3_t       (*draw_position)(const struct mobj_s *unit);
 };
 
 /* State-machine and presentation fields of an ordinary mobj. */
