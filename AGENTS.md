@@ -429,7 +429,7 @@ array, not the binary.
 
 ### Dark Colony unit notes
 
-- **Exploiter speed**: 3.5 grid-units/s. Heavy harvester — should be slower than infantry (Trooper 5.0).
+- **Worker speed**: use `DC_SPEED(40)` for both Exploiter and Brozaar. GAMESTAT rows 6 and 14 use 40 units of 8.8 displacement per 66 ms turn. Trooper uses 25.
 - **Sprite directions**: load every FIN frame and use each sequence's authored
   facings. For stationary turning, complete STAND's missing directions with
   the same prefix's SHUF poses; where a matching singleton MOVE exists, use

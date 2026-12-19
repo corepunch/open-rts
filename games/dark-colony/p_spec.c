@@ -46,15 +46,13 @@ unsigned G_LevelObjectives(mobj_t *const *units, int count) {
 
 /* Units and structures; not vents, beacons, mines, projectiles or effects. */
 bool G_UnitHoldsSide(const mobj_t *unit) {
-    if (unit->capturable == DC_CAPTURE_CREDIT) {
+    if (unit->capturable == DC_CAPTURE_CREDIT || DC_IsEffect(unit)) {
         return false;
     }
     switch (unit->type_id) {
-    case MT_PIMPTOWR: case MT_NAPALM: case MT_DISEASE: case MT_RESEARCH_SITE:
-    case MT_NULL: case MT_VISION_SIGHT: case MT_DROPSHIP: case MT_BLOOD: case MT_VENT:
-    case MT_BEACON: case MT_COMMS_DISH: case MT_PRODUCTION_RELEASE: case MT_CANNONBALL:
-    case MT_PUS_BOMB: case MT_TOWER_ROCKET: case MT_XENO_BOLT: case MT_MINE_BLAST:
-    case MT_HUMAN_MINE: case MT_ALIEN_MINE: case MT_ROCKET_SMOKE: case MT_SCOUT_BOMB:
+    case MT_PIMPTOWR: case MT_RESEARCH_SITE: case MT_NULL: case MT_VISION_SIGHT:
+    case MT_DROPSHIP: case MT_VENT: case MT_BEACON: case MT_COMMS_DISH:
+    case MT_HUMAN_MINE: case MT_ALIEN_MINE:
         return false;
     default:
         return unit->type_id < NUMMOBJTYPES && unit->allegiance != ALLEGIANCE_NEUTRAL;

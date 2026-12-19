@@ -9120,3 +9120,32 @@ make test-dark-colony-campaign TEST_JOBS=8
 build/bin/tests/dark-colony/test_campaign --play=ALIEN11.MAP
 build/bin/tests/dark-colony/test_campaign --play=COUN08.MAP
 ```
+
+## Campaign and skirmish fidelity audit (2026-12-19)
+
+The following sections use the Russian base DC.EXE SHA-256
+`1d626eb67245aafe4f3bdb76f5ae806715db780472b97a3e6458b7a340810161`
+and English Council Wars EXP.EXE SHA-256
+`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`.
+Addresses are virtual addresses of those builds. Checks against their
+instructions and data do not establish frame-by-frame runtime identity.
+
+### Worker speed and troop accounting
+
+**Confirmed.** Base 0x41187f and EXP 0x419f8e fetch the type's speed
+for one movement step. All nine GAMESTAT sets and the three GXMESTAT
+tables have 40 for EXPL and SLUG and 25 for TRSC. The earlier speed
+note missed the literal 3.5 override for EXPL. At 66 ms per step, 40
+means about 2.367 cells/s. The assertion that a Trooper moves at 5
+cells/s and outpaces an Exploiter is also disproven. Correct the stale
+override on load as well as at creation.
+
+**Reproduced.** EXP Drop_Smoke calls Allocate_Missile at 0x45aa58,
+using a 0x28 stride at +0x32cc8. The troop limit at 0x42a258 scans
+the 0xdc object array instead. On D2PLAY01 with one free slot, a smoke
+thinker flipped the port's cap test and refunded an Exploiter's 1500
+credits. Without smoke the order succeeded. The production animation
+in this fixture already had zero HP. Exclude effects from troop and
+casualty counts, leaving the reservation for an actual unit intact.
+Run `build/bin/tests/dark-colony/test_skirmish` with dummy SDL drivers
+to exercise both sides of the limit.

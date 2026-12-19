@@ -94,8 +94,7 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
         .sprite_name = "SPRITES/EXPL.SPR",
         .traits = MF_SELECTABLE | MF_MOBILE |
                   MF_RENDERABLE | MF_HARVESTER,
-        /* The gameplay tuning uses the documented heavy-harvester rate. */
-        .speed = FIXED_LIT(3.5),
+        .speed = DC_SPEED(40),
         .max_hp = 800,
         .harvest = { .state_id = S_EXPL_DEPLOY1, .resources = {{.exclusive = true}} },
     },

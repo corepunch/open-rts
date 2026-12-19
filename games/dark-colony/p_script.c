@@ -219,7 +219,7 @@ dc_career_t         DC_Debrief(bool victory, int scene) {
 
 void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
     ScriptState *script = active_script(&level);
-    if (!script || !victim || victim->team >= DC_PLAYER_COUNT || victim->native_type_id >= NATIVE_TYPES) {
+    if (!script || !victim || victim->team >= DC_PLAYER_COUNT || victim->native_type_id >= NATIVE_TYPES || DC_IsEffect(victim)) {
         return;
     }
     Progress *progress = &script->progress;
