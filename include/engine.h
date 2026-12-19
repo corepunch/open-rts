@@ -942,6 +942,7 @@ struct gameinfo_s {
     bool           (*move_step)(struct mobj_s *unit, fixed2_t goal, bool final, bool *travel);
     /* optional sub-tick presentation shared by picking, overlays and drawing */
     fixed3_t       (*draw_position)(const struct mobj_s *unit);
+    angle_t        (*draw_angle)(const struct mobj_s *unit);
 };
 
 /* State-machine and presentation fields of an ordinary mobj. */

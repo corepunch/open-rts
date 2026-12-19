@@ -96,8 +96,7 @@ mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
                 if (!first) first = shot;
                 count++;
             }
-            int ticks = SDL_SwapLE16(record->ticks);
-            elapsed += ((ticks ? ticks : 15) + 3) * 15 / 100;
+            elapsed += DC_FrameTurns(record->ticks);
         }
     }
     if (!count) {

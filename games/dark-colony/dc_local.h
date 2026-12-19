@@ -8,6 +8,25 @@ enum { DC_PICKUP = -1, DC_PICKUP_GROUP = 3 };
 
 enum { DC_MEDAL_COUNT = 6 };
 
+enum {
+    DC_ANIM_NONE, DC_ANIM_STAND, DC_ANIM_MOVE, DC_ANIM_DEPLOY,
+    DC_ANIM_FIRE, DC_ANIM_FIRE_A, DC_ANIM_FIRE_B, DC_ANIM_FIRE_C,
+    DC_ANIM_DIE, DC_ANIM_DIE_A, DC_ANIM_DIE_B, DC_ANIM_DIE_C,
+    DC_ANIM_BURN, DC_ANIM_SCORCH, DC_ANIM_COUNT
+};
+
+enum { DC_ANIM_LOOP, DC_ANIM_ONCE, DC_ANIM_OFF, DC_ANIM_HOLD };
+
+enum { DC_GROUP_EFFECT, DC_GROUP_STAND, DC_GROUP_MOVE, DC_GROUP_ATTACK, DC_GROUP_DEATH, DC_GROUP_DEPLOY, DC_GROUP_BUILD };
+
+bool    DC_LoadAnimations(level_t *map, const char *root);
+void    DC_FreeAnimations(level_t *map);
+int     DC_FrameTurns(uint16_t ticks);
+void    DC_SetAnimation(mobj_t *unit, int sequence, int mode);
+void    DC_AdvanceAnimation(mobj_t *unit);
+void    DC_ShowAnimation(mobj_t *unit);
+angle_t DC_SpriteAngle(const mobj_t *unit);
+
 enum { DC_HISTORY_SIZE = 16, DC_READ = 255, DC_BLINK = 1 };
 
 typedef struct {
@@ -136,6 +155,7 @@ bool           DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal);
 bool           DC_NextStep(mobj_t *unit, ivec2_t *cell);
 bool           DC_Yield(mobj_t *unit, int direction);
 int            DC_TurnSpeed(unsigned type);
+bool           DC_CanIdleTurn(unsigned type);
 fixed2_t       DC_ActiveGoal(const mobj_t *unit);
 bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel);
 bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out);

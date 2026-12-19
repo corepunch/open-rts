@@ -65,13 +65,24 @@ typedef struct {
 
 _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor stride");
 
+// the release effect carries the producer ID instead of a troop animation
+typedef struct {
+    uint8_t sequence;
+    uint8_t frame;
+    uint8_t timer;
+    uint8_t mode;
+} dc_animation_t;
+
 #define MOBJ_GAME_FIELDS \
     union { \
         dc_drop_t    drop; \
         dc_special_t special; \
     }; \
     int      resource_vent_index; \
-    uint32_t producer_id; \
+    union { \
+        uint32_t       producer_id; \
+        dc_animation_t anim; \
+    }; \
     int      repair_wait; \
     uint8_t  ability_charge; \
     uint8_t  capturable; \

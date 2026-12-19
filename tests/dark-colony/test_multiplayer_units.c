@@ -1,6 +1,6 @@
 #include "engine.h"
 #include "info.h"
-#include "dark-colony.h"
+#include "dc_local.h"
 #include <assert.h>
 
 static void button(app_t *app, const spritecache_t *cache, const mobjlist_t *objects,
@@ -61,6 +61,11 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
     const dc_fin_label_t *stand = DC_FINLabel(&fin, "SCGMSTAND0");
     assert(stand && SDL_SwapLE16(stand->start) == 32 && SDL_SwapLE16(stand->end) == 35);
     P_SetMobjState(osprey, S_SCGM_STND);
+    osprey->core.angle         = dc_fin_direction_to_angle(0);
+    osprey->special.guard_wait = UINT8_MAX;
+    DC_SetAnimation(osprey, DC_ANIM_STAND, DC_ANIM_OFF);
+    DC_SetAnimation(osprey, DC_ANIM_STAND, DC_ANIM_LOOP);
+    DC_ShowAnimation(osprey);
     fixed3_t start = osprey->core.position;
     app_t view = {.win = {640,480}, .cell = {32,32}};
     fvec2_t anchor;
@@ -81,8 +86,14 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
         V_ReadPixels(surface->pixels, surface->pitch);
         assert(SDL_BlitSurface(surface, &(SDL_Rect){256,176,128,128}, strip,
                                &(SDL_Rect){frame*128,0,128,128}) == 0);
-        for (int tic = 0; tic < 4; ++tic) P_Ticker();
+        int turns = frame ? 2 : 1;
+        int until = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) + turns;
+        while (leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) < until) {
+            assert(osprey->core.frame == sprite->numlumps + 32 + frame);
+            P_Ticker();
+        }
     }
+    assert(osprey->core.frame == sprite->numlumps + 32);
     assert(SDL_SaveBMP(strip, "/private/tmp/dc-osprey-idle.bmp") == 0);
     SDL_FreeSurface(strip);
     assert(osprey->core.state_id == S_SCGM_STND);

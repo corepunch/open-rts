@@ -72,6 +72,11 @@ static int expansion(RtsGameModel *model)              {
         if (turn == 82) {
             const mobj_t *worker = DC_Occupant((ivec2_t){119, 89}, false, false);
             RTS_CHECK(worker && worker->native_type_id == DC_TYPE_BROZAAR_DEPLOYED, "AERO01", "site deploys Brozaar on the recorded turn");
+            RTS_CHECK(worker->anim.sequence == DC_ANIM_DEPLOY && worker->anim.mode == DC_ANIM_ONCE && worker->anim.frame == 0, "AERO01", "reset deploy after the worker turn");
+        }
+        if (turn == 109) {
+            const mobj_t *worker = DC_Occupant((ivec2_t){119, 89}, false, false);
+            RTS_CHECK(worker && worker->anim.sequence == DC_ANIM_STAND && worker->anim.frame == 0 && worker->anim.timer == 0, "AERO01", "SDPLSTAND14 follows the last deploy frame");
         }
         if (turn == 86) {
             RTS_CHECK(level.player_resources[3][0] == 30, "AERO01", "first payment includes vent income");
@@ -82,6 +87,10 @@ static int expansion(RtsGameModel *model)              {
                 continue;
             }
             RTS_CHECK(ship->team == DC_TEAM_NEUTRAL, "AERO01", "the ship has a neutral seat while its manifest belongs to the player");
+            bool moving = turn >= 74 && turn < 126;
+            int  start  = turn < 74 ? 15 : moving ? 74 : 126;
+            int  frame  = (turn - start + 1) / 2 % 10;
+            RTS_CHECK(ship->anim.sequence == (moving ? DC_ANIM_MOVE : DC_ANIM_STAND) && ship->anim.frame == frame, "AERO01", "independent DROPSTAND and DROPMOVE phases");
             int time   = turn < 66 ? 66 - turn : turn < 126 ? 1 : turn == 126 ? 0 : turn - 127;
             int height = DC_FLIGHT_HEIGHT + 3 * time * time;
             RTS_CHECK(ship->core.position.z == height * DC_NATIVE_SCALE, "AERO01", "measured vertical trajectory");

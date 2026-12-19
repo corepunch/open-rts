@@ -451,7 +451,7 @@ bool        DC_WithinRange(const mobj_t *unit, const mobj_t *target, fixed_t ran
 static void idle_guard(mobj_t *unit)                                                {
     enum { SHORT_CHECKS = 3, SHORT_SLEEP = 15, LONG_SLEEP = 45 };
     dc_special_t *s = &unit->special;
-    if (!level.native_data || DC_IsSiphon(unit) || !(unit->traits & MF_ATTACK) || unit->native_type_id >= GAMESTAT_UNIT_COUNT || unit->capturable || (unit->traits & MF_MISSILE)) {
+    if (!level.native_data || DC_IsSiphon(unit) || !(unit->traits & MF_ATTACK) || unit->native_type_id >= DC_TYPE_COUNCIL_COUNT || unit->capturable || (unit->traits & MF_MISSILE)) {
         return;
     }
     bool guard  = sentry(unit);
@@ -474,9 +474,9 @@ static void idle_guard(mobj_t *unit)                                            
         --s->guard_wait;
         return;
     }
-    const int *row = dc_gamestat_units[unit->native_type_id].values;
+    int turn = DC_TurnSpeed(unit->native_type_id);
     if (s->turning) {
-        s->turning = !DC_Pivot(unit, s->guard_facing, row[GAMESTAT_UNIT_TURN_SPEED]);
+        s->turning = !DC_Pivot(unit, s->guard_facing, turn);
         if (s->turning) {
             return;
         }
@@ -501,7 +501,7 @@ static void idle_guard(mobj_t *unit)                                            
             fixed3_t delta = fixed3_sub(target->core.position, unit->core.position);
             uint8_t  angle = DC_Heading(delta.x / DC_NATIVE_SCALE, delta.y / DC_NATIVE_SCALE);
             s->guard_checks = 0;
-            if (DC_Pivot(unit, angle, row[GAMESTAT_UNIT_TURN_SPEED]) && !unit->attack.cooldown_left_ms) {
+            if (DC_Pivot(unit, angle, turn) && !unit->attack.cooldown_left_ms) {
                 int state = mobjinfo[unit->type_id].missilestate;
                 if (state != S_NULL) {
                     P_SetMobjState(unit, state);
@@ -514,7 +514,7 @@ static void idle_guard(mobj_t *unit)                                            
             return;
         }
     }
-    if (!(P_DC_Random() & 15) && !row[DC_COLUMN_STATIONARY] && row[GAMESTAT_UNIT_TURN_SPEED]) {
+    if (!(P_DC_Random() & 15) && DC_CanIdleTurn(unit->native_type_id) && turn) {
         s->guard_facing = (uint8_t)P_DC_Random();
         s->turning      = 1;
     }
@@ -530,13 +530,6 @@ void        DC_TickGuard(mobj_t *unit)                                          
     int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
     int64_t clock  = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
     if (clock != before && unit->type_id != MT_DROPSHIP) {
-        // the beacon is placed on turn zero. Both FIN frames last two turns.
-        if (unit->core.state_id == S_BEAC_STAND1 && level.native_data) {
-            int frame = (int)((clock + 1) / 2 % 2);
-            if (unit->core.state_frame != frame) {
-                P_SetMobjStateFrame(unit, S_BEAC_STAND1, frame);
-            }
-        }
         if (unit->native_type_id != DC_TYPE_FIELD && (unit->special.blood_wait || unit->special.blood_pending)) {
             DC_TickBlood(unit);
         }
@@ -552,12 +545,14 @@ void        G_UnitProduced(mobj_t *unit, const mobj_t *producer)                
         return;
     }
     unit->core.angle = (angle_t)dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_HEADING] << 24;
+    DC_AdvanceAnimation(unit);
+    DC_ShowAnimation(unit);
     idle_guard(unit);
 }
 
 // EXP 0x41b4ab samples the ground layer including a reserved approach.
 // A replacement inherits the elapsed time until the site is empty.
-static void dock_worker(mobj_t *actor)                                              {
+static void dock_worker(mobj_t *actor, bool first)                                  {
     int index = actor->resource_vent_index;
     if ((unsigned)index >= (unsigned)level.resource_vent_count) {
         return;
@@ -584,14 +579,23 @@ static void dock_worker(mobj_t *actor)                                          
         worker->harvest.timer_ms = DC_ATTACH_TICKS * WORLD_CLOCK_MS;
         return;
     }
-    if (actor->special.dock_ticks < DC_ATTACH_TICKS) {
+    // vent_check starts at -1. Only a vacant turn arms the 50-turn delay.
+    if (first && ivec2_equal(fixed2_cell(fixed3_xy(worker->core.position)), vent->cell)) {
+        actor->special.dock_ticks = DC_ATTACH_TICKS;
+    } else if (actor->special.dock_ticks < DC_ATTACH_TICKS) {
         ++actor->special.dock_ticks;
     }
     if (worker->harvest.phase != HARVEST_PHASE_MINING) {
         worker->harvest.timer_ms = (DC_ATTACH_TICKS - actor->special.dock_ticks) * WORLD_CLOCK_MS;
     }
-    if (actor->special.dock_ticks == DC_ATTACH_TICKS) {
+    if (actor->special.dock_ticks == DC_ATTACH_TICKS && worker->native_type_id == worker->info->native_type_id) {
         worker->native_type_id = worker->type_id == MT_SLUG ? DC_TYPE_BROZAAR_DEPLOYED : DC_TYPE_EXPLOITER_DEPLOYED;
+        actor->core.angle      = worker->core.angle;
+        A_DC_Vent(actor);
+        DC_SetAnimation(worker, DC_ANIM_DEPLOY, DC_ANIM_ONCE);
+        if (worker->special.slot > actor->special.slot) {
+            DC_AdvanceAnimation(worker);
+        }
     }
 }
 
@@ -617,7 +621,7 @@ void        DC_TickSupport(int64_t clock)                                       
             continue;
         }
         if (actor->type_id == MT_VENT) {
-            dock_worker(actor);
+            dock_worker(actor, clock == 1);
             continue;
         }
         if (actor->type_id == MT_RESEARCH_SITE) {
