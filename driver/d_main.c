@@ -891,7 +891,7 @@ load_level:
                 continue;
             }
 #endif
-            HU_Ticker(&hud_text, RTS_TICK_MS);
+            HU_Ticker(&hud_text, RTS_TICK_MS / 1000.0f);
             HU_Ticker(&chat_text, RTS_TICK_MS / 1000.0f);
             if (hud) {
                 hudview = (hudview_t){units, unit_count, &decoration_sprites, &hud_text, &tileset};

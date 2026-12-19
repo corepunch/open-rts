@@ -1,4 +1,6 @@
 #include "dark-colony.h"
+#include "dc_local.h"
+#include "i_platform.h"
 #include "info.h"
 
 /* Doom p_saveg.c: archive thinkers, reconstruct their functions and info from
@@ -80,7 +82,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 5) ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > 6) ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -94,6 +96,25 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     size_t expected = cells * (sizeof(uint32_t) + 1) +
         (size_t)save->vents * sizeof(resourcevent_t) +
         (size_t)save->objects * sizeof(savedmobj_t) + save->mission_size;
+    if (save->version >= 6) {
+        expected += sizeof(dc_history_t);
+        if (expected != save->body_size) {
+            goto fail;
+        }
+        dc_history_t history;
+        memcpy(&history, file->bytes + file->size - sizeof(history), sizeof(history));
+        if (history.count > DC_HISTORY_SIZE || history.cursor > history.count) {
+            goto fail;
+        }
+        for (int i = 0; i < history.count; ++i) {
+            if (history.items[i].color > 7) {
+                goto fail;
+            }
+        }
+    }
+    if ((unsigned)save->hud.count > RTS_MAX_HUD_MESSAGES) {
+        goto fail;
+    }
     uint32_t stored = save->checksum;
     save_t checked;
     memcpy(&checked, save, sizeof(checked));
@@ -145,7 +166,7 @@ bool DC_SaveInfo(const char *path, dc_saveinfo_t *info) {
 bool DC_SaveGame(const char *path, const char *name, const app_t *app,
                  const AiContext *ai, const hudtext_t *hud) {
     if (netgame || !level.map_path[0] || !level.blocked || !level.sight.cells) return false;
-    save_t save = {.magic = "ORTSDC1", .version = 5, .header_size = sizeof(save),
+    save_t save = {.magic = "ORTSDC1", .version = 6, .header_size = sizeof(save),
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
@@ -171,7 +192,7 @@ bool DC_SaveGame(const char *path, const char *name, const app_t *app,
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) ++save.objects;
     size_t cells = (size_t)level.width * level.height;
     size_t size = cells * 5 + (size_t)save.vents * sizeof(resourcevent_t) +
-        (size_t)save.objects * sizeof(savedmobj_t) + save.mission_size;
+        (size_t)save.objects * sizeof(savedmobj_t) + save.mission_size + sizeof(dc_history_t);
     if (size > UINT32_MAX) return false;
     save.body_size = size;
     uint8_t *body = malloc(size);
@@ -196,6 +217,10 @@ bool DC_SaveGame(const char *path, const char *name, const app_t *app,
         memcpy(next, &record, sizeof(record)); next += sizeof(record);
     }
     if (save.mission_size) memcpy(next, mission, save.mission_size);
+    /* preserve elapsed presentation time across processes */
+    dc_history_t history = DC_History() ? *DC_History() : (dc_history_t){0};
+    history.start = (uint32_t)I_GetTicks() - history.start;
+    memcpy(next + save.mission_size, &history, sizeof(history));
     save.checksum = checksum(&save, sizeof(save)) ^ checksum(body, size);
     char temporary[1280];
     snprintf(temporary, sizeof(temporary), "%s.tmp", path);
@@ -267,6 +292,14 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
     }
     next += (size_t)save.objects * sizeof(savedmobj_t);
     if (!DC_RestoreMission(next, save.mission_size)) goto done;
+    dc_history_t *history = DC_History();
+    if (history) {
+        *history = (dc_history_t){0};
+        if (save.version >= 6) {
+            memcpy(history, next + save.mission_size, sizeof(*history));
+            history->start = (uint32_t)I_GetTicks() - history->start;
+        }
+    }
     P_FreeThinkers();
     for (int i = 0; i < save.objects; ++i) P_AddThinker(&objects[i]->thinker);
     memcpy(level.blocked, file.bytes + sizeof(save), cells);

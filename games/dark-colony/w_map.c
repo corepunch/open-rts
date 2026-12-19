@@ -124,9 +124,16 @@ const dc_zones_t *DC_Zones(const level_t *map) {
     return scenario && scenario->zones.file.bytes ? &scenario->zones : NULL;
 }
 
-bool map_has_ai(const level_t *map, int owner) {
+int  DC_SeatAI(const level_t *map, int owner) {
     const ScenarioFile *scenario = map ? map->native_data : NULL;
-    return scenario && owner > 0 && owner < DC_PLAYER_COUNT && owner < scenario->team_count && scenario->teams[owner].active && DC_ScriptAI(map, owner, scenario->teams[owner].ai) == DC_AI_KRUSTY;
+    if (!scenario || owner <= 0 || owner >= DC_PLAYER_COUNT || owner >= scenario->team_count || !scenario->teams[owner].active) {
+        return DC_AI_OFF;
+    }
+    return DC_ScriptAI(map, owner, scenario->teams[owner].ai);
+}
+
+bool map_has_ai(const level_t *map, int owner) {
+    return DC_SeatAI(map, owner) == DC_AI_KRUSTY;
 }
 
 const dc_skirmish_t *DC_LevelSkirmish(const level_t *map) {
@@ -1062,11 +1069,20 @@ void        DC_TickWildlife(bool first) {
             if (th->function != P_MobjThinker || unit->remove || unit->team != DC_TEAM_WILDLIFE || unit->hp <= 0 || unit->special.habitat != i + 1 || unit->special.distance || (P_DC_Random() & 3)) {
                 continue;
             }
-            int x = source->cell.x + (int)(P_DC_Random() & 15) - 7;
-            int y = source->cell.y + (int)(P_DC_Random() & 15) - 7;
-            if (L_Contains(&level, x, y) && !unit->attack.target) {
-                P_MoveUnitTo(&level, unit, fixed2_cell_center((ivec2_t){x, y}));
-            }
+            /* EXP renat_handle draws both offsets again on a map edge.
+             * Stop at a full RNG cycle if no pair reaches the map. */
+            enum { OFFSET_MASK = 15, OFFSET_ORIGIN = 7 };
+            uint8_t first_draw = level.random_index;
+            do {
+                int x = source->cell.x + (int)(P_DC_Random() & OFFSET_MASK) - OFFSET_ORIGIN;
+                int y = source->cell.y + (int)(P_DC_Random() & OFFSET_MASK) - OFFSET_ORIGIN;
+                if (L_Contains(&level, x, y)) {
+                    if (P_MoveUnitTo(&level, unit, fixed2_cell_center((ivec2_t){x, y}))) {
+                        unit->move_only = false;
+                    }
+                    break;
+                }
+            } while (level.random_index != first_draw);
         }
         if (!(P_DC_Random() & 127) && counts[i] < source->status) {
             spawn_animal(source, i + 1);

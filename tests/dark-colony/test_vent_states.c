@@ -25,8 +25,16 @@ static void check_harvester_attachment(uint16_t type, int harvest_state, int wor
     mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(resource->attachment, 0), type);
     assert(unit && (unit->traits & MF_HARVESTER));
     assert(P_HarvestUnitTo(&level, unit, resource->attachment));
-    for (int tic = 0; tic < 120 && unit->harvest.phase != HARVEST_PHASE_MINING; ++tic)
+    int start = leveltime;
+    for (int tic = 0; tic < 120 && unit->harvest.phase != HARVEST_PHASE_MINING; ++tic) {
         P_Ticker();
+        if (tic == 40) {
+            assert(unit->harvest.phase == HARVEST_PHASE_TURNING);
+            assert(P_HarvestUnitTo(&level, unit, resource->attachment));
+        }
+    }
+    int delay = DC_ATTACH_TICKS * WORLD_CLOCK_MS * RTS_TICRATE / 1000;
+    assert(leveltime - start >= delay && leveltime - start <= delay + 2);
     assert(unit->harvest.phase == HARVEST_PHASE_MINING);
     assert(unit->core.state_id == harvest_state);
     for (int tic = 0; tic < 30 && vent->core.state_id != S_VENT_ATTACHED; ++tic)

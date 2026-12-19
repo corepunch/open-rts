@@ -1,5 +1,6 @@
 #include "dark-colony.h"
 #include "dc_local.h"
+#include "i_platform.h"
 #include "info.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -66,7 +67,8 @@ enum {
     MAX_CODE     = UINT16_MAX,
     MISSION_V2   = 0x324f5254,
     MISSION_V3   = 0x334f5254,
-    MISSION_V4   = 0x344f5254
+    MISSION_V4   = 0x344f5254,
+    MISSION_V5   = 0x354f5254
 };
 
 typedef enum {
@@ -121,6 +123,7 @@ typedef struct {
 struct ScriptState {
     Progress      progress;
     dc_army_t     armies[DC_PLAYER_COUNT];
+    dc_routes_t   routes[DC_PLAYER_COUNT];
     uint32_t      army_hash[DC_PLAYER_COUNT];
     Trigger       triggers[TRIGGERS];
     Instruction  *code;
@@ -131,6 +134,7 @@ struct ScriptState {
     blob_t        grid;
     ScriptMessage messages[64];
     int           message_count;
+    dc_history_t  history;
 };
 
 typedef struct {
@@ -317,7 +321,12 @@ bool                DC_DependencyAllowed(int team, int row) {
 
 // serialize the stable prefix only. Never persist pointers, zone geometry
 // or a cached checksum supplied by a save file.
-enum { TACTICAL_SIZE = offsetof(ScriptState, army_hash) };
+enum { TACTICAL_SIZE = offsetof(ScriptState, routes), ROUTED_SIZE = offsetof(ScriptState, army_hash) };
+
+dc_routes_t        *DC_Routes(level_t *map, int owner) {
+    ScriptState *script = active_script(map);
+    return script && (unsigned)owner < DC_PLAYER_COUNT ? &script->routes[owner] : NULL;
+}
 
 dc_army_t          *DC_Army(level_t *map, int owner) {
     ScriptState *script = active_script(map);
@@ -329,7 +338,9 @@ void                DC_ArmyChanged(level_t *map, int owner) {
     if (!script || (unsigned)owner >= DC_PLAYER_COUNT) {
         return;
     }
-    script->progress.version = MISSION_V4;
+    if (script->progress.version != MISSION_V5) {
+        script->progress.version = MISSION_V4;
+    }
     const uint8_t *bytes = (const uint8_t *)&script->armies[owner];
     uint32_t       hash  = 0;
     for (size_t i = 0; i < sizeof(dc_army_t); ++i) {
@@ -347,7 +358,13 @@ uint32_t            DC_MissionHash(uint32_t hash) {
     for (size_t i = 0; i < sizeof(Progress); ++i) {
         hash = (hash ^ bytes[i]) * UINT32_C(16777619);
     }
-    if (script->progress.version == MISSION_V4) {
+    if (script->progress.version == MISSION_V5) {
+        const uint8_t *paths = (const uint8_t *)script->routes;
+        for (size_t n = 0; n < sizeof(script->routes); ++n) {
+            hash = (hash ^ paths[n]) * UINT32_C(16777619);
+        }
+    }
+    if (script->progress.version == MISSION_V4 || script->progress.version == MISSION_V5) {
         for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
             hash = G_HashValue(hash, script->army_hash[i]);
         }
@@ -357,7 +374,7 @@ uint32_t            DC_MissionHash(uint32_t hash) {
 
 const void         *DC_MissionArchive(size_t *size) {
     const ScriptState *script = active_script(&level);
-    *size = !script ? 0 : script->progress.version == MISSION_V4 ? TACTICAL_SIZE : sizeof(Progress);
+    *size = !script ? 0 : script->progress.version == MISSION_V5 ? ROUTED_SIZE : script->progress.version == MISSION_V4 ? TACTICAL_SIZE : sizeof(Progress);
     return script;
 }
 
@@ -401,10 +418,10 @@ bool           DC_ValidateMissionArchive(const void *data, size_t size) {
     if (!data) {
         return false;
     }
-    if (size == TACTICAL_SIZE || size == sizeof(Progress) || size == offsetof(Progress, career)) {
+    if (size == ROUTED_SIZE || size == TACTICAL_SIZE || size == sizeof(Progress) || size == offsetof(Progress, career)) {
         Progress p = {0};
-        memcpy(&p, data, size == TACTICAL_SIZE ? sizeof(p) : size);
-        if (size == TACTICAL_SIZE) {
+        memcpy(&p, data, size >= TACTICAL_SIZE ? sizeof(p) : size);
+        if (size >= TACTICAL_SIZE) {
             for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
                 dc_army_t a;
                 memcpy(&a, (const uint8_t *)data + offsetof(ScriptState, armies) + i * sizeof(a), sizeof(a));
@@ -424,7 +441,7 @@ bool           DC_ValidateMissionArchive(const void *data, size_t size) {
                 }
             }
         }
-        unsigned version = size == TACTICAL_SIZE ? MISSION_V4 : size == sizeof(p) ? MISSION_V3 : MISSION_V2;
+        unsigned version = size == ROUTED_SIZE ? MISSION_V5 : size == TACTICAL_SIZE ? MISSION_V4 : size == sizeof(p) ? MISSION_V3 : MISSION_V2;
         return p.version == version && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1 && p.career.reserved <= 1 && p.career.rank < DC_COMMANDER_RANKS && p.career.medals < (1u << DC_MEDAL_COUNT);
     }
     if (size != sizeof(LegacyMission)) {
@@ -452,16 +469,17 @@ bool           DC_RestoreMission(const void *data, size_t size) {
         return false;
     }
     Progress *p = &script->progress;
-    if (size == TACTICAL_SIZE || size == sizeof(*p) || size == offsetof(Progress, career)) {
+    if (size == ROUTED_SIZE || size == TACTICAL_SIZE || size == sizeof(*p) || size == offsetof(Progress, career)) {
         if ((unsigned)legacy_value(data, offsetof(Progress, council)) != p->council) {
             return false;
         }
         memset(script->armies, 0, sizeof(script->armies));
+        memset(script->routes, 0, sizeof(script->routes));
         memset(script->army_hash, 0, sizeof(script->army_hash));
         memset(p, 0, sizeof(*p));
         memcpy(script, data, size);
         p->career.reserved = 0;
-        if (size == TACTICAL_SIZE) {
+        if (size >= TACTICAL_SIZE) {
             for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
                 DC_ArmyChanged(&level, i);
             }
@@ -638,6 +656,14 @@ static bool command(ScriptState *script, const char *line) {
     return false;
 }
 
+static void reverse_code(Instruction *code, unsigned first, unsigned end) {
+    while (first < end && first < --end) {
+        Instruction swap = code[first];
+        code[first++]    = code[end];
+        code[end]        = swap;
+    }
+}
+
 static void parse_tro(ScriptState *script, const char *path) {
     char    *text  = load_text(path);
     Trigger *block = NULL;
@@ -679,6 +705,9 @@ static void parse_tro(ScriptState *script, const char *path) {
             block = NULL;
         } else if (block) {
             if (command(script, line)) {
+                /* EXP get_trigger links each action ahead of its predecessor.
+                 * Reverse twice to keep the operands within each command. */
+                reverse_code(script->code, block->end, script->length);
                 block->end = (uint16_t)script->length;
             } else {
                 ++script->errors;
@@ -688,6 +717,15 @@ static void parse_tro(ScriptState *script, const char *path) {
             ++script->errors;
         }
         line = next;
+    }
+    for (int id = 0; id < TRIGGERS; ++id) {
+        const Trigger *trigger = &script->triggers[id];
+        for (unsigned i = trigger->begin; i < trigger->end; ++i) {
+            if (script->code[i].op == TEST) {
+                reverse_code(script->code, i + 1, trigger->end);
+                break;
+            }
+        }
     }
     free(text);
 }
@@ -699,6 +737,73 @@ static const char *script_message(const ScriptState *script, int id) {
         }
     }
     return NULL;
+}
+
+/* EXP message_inject 0x46bb07 keeps sixteen IDs in the presentation
+ * state. Local time and browsing do not enter the simulation checksum. */
+dc_history_t      *DC_History(void) {
+    ScriptState *script = active_script(&level);
+    return script ? &script->history : NULL;
+}
+
+static void        enqueue(ScriptState *script, int id, int color, int style, int seconds) {
+    dc_history_t *log = &script->history;
+    if (log->count == DC_HISTORY_SIZE) {
+        memmove(log->items, log->items + 1, (DC_HISTORY_SIZE - 1) * sizeof(*log->items));
+        --log->count;
+        if (log->cursor) {
+            --log->cursor;
+        } else {
+            log->start = I_GetTicks();
+        }
+    }
+    bool ready = log->cursor == log->count || log->items[log->cursor].seconds == DC_READ;
+    if (ready) {
+        log->cursor = log->count;
+        log->start  = I_GetTicks();
+        S_StartUISound(UI_SOUND_MESSAGE);
+    }
+    log->items[log->count++] = (dc_notice_t){.id = id, .color = color & 7, .style = style, .seconds = seconds};
+}
+
+const char        *DC_Message(uint32_t now, int step, int *palette) {
+    ScriptState *script = active_script(&level);
+    if (!script || !script->history.count) {
+        return NULL;
+    }
+    dc_history_t *log = &script->history;
+    dc_notice_t  *msg = log->cursor < log->count ? &log->items[log->cursor] : NULL;
+    /* cl_message_draw 0x4489e7. Each newly displayed entry gets
+     * its full duration, even if a single trigger pushed an entire page. */
+    uint32_t elapsed = now - log->start;
+    if (msg && msg->seconds != DC_READ && elapsed > msg->seconds * 1000u) {
+        msg->seconds = DC_READ;
+        if (log->cursor + 1 < log->count && log->items[log->cursor + 1].seconds != DC_READ) {
+            msg        = &log->items[++log->cursor];
+            log->start = now;
+            elapsed    = 0;
+            S_StartUISound(UI_SOUND_MESSAGE);
+        }
+    }
+    if ((!msg || msg->seconds == DC_READ) && step) {
+        if (step < 0 && log->cursor) {
+            --log->cursor;
+        } else if (step > 0 && log->cursor < log->count) {
+            ++log->cursor;
+        }
+        msg = log->cursor < log->count ? &log->items[log->cursor] : NULL;
+    }
+    if (!msg) {
+        return "";
+    }
+    if (palette) {
+        int intensity = msg->seconds == DC_READ && msg->style > 1 ? 10 : 31;
+        *palette = intensity * 8 + msg->color;
+    }
+    if (msg->seconds != DC_READ && (msg->style & DC_BLINK) && elapsed % 1000 < 200) {
+        return "";
+    }
+    return script_message(script, msg->id);
 }
 
 static void        parse_messages(ScriptState *script, const char *path) {
@@ -824,9 +929,8 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
     int          c      = count > 2 ? args[2] : 0;
     switch (op) {
     case MSG: {
-        const char *text = script_message(script, c);
-        if (text && hud) {
-            HU_PushMessage(hud, text, -1);
+        if (hud && (unsigned)c <= UINT8_MAX && script_message(script, c)) {
+            enqueue(script, c, a, args[3], args[4]);
         }
         break;
     }
@@ -910,7 +1014,15 @@ static void            activate(Context *ctx, hudtext_t *hud, Opcode op, const i
         }
         break;
     case AIMSG:
-        if ((unsigned)a < DC_PLAYER_COUNT && b == 2 && c >= 1 && c <= 4) {
+        /* EXP ai_krusty_msg 0x469af2. The percentage is opt-in. */
+        if ((unsigned)a < DC_PLAYER_COUNT && b == 2 && c == DC_AI_ROUTE_RISK && args[3] >= 0) {
+            p->version = MISSION_V5;
+            script->routes[a] = (dc_routes_t){.threshold = (unsigned)args[3] * 256 / 100};
+            for (int group = 0; group < DC_ATTACK_GROUPS; ++group) {
+                script->armies[a].attack[group].status = DC_CHOOSE;
+            }
+            DC_ArmyChanged(map, a);
+        } else if ((unsigned)a < DC_PLAYER_COUNT && b == 2 && c >= 1 && c <= 4) {
             if (!DC_ArmyWeights(map, a)) {
                 static const uint8_t defaults[] = {1, 1, 2, 4};
                 memcpy(p->weights[a], defaults, sizeof(defaults));

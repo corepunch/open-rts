@@ -1574,6 +1574,9 @@ static bool update_unit_harvest(level_t *map,
     }
     if (unit->harvest.phase == HARVEST_PHASE_TURNING) {
         claim_vent(vent, unit);
+        if (unit->harvest.timer_ms > 0 && G_GameMining(map, unit, vent)) {
+            return true;
+        }
         fixed2_t att_delta = fixed2_sub(
             vent->attachment, fixed3_xy(unit->core.position));
         if (animated_transfer) {

@@ -78,6 +78,28 @@ bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
     if (!map->native_data) {
         return false;
     }
+    /* EXP vent_check at 0x41b720 resets the countdown away from
+     * the worker. The timer belongs to the current docking order. */
+    if (unit->harvest.phase == HARVEST_PHASE_TURNING) {
+        if (!P_VentYields(vent)) {
+            unit->harvest.phase    = HARVEST_PHASE_NONE;
+            unit->harvest.target   = -1;
+            unit->harvest.timer_ms = 0;
+            return true;
+        }
+        if (!unit->harvest.timer_ms) {
+            unit->harvest.timer_ms = DC_ATTACH_TICKS * WORLD_CLOCK_MS;
+            if (unit->type_id == MT_EXPLOITER) {
+                unit->core.angle = dc_direction_to_angle(DC_DOCK_DIRECTION);
+            }
+        }
+        int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        int64_t clock  = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        if (before != clock) {
+            unit->harvest.timer_ms -= WORLD_CLOCK_MS;
+        }
+        return true;
+    }
     /* EXP 0x41b86f exhausts the vent before the next full extraction */
     if (unit->harvest.phase == HARVEST_PHASE_MINING && vent->active && vent->rate > 0 && vent->amount <= vent->rate) {
         vent->amount           = 0;

@@ -2937,7 +2937,8 @@ typedef struct AiGameInterface {
     uint32_t    features;            /* AiFeature mask the game enables. */
     int         think_interval_tics; /* zero uses AI_THINK_INTERVAL_TICKS */
     bool        after_mission;       /* use the interactive order for scenario-sensitive decisions */
-    /* AiLevel of an owner; AI_LEVEL_NONE owners are skipped entirely. */
+    bool        script_idle;         /* visit idle seats in script order without assigning them a plan */
+    /* AI_LEVEL_NONE owners never run the generic controller. */
     int  (*player_level)(const level_t *map, int owner);
     /* Optional override of the owner's goal ladder. NULL builds it from
      * g_ruleset.factions[g_ruleset.faction_of(owner)] (R_FactionPlan). */

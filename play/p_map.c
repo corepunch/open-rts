@@ -519,6 +519,10 @@ bool P_HarvestUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
             continue;
         }
         if (!P_VentOpenTo(map, vent, unit)) continue;
+        if (unit->harvest.phase == HARVEST_PHASE_TURNING && unit->harvest.timer_ms > 0 && unit->harvest.target == vent_index) {
+            issued = true;
+            continue;
+        }
         if (!(unit->traits & MF_FLY)) {
             /* The planner falls back to the nearest reachable spot, which must
              * still be at the vent: a walled-off vent is not harvestable. */
