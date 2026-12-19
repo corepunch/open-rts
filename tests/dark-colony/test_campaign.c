@@ -37,7 +37,8 @@ static void    tick(RtsGameModel *model, int count) {
 static void    advance_script(int dt) {
     Mission   *mission = level.mission;
     mobjlist_t units   = P_ListMobjs();
-    DC_UpdateScript(mission->script, &level, units.items, &units.count, NULL, dt);
+    /* advance one normal scan for an isolated condition check */
+    DC_UpdateScript(mission->script, &level, units.items, &units.count, NULL, dt == RTS_TICK_MS ? DC_TRIGGER_PERIOD * WORLD_CLOCK_MS : dt);
     P_FreeMobjList(&units);
 }
 

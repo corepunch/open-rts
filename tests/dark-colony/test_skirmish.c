@@ -35,7 +35,7 @@ static void economy(RtsGameModel *model) {
     vent->active = false;
     Mission *mission = level.mission;
     int      count   = 0;
-    DC_UpdateScript(mission->script, &level, NULL, &count, NULL, RTS_TICK_MS);
+    DC_UpdateScript(mission->script, &level, NULL, &count, NULL, DC_TRIGGER_PERIOD * WORLD_CLOCK_MS);
     assert(site->special.artifact_count == 5 && site->special.artifacts[0] == 63);
     DC_UpdateScript(mission->script, &level, NULL, &count, NULL, 300 * 16 * WORLD_CLOCK_MS);
     assert(vent->active && vent->amount == 30000 && vent->rate == 15);
