@@ -8748,6 +8748,9 @@ are still visibly different in some captures.
 
 ### Computer opponents
 
+Historical snapshot at 1a84944c. The [field controller](#krusty-field-orders-and-mission-checks-2026-12-19)
+replaced this choice of economy and the shared waves.
+
 The [Krusty scheduling evidence](#krusty-scheduling-task-goals-and-sight)
 now drives production in ordinary matches and LAN. The campaign setup
 offers the same schedule. `ai_player_tick` 0x424c23 also calls `mrand`
@@ -8832,11 +8835,11 @@ tool=build/movies/dc-compare
 map=SCENARIO/MPLAYER/D2PLAY01.MAP
 "$tool" --trace "$ROOT" "$map" 240 > /tmp/colony.trace
 "$tool" --trace "$OTHER" "$map" 240 /tmp/colony.trace
-"$tool" --krusty --trace "$ROOT" SCENARIO/HUMAN/HUMAN02.MAP 240 > /tmp/krusty.trace
-"$tool" --krusty --trace "$OTHER" SCENARIO/HUMAN/HUMAN02.MAP 240 /tmp/krusty.trace
+"$tool" --trace "$ROOT" SCENARIO/HUMAN/HUMAN02.MAP 240 > /tmp/krusty.trace
+"$tool" --trace "$OTHER" SCENARIO/HUMAN/HUMAN02.MAP 240 /tmp/krusty.trace
 "$tool" --media "$ROOT"/AVI/*.AVI "$ROOT"/SOUND/*.WAV
 make test-dark-colony-campaign
-build/bin/tests/dark-colony/test_campaign --krusty --play=HUMAN05.MAP
+build/bin/tests/dark-colony/test_campaign --play=HUMAN15.MAP
 ```
 
 The trace contains open-rts ticks, RNG, daylight, outcome, consistency,
@@ -8845,3 +8848,146 @@ and animation frames. It compares two engine runs. The 969 startup
 combinations covered 123 distinct paths, 240 ticks each. D4PLAY09 alone
 split into two trace groups. This comparison does not expose a retail
 process's internal simulation state.
+
+## Krusty field orders and mission checks (2026-12-19)
+
+This supersedes the economy switch in the earlier edition comparison.
+The source is the supplied English Council Wars EXP.EXE, SHA-256
+`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`.
+Addresses below are VAs. The Russian DC and UK tables were compared in the
+earlier sections. Equivalent machine code across every release has not
+been established.
+
+### Confirmed control flow
+
+* `init_kai` at 0x468c13 sets the first-sighting markers to FF. Its calls
+  at 0x468cc0–0x468cec assign task IDs 2, 1, 0 and 3 to attack, defense,
+  capture and reconnaissance, respectively. Their call order differs
+  from their numeric execution order. `ai_task_run` at 0x468d78 performs
+  the first allocation, computes zones, runs the general planner and
+  calls four task records with stride 0x12fc. `general_run` at 0x478fa0
+  includes the pending DEPEND orders in troop totals.
+* `ai_allocate_found_resources` at 0x478a46 checks owner and unassigned
+  object slots. It handles worker class 6, tower carriers and scout
+  aircraft separately. 0x478b86 and 0x478ba8 test DEPEND rows 10 and 24.
+  In the infantry alternative, 0x478c1f compares four times the scout
+  count to the sum in the other two rosters. At 0x478c78–0x478cfe the
+  initial split is 192/256. Assign the next unit to attack when its
+  class count times 64 is below the defense count times 192.
+  `attack_choose_minor` at 0x47ad3b uses a one-based subgroup multiplier
+  and a factor of four outside regrouping. `defend_choose_minor` at
+  0x47b618 gives the first defense group weight one, the others two.
+  Both use total membership to resolve ties.
+* `init_zone_locations` at 0x47849a takes the first SCN AI coordinate
+  pair at player +0xbc8, falling back to +0xbd0 when either component
+  is zero. Start distance is zero, unreachable distance FF. The first
+  65536 PTH bytes hold the next hop for each ordered pair. Further bytes
+  hold per-cell zones with zero blocked. A centroid falling outside the
+  zone is corrected by scanning expanding squares in Y then X order.
+  0x486d60 starts at the first positive zone within two hops of home.
+* `ai_compute_zones` at 0x477bd9 stores X, Y, type and team at
+  KAI+0x1202 with stride four. An unseen contact retains the previous
+  location until that cell is seen again. 0x478041 filters peace
+  relationships. An unarmed opponent with armor class other than 8
+  increments the soft target count. Armed strengths in an 18-byte zone
+  record oppose each other, with conflict marks when sides meet.
+  0x47a21d computes group strength from the class slot, multiplying
+  its population by MBULLET column 1 and 25 before dividing by row 1
+  at the armor column, or 50 for air. For three infantry and two walkers
+  the two integer terms are 9 and 50.
+* 0x479b42 marks the path and its immediate neighbors, then expands
+  through two more rings. 0x47a3b3 scores reachable zones with the
+  distance from home, conflict and unarmed targets, divided by route
+  threat with a minimum denominator of one. 0x47a7e9 extends the
+  defense frontier by three and reconsiders an attack when twice
+  the remaining group strength is at most the threat. 0x47af73 registers
+  two groups. 0x47b2bb picks a nearby patrol station on one draw in
+  sixteen and maintains defense destinations at extraction zones.
+* 0x47b8bd sends one free worker toward an unreserved, unthreatened
+  deposit by zone distance. 0x47c0fe evaluates enemy concentrations
+  before choosing a vent or random destination. 0x4867cd tracks member
+  progress, stationary counts and the location of the group's vanguard.
+  It can deploy tower carriers after more than three stationary turns
+  within two hops and stops waiting at 60. Calls at 0x486b00 and
+  0x486b22 use orders 7 and 2. 0x410e26 writes this order to the command
+  stream. 0x41eaf3 starts moving and attacking with order 7.
+* EXP `guard_stuff` at 0x41ce8f calls target acquisition independently
+  of the sprite's idle frame. During AERO01 a stationary open-rts
+  Reaper in range of a Mind Hive stayed in state S_REAP_STND (214),
+  with -1 frame ticks, a target and no cooldown. It never received
+  another look callback. A separate stationary fixture measured unchanged
+  4800 HP after three seconds. Running acquisition on the environment
+  clock for armed mobile units in indefinite idle poses reduced the
+  same target to 4773 HP and continued firing during the next interval.
+  The original state durations and previous save signatures are preserved.
+* The ALIEN15 briefing mentions deploying Portalis. 0x41f398 accepts
+  68 and 105 at the deployment check, but the transition at 0x41f551
+  and effects at 0x420c84 do not put those types through the five
+  deployable artifacts' effects. GAMESTAT gives both weapon 47. The
+  successful routes use movement and ordinary fire with these aircraft.
+
+### Engine decisions and limits
+
+All shipped scenarios now use the same controller for active computer
+seats. Scripted guards and waypoints retain their orders. The engine's
+generic rules-override interface remains available to synthetic tech-tree
+tests. No player-facing switch, command-line mode or save setting restores
+the previous strategy. AI+ keeps the original double income.
+
+The map owns immutable zone geometry. The mission owns task memberships,
+group orders and sightings by stable actor ID. The engine uses per-owner
+checksums refreshed on decisions and recomputed after restore. A level
+without a tactical turn still uses the short progress record. ORTSDC1 v5
+accepts v1–4 and clears the obsolete selector. A v4 save from mcview
+was loaded in the new ABI 3 module. Save and rollback use the same tactical
+extension. `test_ai_skirmish` checks route cycles, threat overlap, slot
+strength, two-group assignment, the pre-allocation rollback and corrupt
+task IDs. `test_lan_start` covers a two-human, two-bot rollback.
+
+This is a partial behavioral reconstruction. The engine uses its own
+formation and movement planner, a bounded search for a clear zone,
+stable IDs in place of fixed retail object slots and its own handling of
+blocked orders. The retail air and ground influence tables, optional
+alternate-route policy, per-unit delays, exact scout bombing choices
+and every possible script message have not been verified end to end.
+The tested TRO sets supply troop-weight messages. A static disassembly
+and deterministic open-rts tests cannot establish identical tactical
+decisions in a running retail executable. Missing PP.AVI and physical
+output latency are excluded from this comparison.
+
+### Winning commands
+
+The four cases below run from a fresh mission on the combined RU/EN
+tree. No state was injected into their battles. The test player knows
+the scenario objectives and approaches and issues game commands.
+The timings are individual order traces, not records of human play or
+of one continuous campaign.
+
+| Map | Orders used by the player | Victory tick |
+|---|---|---:|
+| HUMAN15 | Repair Toxx, keep the escort close and clear armed defenders before attacking modules in side order 4, 2, 1. | 23400 |
+| ALIEN15 | Let Portalis approach from outside the first city. Engage in range, prioritizing defenders. Attack sides 1, 2, 4. | 16500 |
+| AERO01 | Send three scouts to separate hives. Direct reinforcements to the nearest surviving hive and stop the repair aircraft near the fight. Keep the commander safe. | 13110 |
+| AERO08 | Secure two deposits, train Reapers and infantry. Attack side 6 first. Start recalling the ground force before block 12 lands three enemy groups at home. Use Urur against 3 and 4. | 83400 |
+
+An earlier attempt to rush the next hive with the entire AERO08 group
+lost the player city. Keeping the commander with the ground defense
+around (4,5) let the aircraft finish. In COUN04 the three Gorrem have
+to clear the Reaper corridor before crossing the abduction trigger.
+The previous constant march lost the escort at that choke point.
+
+Run from the root with a combined installation and SDL2 development files.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make build/bin/tests/dark-colony/test_campaign build/bin/tests/dark-colony/test_ai_skirmish
+build/bin/tests/dark-colony/test_ai_skirmish
+for map in HUMAN15 ALIEN15 AERO01 AERO08; do
+    build/bin/tests/dark-colony/test_campaign --play="$map.MAP" || exit 1
+done
+```
+
+The previous 60-map victory count belongs to an older controller.
+An unsuccessful sequence of commands is a regression in test coverage.
+It establishes neither an unwinnable mission nor parity with retail.
+Keep those failures visible in the full campaign target.
