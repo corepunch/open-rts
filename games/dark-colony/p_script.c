@@ -1065,18 +1065,6 @@ static void            activate(Context *ctx, bool messages, Opcode op, const in
     case FUNKYTOWER:
         if ((unsigned)a < DC_PLAYER_COUNT) {
             p->tower |= 1u << a;
-            /* EXP Sync_Building replaces type 81 with 112 for this team */
-            if (DC_CouncilActor(DC_TYPE_PIMP_TOWER)) {
-                for (int i = 0; i < ctx->count; ++i) {
-                    mobj_t *tower = ctx->units[i];
-                    if (!tower->remove && tower->team == a && tower->type_id == MT_CITY_TOWER && tower->hp > 0) {
-                        tower->type_id        = MT_PIMPTOWR;
-                        tower->native_type_id = DC_TYPE_PIMP_TOWER;
-                        tower->info           = actor_type_by_id(MT_PIMPTOWR);
-                        P_SetMobjState(tower, S_PIMPTOWR_STAND);
-                    }
-                }
-            }
         }
         break;
     case ABDUCT:
@@ -1287,13 +1275,17 @@ static void  update_script(ScriptState *script, level_t *map, mobj_t *const *uni
 
 // EXP Tick 0x4234db issues periodic orders between fauna and do_unit.
 // keep trip wires on the completed positions and advance the clock once.
-void         DC_RunTriggers(void)                                                                                                          {
+unsigned     DC_RunTriggers(int64_t clock)                                                                                                 {
     ScriptState *script = active_script(&level);
-    if (script && script->length && script->progress.state == MISSION_ACTIVE) {
+    // Sync_Building 0x45f677 reads the side flags before this turn's
+    // script. AERO08 arms FUNKYTOWER on 8 and displays it on 9.
+    unsigned towers = script ? script->progress.tower : 0;
+    if (!(clock % DC_TRIGGER_PERIOD) && script && script->length && script->progress.state == MISSION_ACTIVE) {
         mobjlist_t units = P_ListMobjs();
         update_script(script, &level, units.items, &units.count, true, RTS_TICK_MS, true);
         P_FreeMobjList(&units);
     }
+    return towers;
 }
 
 void         DC_UpdateScript(ScriptState *script, level_t *map, mobj_t *const *units, int *unit_count, hudtext_t *hud, int dt_ms)          {

@@ -245,7 +245,27 @@ int            main(void)                                                       
     assert(rts_game_model_load(model, &config));
     advance(model, 4);
     assert(level.player_resources[3][0] == 2100 && level.player_resources[6][0] == 2100 && level.random_index == 101);
+    // the hive uses the separate RSCHIVSTAND0 strip with ALBU layers
+    const mobj_t *hive    = NULL;
+    const mobj_t *turret  = NULL;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->team != 3) {
+            continue;
+        }
+        if (unit->type_id == MT_ALIEN_RSCHIVE) {
+            hive = unit;
+        } else if (unit->type_id == MT_CITY_TOWER) {
+            turret = unit;
+        }
+    }
+    pose(cache, hive, SPR_BLEED2, 136, 2, 1);
+    advance(model, 8);
+    pose(cache, turret, SPR_TOWR, 0, 0, 1);
+    advance(model, 9);
+    pose(cache, turret, SPR_PIMPTOWR, 0, 0, 0);
     advance(model, 16);
+    pose(cache, hive, SPR_BLEED2, 134, 0, 1);
     assert(level.sight.cells[L_Index(&level, 75, 81)] & (DC_PLAYER_SIGHT >> 3));
     advance(model, 53);
     const mobj_t *tower = DC_Occupant((ivec2_t){68, 83}, false, false);

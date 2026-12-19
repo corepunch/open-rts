@@ -248,9 +248,7 @@ void            G_ClockBegin(int64_t clock)               {
     if (!(clock % DC_FAUNA_PERIOD)) {
         DC_TickWildlife(clock == DC_FAUNA_PERIOD);
     }
-    if (!(clock % DC_TRIGGER_PERIOD)) {
-        DC_RunTriggers();
-    }
+    unsigned towers = DC_RunTriggers(clock);
     if (!level.native_data) {
         return;
     }
@@ -262,6 +260,12 @@ void            G_ClockBegin(int64_t clock)               {
     for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
         mobj_t *unit = (mobj_t *)p;
         if (p->function == P_MobjThinker && !unit->remove && (unit->hp > 0 || unit->type_id == MT_VENT)) {
+            if (towers && unit->type_id == MT_CITY_TOWER && unit->team < DC_PLAYER_COUNT && (towers & (1u << unit->team)) && DC_CouncilActor(DC_TYPE_PIMP_TOWER)) {
+                unit->type_id        = MT_PIMPTOWR;
+                unit->native_type_id = DC_TYPE_PIMP_TOWER;
+                unit->info           = actor_type_by_id(MT_PIMPTOWR);
+                P_SetMobjState(unit, S_PIMPTOWR_STAND);
+            }
             DC_AdvanceAnimation(unit);
         }
         if (!DC_DynamicSlot(unit)) {

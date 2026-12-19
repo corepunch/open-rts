@@ -10412,3 +10412,48 @@ requested the CD. No retail run of that setup was counted. A successful
 test-player route only establishes reachability. It cannot certify the
 original outcome under identical orders. These measurements do not cover
 arbitrary late-game choices, every effect, the menu or movie presentation.
+
+### AERO08 research hive and tower handoff
+
+**Confirmed in the same ENGEXP capture.** On turns 3–420 the primary
+set pointer of all three type 34 modules resolves to RSCHIVSTAND0.
+The name is absent from ALBU.FIN. Its row 10 is RSCHHIVDIE0, a single
+part drawing ALBU cell 13 at (−113,−38). BLEED2.FIN has the actual
+standing strip at rows 134–141. The first frame draws ALBU cell 11 at
+(−113,−43). Each frame lasts two world turns. The previous fallback
+failed all 1254 observations of these modules. The 16-turn loop now
+matches on all three. No BLEED2.SPR is needed. The FIN names its
+source sheets in the layer commands.
+
+Sync_Building 0x45f677 substitutes 0x70 for 0x51 when the side flag
+at +0x28 is set. In AERO08 the three affected towers are still type
+81 on turn 8 and become type 112 on 9, with unchanged city Z. Take
+the mask before the periodic script runs. Immediate replacement
+incorrectly advanced the change by one turn. Reproduce both cases
+with the AERO08 section of test_animation.
+
+For a second, independent check of draw order, pair slot, actor
+type and native position, then dereference the set at slot +0x14
+using the final heading. EXP compcode 0x474e64 maps the byte at
+sprite +0x15 to signed depth bands. Even n maps to −3000 × (n / 2)
+and odd n to 3000 × (1 + floor(n / 2)). Group the FIN parts by
+descending band, preserving ties. Comparing unprocessed on-disk order
+alone reported 2433 vent and 22 dropship differences in AERO01.
+Using bands gave zero across the 206647 and 2388 original pairs.
+This tests per-object drawing commands, excluding inter-object overlap.
+
+Across AERO07, AERO08, the range fixture and the extended battle, the
+additional check paired 201777 samples outside scripted dropships.
+All 191203 active, in-range rows and ordered parts matched. There were
+10399 inactive poses and 175 indices outside the newly selected strip.
+The latter have matching cursors but unknown retail pixels. This check
+overlaps the earlier gameplay and battle traces.
+
+ORTSDC1 version 11 adds BLEED2 before the expansion sprite IDs.
+Verify older state signatures using the old single frame and the
+original expansion boundary, then translate loaded IDs. Loading
+7ffd4f95 version 9 and pre-change version 10 archives succeeded.
+On AERO01 a version 9 save at engine tick 200 resumed through tick 600
+at random index 198. Versions 10 and 11 reached index 185. On AERO08
+versions 10 and 11 both reached index 162. Format compatibility does
+not imply historical simulation replay.

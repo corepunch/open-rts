@@ -7,7 +7,7 @@
  * tables, then link individually allocated mobjs. IDs preserve RTS references.
  * These versioned engine saves are deliberately distinct from retail saves. */
 
-enum { SAVE_VERSION = 10 };
+enum { SAVE_VERSION = 11 };
 
 typedef struct {
     char magic[8];
@@ -72,6 +72,11 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     return unit->native_type_id == DC_TYPE_HYYK || unit->special.guard_order <= DC_GUARD_ORDERED;
 }
 
+// the expansion images immediately followed the base set in each archive
+static int  sprite_boundary(uint32_t version)                                       {
+    return version == 1 ? SPR_ARTF : version < 7 ? SPR_SAWS : version < 8 ? NUM_DC_V7_SPRITES : NUM_DC_V10_SPRITES;
+}
+
 static bool save_signature(const char *path, uint32_t version, uint32_t *signature) {
     blob_t file;
     if (!W_ReadFile(path, &file)) return false;
@@ -105,6 +110,15 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
             legacy.frame_tics = NULL;
             state             = &legacy;
         }
+        if (version < 11 && i == S_ALIEN_RSCHIVE_STND) {
+            // the old single picture was RSCHHIVDIE0 in ALBU
+            legacy        = *state;
+            legacy.sprite = SPR_ALBU;
+            legacy.frame  = 40;
+            legacy.count  = 1;
+            legacy.tics   = -1;
+            state         = &legacy;
+        }
         int fields[] = {i, state->sprite, state->frame, state->count, state->tics,
                         state->nextstate, state->group};
         if (version < 10) {
@@ -115,10 +129,8 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
                 fields[2] = 35;
             }
         }
-        if (version == 1 && fields[1] >= SPR_VATO) {
-            fields[1] -= NUMSPRITES - SPR_ARTF;
-        } else if (version < 8 && fields[1] >= SPR_VATO) {
-            fields[1] -= NUMSPRITES - (version < 7 ? SPR_SAWS : NUM_DC_V7_SPRITES);
+        if (version < 11 && fields[1] >= SPR_VATO) {
+            fields[1] -= NUMSPRITES - sprite_boundary(version);
         }
         hash = (hash ^ checksum(fields, sizeof(fields))) * UINT32_C(16777619);
         for (int j = 0; j < P_StateFrames(state); ++j)
@@ -321,14 +333,17 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
         if (save.version == 1) {
             unit->trip_cell  = 0;
             unit->capturable = DC_CAPTURE_NONE;
-            if (unit->core.sprite_id >= SPR_ARTF) {
-                unit->core.sprite_id += NUMSPRITES - SPR_ARTF;
-            }
         }
-        if (save.version >= 2 && save.version < 8) {
-            int boundary = save.version < 7 ? SPR_SAWS : NUM_DC_V7_SPRITES;
+        if (save.version < 11) {
+            int boundary = sprite_boundary(save.version);
             if (unit->core.sprite_id >= boundary) {
                 unit->core.sprite_id += NUMSPRITES - boundary;
+            }
+            if (unit->core.state_id == S_ALIEN_RSCHIVE_STND) {
+                const state_t *state = &states[S_ALIEN_RSCHIVE_STND];
+                unit->core.sprite_id = state->sprite;
+                unit->core.frame     = state->frame;
+                unit->core.tics      = state->tics;
             }
         }
         if (save.version < 7 && unit->type_id != MT_DROPSHIP) {
