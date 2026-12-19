@@ -318,8 +318,7 @@ static void lan_tests(void) {
     puts("PASS: LAN discovery, game filtering, offer deduplication, join/host cancellation, rehost, lobby choice and chat, explicit launch, asynchronous map/slot agreement");
 }
 
-static void peer(int player, int players, const struct sockaddr_in *addresses,
-                 const struct sockaddr_in *proxies, testmode_t mode, int output) {
+static void peer(int player, int players, const struct sockaddr_in *addresses, const struct sockaddr_in *proxies, testmode_t mode, int output, int finish) {
     assert(SDL_Init(SDL_INIT_TIMER) == 0);
     char port[16], playerarg[8], hosts[MAXPLAYERS][64];
     snprintf(port, sizeof(port), "%d", ntohs(addresses[player].sin_port));
@@ -433,6 +432,7 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
         end = player == 2 ? 40 : 180;
     }
     bool trained = false;
+    bool damaged = false;
     uint64_t deadline = SDL_GetTicks64() + 45000;
     while (gametic < end && !neterror[0] && SDL_GetTicks64() < deadline) {
         if (model) {
@@ -449,7 +449,10 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
             int before = gametic;
             /* Peer 2 silently corrupts one building; the check must catch it and the
              * host's save must put both peers back on one timeline. */
-            if (IS_RESYNC(mode) && gametic == 25 && player == 1 && actors[0]->hp > 1) --actors[0]->hp;
+            if (IS_RESYNC(mode) && !damaged && gametic == 25 && player == 1 && actors[0]->hp > 1) {
+                --actors[0]->hp;
+                damaged = true;
+            }
             if (!rts_game_model_tick(model, RTS_TICK_MS)) break;
             if (netresyncs > result.resyncs) { result.resyncs = netresyncs; result.resync_tic = gametic; }
             if (gametic > before) result.hashes[before] = G_Consistency();
@@ -517,6 +520,22 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
             if (mode == HOSTED_MIXED) assert(trained && troops[p]);
         }
     }
+    if (IS_RESYNC(mode)) {
+        // keep the client serving retransmits until the host has recorded
+        // its final hash. An earlier quit triggers a separate AI handoff.
+        char ready = 1;
+        if (!player) {
+            assert(write(finish, &ready, sizeof ready) == sizeof ready);
+        } else {
+            assert(fcntl(finish, F_SETFL, O_NONBLOCK) == 0);
+            while (read(finish, &ready, sizeof ready) != sizeof ready) {
+                assert(errno == EAGAIN && SDL_GetTicks64() < deadline);
+                NetUpdate();
+                SDL_Delay(1);
+            }
+        }
+        close(finish);
+    }
     if (hosted && !player) {
         uint64_t until = SDL_GetTicks64() + 2000;
         bool waiting = true;
@@ -542,6 +561,10 @@ static void network_test(testmode_t mode, int players) {
     struct sockaddr_in addresses[MAXPLAYERS], proxies[2];
     int sockets[MAXPLAYERS], proxy[2] = {-1,-1}, pipes[MAXPLAYERS][2];
     pid_t children[MAXPLAYERS];
+    int   finish[2] = {-1, -1};
+    if (IS_RESYNC(mode)) {
+        assert(players == 2 && pipe(finish) == 0);
+    }
     for (int i = 0; i < players; ++i) {
         sockets[i] = bound_socket(&addresses[i]);
         assert(pipe(pipes[i]) == 0);
@@ -558,9 +581,16 @@ static void network_test(testmode_t mode, int players) {
                 close(pipes[p][0]); if (p != i) close(pipes[p][1]);
             }
             if (lossy) { close(proxy[0]); close(proxy[1]); }
-            peer(i, players, addresses, proxies, mode, pipes[i][1]);
+            if (IS_RESYNC(mode)) {
+                close(finish[i]);
+            }
+            peer(i, players, addresses, proxies, mode, pipes[i][1], IS_RESYNC(mode) ? finish[1 - i] : -1);
         }
         close(pipes[i][1]);
+    }
+    if (IS_RESYNC(mode)) {
+        close(finish[0]);
+        close(finish[1]);
     }
     bool finished[MAXPLAYERS] = {0};
     int remaining = players, sequence[2] = {0}, dropped = 0, duplicated = 0, reordered = 0;
