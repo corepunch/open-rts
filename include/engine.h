@@ -2996,8 +2996,6 @@ typedef struct AiGameInterface {
     /* Optional. The map's start locations, where enemy bases may stand;
      * fills up to cap and returns the count. Enables the doctrine's scout. */
     int  (*starts)(const level_t *map, fixed2_t *out, int cap);
-    /* true handles production for this tick, leaving wave timing independent */
-    bool (*production_tick)(struct AiContext *ctx, level_t *map, int owner);
     /* optional per-tic scenario program. True owns production and waves for this seat. */
     bool (*script)(struct AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 } AiGameInterface;

@@ -1,0 +1,499 @@
+#include "dc_local.h"
+#include "info.h"
+
+/* EXP 0x468d78 runs capture, defense, two attack groups, then reconnaissance.
+ * Transient pointers are reconstructed on each owner turn, never archived. */
+typedef struct {
+    AiContext        *ai;
+    level_t          *map;
+    const dc_zones_t *zones;
+    dc_army_t        *army;
+    int               owner;
+    mobj_t           *units[DC_MAX_TROOPS];
+    dc_influence_t    intel[DC_ZONES];
+    int               roster[DC_TASKS][DC_AI_CLASSES];
+    int               counts[DC_ATTACK_GROUPS + DC_GUARD_GROUPS][DC_AI_CLASSES];
+    int               sizes[DC_ATTACK_GROUPS + DC_GUARD_GROUPS];
+} Turn;
+
+enum {
+    ASSAULT_SHARE = 192,
+    SHARE_SCALE   = 256,
+    DEFENSE_START = DC_ATTACK_GROUPS,
+    SCOUT_RATIO   = 4,
+    FRONTIER      = 3,
+    STOP_LIMIT    = 60,
+    DEPLOY_DELAY  = 3,
+    CAPTURE_LIMIT = 11,
+    MEDIC_SLOT    = 7,
+    OTHER_SLOT    = 8,
+};
+
+static int      classify(const mobj_t *unit)                                                            {
+    unsigned type = unit->native_type_id;
+    if (unit->traits & MF_HARVESTER) {
+        return DC_TYPE_EXPLOITER;
+    }
+    if (type < DC_TYPE_EXO_CENTER) {
+        return type % DC_TYPE_GRAY;
+    }
+    if (type == DC_TYPE_MEDI_CRAFT || type == DC_TYPE_ZISP) {
+        return MEDIC_SLOT;
+    }
+    return OTHER_SLOT;
+}
+
+static int      choose(const Turn *t, int task, int slot)                                               {
+    int first   = task == DC_ATTACK ? 0 : DEFENSE_START;
+    int end     = task == DC_ATTACK ? DC_ATTACK_GROUPS : DEFENSE_START + DC_GUARD_GROUPS;
+    int best    = first;
+    int minimum = INT_MAX;
+    for (int i = first; i < end; ++i) {
+        int n = i - first;
+        if (task == DC_DEFEND && !t->army->defense[n].destination) {
+            continue;
+        }
+        // attack_choose_minor 0x47ad3b and defend_choose_minor 0x47b618
+        int factor = task == DC_DEFEND ? (n ? 2 : 1) : (n + 1) * (t->army->attack[n].status == DC_REGROUP ? 1 : 4);
+        int score  = t->counts[i][slot] * factor;
+        if (score < minimum || (score == minimum && t->sizes[i] < t->sizes[best])) {
+            best    = i;
+            minimum = score;
+        }
+    }
+    return best - first;
+}
+
+static void     account(Turn *t, const dc_member_t *m)                                                  {
+    ++t->roster[m->task][m->slot];
+    if (m->task == DC_ATTACK || m->task == DC_DEFEND) {
+        int group = m->group + (m->task == DC_DEFEND ? DEFENSE_START : 0);
+        ++t->counts[group][m->slot];
+        ++t->sizes[group];
+    }
+}
+
+/* EXP ai_allocate_found_resources 0x478a46. Keep assignments through
+ * casualties, reinforcements, alliances and changes in thinker order. */
+static void     allocate(Turn *t, mobj_t *const *units, int count)                                      {
+    dc_army_t *a = t->army;
+    int        n = 0;
+    for (int i = 0; i < count && n < DC_MAX_TROOPS; ++i) {
+        mobj_t *u = units[i];
+        if (u->remove || u->hp <= 0 || u->owner != t->owner || u->waypoints.count || u->capturable || P_MobjIsHidden(u) || (u->traits & (MF_MISSILE | MF_NOBLOCKMAP)) || (!(u->traits & MF_HARVESTER) && !(u->traits & MF_MOBILE))) {
+            continue;
+        }
+        if (!(u->traits & (MF_ATTACK | MF_HARVESTER)) && classify(u) == OTHER_SLOT) {
+            continue;
+        }
+        t->units[n++] = u;
+    }
+    int kept = 0;
+    for (int i = 0; i < a->count; ++i) {
+        dc_member_t m = a->members[i];
+        for (int j = kept; j < n; ++j) {
+            mobj_t *u = t->units[j];
+            if (u->id != m.id || classify(u) != m.slot || (m.task == DC_DEFEND && !a->defense[m.group].destination)) {
+                continue;
+            }
+            t->units[j]    = t->units[kept];
+            t->units[kept] = u;
+            ivec2_t pos    = DC_OccupiedPosition(u);
+            if (m.x != pos.x || m.y != pos.y) {
+                m.x       = pos.x;
+                m.y       = pos.y;
+                m.stopped = 0;
+            } else if (m.stopped < STOP_LIMIT) {
+                ++m.stopped;
+            }
+            a->members[kept++] = m;
+            account(t, &m);
+            break;
+        }
+    }
+    if (kept < a->count) {
+        memset(a->members + kept, 0, (a->count - kept) * sizeof(*a->members));
+    }
+    a->count = n;
+    int  scout = t->roster[DC_SCOUT][DC_TYPE_TROOPER];
+    int  army  = t->roster[DC_ATTACK][DC_TYPE_TROOPER] + t->roster[DC_DEFEND][DC_TYPE_TROOPER];
+    int  id    = DC_PlayerRace(t->owner) == DC_RACE_GRAY ? DC_UI_ORTU : DC_UI_OSPREY;
+    bool air   = G_ModelProductAvailable(NULL, t->owner, G_ModelProductByUIId(NULL, id));
+    for (int j = kept; j < n; ++j) {
+        mobj_t *u = t->units[j];
+        int     slot = classify(u);
+        int     task = DC_DEFEND;
+        if (slot == DC_TYPE_EXPLOITER) {
+            task = DC_CAPTURE;
+        } else if (t->ai->features & AI_FEATURE_ATTACK) {
+            if (slot == DC_TYPE_OSPREY || (slot == DC_TYPE_TROOPER && !air && scout * SCOUT_RATIO <= army)) {
+                task = DC_SCOUT;
+            } else if (slot != DC_TYPE_FIRESTORM && (SHARE_SCALE - ASSAULT_SHARE) * t->roster[DC_ATTACK][slot] < ASSAULT_SHARE * t->roster[DC_DEFEND][slot]) {
+                task = DC_ATTACK;
+            }
+        }
+        int     group = task == DC_ATTACK || task == DC_DEFEND ? choose(t, task, slot) : 0;
+        ivec2_t cell  = DC_OccupiedPosition(u);
+        a->members[j] = (dc_member_t){.id = u->id, .task = task, .group = group, .x = cell.x, .y = cell.y, .slot = slot};
+        account(t, &a->members[j]);
+    }
+}
+
+static fixed2_t center(const dc_zones_t *zones, int zone)                                               {
+    return fixed2_cell_center((ivec2_t){zones->x[zone], zones->y[zone]});
+}
+
+/* EXP capture_handle 0x47b8bd reserves a zone per worker. Only one
+ * waiting worker gets a new destination on a given owner turn. */
+static void     capture(Turn *t)                                                                        {
+    bool taken[DC_ZONES] = {0};
+    int  waiting         = -1;
+    for (int i = 0; i < t->army->count; ++i) {
+        dc_member_t *m = &t->army->members[i];
+        if (m->task != DC_CAPTURE) {
+            continue;
+        }
+        mobj_t *unit = t->units[i];
+        if (unit->harvest.phase == HARVEST_PHASE_NONE) {
+            waiting  = i;
+            m->order = 0;
+        } else if ((unsigned)unit->harvest.target < (unsigned)t->map->resource_vent_count) {
+            int zone = DC_ZoneAt(t->zones, t->map, t->map->resource_vents[unit->harvest.target].cell);
+            int home = t->army->defense[0].destination;
+            if (unit->harvest.phase != HARVEST_PHASE_MINING && m->stopped < CAPTURE_LIMIT && DC_RouteThreat(t->zones, t->intel, t->owner, home, zone) > 0) {
+                if (P_MoveUnitTo(t->map, unit, center(t->zones, home))) {
+                    unit->harvest.phase  = HARVEST_PHASE_NONE;
+                    unit->harvest.target = -1;
+                    unit->harvest.base   = NULL;
+                    m->order             = 0;
+                    continue;
+                }
+            }
+            m->order    = zone;
+            taken[zone] = true;
+        }
+    }
+    if (waiting < 0) {
+        return;
+    }
+    mobj_t *worker = t->units[waiting];
+    int     best   = -1;
+    int     dest   = 0;
+    for (int i = 0; i < t->map->resource_vent_count; ++i) {
+        const resourcevent_t *vent = &t->map->resource_vents[i];
+        if (!P_VentOpenTo(t->map, vent, worker)) {
+            continue;
+        }
+        int zone = DC_ZoneAt(t->zones, t->map, vent->cell);
+        if (!zone || taken[zone] || t->zones->distance[t->owner][zone] >= t->zones->distance[t->owner][dest]) {
+            continue;
+        }
+        int start = DC_ZoneAt(t->zones, t->map, DC_OccupiedPosition(worker));
+        if (DC_RouteThreat(t->zones, t->intel, t->owner, start, zone) == 0) {
+            best = i;
+            dest = zone;
+        }
+    }
+    if (best >= 0 && P_HarvestUnitTo(t->map, worker, t->map->resource_vents[best].attachment)) {
+        t->army->members[waiting].order = dest;
+        ++t->ai->teams[t->owner].stats.harvest_orders;
+        P_AiEmit(t->ai, AI_EVENT_HARVEST_ASSIGNED, t->owner, best);
+    }
+}
+
+/* EXP 0x47b2bb patrols near home on one draw in sixteen, then adds
+ * or removes defense groups as the capture roster changes. */
+static void     defend(Turn *t)                                                                         {
+    dc_group_t *groups = t->army->defense;
+    if (!(P_DC_Random() & 15)) {
+        int divisor = 1;
+        for (int z = 1; z < DC_ZONES - 1; ++z) {
+            if (t->zones->distance[t->owner][z] < 2 && P_DC_Random() % divisor == 0) {
+                groups[0].destination = z;
+                ++divisor;
+            }
+        }
+    }
+    bool protect[DC_ZONES] = {0};
+    for (int i = 0; i < t->army->count; ++i) {
+        const dc_member_t *m = &t->army->members[i];
+        if (m->task == DC_CAPTURE && m->order) {
+            protect[m->order] = true;
+        }
+    }
+    for (int i = 1; i < DC_GUARD_GROUPS; ++i) {
+        if (!protect[groups[i].destination]) {
+            groups[i] = (dc_group_t){0};
+        }
+        protect[groups[i].destination] = false;
+    }
+    int free_group = 1;
+    for (int z = 1; z < DC_ZONES; ++z) {
+        if (!protect[z]) {
+            continue;
+        }
+        while (free_group < DC_GUARD_GROUPS && groups[free_group].destination) {
+            ++free_group;
+        }
+        if (free_group == DC_GUARD_GROUPS) {
+            break;
+        }
+        groups[free_group++] = (dc_group_t){.zone = groups[0].zone, .destination = z};
+    }
+}
+
+/* EXP 0x47a3b3. The first highest score wins. No unobserved actor
+ * position is consulted by the target or route search. */
+static int      target_zone(const Turn *t, int start, int strength, int frontier, const bool *claimed)  {
+    int target = 0;
+    int best   = 0;
+    for (int z = 1; z < DC_ZONES; ++z) {
+        const dc_influence_t *intel    = &t->intel[z];
+        int                   distance = t->zones->distance[t->owner][z];
+        if (claimed[z] || (!intel->force && !intel->conflict && !intel->unarmed && !t->zones->links[z])) {
+            continue;
+        }
+        if (distance > frontier && !intel->unarmed) {
+            continue;
+        }
+        int threat = DC_RouteThreat(t->zones, t->intel, t->owner, start, z);
+        if (threat < 0) {
+            continue;
+        }
+        int weight = distance <= frontier && (threat || intel->conflict) ? frontier + 1 - distance : 0;
+        if (intel->unarmed) {
+            weight += frontier / 2;
+        }
+        int score = weight * strength / (threat ? threat : 1);
+        if (score > best) {
+            target = z;
+            best   = score;
+        }
+    }
+    return target;
+}
+
+static void     attack(Turn *t)                                                                         {
+    int  frontier          = 0;
+    bool claimed[DC_ZONES] = {0};
+    int  guards[DC_ZONES]  = {0};
+    for (int i = 0; i < DC_GUARD_GROUPS; ++i) {
+        unsigned z = t->army->defense[i].destination;
+        if (z) {
+            int distance = t->zones->distance[t->owner][z];
+            if (distance > frontier) {
+                frontier = distance;
+            }
+        }
+    }
+    frontier += FRONTIER;
+    for (int i = 0; i < DC_ATTACK_GROUPS; ++i) {
+        dc_group_t *g = &t->army->attack[i];
+        if (g->status == DC_ADVANCE) {
+            claimed[g->destination] = true;
+        } else if (g->status == DC_STATION) {
+            ++guards[g->destination];
+        }
+    }
+    for (int i = 0; i < DC_ATTACK_GROUPS; ++i) {
+        dc_group_t *g        = &t->army->attack[i];
+        int         strength = DC_ArmyStrength(t->counts[i]);
+        int         dest     = g->destination;
+        if (g->status == DC_ADVANCE) {
+            int threat = DC_RouteThreat(t->zones, t->intel, t->owner, g->zone, dest);
+            if (threat < 0 || (!threat && !t->intel[dest].conflict && !t->intel[dest].unarmed) || strength * 2 <= threat) {
+                g->status = DC_CHOOSE;
+            }
+            continue;
+        }
+        int target = strength ? target_zone(t, g->zone, strength, frontier, claimed) : 0;
+        if (target) {
+            claimed[target] = true;
+            g->status       = DC_ADVANCE;
+            g->destination  = target;
+            ++t->ai->teams[t->owner].stats.waves;
+            t->ai->teams[t->owner].stats.wave_units += t->sizes[i];
+            P_AiEmit(t->ai, AI_EVENT_WAVE_LAUNCHED, t->owner, t->sizes[i]);
+        } else if (g->status == DC_CHOOSE) {
+            int distance = INT_MAX;
+            int minimum  = INT_MAX;
+            for (int j = 0; j < DC_GUARD_GROUPS; ++j) {
+                unsigned z = t->army->defense[j].destination;
+                int      d = DC_ZoneDistance(t->zones, g->zone, z);
+                if (d < UINT8_MAX && (guards[z] < minimum || (guards[z] == minimum && d < distance))) {
+                    minimum        = guards[z];
+                    distance       = d;
+                    g->destination = z;
+                }
+            }
+            ++guards[g->destination];
+            g->status = DC_STATION;
+        }
+    }
+}
+
+/* EXP 0x4867cd lets late arrivals catch up while joined troops wait
+ * for each other. Stragglers eventually stop holding up the column. */
+static void     march(Turn *t, int task, int index, dc_group_t *group)                                  {
+    if (!group->destination || !group->zone) {
+        return;
+    }
+    bool wait = false;
+    int  size = 0;
+    for (int i = 0; i < t->army->count; ++i) {
+        dc_member_t *m = &t->army->members[i];
+        if (m->task != task || m->group != index) {
+            continue;
+        }
+        mobj_t *unit     = t->units[i];
+        int     zone     = DC_ZoneAt(t->zones, t->map, DC_OccupiedPosition(unit));
+        int     distance = DC_ZoneDistance(t->zones, zone, group->zone);
+        if (m->slot == DC_TYPE_FIRESTORM && distance < 3 && m->stopped > DEPLOY_DELAY && P_Deploy(unit)) {
+            continue;
+        }
+        if (distance < 4) {
+            m->joined = 1;
+        } else if (m->joined && m->stopped < STOP_LIMIT) {
+            wait = true;
+        }
+        ++size;
+    }
+    if (!size) {
+        return;
+    }
+    if (!wait && group->zone != group->destination) {
+        int next = t->zones->file.bytes[group->zone * DC_ZONES + group->destination];
+        if (next && next != group->zone) {
+            group->zone = next;
+        }
+    }
+    int rallied = 0;
+    for (int i = 0; i < t->army->count; ++i) {
+        dc_member_t *m = &t->army->members[i];
+        if (m->task != task || m->group != index) {
+            continue;
+        }
+        mobj_t *unit = t->units[i];
+        if (unit->attack.target || unit->waypoints.count || !(unit->traits & MF_MOBILE)) {
+            continue;
+        }
+        ivec2_t cell = DC_OccupiedPosition(unit);
+        int     zone = DC_ZoneAt(t->zones, t->map, cell);
+        if (task == DC_DEFEND && t->intel[zone].conflict) {
+            ++rallied;
+        }
+        if (m->order == group->zone || (wait && DC_ZoneDistance(t->zones, zone, group->zone) < 4)) {
+            continue;
+        }
+        if (P_MoveUnitTo(t->map, unit, center(t->zones, group->zone))) {
+            // EXP 0x486b00 and 0x486b22 use move-only to rejoin a waiting group.
+            unit->move_only = wait && m->joined;
+            m->order        = group->zone;
+        }
+    }
+    if (rallied) {
+        ++t->ai->teams[t->owner].stats.defense_rallies;
+        P_AiEmit(t->ai, AI_EVENT_DEFENSE_RALLY, t->owner, rallied);
+    }
+}
+
+static void     scout(Turn *t)                                                                          {
+    for (int i = 0; i < t->army->count; ++i) {
+        dc_member_t *m = &t->army->members[i];
+        mobj_t      *u = t->units[i];
+        if (m->task != DC_SCOUT || u->attack.target || P_HasMoveOrder(u)) {
+            continue;
+        }
+        enum { DRAW_COUNT = 256, VENT_DRAW = 4, BORDER = 5 };
+        ivec2_t goal = {-1, -1};
+        if (!(P_DC_Random() & 1)) {
+            int best = 0;
+            for (int z = 1; z < DC_ZONES; ++z) {
+                const dc_influence_t *intel = &t->intel[z];
+                int value = (intel->team == t->owner ? 0 : intel->force) - intel->flying + !!intel->unarmed;
+                if (value <= best || intel->air) {
+                    continue;
+                }
+                bool unsafe = false;
+                for (int j = 0; j < t->zones->links[z] && !unsafe; ++j) {
+                    int n = t->zones->neighbors[z][j];
+                    unsafe = t->intel[n].air != 0;
+                    for (int k = 0; k < t->zones->links[n] && !unsafe; ++k) {
+                        unsafe = t->intel[t->zones->neighbors[n][k]].air != 0;
+                    }
+                }
+                if (!unsafe) {
+                    goal = (ivec2_t){t->zones->x[z], t->zones->y[z]};
+                    best = value;
+                }
+            }
+        }
+        if (goal.x < 0 && !(P_DC_Random() % VENT_DRAW)) {
+            unsigned samples = 0;
+            for (int j = 0; j < t->map->resource_vent_count; ++j) {
+                const resourcevent_t *vent = &t->map->resource_vents[j];
+                if (vent->active && P_DC_Random() % DRAW_COUNT < DRAW_COUNT / ++samples) {
+                    goal = vent->cell;
+                }
+            }
+        }
+        int height = t->map->height > BORDER ? t->map->height - BORDER : t->map->height;
+        for (int j = 0; goal.x < 0 && j < DRAW_COUNT / 2; ++j) {
+            int x = P_DC_Random() % t->map->width;
+            int y = P_DC_Random() % height;
+            if (t->zones->file.bytes[DC_ROUTE_BYTES + L_Index(t->map, x, y)]) {
+                goal = (ivec2_t){x, y};
+            }
+        }
+        if (goal.x >= 0 && P_MoveUnitTo(t->map, u, fixed2_cell_center(goal))) {
+            u->move_only = m->slot == DC_TYPE_OSPREY;
+            ++t->ai->teams[t->owner].stats.scouts;
+            P_AiEmit(t->ai, AI_EVENT_SCOUT, t->owner, u->id);
+        }
+    }
+}
+
+void            DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count) {
+    Turn t = {.ai = ctx, .map = map, .zones = DC_Zones(map), .army = DC_Army(map, owner), .owner = owner};
+    if (!t.zones || !t.army) {
+        if (ctx->features & AI_FEATURE_PRODUCTION) {
+            DC_KrustyPurchase(ctx, map, owner);
+        }
+        return;
+    }
+    if (!t.army->defense[0].zone) {
+        int home = 1;
+        while (home < DC_ZONES && t.zones->distance[owner][home] > 2) {
+            ++home;
+        }
+        if (home == DC_ZONES) {
+            return;
+        }
+        t.army->defense[0] = (dc_group_t){.zone = home, .destination = home};
+        for (int i = 0; i < DC_ATTACK_GROUPS; ++i) {
+            t.army->attack[i] = (dc_group_t){.zone = home, .destination = home, .status = DC_CHOOSE};
+        }
+    }
+    DC_ObserveZones(t.zones, t.intel, t.army, owner, units, count);
+    allocate(&t, units, count);
+    if (ctx->features & AI_FEATURE_PRODUCTION) {
+        DC_KrustyPurchase(ctx, map, owner);
+    }
+    if (ctx->features & AI_FEATURE_ECONOMY) {
+        capture(&t);
+    }
+    if (ctx->features & AI_FEATURE_DEFENSE) {
+        defend(&t);
+        for (int i = 0; i < DC_GUARD_GROUPS; ++i) {
+            march(&t, DC_DEFEND, i, &t.army->defense[i]);
+        }
+    }
+    if (ctx->features & AI_FEATURE_ATTACK) {
+        attack(&t);
+        for (int i = 0; i < DC_ATTACK_GROUPS; ++i) {
+            march(&t, DC_ATTACK, i, &t.army->attack[i]);
+        }
+        scout(&t);
+    }
+    DC_ArmyChanged(map, owner);
+}

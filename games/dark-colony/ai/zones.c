@@ -1,0 +1,268 @@
+#include "dc_local.h"
+#include "gamestat.h"
+#include "info.h"
+
+/* EXP 0x47849a builds the station grid once. The second PTH section uses
+ * simulation rows. Its zero family is impassable even on otherwise clear ground. */
+uint8_t     DC_ZoneAt(const dc_zones_t *zones, const level_t *map, ivec2_t cell)                                                         {
+    if (!zones || !L_Contains(map, cell.x, cell.y)) {
+        return 0;
+    }
+    const uint8_t *cells = zones->file.bytes + DC_ROUTE_BYTES;
+    int            index = L_Index(map, cell.x, cell.y);
+    if (cells[index]) {
+        return cells[index];
+    }
+    // a city, aircraft or deposit can cover blocked cells
+    for (int r = 1; r < map->width || r < map->height; ++r) {
+        for (int y = cell.y - r; y <= cell.y + r; ++y) {
+            for (int x = cell.x - r; x <= cell.x + r; ++x) {
+                if (y != cell.y - r && y != cell.y + r && x == cell.x - r + 1) {
+                    x = cell.x + r;
+                }
+                if (L_Contains(map, x, y) && cells[L_Index(map, x, y)]) {
+                    return cells[L_Index(map, x, y)];
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+void        DC_BuildZones(dc_zones_t *zones, const level_t *map, const ivec2_t *starts)                                                  {
+    const uint8_t *cells            = zones->file.bytes + DC_ROUTE_BYTES;
+    unsigned       size[DC_ZONES]   = {0};
+    unsigned       sum_x[DC_ZONES]  = {0};
+    unsigned       sum_y[DC_ZONES]  = {0};
+    unsigned       radius[DC_ZONES] = {0};
+    for (int i = 0; i < map->width * map->height; ++i) {
+        unsigned zone = cells[i];
+        ++size[zone];
+        sum_x[zone] += i % map->width;
+        sum_y[zone] += i / map->width;
+    }
+    for (int zone = 1; zone < DC_ZONES; ++zone) {
+        if (!size[zone]) {
+            continue;
+        }
+        sum_x[zone] /= size[zone];
+        sum_y[zone] /= size[zone];
+        radius[zone] = UINT_MAX;
+        for (int dest = 1; dest < DC_ZONES; ++dest) {
+            if (dest != zone && size[dest] && zones->file.bytes[zone * DC_ZONES + dest] == dest && zones->links[zone] < DC_LINKS) {
+                zones->neighbors[zone][zones->links[zone]++] = dest;
+            }
+        }
+    }
+    // minimizing square radius in row order is the retail expanding square,
+    // including the Y then X tie break, with a single pass over the cells.
+    for (int i = 0; i < map->width * map->height; ++i) {
+        int zone = cells[i];
+        if (!zone) {
+            continue;
+        }
+        ivec2_t  cell = L_Cell(map, i);
+        unsigned dx   = abs(cell.x - (int)sum_x[zone]);
+        unsigned dy   = abs(cell.y - (int)sum_y[zone]);
+        unsigned r    = dx > dy ? dx : dy;
+        if (r < radius[zone]) {
+            radius[zone]   = r;
+            zones->x[zone] = cell.x;
+            zones->y[zone] = cell.y;
+        }
+    }
+    memset(zones->distance, UINT8_MAX, sizeof(zones->distance));
+    for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
+        uint8_t  queue[DC_ZONES];
+        uint8_t *dist = zones->distance[owner];
+        int      tail = 0;
+        int      home = DC_ZoneAt(zones, map, starts[owner]);
+        if (!home) {
+            continue;
+        }
+        dist[home]    = 0;
+        queue[tail++] = home;
+        for (int i = 0; i < tail; ++i) {
+            int from = queue[i];
+            for (int j = 0; j < zones->links[from]; ++j) {
+                int next = zones->neighbors[from][j];
+                if (dist[next] == UINT8_MAX) {
+                    dist[next]    = dist[from] + 1;
+                    queue[tail++] = next;
+                }
+            }
+        }
+    }
+}
+
+/* EXP krusty_get_distance 0x46842c. Reject broken paths and loops in
+ * external maps instead of indexing the path table past its end. */
+int         DC_ZoneDistance(const dc_zones_t *zones, int start, int end)                                                                 {
+    for (int i = 0; start && end && i < DC_ZONES; ++i) {
+        if (start == end) {
+            return i;
+        }
+        start = zones->file.bytes[start * DC_ZONES + end];
+    }
+    return UINT8_MAX;
+}
+
+/* EXP 0x479b42 expands the path twice after marking its immediate
+ * neighbors. Count the remaining hostile force in each zone only once. */
+int         DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end)                          {
+    enum { RINGS = 3 };
+    bool    seen[DC_ZONES] = {0};
+    uint8_t near[DC_ZONES];
+    int     count          = 0;
+    for (int z = start; ; z = zones->file.bytes[z * DC_ZONES + end]) {
+        if (!z || seen[z]) {
+            return -1;
+        }
+        seen[z]       = true;
+        near[count++] = z;
+        if (z == end) {
+            break;
+        }
+    }
+    int head = 0;
+    for (int ring = 0; ring < RINGS; ++ring) {
+        int limit = count;
+        while (head < limit) {
+            int z = near[head++];
+            for (int i = 0; i < zones->links[z]; ++i) {
+                int n = zones->neighbors[z][i];
+                if (!seen[n]) {
+                    seen[n]       = true;
+                    near[count++] = n;
+                }
+            }
+        }
+    }
+    int threat = 0;
+    for (int i = 0; i < count; ++i) {
+        const dc_influence_t *area = &intel[near[i]];
+        if (area->team != owner) {
+            threat += area->force;
+        }
+    }
+    return threat;
+}
+
+/* EXP 0x47a21d multiplies before division and uses the class slot,
+ * not the faction-specific type, for the attacking group's roster. */
+static int  strength(int type, int count, int *air)                                                                                      {
+    int gun = type < GAMESTAT_UNIT_COUNT ? dc_gamestat_units[type].values[GAMESTAT_UNIT_WEAPON0] : DC_CouncilWeapon(type);
+    if (gun < 0) {
+        return -1;
+    }
+    int armor = type < GAMESTAT_UNIT_COUNT ? dc_gamestat_units[type].values[GAMESTAT_UNIT_FLY] : actor_type_by_id(DC_CouncilActor(type))->armor_class;
+    if ((unsigned)armor >= GAMESTAT_MBULLET_COLS) {
+        return 0;
+    }
+    for (int i = 0; i < GAMESTAT_WEAPON_COUNT; ++i) {
+        const DcGamestatWeapon *weapon = &dc_gamestat_weapons[i];
+        if (weapon->id == gun && (unsigned)weapon->weapon_class < GAMESTAT_MBULLET_ROWS) {
+            int factor = dc_gamestat_mbullet.values[weapon->weapon_class][1];
+            int target = armor == DC_ARMOR_AIR ? 50 : dc_gamestat_mbullet.values[1][armor];
+            if (air) {
+                *air = dc_gamestat_mbullet.values[weapon->weapon_class][DC_ARMOR_AIR];
+            }
+            return target ? count * factor * 25 / target : 0;
+        }
+    }
+    return 0;
+}
+
+int         DC_ArmyStrength(const int *counts)                                                                                           {
+    int total = 0;
+    for (int slot = 0; slot < DC_AI_CLASSES; ++slot) {
+        if (counts[slot]) {
+            int value = strength(slot, counts[slot], NULL);
+            if (value > 0) {
+                total += value;
+            }
+        }
+    }
+    return total;
+}
+
+static void observe(dc_influence_t *area, int type, int team, int owner)                                                                 {
+    int air   = 0;
+    int value = strength(type, 1, &air);
+    if (value < 0) {
+        if (team != owner && area->unarmed < UINT8_MAX && (type >= GAMESTAT_UNIT_COUNT || dc_gamestat_units[type].values[GAMESTAT_UNIT_FLY] != DC_ARMOR_IMMUNE)) {
+            ++area->unarmed;
+        }
+        return;
+    }
+    if (team != owner) {
+        area->air += air;
+        if (type < GAMESTAT_UNIT_COUNT && dc_gamestat_units[type].values[GAMESTAT_UNIT_FLY] == DC_ARMOR_AIR) {
+            area->flying += value;
+        }
+    }
+    if (value > 0) {
+        if (area->force && team != area->team) {
+            area->conflict = true;
+            if (area->force > value) {
+                area->force -= value;
+                return;
+            }
+            value -= area->force;
+            area->force = 0;
+        }
+        area->team   = team;
+        area->force += value;
+    }
+}
+
+/* last sighting per original object slot at KAI+0x1202. Use stable
+ * open-rts IDs because the thinker list compacts when an actor dies. */
+void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_army_t *army, int owner, mobj_t *const *units, int count) {
+    const mobj_t eye  = {.owner = owner, .team = owner};
+    uint32_t     seen = level.sight.allies[owner];
+    int          kept = 0;
+    for (int i = 0; i < army->sightings; ++i) {
+        dc_contact_t c = army->contacts[i];
+        if (!L_Contains(&level, c.x, c.y) || !level.sight.cells || (level.sight.cells[L_Index(&level, c.x, c.y)] & seen) || (level.peace[owner] & (DC_PLAYER_SIGHT >> c.team))) {
+            continue;
+        }
+        army->contacts[kept++] = c;
+    }
+    memset(army->contacts + kept, 0, (army->sightings - kept) * sizeof(*army->contacts));
+    army->sightings = kept;
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *u = units[i];
+        if (u->remove || u->hp <= 0 || u->team >= DC_PLAYER_COUNT || u->native_type_id >= DC_TYPE_COUNCIL_COUNT || (u->traits & (MF_MISSILE | MF_NOBLOCKMAP)) || P_MobjIsHidden(u)) {
+            continue;
+        }
+        int type = u->native_type_id;
+        if (u->team != owner && ((level.peace[owner] & (DC_PLAYER_SIGHT >> u->team)) || !P_VisibleTo(&eye, u))) {
+            continue;
+        }
+        ivec2_t cell = DC_OccupiedPosition(u);
+        if (!L_Contains(&level, cell.x, cell.y)) {
+            continue;
+        }
+        if (u->team == owner) {
+            observe(&intel[DC_ZoneAt(zones, &level, cell)], type, owner, owner);
+            continue;
+        }
+        int j = 0;
+        while (j < kept && army->contacts[j].id != u->id) {
+            ++j;
+        }
+        if (j == kept) {
+            if (army->sightings == MAX_OBJECTS) {
+                continue;
+            }
+            j = army->sightings++;
+        }
+        army->contacts[j] = (dc_contact_t){u->id, cell.x, cell.y, type, u->team};
+    }
+    for (int i = 0; i < army->sightings; ++i) {
+        const dc_contact_t *c    = &army->contacts[i];
+        ivec2_t             cell = {c->x, c->y};
+        observe(&intel[DC_ZoneAt(zones, &level, cell)], c->type, c->team, owner);
+    }
+}

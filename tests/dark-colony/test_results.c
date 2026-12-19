@@ -61,7 +61,7 @@ static bool starts_with(const char *text, const char *prefix) {
  * nearby experience and carry a promotion through a real level load. */
 static int  career_progression(void) {
     const char *map = "SCENARIO/HUMAN/HUMAN01.MAP";
-    DC_NextCareer(map, (dc_career_t){.kills = 65, .experience = 9, .krusty = 1});
+    DC_NextCareer(map, (dc_career_t){.kills = 65, .experience = 9});
     CHECK(load(map));
     for (int tick = 0; tick < 12 * RTS_TICRATE; ++tick) {
         CHECK(rts_game_model_tick(model, RTS_TICK_MS));
@@ -74,7 +74,7 @@ static int  career_progression(void) {
             break;
         }
     }
-    CHECK(commander && DC_KrustyEconomy(&level));
+    CHECK(commander);
     mobj_t victim  = {.native_type_id = DC_TYPE_GRAY, .team = 1, .core.position = commander->core.position};
     mobj_t trooper = {.team = DC_TEAM_PLAYER};
     G_UnitKilled(&victim, &trooper);
@@ -93,7 +93,7 @@ static int  career_progression(void) {
     CHECK(DC_CommanderType(1, DC_TYPE_GRAY_COMMANDER) == DC_TYPE_GRAY_COMMANDER);
     CHECK(DC_Debrief(true, 9).rank == 2);
     CHECK(load(map));
-    CHECK(!DC_Debrief(false, 0).rank && !DC_KrustyEconomy(&level));
+    CHECK(!DC_Debrief(false, 0).rank);
     return 0;
 }
 

@@ -283,20 +283,6 @@ int main(int argc, char **argv) {
     for (int race = 0; race < 2; ++race) {
         key(&app, SDLK_RETURN, false); /* New Campaign. */
         click(&app, race ? 390 : 230, 35);
-        menuitem_t *economy = NULL;
-        for (int i = 0; i < currentmenu->numitems; ++i) {
-            menuitem_t *button = &currentmenu->items[i];
-            if (button->visible && button->kind == MI_BUTTON && irect_contains(button->rect, (ivec2_t){330, 445})) {
-                economy = button;
-            }
-        }
-        CHECK(economy);
-        char initial[128];
-        snprintf(initial, sizeof(initial), "%.127s", economy->text);
-        click(&app, 330, 445);
-        CHECK(strcmp(initial, economy->text));
-        click(&app, 330, 445);
-        CHECK(!strcmp(initial, economy->text));
         click(&app, 220, 312);
         SDL_Event text = {.type = SDL_TEXTINPUT};
         strcpy(text.text.text, "COMMANDER");
