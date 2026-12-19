@@ -681,6 +681,8 @@ load_level:
         }
     }
     uint64_t check_started = I_GetTicks64();
+    int      check_resyncs = netresyncs;
+    int      check_base    = 0;
     const char *record_map = map_name;
 #ifdef RTS_MODULE_WARCRAFT_2
     record_map = M_FileName(map_name);
@@ -928,7 +930,14 @@ load_level:
                    consoleplayer + 1, gametic, G_Consistency());
             app.running = false;
         }
-        if (check_tics && I_GetTicks64() - check_started > (uint64_t)check_tics * 1000 / RTS_TICRATE + 30000) {
+        /* a full peer timeout can consume the whole diagnostic grace
+         * period. Measure the remaining run from the confirmed restart. */
+        if (check_tics && check_resyncs != netresyncs) {
+            check_started = I_GetTicks64();
+            check_resyncs = netresyncs;
+            check_base    = gametic;
+        }
+        if (check_tics && I_GetTicks64() - check_started > (uint64_t)(check_tics - check_base) * 100000 / (RTS_TICRATE * game_speed) + 30000) {
             snprintf(neterror, sizeof(neterror), "Network check timed out at tic %d", gametic);
             I_DriverLog("%s\n", neterror);
             app.running = false;
@@ -968,6 +977,7 @@ load_level:
     /* Let bounded-check clients consume the final commands and quit before
      * shutting down their relay. No further simulation tics run here. */
     if (check_tics && gametic == check_tics && netgame && !consoleplayer && !I_NetJoining()) {
+        D_SetNetResync(NULL);
         uint64_t until = I_GetTicks64() + 2000;
         bool waiting = true;
         while (waiting && !neterror[0] && I_GetTicks64() < until) {

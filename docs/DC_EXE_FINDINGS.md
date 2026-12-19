@@ -9238,3 +9238,34 @@ Run test_ai_skirmish, test_vent_states, test_campaign, test_hud and
 test_menu_actions. They cover the guard draws, route choice, delayed
 docking, ALIEN09's twelve-entry countdown, navigation and history
 restore. test_campaign without --play covers the first 25 routes.
+
+### Disconnect, prediction and takeover
+
+**Confirmed.** Base 0x41c5dc and EXP disconnect 0x429011 store AI
+descriptor 3 for the departing seat. EXP 0x429035 accounts for the
+reserved balance. Server_Tick 0x40f472 broadcasts the disconnect,
+distinct from sc_disconnect 0x4154ee in setup. The SERVER LOST
+reference at 0x417aa9 concerns setup. It does not prove a running
+DirectPlay game elected a new server. No such election was observed.
+
+**Implementation.** The host keeps the original player count, confirms
+the common rollback frontier before detaching an input source and
+announces a cumulative replacement mask on its reliable snapshot.
+Apply the change once at the epoch boundary. Ignore later packets from
+replaced players. The snapshot restores the last agreed purchases.
+Paid sidebar selections become pending production without a second
+deduction. The new AI has the normal income multiplier. A module without
+the handoff callback keeps its existing protocol signature and exit
+behavior. Old DC builds cannot join the new simulation. Players joining
+a relay still require that host to stay connected.
+
+**Verified.** Run `build/bin/test_network --handoff`. On J4PLAY01 the
+last of three peers left at tic 40. The remaining peers agreed through
+tic 180, the vacated seat purchased units and the remaining human did
+not. In a separate local D4PLAY01 check the third client exited at
+100 and both peers agreed at 360. Killing its process instead exercised
+the two-second speculation limit and existing 30-second disconnect
+timeout. Both peers agreed at 420 after a confirmed rewind. The first
+normal-speed diagnostic ran out of grace time at 412 despite a successful
+recovery. Resetting the diagnostic budget on a completed resync fixed
+this. No gameplay timeout or prediction window changed.
