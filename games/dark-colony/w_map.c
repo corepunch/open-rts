@@ -147,6 +147,18 @@ const dc_skirmish_t *DC_LevelSkirmish(const level_t *map) {
     return scenario && scenario->skirmish ? &scenario->setup : NULL;
 }
 
+// EXP mobiles_init resolves the race partner in column 30 before placement.
+static int map_type(int type, int race) {
+    if ((unsigned)type < GAMESTAT_UNIT_COUNT) {
+        const DcGamestatUnit *row = &dc_gamestat_units[type];
+        int partner = row->values[DC_COLUMN_OTHER_RACE];
+        if (row->value_count > DC_COLUMN_OTHER_RACE && row->values[GAMESTAT_UNIT_RACE] != race && (unsigned)partner < GAMESTAT_UNIT_COUNT) {
+            return partner;
+        }
+    }
+    return type;
+}
+
 static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
     ScenarioTeam starts[DC_PLAYER_COUNT];
     memcpy(starts, scenario->teams, sizeof(starts));
@@ -190,14 +202,7 @@ static bool apply_skirmish(ScenarioFile *scenario, level_t *map) {
         }
         object->team = players[object->team];
         if (object->team < 0) continue;
-        if (object->type >= 0 && object->type < GAMESTAT_UNIT_COUNT) {
-            const DcGamestatUnit *type = &dc_gamestat_units[object->type];
-            /* 0x4385f8 loads column 30 into type +0x114;
-             * 0x41b158 uses it when SCN and player races differ. */
-            if (type->value_count > DC_COLUMN_OTHER_RACE && type->values[GAMESTAT_UNIT_RACE] != scenario->teams[object->team].race &&
-                type->values[DC_COLUMN_OTHER_RACE] >= 0 && type->values[DC_COLUMN_OTHER_RACE] < GAMESTAT_UNIT_COUNT)
-                object->type = type->values[DC_COLUMN_OTHER_RACE];
-        }
+        object->type = map_type(object->type, scenario->teams[object->team].race);
         if (object->type >= DC_TYPE_HUMAN_COMMANDER && object->type <= DC_TYPE_GRAY_COMMANDER_MAX) {
             object->type = (scenario->teams[object->team].race ? DC_TYPE_GRAY_COMMANDER : DC_TYPE_HUMAN_COMMANDER) + scenario->setup.rank;
             object->status = -1;
@@ -707,7 +712,21 @@ static int default_health_for_type(int type) {
     return 1;
 }
 
-uint16_t   DC_ScenarioActor(int type, int race) {
+void       DC_UnhandledType(const char *source, int type, ivec2_t cell) {
+    fprintf(stderr, "%s: unsupported Dark Colony %s type %d at (%d,%d)\n", level.map_path, source, type, cell.x, cell.y);
+}
+
+uint16_t   DC_ActorType(const mobj_t *unit, int type)                   {
+    if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
+        return unit->info->native_type_id + (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
+    }
+    if (type == DC_TYPE_TROOPER || type == DC_TYPE_CARRY_ALL || type == DC_TYPE_GRAY_CARRY_ALL) {
+        return unit->info->native_type_id;
+    }
+    return (uint16_t)type;
+}
+
+uint16_t   DC_ScenarioActor(int type, int race)                         {
     if (type >= GAMESTAT_UNIT_COUNT) {
         return DC_CouncilActor(type);
     }
@@ -722,6 +741,15 @@ uint16_t   DC_ScenarioActor(int type, int race) {
     }
     if (type == DC_TYPE_TROOPER) {
         return race == DC_RACE_GRAY ? MT_GREY : MT_TROOPER;
+    }
+    if (type == DC_TYPE_SARGE_SIPHON || type == DC_TYPE_GORREM_SIPHON) {
+        return type == DC_TYPE_SARGE_SIPHON ? MT_CYBORG : MT_GORREM;
+    }
+    if (type == DC_TYPE_CARRY_ALL || type == DC_TYPE_GRAY_CARRY_ALL) {
+        return race == DC_RACE_GRAY ? MT_GRAY_CARRY_ALL : MT_CARRY_ALL;
+    }
+    if (type >= DC_TYPE_LIGHT_1 && type <= DC_TYPE_LIGHT_12) {
+        return (type >= DC_TYPE_LIGHT_4 && type <= DC_TYPE_LIGHT_6) || type >= DC_TYPE_LIGHT_10 ? MT_TWOF : MT_ONEF;
     }
     for (int i = 0; i < num_actor_types; ++i) {
         if (actor_types[i].native_type_id == type) {
@@ -891,12 +919,7 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
                                    u->core.position.z };
     u->attack.target = NULL;
     u->harvest.target = -1;
-    u->native_type_id = (uint16_t)type;
-    if (type == DC_TYPE_TROOPER && mobj_type == MT_GREY) {
-        u->native_type_id = DC_TYPE_GRAY;
-    } else if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
-        u->native_type_id = (race == DC_RACE_GRAY ? DC_TYPE_GRAY_COMMANDER : DC_TYPE_HUMAN_COMMANDER) + (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
-    }
+    u->native_type_id = DC_ActorType(u, type);
     /* Sync_Building initializes city slots separately from mob_set_troop.
      * EXP 0x426caf writes a presence bit into the tower's health slot. */
     u->ability_charge = city_origin ? 0 : DC_INITIAL_CHARGE;
@@ -930,6 +953,10 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
 }
 
 static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, ScenarioObject object) {
+    if ((unsigned)object.type >= DC_TYPE_COUNCIL_COUNT || (object.type >= GAMESTAT_UNIT_COUNT && !DC_CouncilActor(object.type))) {
+        DC_UnhandledType("SCN", object.type, object.cell);
+        return;
+    }
     if (object.cell.x < 0 || object.cell.y < 0 || object.team < 0 || object.team >= DC_PLAYER_COUNT || object.type < 0 || object.type > UINT8_MAX || units->dynamic_count >= MAX_OBJECTS - DYNAMIC_OBJECT_FIRST) {
         return;
     }
@@ -944,6 +971,9 @@ static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, Sce
         return;
     }
     int race = scenario->teams[object.team].race;
+    if (!scenario->skirmish) {
+        object.type = map_type(object.type, race);
+    }
     ivec2_t position = ivec2_add(ivec2_scale(object.cell, 256),
                                (ivec2_t){ FIXED_TILE_CENTER, FIXED_TILE_CENTER });
     int health = object.status;

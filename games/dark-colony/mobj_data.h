@@ -27,9 +27,13 @@ typedef struct {
     uint16_t factor;
     uint8_t  inspired;
     uint8_t  bombard;
-    uint16_t research_ticks;
+    union {
+        uint16_t research_ticks;
+        uint16_t dock_ticks;
+    };
     uint8_t  artifact_count;
     uint8_t  artifacts[10];
+    uint16_t slot;
     uint32_t blocked[2];
     uint8_t  habitat;
     uint8_t  confused;
@@ -62,13 +66,33 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
     uint8_t  capturable; \
     uint16_t trip_cell;
 
+// a directly placed saucer uses a regular mobile slot
+#define DC_DROP_FLIGHT(actor) ((actor)->native_type_id == DC_TYPE_DROPSHIP || ((actor)->native_type_id == DC_TYPE_SAUCER && ((actor)->traits & MF_NOBLOCKMAP)))
+
 #define MOBJ_GAME_CLEAR_MOVE(actor) do { \
-    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER) { \
+    if (!DC_DROP_FLIGHT(actor)) { \
         (actor)->special.remaining = 0; \
     } \
 } while (0)
 
 #define MOBJ_GAME_CHECKSUM(HASH, actor) do { \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->special.slot) { \
+        HASH((actor)->special.slot); \
+    } \
+    if ((actor)->native_type_id == DC_TYPE_PETRA7_VENT) { \
+        HASH((actor)->special.dock_ticks); \
+    } \
+    if ((actor)->movement.path.count) { \
+        const navpath_t *route_ = &(actor)->movement.path; \
+        HASH(route_->count); \
+        HASH(route_->current); \
+        HASH(route_->complete); \
+        HASH((actor)->movement.stuck_tics); \
+        for (int step_ = route_->current; step_ < route_->count; ++step_) { \
+            HASH(route_->points[step_].x); \
+            HASH(route_->points[step_].y); \
+        } \
+    } \
     HASH((actor)->ability_charge); \
     HASH((actor)->repair_wait); \
     if ((actor)->native_type_id == DC_TYPE_FIELD) { \
@@ -80,7 +104,7 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
         for (int item = 0; item < (actor)->special.artifact_count && item < 10; ++item) { \
             HASH((actor)->special.artifacts[item]); \
         } \
-    } else if ((actor)->native_type_id == DC_TYPE_DROPSHIP || (actor)->native_type_id == DC_TYPE_SAUCER) { \
+    } else if (DC_DROP_FLIGHT(actor)) { \
         HASH((actor)->drop.origin.x); \
         HASH((actor)->drop.origin.y); \
         HASH((actor)->drop.stage); \
@@ -101,7 +125,7 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
         HASH((actor)->special.ground.x); \
         HASH((actor)->special.ground.y); \
     } \
-    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && ((actor)->special.habitat || (actor)->special.confused || (actor)->special.rebounds || (actor)->special.distance)) { \
+    if (!DC_DROP_FLIGHT(actor) && ((actor)->special.habitat || (actor)->special.confused || (actor)->special.rebounds || (actor)->special.distance)) { \
         HASH((actor)->special.habitat); \
         HASH((actor)->special.confused); \
         HASH((actor)->special.rebounds); \
@@ -111,16 +135,16 @@ _Static_assert(sizeof(dc_special_t) <= sizeof(dc_drop_t), "keep the old actor st
             HASH((actor)->special.velocity[axis]); \
         } \
     } \
-    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && (actor)->special.link) { \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->special.link) { \
         HASH((actor)->special.link); \
     } \
-    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && ((actor)->special.guard_wait || (actor)->special.guard_checks || (actor)->special.turning)) { \
+    if (!DC_DROP_FLIGHT(actor) && ((actor)->special.guard_wait || (actor)->special.guard_checks || (actor)->special.turning)) { \
         HASH((actor)->special.guard_wait); \
         HASH((actor)->special.guard_checks); \
         HASH((actor)->special.turning); \
         HASH((actor)->special.guard_facing); \
     } \
-    if ((actor)->native_type_id != DC_TYPE_DROPSHIP && (actor)->native_type_id != DC_TYPE_SAUCER && (actor)->special.remaining) { \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->special.remaining) { \
         HASH((actor)->special.cell_x); \
         HASH((actor)->special.cell_y); \
         HASH((actor)->special.heading); \

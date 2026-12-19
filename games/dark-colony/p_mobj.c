@@ -86,6 +86,7 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
     const level_t *map     = &level;
     uint16_t       type_id = DC_ScenarioActor(type, DC_PlayerRace(team));
     if (!type_id) {
+        DC_UnhandledType("reinforcement", type, (ivec2_t){gx, gy});
         return NULL;
     }
     const mobjtype_t *info = actor_type_by_id(type_id);
@@ -109,11 +110,7 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
         }
         P_MobjSetSelected(unit, !has_selected_player);
     }
-    if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
-        unit->native_type_id += (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
-    } else if (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED) {
-        unit->native_type_id = (uint16_t)type;
-    }
+    unit->native_type_id = DC_ActorType(unit, type);
     if (unit->native_type_id < GAMESTAT_UNIT_COUNT) {
         unit->core.angle = (angle_t)dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_HEADING] << 24;
     }

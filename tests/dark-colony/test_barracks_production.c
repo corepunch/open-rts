@@ -140,7 +140,7 @@ int main(void) {
             assert(trooper && trooper->type_id == MT_TROOPER && trooper->thinker.function == P_MobjThinker);
             assert(trooper->hp == trooper->max_hp && trooper->team == barracks->team);
             assert(fixed2_near(fixed3_xy(trooper->core.position), exit, FIXED_LIT(0.0001)));
-            assert(trooper->core.sprite_id == SPR_TRSC && trooper->core.angle == ANG90);
+            assert(trooper->core.sprite_id == SPR_TRSC && trooper->core.angle == 0);
             built_ids[built++] = trooper->id;
             P_FreeMobjList(&objects);
             screenshot(&app, surface, &tiles, cache, "/private/tmp/barracks-released.bmp");
