@@ -321,16 +321,11 @@ $(BIN_DIR)/test_video_lifecycle: $(VIDEO_TEST_OBJS) $(dark-colony_TEST_ENGINE_OB
 	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
 # ── DC layout test ───────────────────────────────────────────────────────────
-DC_LAYOUT_TEST_OBJ := $(BUILD_DIR)/dc-test/$(DC_LAYOUT_TEST_SOURCE:.c=.o)
-DC_LAYOUT_DC_INFO_OBJ := $(BUILD_DIR)/dc-test/games/dark-colony/info.o
--include $(DC_LAYOUT_TEST_OBJ:.o=.d) $(DC_LAYOUT_DC_INFO_OBJ:.o=.d)
+DC_LAYOUT_TEST_OBJ := $(BUILD_DIR)/model-test-dark-colony/$(DC_LAYOUT_TEST_SOURCE:.c=.o)
+-include $(DC_LAYOUT_TEST_OBJ:.o=.d)
 
-$(BUILD_DIR)/dc-test/%.o: %.c Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY -I./games/dark-colony $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $< -o $@
-
-$(DC_LAYOUT_TEST_TARGET): $(DC_LAYOUT_TEST_OBJ) $(DC_LAYOUT_DC_INFO_OBJ) | $(BIN_DIR)
-	$(CC) $^ -o $@ -lm
+$(DC_LAYOUT_TEST_TARGET): $(DC_LAYOUT_TEST_OBJ) $(dark-colony_TEST_ENGINE_OBJS) | $(BIN_DIR)
+	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
 test-layout: $(TEST_RUNNER) $(DC_LAYOUT_TEST_TARGET)
 	$(TEST_RUNNER) -j 1 -t $(TEST_BUDGET) $(DC_LAYOUT_TEST_TARGET)
