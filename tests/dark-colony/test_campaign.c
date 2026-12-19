@@ -125,8 +125,8 @@ static void    openings(RtsGameModel *model) {
             char path[80];
             snprintf(path, sizeof(path), campaigns[i].path, n);
             load(model, path);
-            /* let the first scripted commanders arrive before checking their loss */
-            tick(model, 3 * RTS_TICRATE);
+            // include descent and the full passenger sequence before checking losses
+            tick(model, 10 * RTS_TICRATE);
             if (G_LevelOutcome() != OUTCOME_NONE) {
                 fprintf(stderr, "unexpected opening outcome on %s\n", path);
                 abort();
@@ -351,8 +351,12 @@ static void    exercises(RtsGameModel *model, int race, int number) {
                 if (th->function != P_MobjThinker || unit->remove || unit->type_id != type || unit->owner) {
                     continue;
                 }
-                const ivec2_t ring[] = {{23, 18}, {24, 19}, {25, 18}, {24, 17}, {26, 17}, {22, 17}, {26, 19}, {22, 19}};
-                ivec2_t screen = race && idx == 7 ? (ivec2_t){25, 17} : ring[idx % 8];
+                // intercept the fast drones before they cross the trip wire
+                static const ivec2_t screens[DC_RACE_COUNT][8] = {
+                    {{24, 18}, {25, 19}, {26, 18}, {25, 17}, {27, 17}, {23, 17}, {27, 19}, {23, 19}},
+                    {{20, 20}, {22, 20}, {23, 14}, {23, 15}, {27, 17}, {29, 17}, {30, 24}, {27, 21}},
+                };
+                ivec2_t screen = screens[race][idx % 8];
                 G_RunTiccmd(0, &(ticcmd_t){.order = TC_ORDER, .count = 1, .units = {unit->id}, .position = fixed3_from_fixed2(fixed2_cell_center(screen), 0)});
                 ++idx;
             }
@@ -430,8 +434,9 @@ static void    rescue(RtsGameModel *model, const char *only) {
         }
         load(model, path);
         const bool dishes = i == 5;
-        tick(model, (dishes ? 21 : 12) * RTS_TICRATE);
-        if (missions[i].type == MT_GRAY_COMMANDER && missions[i].count == 3) {
+        bool diversion = missions[i].type == MT_GRAY_COMMANDER && missions[i].count == 3;
+        tick(model, (dishes ? 21 : diversion ? 16 : 12) * RTS_TICRATE);
+        if (diversion) {
             // cross the first wire, draw the Reapers away and double back
             // to the exit after ALIEN09 block 5 arms the final trip.
             for (int time = 0; time < 270 && !G_LevelOutcome(); time += 2) {
@@ -458,7 +463,7 @@ static void    rescue(RtsGameModel *model, const char *only) {
         }
         for (int j = 0; j < missions[i].count && !G_LevelOutcome(); ++j) {
             ivec2_t target = missions[i].route[j];
-            static const int waves[] = {3, 2, 4, 6, 6, 6};
+            static const int waves[] = {6, 5, 7, 9, 9, 9};
             int attempts = dishes ? waves[j] : 5;
             for (int k = 0; k < attempts && !G_LevelOutcome(); ++k) {
                 if (dishes) {
@@ -499,7 +504,7 @@ static void    petrovent(RtsGameModel *model) {
     const int attack = 820;
     for (int seconds = 0; seconds < 1690 && !G_LevelOutcome(); seconds += 10) {
         if (seconds < attack && !(seconds % 20)) {
-            move_force(MT_TROOPER, 46, 53, false);
+            move_force(MT_TROOPER,         44, 52, false);
             move_force(MT_HUMAN_COMMANDER, 70, 53, false);
         }
         if (seconds == 30 || (seconds >= 300 && seconds % 40 == 0)) {
@@ -615,8 +620,8 @@ static bool    engage(mobj_t *unit, const mobj_t *site) {
     return true;
 }
 
-/* COUN04 starts with three Gorrem and one commander. Issue separate
- * orders into the same turning lane so a neighbour cannot hide a stuck unit. */
+/* keep the three Gorrem together on the way to the ridge. Cross wire 6
+ * before fighting the guards so the saucer can collect their commander. */
 static void    council_raid(RtsGameModel *model) {
     const char *map = "SCENARIO/COUNCIL/COUN04.MAP";
     if (!DC_CouncilMap("data/DCOLONY/SCENARIO/COUNCIL/COUN04.MAP")) {
@@ -628,7 +633,8 @@ static void    council_raid(RtsGameModel *model) {
         { 81, 85}, { 74, 92}, { 67, 99}, { 60,106}, { 49,109}, { 39,105}, { 31,111}, { 24,118},
         { 30,126}, { 42,128}, { 56,128}, { 68,126}, { 73,117}, { 82,112}, { 94,110}, {104,106},
         {112,112}, {125,113}, {137,111}, {137, 99}, {137, 85}, {139, 80}, {137, 76}, {134, 72},
-        {131, 67}, {131, 62}, {132, 59}, {130, 56}, {133, 51}
+        {131, 67}, {131, 62}, {130, 56}, {133, 59}, {132, 58}, {133, 57}, {134, 56}, {135, 55},
+        {135, 54}, {135, 53}, {135, 51}
     };
     static const ivec2_t targets[] = {
         {137, 41}, {129, 35}, {115, 35}, {102, 30}, {123, 31}, {119, 31}, {115, 31}, {110, 31}, {103, 31}
@@ -637,8 +643,9 @@ static void    council_raid(RtsGameModel *model) {
         const ivec2_t *orders = attack ? targets : approach;
         unsigned       length = attack ? sizeof(targets) / sizeof(*targets) : sizeof(approach) / sizeof(*approach);
         for (unsigned i = 0; i < length && G_LevelOutcome() == OUTCOME_NONE; ++i) {
-            enum { RIDGE = 26, FIRST_VOLLEY = 28, LAST_VOLLEY = 33 };
-            for (int step = 0; step < (attack ? 60 : 8); ++step) {
+            enum { RIDGE = 26, FIRST_VOLLEY = 28, CROSS_WIRE = 34 };
+            bool crossing = !attack && i == CROSS_WIRE;
+            for (int step = 0; step < (attack ? 45 : 10); ++step) {
                 bool close = false;
                 for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
                     mobj_t *unit = (mobj_t *)p;
@@ -648,19 +655,22 @@ static void    council_raid(RtsGameModel *model) {
                     ivec2_t d        = ivec2_sub(DC_OccupiedPosition(unit), orders[i]);
                     int     distance = abs(d.x) + abs(d.y);
                     close |= distance <= 3;
-                    if ((attack || (i >= RIDGE && i <= LAST_VOLLEY)) && engage(unit, NULL)) {
+                    if (!crossing && (attack || i >= RIDGE) && engage(unit, NULL)) {
                         continue;
                     }
-                    if (!step || (!P_HasMoveOrder(unit) && distance > 2)) {
+                    if ((!step && (attack || i >= RIDGE)) || (crossing && step == 2) || (!P_HasMoveOrder(unit) && distance > 2 && step)) {
                         single_order(unit, orders[i], true);
                     }
                 }
+                if (!step && !attack && i < RIDGE) {
+                    move_force(MT_GORREM, orders[i].x, orders[i].y, true);
+                }
                 tick(model, RTS_TICRATE);
-                if (G_LevelOutcome() || (!attack && close && step >= 1)) {
+                if (G_LevelOutcome() || (!attack && !crossing && close && step >= 4)) {
                     break;
                 }
             }
-            if (!attack && i >= FIRST_VOLLEY && i <= LAST_VOLLEY) {
+            if (!attack && i >= FIRST_VOLLEY) {
                 for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
                     mobj_t *unit = (mobj_t *)p;
                     if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->owner || unit->type_id != MT_GORREM) {
@@ -896,6 +906,7 @@ enum {
     WALKERS         = 1 << 6,
     MIXED           = 1 << 7,
     SUSTAIN         = 1 << 8,
+    SIEGE           = 1 << 9,
 };
 
 typedef struct {
@@ -915,7 +926,7 @@ typedef struct {
 static const Offensive offensives[] = {
     {HUMAN,    3, "2",      165,  780, 0, 0,    0, BRING_COMMANDER | RESEARCH},
     {HUMAN,    4, "2",      275, 2900, 2, 9,    0, FRONTIER | RESEARCH | INSPIRE},
-    {HUMAN,    5, "21",     840, 3400, 4, 3,    0, MIXED    | RESEARCH | INSPIRE},
+    {HUMAN,    5, "21",     500, 3400, 3, 4,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
     {HUMAN,    7, "23",     650, 3200, 3, 4,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
     {HUMAN,    8, "32",     650, 2600, 4, 5,    0, MIXED    | RESEARCH | INSPIRE},
     {HUMAN,    9, "124",    560, 3200, 3, 4,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
@@ -924,30 +935,30 @@ static const Offensive offensives[] = {
     {HUMAN,   13, "312",    600, 2100, 4, 3,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
     {HUMAN,   15, "421",    250, 2600, 0, 0,    0, EXPAND   | RESEARCH | INSPIRE},
     {ALIEN,    3, "1",      200, 2600, 2, 3,  800, WALKERS  | RESEARCH | INSPIRE},
-    {ALIEN,    4, "12",     980, 3700, 2, 2, 1600, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
+    {ALIEN,    4, "12",     410, 3700, 3, 6,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN | SIEGE},
     {ALIEN,    6, "2",      600, 3750, 3, 4,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
-    {ALIEN,    7, "721",    560, 3800, 4, 4,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
+    {ALIEN,    7, "721",    480, 3800, 3, 4,    0, MIXED    | INSPIRE | SUSTAIN},
     {ALIEN,    8, "7",      650, 3200, 4, 4,    0, MIXED    | RESEARCH | INSPIRE},
     {ALIEN,   10, "1",     1010, 3500, 3, 3, 1900, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
     {ALIEN,   11, "1",      820, 4150, 3, 3,    0, MIXED    | RESEARCH | INSPIRE},
     {ALIEN,   12, "72",     420, 3350, 3, 4,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
     {ALIEN,   13, "21",     650, 2600, 4, 5,    0, MIXED    | RESEARCH | INSPIRE},
-    {ALIEN,   15, "124",    195, 2400, 0, 0,    0, ASSAULT},
+    {ALIEN,   15, "124",     65, 2400, 0, 0,    0, ASSAULT},
     {AERO,     1, "234",      0, 3100, 0, 0,    0, ASSAULT},
     {AERO,     2, "234",    420, 3360, 3, 4,    0, WALKERS  | RESEARCH | INSPIRE},
     {AERO,     3, "23",     420, 2400, 3, 6,    0, WALKERS  | RESEARCH | INSPIRE},
-    {AERO,     4, "52",     530, 2200, 3, 3,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
+    {AERO,     4, "52",     930, 2200, 4, 3, 1550, MIXED    | INSPIRE | SUSTAIN},
     {AERO,     5, "23",     420, 2400, 3, 6,    0, WALKERS  | RESEARCH | INSPIRE},
     {AERO,     6, "217",    650, 2600, 4, 5,    0, MIXED    | RESEARCH | INSPIRE},
-    {AERO,     7, "234",    480, 3470, 2, 3,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
-    {AERO,     8, "634",    840, 3580, 3, 3,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
+    {AERO,     7, "234",    410, 3470, 3, 6,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN | SIEGE},
+    {AERO,     8, "634",    820, 3580, 3, 4,    0, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
     {COUNCIL,  1, "17",     145, 2800, 0, 0,    0, INSPIRE},
-    {COUNCIL,  2, "1",     1250, 3600, 3, 3, 2050, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
+    {COUNCIL,  2, "1",     1100, 3600, 3, 4, 1600, WALKERS  | RESEARCH | INSPIRE | SUSTAIN},
     {COUNCIL,  3, "712",    310, 2650, 2, 9,    0, FRONTIER | INSPIRE},
-    {COUNCIL,  5, "52",     650, 2900, 4, 5,    0, MIXED    | RESEARCH | INSPIRE},
+    {COUNCIL,  5, "52",     480, 2900, 3, 4,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
     {COUNCIL,  6, "124",    420, 3300, 3, 4,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
-    {COUNCIL,  7, "574",    850, 3950, 4, 3,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN},
-    {COUNCIL,  8, "32147", 1450, 2200, 1, 0,    0, WALKERS  | INSPIRE},
+    {COUNCIL,  7, "574",    615, 3950, 3, 5,    0, MIXED    | RESEARCH | INSPIRE | SUSTAIN | SIEGE},
+    {COUNCIL,  8, "32147", 1450, 2200, 1, 50,   0, WALKERS},
 };
 
 /* higher commander ranks have different weapons. Protect the first
@@ -957,14 +968,11 @@ static const struct {
     Offensive plan;
 } veterans[] = {
     {1, {HUMAN,    4, "2",    410, 3250, 3, 4,    0, WALKERS | RESEARCH | INSPIRE | SUSTAIN}},
-    {1, {HUMAN,    5, "21",   425, 3900, 4, 3,    0, MIXED   | RESEARCH | INSPIRE | SUSTAIN}},
     {1, {ALIEN,    3, "1",    270, 2450, 2, 3,  800, WALKERS | RESEARCH | INSPIRE}},
-    {1, {ALIEN,    4, "12",   360, 4100, 2, 3, 1600, MIXED   | RESEARCH | INSPIRE | SUSTAIN}},
     {2, {ALIEN,   11, "1",    420, 3850, 2, 3, 1900, MIXED   | RESEARCH | INSPIRE | SUSTAIN}},
-    {1, {AERO,     7, "234",  710, 3600, 3, 3,    0, MIXED   | RESEARCH | INSPIRE | SUSTAIN}},
-    {1, {AERO,     8, "634",  840, 3500, 3, 3,    0, MIXED   | RESEARCH | INSPIRE | SUSTAIN}},
+    {1, {AERO,     7, "234",  405, 3470, 2, 6,    0, WALKERS | RESEARCH | INSPIRE | SUSTAIN | SIEGE}},
     {1, {COUNCIL,  3, "712",  500, 3750, 3, 4,    0, MIXED   | RESEARCH | INSPIRE | SUSTAIN}},
-    {1, {COUNCIL,  5, "52",   450, 3600, 3, 4,    0, WALKERS | RESEARCH | INSPIRE | SUSTAIN}},
+    {1, {COUNCIL,  5, "52",   410, 3600, 3, 6,    0, WALKERS | RESEARCH | INSPIRE | SUSTAIN | SIEGE}},
 };
 
 static void    position_squad(int native, ivec2_t cell, bool passive, bool commander) {
@@ -1375,6 +1383,13 @@ static void    assemble(const Offensive *plan, bool gray, int time, ivec2_t base
     if (!assign_vents(plan, gray, time, base, fighters)) {
         return;
     }
+    if ((plan->orders & SIEGE) && fighters >= plan->guard && time >= 100) {
+        const StaticProductDefinition *gun     = G_ModelProductByUIId(NULL, gray ? DC_UI_ATRIL : DC_UI_BARRAGER);
+        const StaticProductDefinition *factory = G_ModelProductByUIId(NULL, gray ? DC_UI_GENESAC : DC_UI_ROBOFTR);
+        if (DC_PrerequisiteMet(0, factory->row_id) && (!G_ModelProductAvailable(NULL, 0, gun) || G_CountPlannedActors(0, G_ModelActorIdForProduct(gun)) * 4 < fighters)) {
+            return;
+        }
+    }
     if (plan->series == ALIEN && plan->number == 11 && !find_actor(0, MT_SLUG)) {
         return;
     }
@@ -1435,14 +1450,14 @@ static void    assemble(const Offensive *plan, bool gray, int time, ivec2_t base
 
 /* use ordinary movement and attack commands for the campaign aircraft.
  * Prioritize visible armed opponents before engaging the next module. */
-static void    pilot(mobj_t *fly, mobj_t *site, int seconds) {
+static void    pilot(mobj_t *fly, mobj_t *site, int seconds, int rank) {
     if (!fly || !site) {
         return;
     }
     ivec2_t pos  = DC_OccupiedPosition(fly);
     ivec2_t goal = DC_OccupiedPosition(site);
     if (!engage(fly, site)) {
-        int     distance = fly->type_id == MT_TOXX ? 7 : 6;
+        int     distance = fly->type_id == MT_TOXX && rank == 2 ? 8 : fly->type_id == MT_TOXX || fly->type_id == MT_PORT ? 7 : 6;
         ivec2_t delta = ivec2_sub(goal, pos);
         if (abs(delta.x) > abs(delta.y)) {
             goal.x += delta.x > 0 ? -distance : distance;
@@ -1481,6 +1496,9 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
     if (plan->series == ALIEN && plan->number == 10) {
         establish_hive(model);
     } else {
+        if (plan->series == COUNCIL && plan->number == 2) {
+            position_squad(-1, (ivec2_t){15, 27}, true, true);
+        }
         tick(model, 5 * RTS_TICRATE);
     }
     if (plan->series == AERO && plan->number == 1) {
@@ -1547,8 +1565,17 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
         if (rank && plan->series == ALIEN && plan->number == 3 && time >= 40 && time < 240 && !(time % 20)) {
             position_squad(-1, (ivec2_t){91, 11}, false, false);
         }
-        if (rank == 1 && plan->series == AERO && plan->number == 7 && time < plan->muster && !(time % 50)) {
+        if (plan->series == AERO && plan->number == 7 && time < plan->muster && !(time % 50)) {
             position_squad(-1, (ivec2_t){123, 133}, false, true);
+        }
+        // after establishing a screen, reserve one gun per four fighters
+        if ((plan->orders & SIEGE) && base.x && fighters >= plan->guard && time >= 100) {
+            commission(gray ? DC_UI_PODUPGRADE  : DC_UI_SCIPOD2,  1);
+            commission(gray ? DC_UI_GENEUPGRADE : DC_UI_ROBOFTR2, 1);
+            const StaticProductDefinition *gun = G_ModelProductByUIId(NULL, gray ? DC_UI_ATRIL : DC_UI_BARRAGER);
+            if (G_ModelProductAvailable(NULL, 0, gun) && G_CountPlannedActors(0, G_ModelActorIdForProduct(gun)) * 4 < fighters) {
+                commission(gun->ui_id, 1);
+            }
         }
         if (theft) {
             recover_gorrem(time);
@@ -1619,7 +1646,9 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
             if (stores && time >= 100) {
                 position_squad(-1, (ivec2_t){86, 91}, false, false);
             } else if (plan->series == COUNCIL && plan->number == 7) {
-                position_squad(-1, (ivec2_t){101, 17}, false, true);
+                // keep the returning commander at home while the line screens the near well
+                ivec2_t rally = rank ? (ivec2_t){110, 20} : (ivec2_t){101, 17};
+                position_squad(-1, rally, false, !rank);
             }
         }
         if (time < plan->muster && !(time % 50)) {
@@ -1629,12 +1658,20 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
                 position_squad(-1, (ivec2_t){53, 8}, false, true);
             }
         }
+        if ((plan->orders & SIEGE) && time >= plan->muster && target) {
+            for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+                mobj_t *unit = (mobj_t *)p;
+                if (p->function == P_MobjThinker && !unit->team && !unit->remove && unit->hp > 0 && (unit->type_id == MT_ATRIL || unit->type_id == MT_THUNDERBOLT) && P_InAttackRange(unit, target)) {
+                    G_RunTiccmd(0, &(ticcmd_t){.order = TC_ATTACK_GROUND, .position = target->core.position, .count = 1, .units = {unit->id}});
+                }
+            }
+        }
         if (time >= plan->muster && !(time % 15) && retreat && !targets[1] && !targets[2]) {
             position_squad(-1, (ivec2_t){9, 23}, false, false);
         }
         // AERO08 block 12 drops three groups behind our lines. Recall
         // the ground force to defend the landing zone while Urur fights.
-        if (council_hive && time >= 1190) {
+        if (council_hive && time >= 1190 && find_actor(0, MT_URUR)) {
             if (!(time % 10)) {
                 position_squad(-1, (ivec2_t){4, 5}, false, true);
             }
@@ -1647,7 +1684,16 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
         if (target && (airborne || (plan->number == 15 && (gray || time >= plan->muster)))) {
             /* each fallen control center in COUN08 calls another landing
              * at (7,66). Intercept the landing before resuming the raid. */
+            // AERO08 block 12 lands artillery beside our base when the
+            // first hive falls. Let Urur cover the returning ground force.
+            if (council_hive && !fallen) {
+                fallen      = 1;
+                defend_till = time + 100;
+            }
             if (vato) {
+                if (!(time % 15)) {
+                    position_squad(-1, (ivec2_t){7, 66}, false, false);
+                }
                 int destroyed = 0;
                 for (const char *team = plan->targets; *team; ++team) {
                     const mobj_t *site = targets[*team - '0'];
@@ -1657,7 +1703,7 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
                 }
                 if (destroyed > fallen) {
                     fallen      = destroyed;
-                    defend_till = time + 60;
+                    defend_till = time + 50;
                 }
             }
             uint32_t cur = target->id;
@@ -1666,14 +1712,13 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
                 mobj_t *site = P_MobjById(cur);
                 if (fly && time + j < defend_till) {
                     ivec2_t delta = ivec2_sub(DC_OccupiedPosition(fly), base);
-                    int     radius = rank == 1 ? 12 : 14;
-                    if (abs(delta.x) + abs(delta.y) > radius) {
+                    if (abs(delta.x) + abs(delta.y) > 14) {
                         single_order(fly, base, true);
                     } else if (!engage(fly, site)) {
                         single_order(fly, base, false);
                     }
                 } else {
-                    pilot(fly, site, time + j);
+                    pilot(fly, site, time + j, rank);
                 }
                 tick(model, RTS_TICRATE);
             }
