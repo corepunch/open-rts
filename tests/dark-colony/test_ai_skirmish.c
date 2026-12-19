@@ -3,6 +3,7 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "t_local.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,8 +139,24 @@ static int test_builds_and_attacks(int race) {
     REQUIRE(c1.harvesters >= 2, "the AI fields harvesters");
     REQUIRE(c1.attackers >= c0.attackers + 12, "the AI raises an army");
     REQUIRE(c1.buildings >= c0.buildings + 2, "the AI added city modules (tech buildings)");
-    REQUIRE(log.ai_wave[1] >= 2 && log.ai_wave_units[1] >= 12, "the AI launches attack waves");
-    REQUIRE(log.first_wave_ms[1] > 40000, "no wave before the first plan interval");
+    // one persistent group can finish an attack without a second wave.
+    REQUIRE(log.ai_wave[1] && log.ai_wave_units[1] > 0 && st->waves == log.ai_wave[1], "the AI committed an attack group");
+    REQUIRE(log.first_wave_ms[1] > log.first_purchase_ms[1] && st->scouts, "scouting and production precede contact");
+    const dc_army_t *army  = DC_Army(&level, 1);
+    unsigned         tasks = 0;
+    unsigned         teams = 0;
+    REQUIRE(army && army->count, "the task roster survived the battle");
+    for (int i = 0; i < army->count; ++i) {
+        const dc_member_t *m = &army->members[i];
+        REQUIRE(m->task < DC_TASKS && m->slot < DC_AI_CLASSES, "valid task and troop class");
+        tasks |= 1u << m->task;
+        if (m->task == DC_ATTACK) {
+            REQUIRE(m->group < DC_ATTACK_GROUPS, "valid attack group");
+            teams |= 1u << m->group;
+        }
+    }
+    REQUIRE((tasks & (1u << DC_DEFEND)) && (tasks & (1u << DC_CAPTURE)), "both protection and extraction are staffed");
+    REQUIRE(teams == (1u << DC_ATTACK_GROUPS) - 1, "both attack groups have members");
     REQUIRE(h1.units + h1.buildings < h0.units + h0.buildings, "the passive human takes losses");
     REQUIRE(log.died[0] > 0, "unit death events are reported for the human side");
     REQUIRE(log.ai_purchase[0] == 0 && log.ai_harvest[0] == 0 && log.ai_wave[0] == 0 &&
@@ -228,8 +245,9 @@ static int test_feature_toggles(void) {
         bool production = cases[i].features & AI_FEATURE_PRODUCTION;
         bool attack = cases[i].features & AI_FEATURE_ATTACK;
         if (!production) {
-            REQUIRE(log.ai_purchase[1] == 0 && log.queued[1] == 0 && after.credits == before.credits &&
-                    after.units == before.units && after.buildings == before.buildings,
+            // a starting scout can now die in combat without any production.
+            REQUIRE(log.ai_purchase[1] == 0 && log.queued[1] == 0 && !log.built[1] && !log.building_built[1] &&
+                    after.credits == before.credits && after.units + log.died[1] == before.units && after.buildings == before.buildings,
                     "without PRODUCTION the AI buys nothing and its credits are untouched");
         } else {
             REQUIRE(log.ai_purchase[1] > 10 && after.attackers > before.attackers, "with PRODUCTION the AI builds");
@@ -324,6 +342,63 @@ static int run_fingerprint(uint64_t *checksum, int *credits, census_t *c) {
     return 0;
 }
 
+static int test_tactical_restore(void) {
+    RtsGameModel *model = duel(D2, A, DC_RACE_GRAY, DC_RACE_HUMAN);
+    REQUIRE(model, "restore fixture loads");
+    size_t initial_size;
+    const void *initial = DC_MissionArchive(&initial_size);
+    void       *opening = malloc(initial_size);
+    REQUIRE(initial && opening, "pre-turn mission archive");
+    memcpy(opening, initial, initial_size);
+    uint32_t first = DC_MissionHash(1);
+    log_t    log;
+    init_log(&log);
+    REQUIRE(fast_forward(model, 90, &log), "initial tactical orders");
+    size_t      size;
+    const void *archive = DC_MissionArchive(&size);
+    void       *copy    = malloc(size);
+    REQUIRE(archive && copy && size > initial_size, "the tactical extension is included on demand");
+    memcpy(copy, archive, size);
+    uint32_t hash = DC_MissionHash(1);
+    REQUIRE(hash != first && !DC_ValidateMissionArchive(copy, size - 1), "tactical state and truncation");
+    dc_army_t *army = DC_Army(&level, 1);
+    REQUIRE(army && army->count, "assigned troops");
+    army->attack[0].destination ^= 1;
+    DC_ArmyChanged(&level, 1);
+    REQUIRE(DC_MissionHash(1) != hash, "group destinations affect lockstep");
+    REQUIRE(DC_RestoreMission(opening, initial_size) && !army->count && DC_MissionHash(1) == first, "rollback before allocation clears the roster");
+    REQUIRE(DC_RestoreMission(copy, size) && DC_MissionHash(1) == hash, "restored roster and sighting checksum");
+    size_t offset = (const uint8_t *)army - (const uint8_t *)archive;
+    dc_army_t *saved = (dc_army_t *)((uint8_t *)copy + offset);
+    saved->members[0].task = DC_TASKS;
+    REQUIRE(!DC_RestoreMission(copy, size) && DC_MissionHash(1) == hash, "invalid saved task rejected before mutation");
+    free(copy);
+    free(opening);
+    rts_game_model_destroy(model);
+    return 0;
+}
+
+static int test_zone_routes(void) {
+    dc_zones_t zones = {0};
+    zones.file.bytes = calloc(DC_ROUTE_BYTES, 1);
+    REQUIRE(zones.file.bytes, "PTH test matrix");
+    dc_influence_t intel[DC_ZONES] = {0};
+    for (int z = 1; z < 7; ++z) {
+        zones.file.bytes[z * DC_ZONES + 3] = z + 1;
+        zones.neighbors[z][0]               = z + 1;
+        zones.links[z]                      = 1;
+        intel[z] = (dc_influence_t){.team = 1, .force = z};
+    }
+    intel[2].team = DC_TEAM_PLAYER;
+    REQUIRE(DC_ZoneDistance(&zones, 1, 3) == 2, "two next hops");
+    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3) == 1 + 3 + 4 + 5 + 6, "three rings, counted once, friendly zone excluded");
+    zones.file.bytes[2 * DC_ZONES + 3] = 1;
+    REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3) < 0 && DC_ZoneDistance(&zones, 1, 3) == UINT8_MAX, "cyclic next hops rejected");
+    REQUIRE(DC_ArmyStrength((int[DC_AI_CLASSES]){[DC_TYPE_TROOPER] = 3, [DC_TYPE_REAPER] = 2}) == 59, "EXP 0x47a21d uses integer MBULLET ratios");
+    free(zones.file.bytes);
+    return 0;
+}
+
 static int test_determinism(void) {
     uint64_t a, b; int ca, cb; census_t xa, xb;
     REQUIRE(!run_fingerprint(&a, &ca, &xa) && !run_fingerprint(&b, &cb, &xb), "both runs complete");
@@ -405,6 +480,8 @@ int main(void) {
     rc |= test_feature_toggles();
     rc |= test_defense();
     rc |= test_allies();
+    rc |= test_zone_routes();
+    rc |= test_tactical_restore();
     rc |= test_determinism();
     rc |= test_campaign_roles();
     rc |= test_map_sweep();

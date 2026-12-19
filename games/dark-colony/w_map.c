@@ -88,6 +88,7 @@ typedef struct {
     int             source_count;
     bool            skirmish;
     dc_skirmish_t   setup;
+    dc_zones_t      zones;
 } ScenarioFile;
 
 static int parse_dark_colony_int_list(const char *token, int *out, int max_count) {
@@ -106,6 +107,7 @@ static int parse_dark_colony_int_list(const char *token, int *out, int max_count
 
 static void scenario_destroy(ScenarioFile *scenario) {
     if (!scenario) return;
+    W_FreeFile(&scenario->zones.file);
     free(scenario->objects);
     memset(scenario, 0, sizeof(*scenario));
 }
@@ -115,6 +117,11 @@ static void scenario_free(void *ptr) {
     if (!scenario) return;
     scenario_destroy(scenario);
     free(scenario);
+}
+
+const dc_zones_t *DC_Zones(const level_t *map) {
+    const ScenarioFile *scenario = map->native_data;
+    return scenario && scenario->zones.file.bytes ? &scenario->zones : NULL;
 }
 
 bool map_has_ai(const level_t *map, int owner) {
@@ -577,15 +584,19 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
     W_FreeFile(&overview);
     W_FreeFile(&map.file);
 
-    /* The PTH's family byte is retail's walkability: 0 is impassable, including
-     * pockets the MAP obstacle bit leaves open. Fold it into the grid the shared
-     * planner searches; its next-hop table is unneeded (regions are flood-filled). */
+    // keep the next-hop matrix for Krusty. Family zero also blocks movement.
+    ScenarioFile *scenario = calloc(1, sizeof(*scenario));
+    if (!scenario) {
+        goto fail;
+    }
+    out->native_data         = scenario;
+    out->destroy_native_data = scenario_free;
     char path_file[1024];
     replace_extension(path_file, sizeof(path_file), map.path, ".PTH");
     out->resource_digest = UINT32_C(2166136261);
     blob_t pth = {0};
     if (W_ReadFile(path_file, &pth)) {
-        if (pth.size != 0x10000 + count) {
+        if (pth.size != DC_ROUTE_BYTES + count) {
             fprintf(stderr, "%s: invalid Dark Colony PTH size\n", path_file);
             W_FreeFile(&pth);
             goto fail;
@@ -594,25 +605,31 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
             out->resource_digest = G_HashValue(out->resource_digest, pth.bytes[i]);
         }
         for (size_t i = 0; i < count; ++i) {
-            if (!pth.bytes[0x10000 + i]) {
+            if (!pth.bytes[DC_ROUTE_BYTES + i]) {
                 out->blocked[i] = 1;
             }
         }
-        W_FreeFile(&pth);
     }
 
-    ScenarioFile *scenario = calloc(1, sizeof(*scenario));
-    if (!scenario) goto fail;
-    out->native_data = scenario;
-    out->destroy_native_data = scenario_free;
     char path[1024];
     replace_extension(path, sizeof(path), map.path, ".SCN");
-    if (scenario_load(path, scenario, &out->resource_digest)) {
+    bool loaded = scenario_load(path, scenario, &out->resource_digest);
+    scenario->zones.file = pth;
+    if (loaded) {
         scenario->skirmish = DC_TakeSkirmish(map_path, &scenario->setup);
         if (scenario->skirmish && !apply_skirmish(scenario, out)) goto fail;
         char *dot = strrchr(scenario->tileset_file, '.');
         if (dot) *dot = '\0';
         snprintf(out->tileset_name, sizeof(out->tileset_name), "%s", M_Upper(scenario->tileset_file));
+        if (pth.bytes) {
+            ivec2_t starts[DC_PLAYER_COUNT];
+            for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+                const ScenarioTeam *info = &scenario->teams[i];
+                ivec2_t             seat = info->ai_slots[0];
+                starts[i] = seat.x && seat.y ? seat : info->ai_slots[1];
+            }
+            DC_BuildZones(&scenario->zones, out, starts);
+        }
         load_dark_colony_camera_from_scenario(scenario, out);
         load_dark_colony_resource_vents_from_scenario(scenario, out);
         if (scenario->header_value_count >= 6) {

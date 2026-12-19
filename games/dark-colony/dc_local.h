@@ -1,7 +1,7 @@
 #ifndef OPEN_RTS_GAMES_DARK_COLONY_DC_LOCAL_H
 #define OPEN_RTS_GAMES_DARK_COLONY_DC_LOCAL_H
 
-#include "engine.h"
+#include "dark-colony.h"
 
 /* a pickup carries an existing actor ID in the payload count word */
 enum { DC_PICKUP = -1, DC_PICKUP_GROUP = 3 };
@@ -13,15 +13,82 @@ typedef struct {
     uint16_t experience;
     uint8_t  rank;
     uint8_t  medals;
-    uint32_t krusty;
+    uint32_t reserved; /* previous campaign controller selector */
 } dc_career_t;
 
-bool           DC_KrustyEconomy(const level_t *map);
-bool           DC_AiPlan(const level_t *map, int owner, int difficulty, AiPlan *out);
+/* EXP init_kai and ai_compute_zones. The PTH belongs to the loaded
+ * map. Only per-owner observations and orders travel through a save. */
+enum {
+    DC_ZONES         = 256,
+    DC_ROUTE_BYTES   = DC_ZONES * DC_ZONES,
+    DC_LINKS         = 31,
+    DC_ATTACK_GROUPS = 2,
+    DC_GUARD_GROUPS  = 16,
+    DC_AI_CLASSES    = 9,
+};
+
+typedef struct {
+    blob_t  file;
+    uint8_t x[DC_ZONES];
+    uint8_t y[DC_ZONES];
+    uint8_t links[DC_ZONES];
+    uint8_t neighbors[DC_ZONES][DC_LINKS];
+    uint8_t distance[DC_PLAYER_COUNT][DC_ZONES];
+} dc_zones_t;
+
+typedef struct {
+    uint32_t id;
+    uint8_t  x, y, type, team;
+} dc_contact_t;
+
+typedef struct {
+    uint32_t id;
+    uint8_t  task, group, order, joined;
+    uint8_t  x, y, stopped, slot;
+} dc_member_t;
+
+enum { DC_CAPTURE, DC_DEFEND, DC_ATTACK, DC_SCOUT, DC_TASKS };
+enum { DC_ADVANCE, DC_REGROUP, DC_CHOOSE, DC_STATION };
+
+typedef struct {
+    uint8_t zone, destination, status;
+} dc_group_t;
+
+typedef struct {
+    dc_contact_t contacts[MAX_OBJECTS];
+    dc_member_t  members[DC_MAX_TROOPS];
+    dc_group_t   attack[DC_ATTACK_GROUPS];
+    dc_group_t   defense[DC_GUARD_GROUPS];
+    uint16_t     sightings;
+    uint16_t     count;
+} dc_army_t;
+
+typedef struct {
+    int     force;
+    int     flying;
+    int     air;
+    uint8_t team;
+    uint8_t unarmed;
+    bool    conflict;
+} dc_influence_t;
+
+uint8_t           DC_ZoneAt(const dc_zones_t *zones, const level_t *map, ivec2_t cell);
+int               DC_ZoneDistance(const dc_zones_t *zones, int start, int end);
+int               DC_RouteThreat(const dc_zones_t *zones, const dc_influence_t *intel, int owner, int start, int end);
+int               DC_ArmyStrength(const int *counts);
+void              DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_army_t *army, int owner, mobj_t *const *units, int count);
+void              DC_BuildZones(dc_zones_t *zones, const level_t *map, const ivec2_t *starts);
+const dc_zones_t *DC_Zones(const level_t *map);
+dc_army_t        *DC_Army(level_t *map, int owner);
+void              DC_ArmyChanged(level_t *map, int owner);
+void              DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count);
+void              DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner);
+
 void           DC_NextCareer(const char *map, dc_career_t career);
 dc_career_t    DC_Debrief(bool victory, int scene);
 int            DC_CommanderType(int team, int type);
 const uint8_t *DC_ArmyWeights(const level_t *map, int owner);
+int            DC_CouncilWeapon(unsigned type);
 int            DC_CouncilGunSound(unsigned type);
 bool           DC_InitialDependency(int team, int row);
 bool           DC_BasePosition(int team, fixed3_t *out);

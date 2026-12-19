@@ -65,7 +65,8 @@ enum {
     STACK_LIMIT  = 256,
     MAX_CODE     = UINT16_MAX,
     MISSION_V2   = 0x324f5254,
-    MISSION_V3   = 0x334f5254
+    MISSION_V3   = 0x334f5254,
+    MISSION_V4   = 0x344f5254
 };
 
 typedef enum {
@@ -119,6 +120,8 @@ typedef struct {
 
 struct ScriptState {
     Progress      progress;
+    dc_army_t     armies[DC_PLAYER_COUNT];
+    uint32_t      army_hash[DC_PLAYER_COUNT];
     Trigger       triggers[TRIGGERS];
     Instruction  *code;
     unsigned      length;
@@ -161,11 +164,6 @@ static struct {
 void                DC_NextCareer(const char *map, dc_career_t career) {
     snprintf(pending.map, sizeof(pending.map), "%s", M_FileName(map));
     pending.career = career;
-}
-
-bool                DC_KrustyEconomy(const level_t *map) {
-    const ScriptState *script = active_script(map);
-    return DC_LevelSkirmish(map) || (script && script->progress.career.krusty);
 }
 
 int                 DC_CommanderType(int team, int type) {
@@ -317,6 +315,29 @@ bool                DC_DependencyAllowed(int team, int row) {
     return !script || DC_InitialDependency(team, row);
 }
 
+// serialize the stable prefix only. Never persist pointers, zone geometry
+// or a cached checksum supplied by a save file.
+enum { TACTICAL_SIZE = offsetof(ScriptState, army_hash) };
+
+dc_army_t          *DC_Army(level_t *map, int owner) {
+    ScriptState *script = active_script(map);
+    return script && (unsigned)owner < DC_PLAYER_COUNT ? &script->armies[owner] : NULL;
+}
+
+void                DC_ArmyChanged(level_t *map, int owner) {
+    ScriptState *script = active_script(map);
+    if (!script || (unsigned)owner >= DC_PLAYER_COUNT) {
+        return;
+    }
+    script->progress.version = MISSION_V4;
+    const uint8_t *bytes = (const uint8_t *)&script->armies[owner];
+    uint32_t       hash  = 0;
+    for (size_t i = 0; i < sizeof(dc_army_t); ++i) {
+        hash = (hash ^ bytes[i]) * UINT32_C(16777619);
+    }
+    script->army_hash[owner] = hash;
+}
+
 uint32_t            DC_MissionHash(uint32_t hash) {
     const ScriptState *script = active_script(&level);
     if (!script) {
@@ -326,13 +347,18 @@ uint32_t            DC_MissionHash(uint32_t hash) {
     for (size_t i = 0; i < sizeof(Progress); ++i) {
         hash = (hash ^ bytes[i]) * UINT32_C(16777619);
     }
+    if (script->progress.version == MISSION_V4) {
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+            hash = G_HashValue(hash, script->army_hash[i]);
+        }
+    }
     return hash;
 }
 
 const void         *DC_MissionArchive(size_t *size) {
     const ScriptState *script = active_script(&level);
-    *size = script ? sizeof(Progress) : 0;
-    return script ? &script->progress : NULL;
+    *size = !script ? 0 : script->progress.version == MISSION_V4 ? TACTICAL_SIZE : sizeof(Progress);
+    return script;
 }
 
 /* ORTSDC1 included 64 parsed blocks. Recover their IDs and progress without
@@ -375,10 +401,31 @@ bool           DC_ValidateMissionArchive(const void *data, size_t size) {
     if (!data) {
         return false;
     }
-    if (size == sizeof(Progress) || size == offsetof(Progress, career)) {
+    if (size == TACTICAL_SIZE || size == sizeof(Progress) || size == offsetof(Progress, career)) {
         Progress p = {0};
-        memcpy(&p, data, size);
-        return p.version == (size == sizeof(p) ? MISSION_V3 : MISSION_V2) && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1 && p.career.krusty <= 1 && p.career.rank < DC_COMMANDER_RANKS && p.career.medals < (1u << DC_MEDAL_COUNT);
+        memcpy(&p, data, size == TACTICAL_SIZE ? sizeof(p) : size);
+        if (size == TACTICAL_SIZE) {
+            for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+                dc_army_t a;
+                memcpy(&a, (const uint8_t *)data + offsetof(ScriptState, armies) + i * sizeof(a), sizeof(a));
+                if (a.sightings > MAX_OBJECTS || a.count > DC_MAX_TROOPS) {
+                    return false;
+                }
+                for (int n = 0; n < a.sightings; ++n) {
+                    if (a.contacts[n].type >= DC_TYPE_COUNCIL_COUNT || a.contacts[n].team >= DC_PLAYER_COUNT) {
+                        return false;
+                    }
+                }
+                for (int n = 0; n < a.count; ++n) {
+                    const dc_member_t *member = &a.members[n];
+                    if (member->task >= DC_TASKS || member->slot >= DC_AI_CLASSES || member->group >= (member->task == DC_ATTACK ? DC_ATTACK_GROUPS : DC_GUARD_GROUPS)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        unsigned version = size == TACTICAL_SIZE ? MISSION_V4 : size == sizeof(p) ? MISSION_V3 : MISSION_V2;
+        return p.version == version && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1 && p.career.reserved <= 1 && p.career.rank < DC_COMMANDER_RANKS && p.career.medals < (1u << DC_MEDAL_COUNT);
     }
     if (size != sizeof(LegacyMission)) {
         return false;
@@ -405,13 +452,22 @@ bool           DC_RestoreMission(const void *data, size_t size) {
         return false;
     }
     Progress *p = &script->progress;
-    if (size == sizeof(*p) || size == offsetof(Progress, career)) {
+    if (size == TACTICAL_SIZE || size == sizeof(*p) || size == offsetof(Progress, career)) {
         if ((unsigned)legacy_value(data, offsetof(Progress, council)) != p->council) {
             return false;
         }
+        memset(script->armies, 0, sizeof(script->armies));
+        memset(script->army_hash, 0, sizeof(script->army_hash));
         memset(p, 0, sizeof(*p));
-        memcpy(p, data, size);
-        p->version = MISSION_V3;
+        memcpy(script, data, size);
+        p->career.reserved = 0;
+        if (size == TACTICAL_SIZE) {
+            for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+                DC_ArmyChanged(&level, i);
+            }
+        } else {
+            p->version = MISSION_V3;
+        }
         return true;
     }
     if ((unsigned)legacy_value(data, offsetof(LegacyMission, council)) != p->council) {

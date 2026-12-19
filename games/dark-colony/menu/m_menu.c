@@ -19,7 +19,7 @@ static int bright_pushed, bright_highlight;
 /* The native screen object has 300 controls (0x34 bytes each at +0x88); an
  * item's index is its native control ID. Prose, globe and campaign selector are extra
  * items outside the native screen controls. */
-enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, INTRO_BUTTON, AI_BUTTON, NUMITEMS };
+enum { NUMCONTROLS = 300, PROSE = NUMCONTROLS, GLOBE, COUNCIL_BUTTON, INTRO_BUTTON, NUMITEMS };
 static menuitem_t items[NUMITEMS];
 typedef enum { ORIGINAL, TRAINING, COUNCIL_WARS } campaign_t;
 static campaign_t  campaign;
@@ -1004,15 +1004,6 @@ static void play_movie(bool expansion, const char *name) {
 #endif
 }
 
-static void economy_choice(void) {
-    menuitem_t *choice = &items[AI_BUTTON];
-    *choice         = items[3];
-    choice->visible = choice->enabled = true;
-    choice->rect.x  = items[4].rect.x - items[4].rect.w - choice->rect.w - 2;
-    choice->rect.y  = items[4].rect.y;
-    snprintf(choice->text, sizeof(choice->text), "%s", career.krusty ? caption("AI KRUSTY", "ИИ КРАСТИ") : caption("AI OPEN-RTS", "ИИ ОБЫЧНЫЙ"));
-}
-
 static void council_choice(void) {
     menuitem_t *choice = &items[COUNCIL_BUTTON];
     *choice = items[3];
@@ -1249,7 +1240,6 @@ static bool load_screen(int next) {
     }
     if (page == SETUP) {
         items[5].kind = MI_TEXTFIELD;
-        economy_choice();
         items[campaign == TRAINING ? 3 : 2].visible = false;
         if (campaign == COUNCIL_WARS) {
             strcpy(items[3].text, "START COUNCIL WARS");
@@ -1793,9 +1783,6 @@ static void activate(app_t *app, int id) {
             items[23].visible = race == DC_RACE_HUMAN;
             items[26].visible = race == DC_RACE_GRAY;
             animate(race ? 26 : 23, MANIM_LOOP);
-        } else if (id == AI_BUTTON) {
-            career.krusty = !career.krusty;
-            economy_choice();
         } else if (id == COUNCIL_BUTTON && campaign == COUNCIL_WARS) {
             first_scene = (first_scene + 1) % council_count[race];
             council_choice();

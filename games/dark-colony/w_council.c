@@ -8,6 +8,7 @@
 /* Keep the original table intact even in a combined installation. Only
  * expansion maps consume the additional rows of the DC_TYPE_COUNCIL_COUNT-entry retail file. */
 static uint8_t gun_sound[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
+static int     primary[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
 
 static const char *council_table(const char *path) {
     if (!path) return NULL;
@@ -23,7 +24,7 @@ static const char *council_table(const char *path) {
     return NULL;
 }
 
-bool DC_CouncilMap(const char *path) {
+bool     DC_CouncilMap(const char *path)   {
     const char *table = council_table(path);
     FILE *file = table ? fopen(DC_AssetPath(table), "r") : NULL;
     if (!file) return false;
@@ -33,7 +34,7 @@ bool DC_CouncilMap(const char *path) {
     return ok;
 }
 
-uint16_t DC_CouncilActor(int native_type) {
+uint16_t DC_CouncilActor(int native_type)  {
     if (native_type < GAMESTAT_UNIT_COUNT || native_type >= DC_TYPE_COUNCIL_COUNT || !gameinfo || gameinfo->sprite_count != NUM_COUNCIL_SPRITES)
         return MT_NULL;
     for (int i = num_actor_types - 1; i >= 0 && actor_types[i].id >= MT_VATO; --i)
@@ -41,7 +42,14 @@ uint16_t DC_CouncilActor(int native_type) {
     return MT_NULL;
 }
 
-int  DC_CouncilGunSound(unsigned type) {
+int      DC_CouncilWeapon(unsigned type)   {
+    if (type < GAMESTAT_UNIT_COUNT || type >= DC_TYPE_COUNCIL_COUNT || !DC_CouncilActor(type)) {
+        return -1;
+    }
+    return primary[type - GAMESTAT_UNIT_COUNT];
+}
+
+int      DC_CouncilGunSound(unsigned type) {
     if (type < GAMESTAT_UNIT_COUNT || type >= DC_TYPE_COUNCIL_COUNT || !gameinfo || gameinfo->sprite_count != NUM_COUNCIL_SPRITES) {
         return -1;
     }
@@ -95,6 +103,7 @@ bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors,
         actor->sight.night = night;
         DC_ConfigureWeapon(actor, weapon);
         unsigned slot = native_type - GAMESTAT_UNIT_COUNT;
+        primary[slot]   = weapon;
         gun_sound[slot] = 0;
         for (int i = 0; i < GAMESTAT_WEAPON_COUNT; ++i) {
             if (dc_gamestat_weapons[i].id == weapon) {
