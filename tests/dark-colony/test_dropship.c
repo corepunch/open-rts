@@ -32,6 +32,14 @@ static int expansion(RtsGameModel *model)              {
         if (turn == 16) {
             RTS_CHECK(level.random_index == 86, "AERO01", "ENGEXP passive seats and wildlife");
         }
+        if (turn == 23 || turn == 50) {
+            bool       gray = turn == 50;
+            ivec2_t    gate = gray ? (ivec2_t){12, 84} : (ivec2_t){14, 90};
+            const mobj_t *u = DC_Occupant(gate, false, false);
+            RTS_CHECK(u && u->owner == 2 && u->type_id == (gray ? MT_GREY : MT_SY_DEMON), "AERO01", "first two hostile releases");
+            RTS_CHECK((u->core.angle >> 24) == (gray ? 216 : 32), "AERO01", "GAMESTAT release heading");
+            RTS_CHECK(level.random_index == (gray ? 171 : 107), "AERO01", "guard check on birth turn");
+        }
         if (turn == 30) {
             const mobj_t *worker = DC_Occupant((ivec2_t){119, 90}, false, false);
             RTS_CHECK(worker && worker->owner == 3 && worker->core.position.y == 23216 * DC_NATIVE_SCALE, "AERO01", "worker displacement in 8.8");

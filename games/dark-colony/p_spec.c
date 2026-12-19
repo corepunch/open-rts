@@ -394,7 +394,7 @@ static void research(mobj_t *site)        {
 
 // EXP guard_stuff 0x41d2df and object_asleep 0x419ddc. The direction
 // lottery runs on a guard check, even for weapons on a fixed mount.
-static void idle_guard(mobj_t *unit)      {
+static void idle_guard(mobj_t *unit)                                   {
     enum { SHORT_CHECKS = 3, SHORT_SLEEP = 15, LONG_SLEEP = 45 };
     dc_special_t *s = &unit->special;
     if (!level.native_data || !(unit->traits & MF_ATTACK) || unit->native_type_id >= GAMESTAT_UNIT_COUNT || unit->capturable || (unit->traits & MF_MISSILE)) {
@@ -427,7 +427,16 @@ static void idle_guard(mobj_t *unit)      {
     }
 }
 
-void        DC_TickSupport(int64_t clock) {
+// EXP 0x4251f4 initializes heading before the new slot gets its guard turn.
+void        G_UnitProduced(mobj_t *unit, const mobj_t *producer)       {
+    if (!producer || !(unit->traits & MF_MOBILE) || unit->native_type_id >= GAMESTAT_UNIT_COUNT) {
+        return;
+    }
+    unit->core.angle = (angle_t)dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_HEADING] << 24;
+    idle_guard(unit);
+}
+
+void        DC_TickSupport(int64_t clock)                             {
     int64_t phase = level.daylight.duration ? level.daylight.tics : clock;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;

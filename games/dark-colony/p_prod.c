@@ -463,16 +463,16 @@ void            G_ProductionBegin(int elapsed_ms)                               
             continue;
         }
         if (!q->release_active) {
-            if (DC_TroopLimitReached(maker->owner)) {
-                const StaticProductDefinition *product = G_ModelProductByClassType(NULL, q->product_class, q->product_type);
-                G_ModelStartProductionRelease(NULL, maker, product, q->actor_id);
-                continue;
-            }
             const mobjtype_t *type = actor_type_by_id(q->actor_id);
             q->cell = fixed2_cell(release_point(maker, q->actor_id));
             if (!type || !clear_gate(maker, q->cell, (type->traits & MF_FLY) != 0)) {
                 q->blocked      = true;
                 q->time_left_ms = q->time_ms + elapsed_ms;
+                continue;
+            }
+            if (DC_TroopLimitReached(maker->owner)) {
+                const StaticProductDefinition *product = G_ModelProductByClassType(NULL, q->product_class, q->product_type);
+                G_ModelStartProductionRelease(NULL, maker, product, q->actor_id);
                 continue;
             }
             q->blocked = false;

@@ -91,6 +91,19 @@ static void economy(RtsGameModel *model) {
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     assert(level.player_resources[0][0] == balance - 1500);
     G_ProductionTicker(5000);
+    // EXP checks the limit only after the previous worker clears the gate.
+    assert(level.player_resources[0][0] == balance - 1500);
+    mobj_t *worker = NULL;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (unit->type_id == MT_EXPLOITER && !unit->owner && P_HasMoveOrder(unit)) {
+            worker = unit;
+        }
+    }
+    assert(worker);
+    worker->core.position = fixed3_from_fixed2(worker->movement.goal, 0);
+    P_ClearMove(worker);
+    G_ProductionTicker(5000);
     assert(level.player_resources[0][0] == balance);
 }
 
