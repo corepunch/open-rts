@@ -9612,3 +9612,21 @@ through a pipe and damages the building once even if the same gametic is
 polled more than once. All 19 network checks and sixteen additional lossy
 resync runs passed. Real loopback UDP between ABI 3 WASM instances reached
 tic 240 with matching hashes in both two- and eight-peer sessions.
+
+### Factory headings and the first guard draw
+
+**Confirmed.** Compare the ENGEXP.EXE and EXP.EXE fingerprints above.
+EXP mob_set_troop 0x4251f4 sets object +9 from the type heading.
+In the recorded AERO01 opening the two products at turns 23 and 50
+face 32 and 216. A generic ANG90 gave both 64. Their first movement
+was at 51 and 85 versus 47 and 80. EXP 0x42369c visits the added
+mobile slot during the city turn. Run its guard check at handoff.
+Before this change random index 106 on turn 23 differed from 107.
+With the two changes alone the indices agree through 63. The fourth
+release improves from turn 127 to 123 but is still late. Heading
+alone cannot account for occupancy while a unit is turning.
+
+EXP do_building_code 0x41c6ce tests for an empty cell before the
+population test at 0x41c9eb. A full roster with a blocked exit leaves
+the purchase pending until the gate clears. Reproduce with test_skirmish,
+test_dropship and test_alien_production.
