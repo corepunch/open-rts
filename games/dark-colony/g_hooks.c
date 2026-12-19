@@ -67,6 +67,9 @@ bool     P_IsAlly(const mobj_t *a, const mobj_t *b)                          {
 /* a city slot can sit across a cliff edge. Keep an existing reachable
  * firing position instead of chasing the unreachable FIN origin every tic. */
 fixed2_t G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal) {
+    if (unit->type_id != MT_DROPSHIP && unit->special.remaining && P_HasMoveOrder(unit) && !fixed2_equal(DC_ActiveGoal(unit), unit->movement.goal)) {
+        return unit->movement.goal;
+    }
     if (!target || (target->traits & MF_MOBILE) || (unit->traits & MF_FLY) || !unit->info || !P_HasMoveOrder(unit) || P_CheckPosition(&level, unit, goal)) {
         return goal;
     }
@@ -90,6 +93,12 @@ bool     G_SightRadius(const mobj_t *actor, int *radius)                     {
         const int *row    = dc_gamestat_units[actor->native_type_id].values;
         int        weight = level.daylight.weight;
         *radius = (weight * row[GAMESTAT_UNIT_OBS_NIGHT] + (256 - weight) * row[GAMESTAT_UNIT_OBS_DAY]) >> 8;
+    }
+    // EXP do_object_vision scales a dying slot's sight by the
+    // remaining rot interval. The last visible ring has radius one.
+    if ((actor->traits & MF_CORPSE_SIGHT) && *radius > 0) {
+        int remaining = DC_ROT_TURNS - actor->special.transition;
+        *radius = SDL_max(1, *radius * remaining / DC_ROT_TURNS);
     }
     return true;
 }
@@ -201,6 +210,9 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
     }
     for (int i = 0; i < count; ++i) {
         mobj_t *unit = units[i];
+        if (unit->type_id != MT_DROPSHIP && unit->native_type_id != DC_TYPE_HYYK && (unit->traits & MF_ATTACK)) {
+            unit->special.guard_order = cmd->order == TC_ATTACK ? DC_GUARD_ORDERED : DC_GUARD_IDLE;
+        }
         if ((unit->traits & MF_HARVESTER) && unit->harvest.phase == HARVEST_PHASE_MINING && (cmd->order == TC_MOVE || cmd->order == TC_ORDER || cmd->order == TC_HARVEST || cmd->order == TC_STOP || cmd->order == TC_WAYPOINT || cmd->order == TC_PATH)) {
             unit->native_type_id = unit->info->native_type_id;
         }
@@ -217,18 +229,19 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
 
 void G_FreeLevelData(level_t *map)                                                                       {
     DC_FreeAnimations(map);
-    DC_FreeWeapons(map);
     DC_FreeLighting();
 }
 
-const uint32_t *G_AllianceMasks(const level_t *map) { return map->peace; }
+const uint32_t *G_AllianceMasks(const level_t *map)       {
+    return map->peace;
+}
 
-bool DC_DynamicSlot(const mobj_t *unit)        {
+bool            DC_DynamicSlot(const mobj_t *unit)        {
     return unit->thinker.function == P_MobjThinker && !unit->remove && unit->type_id != MT_DROPSHIP && !DC_IsEffect(unit) && (unit->type_id < MT_EXCOPOD || unit->type_id > MT_ALIEN_RSCHIVE) && unit->type_id != MT_CITY_TOWER && unit->type_id != MT_PIMPTOWR;
 }
 
 // EXP 0x4234d3 runs the wildlife orders before the mobile slot scan.
-void G_ClockBegin(int64_t clock)               {
+void            G_ClockBegin(int64_t clock)               {
     if (!(clock % DC_SIGHT_PERIOD)) {
         P_UpdateSight();
     }
@@ -248,11 +261,14 @@ void G_ClockBegin(int64_t clock)               {
     thinker_t *pending           = NULL;
     for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
         mobj_t *unit = (mobj_t *)p;
-        if (p->function == P_MobjThinker && !unit->remove) {
+        if (p->function == P_MobjThinker && !unit->remove && (unit->hp > 0 || unit->type_id == MT_VENT)) {
             DC_AdvanceAnimation(unit);
         }
         if (!DC_DynamicSlot(unit)) {
             continue;
+        }
+        if (unit->native_type_id != DC_TYPE_RESEARCH_SITE && unit->special.spotted_for) {
+            --unit->special.spotted_for;
         }
         unsigned slot = unit->special.slot;
         if (slot >= DYNAMIC_OBJECT_FIRST && slot < MAX_OBJECTS && !used[slot]) {
@@ -268,7 +284,8 @@ void G_ClockBegin(int64_t clock)               {
         }
     }
     int free_slot = end - 1;
-    for (thinker_t *p = pending; p && p != &thinkercap; p = p->next) {
+    for (thinker_t *p = pending, *next; p && p != &thinkercap; p = next) {
+        next = p->next;
         mobj_t *unit = (mobj_t *)p;
         if (!DC_DynamicSlot(unit) || unit->special.slot) {
             continue;
@@ -278,13 +295,27 @@ void G_ClockBegin(int64_t clock)               {
         }
         if (free_slot >= DYNAMIC_OBJECT_FIRST) {
             unit->special.slot = (uint16_t)free_slot--;
+            // do_unit visits the reused slot before later occupants.
+            // relink on insertion, before P_RunThinkers starts its walk.
+            for (thinker_t *other = thinkercap.next; other != p; other = other->next) {
+                const mobj_t *actor = (const mobj_t *)other;
+                if (DC_DynamicSlot(actor) && actor->special.slot > unit->special.slot) {
+                    p->prev->next     = p->next;
+                    p->next->prev     = p->prev;
+                    p->prev           = other->prev;
+                    p->next           = other;
+                    other->prev->next = p;
+                    other->prev       = p;
+                    break;
+                }
+            }
         } else if (end < MAX_OBJECTS) {
             unit->special.slot = (uint16_t)end++;
         }
     }
 }
 
-void G_ClockEnd(int64_t before, int64_t clock) {
+void            G_ClockEnd(int64_t before, int64_t clock) {
     if (clock != before) {
         DC_TickSupport(clock);
         if (!level.mission) {

@@ -25,8 +25,13 @@ static void hit(mobj_t *building, int remaining_hp) {
     building->hp = remaining_hp + (attacker.info->attack.damage * 12 >> 8);
     // isolate the health transition from flight past other city slots
     assert(P_CanTarget(&attacker, building));
+    thinker_t *before = thinkercap.prev;
     P_DamageMobj(building, &attacker, attacker.info->attack.damage * DC_DirectFactor(&attacker, building) >> 8);
     assert(building->hp == remaining_hp);
+    if (level.native_data && !remaining_hp) {
+        assert(!building->special.blood_pending && thinkercap.prev == before);
+        return;
+    }
     for (int step = 0; step < 256 && building->special.blood_pending; ++step) {
         DC_TickBlood(building);
     }

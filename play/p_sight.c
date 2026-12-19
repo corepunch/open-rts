@@ -311,7 +311,9 @@ void P_UpdateSight(void) {
     }
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;
-        if (actor->remove || actor->hp <= 0 || !actor->info || actor->team >= 8) continue;
+        if (actor->remove || (actor->hp <= 0 && !(actor->traits & MF_CORPSE_SIGHT)) || !actor->info || actor->team >= 8) {
+            continue;
+        }
         bool unfinished_foundation = false;
 #ifdef RTS_MODULE_STARCRAFT
         const production_t *production = actor->production;

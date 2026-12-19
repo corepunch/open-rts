@@ -135,6 +135,9 @@ const state_t states[NUM_DC_STATES] = {
     /* NUKE */
     [S_TOWER_IMPACT]     = { SPR_SMAE, 21, 15, 0, NULL, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4) },
     [S_XENO_IMPACT]      = { SPR_SPAK, 33, 12, 4, NULL, S_NULL, 0, NULL },
+    [S_SPAK_IMPACT]      = { SPR_SPAK, 21, 12, 0, NULL, S_NULL, 0, TICS(4,4,2,2,2,2,2,2,2,2,2,2) },
+    [S_GRAY_BULLET]      = { SPR_GRAY, 713, 1, -1, NULL, S_GRAY_BULLET, 0, NULL },
+    [S_UA_BULLET]        = { SPR_TOXX, 1, 8, 0, NULL, S_UA_BULLET, 0, TICS(2,2,2,2,2,2,2,4) },
     [S_ARTILLERY_IMPACT] = { SPR_NUKE, 21, 1, 0, A_DC_ArtilleryExplode, S_NULL, 0, NULL },
     [S_MINE_IMPACT] = { SPR_NUKE, 21, 1, 0, A_Explode, S_NUKE1, 0, NULL },
     [S_NUKE1] = { SPR_NUKE, 21, 27, 0, NULL, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4) },
@@ -308,7 +311,7 @@ const state_t states[NUM_DC_STATES] = {
     [S_REAP_STND] = { SPR_REAP, 108, 1, -1, NULL, S_REAP_STND, 1, NULL },
     [S_REAP_RUN1] = { SPR_REAP, 124, 8, 0, A_Chase, S_REAP_RUN1, 2, TICS(4,3,3,4,1,3,3,1) },
     [S_REAP_ATK1] = { SPR_REAP, 267, 2, 2, NULL, S_REAP_ATK3, 3, NULL },
-    [S_REAP_ATK3] = { SPR_REAP, 269, 1, 2, A_Attack, S_REAP_ATK4, 3, NULL },
+    [S_REAP_ATK3] = { SPR_REAP, 269, 1, 2, infantry_fire, S_REAP_ATK4, 3, NULL },
     [S_REAP_ATK4] = { SPR_REAP, 270, 2, 2, NULL, S_REAP_STND, 3, NULL },
     [S_REAP_DIE_SELECT] = { SPR_REAP, 0, 1, 0, A_DC_ReaperDeath, S_NULL, 4, NULL },
     [S_REAP_DIEA14_1] = { SPR_REAP, 336, 27, 0, NULL, S_REAP_DIEA14_CORPSE, 4, TICS(30,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,76,76,60,76,60,75,60,76) },
@@ -606,6 +609,18 @@ const state_t states[NUM_DC_STATES] = {
 #define CAR_DIE(id, first) [S_##id##_DIE] = { SPR_CARB, first, 21, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4) }
     CAR_DIE(CARA, 16), CAR_DIE(CARB, 37), CAR_DIE(CARC, 58), CAR_DIE(CARD, 79),
 #undef CAR_DIE
+    // Council Wars BLOODA through G, including CARD's C before E.
+#define BLOOD(sheet, first, count) { SPR_##sheet, first, count, 4, NULL, S_NULL, DC_GROUP_EFFECT, NULL }
+    [S_SCID_BLOOD] = BLOOD(SCID,  66, 10),
+    [S_URUR_BLOOD] = BLOOD(URUR, 123,  4),
+    [S_VATO_BLOOD] = BLOOD(VATO,  92,  4), BLOOD(VATO, 116, 4), BLOOD(VATO, 120, 4), BLOOD(VATO, 124, 4), BLOOD(VATO, 128,  5),
+    [S_PIMP_BLOOD] = BLOOD(PIMP,   7, 10), BLOOD(PIMP,  17, 9), BLOOD(PIMP,  26, 8), BLOOD(PIMP,  34, 9), BLOOD(PIMP,  43, 11), BLOOD(PIMP,  54, 10), BLOOD(PIMP,  64, 11),
+    [S_SNAK_BLOOD] = BLOOD(SNAK, 149, 10), BLOOD(SNAK, 159, 9), BLOOD(SNAK, 168, 8), BLOOD(SNAK, 176, 9), BLOOD(SNAK, 185, 11), BLOOD(SNAK, 196, 10), BLOOD(SNAK, 206, 11),
+    [S_CARA_BLOOD] = BLOOD(CARB,   0,  4), BLOOD(CARB,   4, 4), BLOOD(CARB,   8, 4), BLOOD(CARB,  12, 4),
+    [S_CARB_BLOOD] = BLOOD(CARB, 100,  4), BLOOD(CARB, 104, 4), BLOOD(CARB, 108, 4), BLOOD(CARB, 112, 4),
+    [S_CARC_BLOOD] = BLOOD(CARB, 116,  4), BLOOD(CARB, 120, 4), BLOOD(CARB, 124, 4), BLOOD(CARB, 128, 4),
+    [S_CARD_BLOOD] = BLOOD(CARB, 132,  4), BLOOD(CARB, 136, 4), BLOOD(CARB, 144, 4), BLOOD(CARB, 140, 4),
+#undef BLOOD
 };
 
 const dc_building_sequence_t dc_building_sequences[MT_RSCHPOD - MT_EXCOPOD + 1][3] = {
@@ -980,7 +995,11 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     [MT_PUS_BOMB] = { .spawnstate = S_PUS_BULLET1, .spawnhealth = 1,
         .deathstate = S_ARTILLERY_IMPACT, .damage = 250,
         .flags = MF_RENDERABLE | MF_MISSILE },
-    [MT_INFANTRY_ROUND] = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage = 100, .flags = MF_MISSILE },
+    [MT_INFANTRY_ROUND] = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  100, .flags = MF_MISSILE },
+    [MT_MELEE_ROUND]    = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  100, .flags = MF_MISSILE },
+    [MT_SARGE_ROUND]    = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  200, .flags = MF_MISSILE },
+    [MT_GORREM_ROUND]   = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  200, .flags = MF_MISSILE, .deathstate = S_SPAK_IMPACT },
+    [MT_UA_ROUND]       = { .spawnstate = S_UA_BULLET,  .spawnhealth = 1, .damage = 2000, .flags = MF_MISSILE | MF_RENDERABLE },
     [MT_TOWER_ROCKET] = { .spawnstate = S_TURR_BULLET1, .spawnhealth = 1, .deathstate = S_TOWER_IMPACT,
         .damage = 100, .radius = 4, .flags = MF_RENDERABLE | MF_MISSILE },
     [MT_XENO_BOLT]    = { .spawnstate = S_XENO_BULLET1, .spawnhealth = 1, .deathstate = S_XENO_IMPACT,

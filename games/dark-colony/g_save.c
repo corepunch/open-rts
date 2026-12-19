@@ -66,7 +66,10 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     if (unit->type_id == MT_RESEARCH_SITE) {
         return unit->special.artifact_count <= sizeof(unit->special.artifacts);
     }
-    return true;
+    if (unit->special.spotted_for > DC_MAX_EXPOSURE || (unit->special.spotted_for && unit->special.spotted_by >= DC_PLAYER_COUNT)) {
+        return false;
+    }
+    return unit->native_type_id == DC_TYPE_HYYK || unit->special.guard_order <= DC_GUARD_ORDERED;
 }
 
 static bool save_signature(const char *path, uint32_t version, uint32_t *signature) {
@@ -74,7 +77,7 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
     if (!W_ReadFile(path, &file)) return false;
     uint32_t hash = checksum(file.bytes, file.size);
     W_FreeFile(&file);
-    const int count = version >= 9 ? NUM_DC_STATES : version >= 8 ? NUM_DC_V8_STATES : version >= 7 ? NUM_DC_V7_STATES : version >= 3 ? NUM_DC_V6_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
+    const int count = version >= 10 ? NUM_DC_STATES : version >= 9 ? NUM_DC_V9_STATES : version >= 8 ? NUM_DC_V8_STATES : version >= 7 ? NUM_DC_V7_STATES : version >= 3 ? NUM_DC_V6_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
     for (int i = 0; i < count; ++i) {
         const state_t *state = &states[i];
         state_t legacy;

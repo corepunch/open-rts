@@ -853,6 +853,9 @@ void P_DamageMobj(mobj_t *target, mobj_t *source, int damage) {
     target->core.momentum = fixed3_zero();
     S_StopSound(target);
     S_ActorSound(target, SE_DEATH);
+    if (gameinfo && gameinfo->corpse_ticker && gameinfo->corpse_ticker(target, true)) {
+        return;
+    }
     if (gameinfo && target->type_id > 0 &&
         target->type_id < gameinfo->mobj_type_count) {
         int deathstate = gameinfo->mobjinfo[target->type_id].deathstate;
@@ -1981,6 +1984,9 @@ static void tick_actor(mobj_t *u) {
 
 void P_MobjThinker(mobj_t *mobj) {
     if (mobj->remove) { P_RemoveMobj(mobj); return; }
+    if (mobj->hp <= 0 && gameinfo && gameinfo->corpse_ticker && gameinfo->corpse_ticker(mobj, false)) {
+        return;
+    }
 #ifdef RTS_MODULE_WARCRAFT_2
     if (mobj->type_id == MT_W2_EFFECT) { P_TickMobjState(mobj); return; }
 #endif

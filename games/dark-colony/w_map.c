@@ -132,10 +132,10 @@ int  DC_SeatAI(const level_t *map, int owner) {
         return DC_AI_OFF;
     }
     const ScenarioTeam *seat = &scenario->teams[owner];
-    if (!seat->active) {
-        // EXP ai_tick tests the descriptor even on unused campaign seats.
-        // AERO01 seat 7 consumes a passive draw without commanding an army.
-        return !scenario->skirmish && seat->ai == DC_AI_GUARD ? DC_AI_GUARD : DC_AI_OFF;
+    // EXP ai_tick still visits inactive campaign slots. AERO01 seat 7
+    // runs passive_eval. AERO08 seat 5 runs the empty Krusty roster.
+    if (scenario->skirmish && !seat->active) {
+        return DC_AI_OFF;
     }
     return DC_ScriptAI(map, owner, seat->ai);
 }

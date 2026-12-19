@@ -157,6 +157,9 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
         return true;
     }
     const mobj_t *target = unit->attack.target;
+    if (!state->remaining && !state->guard_checks && state->guard_wait && !DC_CanLook(unit)) {
+        return true;
+    }
     if (!state->remaining && !unit->move_only && target && !target->remove && target->hp > 0 && !DC_CanLook(unit) && P_VisibleTo(unit, target) && P_InAttackRange(unit, target)) {
         return true;
     }
@@ -181,6 +184,8 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
         // on the next turn, before the unit can check for guard targets.
         if (!flight) {
             ++unit->movement.path.current;
+        } else if (fixed2_equal(DC_ActiveGoal(unit), fixed2_cell_center(fixed2_cell(goal)))) {
+            ++state->flight_steps;
         }
         *travel = true;
         DC_SetAnimation(unit, DC_ANIM_MOVE, DC_ANIM_LOOP);
@@ -206,6 +211,12 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
                 return true;
             }
         } else {
+            // start_moving_many_squares caps trace_path at 32 entries.
+            // consume the route pop before integrating the next leg.
+            if (state->flight_steps >= DC_ROUTE_STEPS) {
+                state->flight_steps = 0;
+                return true;
+            }
             // EXP path_fly 0x45ea77 writes parents backwards, straight then diagonal
             ivec2_t d = ivec2_sub(dest, cell);
             next = ivec2_add(cell, (ivec2_t){(d.x > 0) - (d.x < 0), (d.y > 0) - (d.y < 0)});

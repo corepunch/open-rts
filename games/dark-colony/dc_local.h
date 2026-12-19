@@ -19,10 +19,18 @@ enum { DC_ANIM_LOOP, DC_ANIM_ONCE, DC_ANIM_OFF, DC_ANIM_HOLD };
 
 enum { DC_GROUP_EFFECT, DC_GROUP_STAND, DC_GROUP_MOVE, DC_GROUP_ATTACK, DC_GROUP_DEATH, DC_GROUP_DEPLOY, DC_GROUP_BUILD };
 
+enum { DC_LAUNCH_POINTS = 8 };
+
+typedef struct {
+    ivec2_t offset;
+    int     delay;
+} dc_launch_t;
+
 bool    DC_LoadAnimations(level_t *map, const char *root);
 void    DC_FreeAnimations(level_t *map);
-int     DC_FrameTurns(uint16_t ticks);
 void    DC_SetAnimation(mobj_t *unit, int sequence, int mode);
+int     DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH_POINTS]);
+bool    DC_TickCorpse(mobj_t *unit, bool start);
 void    DC_AdvanceAnimation(mobj_t *unit);
 void    DC_ShowAnimation(mobj_t *unit);
 angle_t DC_SpriteAngle(const mobj_t *unit);
@@ -132,7 +140,7 @@ const dc_zones_t *DC_Zones(const level_t *map);
 dc_army_t        *DC_Army(level_t *map, int owner);
 void              DC_ArmyChanged(level_t *map, int owner);
 void              DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count);
-void              DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner);
+void              DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner, const int *roster_only);
 
 void           DC_TerrainLighting(tileset_t *tileset);
 const uint8_t *DC_SpriteColors(unsigned team);
@@ -155,6 +163,7 @@ bool           DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal);
 bool           DC_NextStep(mobj_t *unit, ivec2_t *cell);
 bool           DC_Yield(mobj_t *unit, int direction);
 int            DC_TurnSpeed(unsigned type);
+int            DC_Exposure(unsigned type);
 bool           DC_CanIdleTurn(unsigned type);
 fixed2_t       DC_ActiveGoal(const mobj_t *unit);
 bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel);

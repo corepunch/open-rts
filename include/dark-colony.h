@@ -230,8 +230,6 @@ int  DC_DaylightDamage(const mobj_t *shooter, int damage);
 int  DC_ImpactDamage(const mobj_t *actor, int damage);
 int  DC_DirectFactor(const mobj_t *attacker, const mobj_t *victim);
 void DC_ConfigureWeapon(mobjtype_t *actor, int id);
-bool DC_LoadWeapons(level_t *map, const char *root);
-void DC_FreeWeapons(level_t *map);
 mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type);
 
 
