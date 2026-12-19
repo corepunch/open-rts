@@ -197,8 +197,9 @@ static bool     timeline(FILE *reference, int turn, bool detail)                
         if (!detail) {
             continue;
         }
-        ivec2_t cell = DC_OccupiedPosition(unit);
-        snprintf(line, sizeof(line), "motion %u %d %d %d %d %d %d %u %u %d %d %d %d\n", unit->id, unit->core.position.z / SCALE, cell.x, cell.y, unit->movement.goal.x / SCALE, unit->movement.goal.y / SCALE, unit->core.frame, unit->movement.order_id, unit->attack.target ? unit->attack.target->id : 0, unit->harvest.phase, unit->harvest.target, unit->harvest.timer_ms, unit->move_only);
+        ivec2_t  cell = DC_OccupiedPosition(unit);
+        fixed2_t goal = DC_ActiveGoal(unit);
+        snprintf(line, sizeof(line), "motion %u %d %d %d %d %d %d %u %u %d %d %d %d\n", unit->id, unit->core.position.z / SCALE, cell.x, cell.y, goal.x / SCALE, goal.y / SCALE, unit->core.frame, unit->movement.order_id, unit->attack.target ? unit->attack.target->id : 0, unit->harvest.phase, unit->harvest.target, unit->harvest.timer_ms, unit->move_only);
         if (!emit(reference, line)) {
             return false;
         }
@@ -241,7 +242,7 @@ typedef struct {
     int heading;
 } Troop;
 
-static int      compare_troop(const void *a, const void *b) {
+static int           compare_troop(const void *a, const void *b)                          {
     const Troop *x = a;
     const Troop *y = b;
     const int left[]  = {x->owner, x->type, x->x, x->y, x->hp, x->heading};
@@ -254,16 +255,32 @@ static int      compare_troop(const void *a, const void *b) {
     return 0;
 }
 
-static bool     retail(FILE *file, RtsGameModel *model, int limit, Capture *capture) {
+static const mobj_t *troop_at(int slot)                                                   {
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (DC_DynamicSlot(unit) && unit->special.slot == slot) {
+            return unit;
+        }
+    }
+    return NULL;
+}
+
+static bool          retail(FILE *file, RtsGameModel *model, int limit, Capture *capture) {
     char  line[512];
     Troop expected[MAX_OBJECTS];
     Troop actual[MAX_OBJECTS];
-    int   last        = -1;
-    int   first       = -1;
-    int   last_tick   = 0;
-    int   rng_errors  = 0;
-    int   bank_errors = 0;
-    int   unit_errors = 0;
+    int     last        = -1;
+    int     first       = -1;
+    int     last_tick   = 0;
+    int     rng_errors  = 0;
+    int     bank_errors = 0;
+    int     unit_errors = 0;
+    int     orders      = 0;
+    int     mismatches  = 0;
+    int     inputs      = 0;
+    int     grids       = 0;
+    int     cells       = level.width * level.height;
+    int64_t different   = 0;
     if (!fgets(line, sizeof(line), file)) {
         return false;
     }
@@ -276,12 +293,31 @@ static bool     retail(FILE *file, RtsGameModel *model, int limit, Capture *capt
         if (first < 0) {
             first = turn;
         }
+        // a move is a recorded player click, in native 8.8 coordinates.
+        // issue it at the world boundary, through the ordinary command path.
+        const char *move = strstr(line, " move ");
+        if (move && !turn) {
+            return false;
+        }
         while ((int64_t)last_tick * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) < turn) {
+            if (move && ((int64_t)last_tick + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) == turn) {
+                int slot, x, y;
+                if (sscanf(move, " move %d %d %d", &slot, &x, &y) != 3 || slot < DYNAMIC_OBJECT_FIRST || x < 0 || y < 0 || !L_Contains(&level, x >> 8, y >> 8)) {
+                    return false;
+                }
+                const mobj_t *unit = troop_at(slot);
+                if (!unit || unit->owner != consoleplayer) {
+                    return false;
+                }
+                G_RunTiccmd(consoleplayer, &(ticcmd_t){.order = TC_ORDER, .count = 1, .units = {unit->id}, .position = {x * DC_NATIVE_SCALE, y * DC_NATIVE_SCALE, 0}});
+                ++inputs;
+            }
             capture->now = 1000000 + (uint64_t)++last_tick * 1000000 / RTS_TICRATE;
             if (!rts_game_model_tick(model, RTS_TICK_MS)) {
                 return false;
             }
         }
+        int cell  = 0;
         int count = 0;
         int rng   = -1;
         int teams = 0;
@@ -301,11 +337,39 @@ static bool     retail(FILE *file, RtsGameModel *model, int limit, Capture *capt
                     }
                     expected[count++] = unit;
                 }
+            } else if (!strncmp(line, "order ", 6)) {
+                int x, y;
+                if (sscanf(line, "order %d %d %d", &slot, &x, &y) != 3 || slot < DYNAMIC_OBJECT_FIRST || !L_Contains(&level, x, y)) {
+                    return false;
+                }
+                ++orders;
+                const mobj_t *actor   = troop_at(slot);
+                bool          matches = actor && ivec2_equal(fixed2_cell(actor->movement.goal), (ivec2_t){x, y});
+                if (!matches && ++mismatches == 1) {
+                    printf("first AI destination difference at turn %d slot %d expected %d %d\n", turn, slot, x, y);
+                }
+            } else if (!strncmp(line, "sight ", 6)) {
+                int      run;
+                uint32_t bits;
+                if (sscanf(line, "sight %d %" SCNx32, &run, &bits) != 2 || run <= 0 || run > cells - cell || !level.sight.cells) {
+                    return false;
+                }
+                // both map grids share the explored bit, eight current
+                // observer bits and the native pervasive object byte
+                const uint32_t mask = UINT32_C(0xff83fc00);
+                for (int i = 0; i < run; ++i, ++cell) {
+                    if (((level.sight.cells[cell] ^ bits) & mask) && ++different == 1) {
+                        printf("first sight difference at turn %d cell %d %d\n", turn, cell % level.width, cell / level.width);
+                    }
+                }
             } else if (strncmp(line, "goal ", 5)) {
                 return false;
             }
         }
-        if (teams != (1 << DC_PLAYER_COUNT) - 1 || (unsigned)rng > UINT8_MAX || (feof(file) && turn < limit)) {
+        if (cell == cells) {
+            ++grids;
+        }
+        if ((cell && cell != cells) || teams != (1 << DC_PLAYER_COUNT) - 1 || (unsigned)rng > UINT8_MAX || (feof(file) && turn < limit)) {
             fprintf(stderr, "incomplete retail trace at turn %d\n", turn);
             return false;
         }
@@ -348,7 +412,10 @@ static bool     retail(FILE *file, RtsGameModel *model, int limit, Capture *capt
         last = turn;
     }
     printf("retail turns %d..%d samples %d unequal turns RNG=%d balances=%d troops=%d\n", first, last, last - first + 1, rng_errors, bank_errors, unit_errors);
-    return first >= 0 && !ferror(file) && !rng_errors && !bank_errors && !unit_errors;
+    if (orders || grids || inputs) {
+        printf("player orders %d AI destinations %d mismatches %d sight grids %d cells %" PRId64 " unequal %" PRId64 "\n", inputs, orders, mismatches, grids, (int64_t)grids * cells, different);
+    }
+    return first >= 0 && !ferror(file) && !rng_errors && !bank_errors && !unit_errors && !mismatches && !different && (!grids || grids == last - first + 1);
 }
 
 int             main(int argc, char **argv) {
