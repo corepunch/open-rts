@@ -45,9 +45,10 @@ in MPLAYER. Keep both copies.
 See the [object table](DC_COUNCIL_OBJECTS.md), [script conditions and
 limitations](DC_COUNCIL_SCRIPTS.md) and [sound banks](DC_COUNCIL_AUDIO.md).
 The combined menu and direct mission selection are engine features.
-The [earlier campaign run](DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
-used a different AI. See [current tactical checks](DC_EXE_FINDINGS.md#krusty-field-orders-and-mission-checks-2026-12-19)
-for the scope of the order-driven victories with Krusty.
+The [current campaign checks](DC_EXE_FINDINGS.md#campaign-continuity-with-the-revised-simulation)
+cover all 60 missions with both fresh starts and returning commanders.
+The [measured comparison](DC_EXE_FINDINGS.md#live-comparisons-placement-and-animation-2026-12-19)
+lists the remaining differences from two running originals.
 
 ## Computer opponents and campaign continuity
 
@@ -60,8 +61,10 @@ AI+ per seat. AI+ receives twice the income with the same decision logic.
 Rank, experience and medals follow the commander into the next briefing.
 Opening an earlier open-rts save discards the obsolete AI selector. When
 there is no archived tactical state, the controller builds its roster and
-observations from the restored battlefield. New saves keep those decisions
-and last sightings. Packaged editions retain their own save prefixes, with
+observations from the restored battlefield. New saves keep those decisions,
+last sightings and the scrollable mission message history. A disconnected
+client hands its army to Krusty at the host's confirmed checkpoint.
+The relay host must remain connected. Packaged editions retain their own save prefixes, with
 `classic` keeping unprefixed filenames.
 
 ## Movies
