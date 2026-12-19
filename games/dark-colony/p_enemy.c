@@ -2,26 +2,16 @@
 #include "info.h"
 #include "dark-colony.h"
 
-static int reaper_death_state_for_angle(angle_t angle) {
-    /* Preserve the existing sparse-direction choice; retail selection is unknown. */
-    int code = dc_angle_to_direction(angle);
-    for (int distance = 0; distance <= 8; ++distance) {
-        for (int sign = -1; sign <= 1; sign += 2) {
-            if (distance == 0 && sign > 0) continue;
-            int candidate = (code + sign * distance) & 15;
-            int suffix = (16 - candidate) & 15;
-            if (suffix == 14) return S_REAP_DIEA14_1;
-            if (suffix == 10) return S_REAP_DIEA10_1;
-            if (suffix == 6) return S_REAP_DIEA6_1;
-            if (suffix == 2) return S_REAP_DIEA2_1;
-        }
-    }
-    return S_NULL;
-}
-
+/* EXP Load_Animation_Set maps 16 suffixes to 32 slots. At a tie
+ * the lower direction is one half-step closer to an authored slot. */
 void A_DC_ReaperDeath(mobj_t *unit) {
-    if (!unit) return;
-    P_SetMobjState(unit, reaper_death_state_for_angle(unit->core.angle));
+    if (!unit) {
+        return;
+    }
+    static const int deaths[] = {S_REAP_DIEA2_1, S_REAP_DIEA14_1, S_REAP_DIEA10_1, S_REAP_DIEA6_1};
+    enum { FACINGS_PER_POSE = 4 };
+    unsigned pose = (dc_angle_to_direction(unit->core.angle) + FACINGS_PER_POSE - 1) / FACINGS_PER_POSE;
+    P_SetMobjState(unit, deaths[pose % (sizeof(deaths) / sizeof(*deaths))]);
 }
 
 void A_DC_Vent(mobj_t *actor) {

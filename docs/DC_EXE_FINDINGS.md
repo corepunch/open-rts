@@ -9269,3 +9269,91 @@ timeout. Both peers agreed at 420 after a confirmed rewind. The first
 normal-speed diagnostic ran out of grace time at 412 despite a successful
 recovery. Resetting the diagnostic budget on a completed resync fixed
 this. No gameplay timeout or prediction window changed.
+
+### Live comparisons, placement and animation (2026-12-19)
+
+**New measurements.** Run detached local copies on a 640 by 480 Wine
+desktop, default speed, without player orders once the mission starts.
+Use the UK language set for HUMAN01 and the English Council Wars
+installation for AERO01. The executable fingerprints in this run were
+
+| Build | SHA-256 | First actor | Player stride |
+|---|---|---:|---:|
+| UK DC.EXE | `65028ee7dca7db0fffd32160e282a5b360d8cf505fd55b53d1002063357a582b` | +0x7d28 | 0xe30 |
+| ENGEXP.EXE | `2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92` | +0x7d48 | 0xe34 |
+
+Read only the running game's world. Check the duration and transition
+fields against SCN, require +0x530 minus the SCN phase offset to equal
++0x52c at startup and sample when +0x94c is unchanged across the read.
+The first complete captures spanned turns 2–284 and 2–314. A second
+pair also captured direction. UK 0x419a30 and 0x419a4e and ENGEXP
+0x419d5a confirm the world clock tests. Compare credits at +0xbac
+per player and live 0xdc-byte records (X +0, Y +4, type +6, side +7,
+heading +9, charge +10, HP +12, state +44, order +55, AI status +204).
+The two UK reads agreed on common fields at all 283 overlapping
+turns. Two of 313 ENGEXP samples differed between reads (turns 4 and
+20). A stable clock alone cannot guarantee an atomic snapshot within
+that turn. No writes or executable patches were used.
+
+**Corrections.** On both openings the synthesized city tower starts
+with one HP. The 1600 in GAMESTAT row 81 is not the city slot's
+initial health. EXP mobiles_init 0x426caf writes one into slot 5 at
+player +0x54 for campaigns and training. Sync_Building (0x45f677)
+reads that slot. Use the same presence value for the maximum of this
+nonselectable tower, so it cannot waste a repair action. Starting city
+modules have zero charge, while regular troops start at 64. After the
+change, all 36 and 43 initial objects paired by side, type and 8.8
+position also had matching HP. This comparison excludes vent records,
+which use different representations.
+
+**Reaper death.** The previous unverified nearest-pose rule is now
+checked. EXP do_unit 0x422ac2 rounds the heading byte to an even slot
+by adding eight, masking to a byte, shifting right four and doubling.
+Load_Animation_Set 0x4351bc uses FIN suffix (28 - i) & 15. The offsets
+at 0x49ef74 are 0, +1, -1, +2, -2 up through +16. At 0x43530e–0x435334
+the masked 32-way index is halved before lookup. For REAPDIEA2, 6, 10
+and 14 this yields 2,14,14,14,14,10,10,10,10,6,6,6,6,2,2,2 in engine
+direction order. The earlier tie choice was correct. test_reaper_death
+checks every timeline including its BLAM layers.
+
+**Open differences.** An input-free run gives identical global timing
+and day phase across both samples. All eight credit balances match
+throughout HUMAN01. In AERO01 they match through turn 85. Side 3
+has 30 credits in ENGEXP versus 15 in the port on turn 86. Its
+Brozaar starts moving on turn 11 versus 13. At turn 30 its Y is
+23216 versus 23208 in 8.8 units, with heading 192 in both. The
+original reports the deployed type at turn 82. The port still uses
+harvest phase internally. EXP start_moving_one_square 0x419f11
+reserves the destination on the native grid. A fixed adjustment to
+the countdown would also affect sides 2 and 4, whose balances still
+agree at 86. Do not infer one global delay from this difference.
+
+In HUMAN01 the first patrol at (41,12) moves on turn 26 versus 29.
+The first four Troopers appear at 80, 89, 105, 112 and the commander
+at 135. The corresponding engine samples are 32, 60, 98, 130, 147.
+In AERO01 the commander and three troops appear at 82, 103, 119, 126
+versus 32, 60, 98, 130. Both transports first appear at turn 16.
+EXP start_dropship 0x4226aa draws two approach offsets. drop_start
+0x421746 and drop_do 0x421845 maintain an independent vertical
+trajectory with a counter initially at 50. do_drop_ship 0x421ff7
+tests occupancy and calls find_clear_spot 0x4259de before moving
+again. The port's fixed-height flight and FIN dispatch do not yet
+reproduce these trajectories or all landing cells. Simply adding a
+constant delay would move the final passengers even farther off time.
+
+**Reproduction.** Build dc-compare as described above, then run
+
+```sh
+tool=build/movies/dc-compare
+"$tool" --turns "$UK" SCENARIO/HUMAN/HUMAN01.MAP 284 > /tmp/uk.turns
+"$tool" --turns "$UK" SCENARIO/HUMAN/HUMAN01.MAP 284 /tmp/uk.turns
+"$tool" --turns "$CW" SCENARIO/AEROGEN/AERO01.MAP 314 > /tmp/cw.turns
+```
+
+The optional reference checks a second engine run byte for byte.
+Retail comparison requires pairing actors across different ID spaces.
+Each turn line records world turn, elapsed phase and day/night selector.
+Team lines give seat and credits. Actor lines carry ID, team, type, X, Y,
+HP, charge, state, frame, task, task order and heading. Coordinates use
+8.8 units. The final state fields are engine-specific. The original
+per-simulation-tic --trace mode remains available.
