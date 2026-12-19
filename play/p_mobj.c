@@ -1282,6 +1282,9 @@ static bool missile_hits_mobj(const mobj_t *missile, const mobj_t *candidate,
 }
 
 static mobj_t *missile_collision(const mobj_t *missile, fixed2_t start, fixed2_t end) {
+    if (gameinfo && gameinfo->missile_hit) {
+        return gameinfo->missile_hit(missile);
+    }
     mobj_t *hit = NULL;
     fixed_t nearest = 2 * FIXED_ONE;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -1815,7 +1818,7 @@ static void tick_actor(mobj_t *u) {
     fixed2_t move_target = u->movement.goal;
     bool final = true;
     if (u->movement.plan_pending) moving = false; /* Waiting in the planning queue. */
-    if (moving && !(u->traits & MF_FLY) && !P_SteerTarget(map, u, &move_target, &final)) {
+    if (moving && !(u->traits & MF_FLY) && !(game_info && game_info->cell_route && map->native_data) && !P_SteerTarget(map, u, &move_target, &final)) {
         P_ClearMove(u);
         u->movement.order_arrived = false;
         moving = false;

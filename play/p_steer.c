@@ -259,6 +259,9 @@ bool P_SteerProgress(const level_t *map, mobj_t *unit, bool moved) {
 }
 
 void P_SeparateUnits(const level_t *map) {
+    if (gameinfo && gameinfo->cell_route && map->native_data) {
+        return;
+    }
 #ifdef RTS_MODULE_WARCRAFT_2
     W2_BeginScan();
     fixed_t reach = 2 * W2_MaxRadius();
