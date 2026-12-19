@@ -2,6 +2,7 @@
 #include "info.h"
 #include "dark-colony.h"
 #include "gamestat.h"
+#include "dc_local.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -134,6 +135,51 @@ static void artifacts(void) {
     puts("PASS: five artifact activations, both layers, expiration, recruitment and ricochets");
 }
 
+static void research(void) {
+    // compare actual attacks at each tier, including both deployed tower forms
+    const int types[] = {MT_TROOPER, MT_SCOUT, MT_REAPER, MT_MOBILE_TOWER, MT_THUNDERBOLT, MT_CYBORG, MT_GREY, MT_XENO_TOWER, MT_SY_DEMON, MT_ORTU, MT_ATRIL, MT_GORREM};
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); ++i) {
+        for (int tier = 0; tier <= 2; ++tier) {
+            P_FreeThinkers();
+            memset(level.upgrades, 0, sizeof(level.upgrades));
+            mobj_t    *source = spawn(types[i], 10, 10, 0);
+            mobj_t    *victim = spawn(MT_TROOPER, 11, 10, 1);
+            unsigned   id     = source->native_type_id;
+            const int *row    = dc_gamestat_units[id].values;
+            int        gun    = row[GAMESTAT_UNIT_WEAPON0 + tier];
+            int        armor  = tier ? row[GAMESTAT_UNIT_DEFENSE + tier - 1] : 100;
+            const DcGamestatWeapon *weapon = NULL;
+            for (int j = 0; j < GAMESTAT_WEAPON_COUNT; ++j) {
+                if (dc_gamestat_weapons[j].id == gun) {
+                    weapon = &dc_gamestat_weapons[j];
+                }
+            }
+            assert(weapon && armor > 0);
+            level.upgrades[id][0].weapon = tier;
+            level.upgrades[id][0].armor  = tier;
+            source->traits              |= MF_ATTACK;
+            source->attack.target        = victim;
+            assert(DC_DefendedDamage(source, 187) == (187 * (25600 / armor)) / 256);
+            mobj_t edge = {.core.position = source->core.position};
+            edge.core.position.x += FIXED_FROM_INT(weapon->range);
+            assert(P_InAttackRange(source, &edge));
+            edge.core.position.x += FIXED_ONE;
+            assert(!P_InAttackRange(source, &edge));
+            assert(P_Attack(source));
+            assert(source->attack.cooldown_left_ms == weapon->rate_of_fire * WORLD_CLOCK_MS);
+            if (source->info->attack.projectile_type) {
+                const mobj_t *shot = (mobj_t *)thinkercap.prev;
+                assert(shot->type_id == source->info->attack.projectile_type && shot->missile.damage == weapon->damage);
+            } else {
+                int damage = weapon->damage * DC_DirectFactor(source, victim) / 256;
+                assert(victim->hp == victim->max_hp - DC_DaylightDamage(source, damage));
+            }
+        }
+    }
+    memset(level.upgrades, 0, sizeof(level.upgrades));
+    P_FreeThinkers();
+}
+
 int main(void) {
     G_InitGame();
     level = (level_t){.width=40,.height=40};
@@ -154,6 +200,7 @@ int main(void) {
     }
     CHECK(hive->hp < health);
     P_FreeThinkers();
+    research();
     artifacts();
     const int healers[] = {MT_MEDI_CRAFT,MT_ZISP};
     for (int i = 0; i < 2; ++i) {

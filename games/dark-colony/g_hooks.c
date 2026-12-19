@@ -47,8 +47,9 @@ bool     P_IsAlly(const mobj_t *a, const mobj_t *b) {
     if (a->team == DC_TEAM_WILDLIFE || b->team == DC_TEAM_WILDLIFE) {
         return a->team == b->team;
     }
-    /* EXP Acquire_Target_Range ignores the attacker's alliance matrix during LunaTek */
-    if ((a != b && a->type_id != MT_DROPSHIP && a->special.confused && b->team < DC_PLAYER_COUNT) || a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL) {
+    // EXP tick_missiles 0x45b9d5 reads the shooter's current LunaTek timer at impact.
+    const mobj_t *shooter = (a->traits & MF_MISSILE) && a->target ? a->target : a;
+    if ((shooter != b && shooter->type_id != MT_DROPSHIP && shooter->special.confused && b->team < DC_PLAYER_COUNT) || a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL) {
         return false;
     }
     if (level.native_data && a->team < DC_PLAYER_COUNT && b->team < DC_PLAYER_COUNT && level.peace[a->team]) {
