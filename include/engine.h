@@ -623,6 +623,7 @@ typedef enum {
     /* Unseen and untargetable by enemies unless one of their detectors
      * (MF_DETECTOR sight) covers its cell. Set by data or at runtime. */
     MF_CLOAKED = 1u << 19,
+    MF_CORPSE_SIGHT = 1u << 20, /* keep revealing terrain until the corpse leaves the world */
 } mobjflag_t;
 
 enum {
@@ -887,6 +888,9 @@ struct gameinfo_s {
     /* Optional: per-tic rules of a live actor before it moves (StarCraft
      * shields, energy and cloaking upkeep). */
     void (*mobj_ticker)(struct mobj_s *mobj);
+    /* optional handling of the last hit and subsequent corpse tics.
+     * return true while the game owns the death sequence. */
+    bool (*corpse_ticker)(struct mobj_s *mobj, bool start);
     /* Optional: an attack the game makes itself (StarCraft Carriers launch
      * interceptors, Reavers scarabs). True when it took the attack; the
      * engine then only starts the cooldown. */

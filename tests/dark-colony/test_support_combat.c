@@ -301,7 +301,7 @@ int main(void) {
         P_FreeThinkers();
     }
     level.daylight.phase = 0;
-    CHECK(DC_LoadWeapons(&level,"data/DCOLONY"));
+    CHECK(DC_LoadAnimations(&level, "data/DCOLONY"));
     source=spawn(MT_THUNDERBOLT,10,10,0);
     target=spawn(MT_TROOPER,10,8,1);
     source->core.angle=ANG270;
@@ -317,7 +317,7 @@ int main(void) {
     P_RunMissiles(DC_MISSILE_STEPS);
     CHECK(shot->missile.age == DC_MISSILE_STEPS);
     P_FreeThinkers();
-    DC_FreeWeapons(&level);
+    DC_FreeAnimations(&level);
     const int artillery[]={MT_THUNDERBOLT,MT_ATRIL};
     for (int i=0; i<2; ++i) {
         source=spawn(artillery[i],10,10,0);

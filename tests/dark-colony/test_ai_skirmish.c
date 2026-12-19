@@ -399,7 +399,10 @@ static int test_zone_routes(void) {
     REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3, NULL) == 1 + 3 + 4 + 5, "two rings, counted once, friendly zone and third ring excluded");
     zones.file.bytes[2 * DC_ZONES + 3] = 1;
     REQUIRE(DC_RouteThreat(&zones, intel, DC_TEAM_PLAYER, 1, 3, NULL) < 0 && DC_ZoneDistance(&zones, 1, 3) == UINT8_MAX, "cyclic next hops rejected");
-    REQUIRE(DC_ArmyStrength((int[DC_AI_CLASSES]){[DC_TYPE_TROOPER] = 3, [DC_TYPE_REAPER] = 2}) == 59, "EXP 0x47a21d uses integer MBULLET ratios");
+    // EXP multiplies the 8.8 words 30 and 64 before dividing, with
+    // the literal divisor 50 for aircraft in ai_compute_zones.
+    REQUIRE(DC_ArmyStrength((int[DC_AI_CLASSES]){[DC_TYPE_TROOPER] = 3, [DC_TYPE_REAPER] = 2}) == 58, "three infantry and two walkers");
+    REQUIRE(DC_ArmyStrength((int[DC_AI_CLASSES]){[DC_TYPE_OSPREY] = 3}) == 96, "three aircraft");
     /* two equal-length paths with unequal enemy pressure */
     uint8_t path[DC_ZONES] = {0};
     zones.neighbors[1][1] = 4;
@@ -540,8 +543,12 @@ static int test_map_sweep(void) {
             if (!level.resource_vent_count) {
                 REQUIRE(!strcmp(map, "SCENARIO/MPLAYER/A2PLAY01.MAP"), "only the crypt has no deposits");
                 const AiStats *stats = P_AiStats(rts_game_model_ai(model), 1);
-                REQUIRE(stats->scouts && log.died[0] && log.died[1], "the starting troops find and fight the other side");
-                REQUIRE(!log.ai_harvest[1] && !log.ai_purchase[1] && !c.credits, "the crypt has no income or purchases");
+                // on the crypt, Gray scouts can wound several defenders
+                // before the next wave kills the first one.
+                REQUIRE(stats->scouts && log.attack_started[0] && log.attack_started[1] && log.died[1], "the starting troops exchange fire within five minutes");
+                REQUIRE(fast_forward(model, 60, &log), "follow the next crypt patrol");
+                REQUIRE(log.died[0] && log.died[1], "both starting armies inflict casualties");
+                REQUIRE(!log.ai_harvest[1] && !log.ai_purchase[1] && !c.credits && !level.player_resources[1][0], "the crypt has no income or purchases");
             } else if (log.ai_purchase[1] < 3 || log.built[1] < 1 || c.units + log.died[1] < 3) {
                 fprintf(stderr, "sweep: %s: purchases=%d units=%d\n", map, log.ai_purchase[1], c.units);
                 return rts_fail("ai_skirmish", "the AI did not build on a retail map");

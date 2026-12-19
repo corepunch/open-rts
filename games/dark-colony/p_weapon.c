@@ -40,73 +40,36 @@ static const int16_t dc_atan[257] = {
 1013, 1016, 1018, 1021, 1024,
 };
 
-struct dc_weapons_s { dc_fin_t artillery[2]; };
-
-void DC_FreeWeapons(level_t *map) {
-    if (!map->weapons) return;
-    for (int i = 0; i < 2; ++i) DC_FreeFIN(&map->weapons->artillery[i]);
-    free(map->weapons);
-    map->weapons = NULL;
-}
-
-bool DC_LoadWeapons(level_t *map, const char *root) {
-    DC_FreeWeapons(map);
-    map->weapons = calloc(1, sizeof(*map->weapons));
-    if (!map->weapons) return false;
-    const char *names[] = {"BARR", "ATRIL"};
-    for (int i = 0; i < 2; ++i) {
-        if (!DC_LoadFIN(M_va("%s/ANIMATE/%s.FIN", root, names[i]), &map->weapons->artillery[i])) {
-            DC_FreeWeapons(map);
-            return false;
-        }
-    }
-    return true;
-}
-
 mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
-    (void)P_DC_Random(); /* 0x41228d: attack-animation choice, also for one variant. */
-    const dc_fin_t *fin = NULL;
-    const dc_fin_label_t *label = NULL;
-    if (level.weapons && (source->type_id == MT_THUNDERBOLT || source->type_id == MT_ATRIL)) {
-        int atril = source->type_id == MT_ATRIL;
-        fin = &level.weapons->artillery[atril];
-        /* Native facing rounded to sixteen, then animation's eight rotations. */
-        int direction = (16 - dc_angle_to_direction(source->core.angle)) & 15;
-        direction &= ~1;
-        label = DC_FINLabel(fin, M_va("%sFIREA%d", atril ? "ATRIL" : "BARR", direction));
-        if (label && (SDL_SwapLE16(label->end) >= SDL_SwapLE16(fin->header->frame_count) ||
-                      SDL_SwapLE16(label->start) > SDL_SwapLE16(label->end))) label = NULL;
-    }
-    mobj_t *first = NULL;
-    int elapsed = 0, count = 0;
-    if (label) {
-        /* 0x423d00 returns up to eight channel-7 launch records. */
-        for (int frame = SDL_SwapLE16(label->start); frame <= SDL_SwapLE16(label->end) && count < 8; ++frame) {
-            const dc_fin_frame_t *record = &fin->frames[frame];
-            const dc_fin_point_t *point = &record->points[7];
-            if (point->name[0] && strncmp(point->name, "NONAME", sizeof(point->name))) {
-                mobj_t *shot = P_SpawnMissile(source, target, type);
-                if (!shot) break;
-                fixed3_t offset = {(int16_t)SDL_SwapLE16(point->x) * (8 * 256),
-                                  -(int16_t)SDL_SwapLE16(point->y) * (8 * 256), 0};
-                shot->core.position = fixed3_add(shot->core.position, offset);
-                shot->missile.wait = elapsed * DC_MISSILE_STEPS;
-                if (shot->missile.wait) shot->traits &= ~MF_RENDERABLE;
-                DC_ScatterMissile(shot, target->core.position);
-                if (!first) first = shot;
-                count++;
-            }
-            elapsed += DC_FrameTurns(record->ticks);
+    dc_launch_t launches[DC_LAUNCH_POINTS];
+    int         count = DC_FireAnimation(source, launches);
+    mobj_t     *first = NULL;
+    for (int i = 0; i < count; ++i) {
+        mobj_t *shot = P_SpawnMissile(source, target, type);
+        if (!shot) {
+            break;
         }
-    }
-    if (!count) {
-        first = P_SpawnMissile(source, target, type);
-        if (first) {
-            // EXP Fire_Missile 0x45a878 consumes the phase even without weave
-            if (!first->info->missile.weave) {
-                (void)P_DC_Random();
-            }
-            DC_ScatterMissile(first, target->core.position);
+        if (!first) {
+            first = shot;
+        }
+        if (type == MT_INFANTRY_ROUND && source->type_id == MT_GREY && !DC_WeaponLevel(source)) {
+            P_SetMobjState(shot, S_GRAY_BULLET);
+            shot->traits |= MF_RENDERABLE;
+        }
+        ivec2_t offset = ivec2_scale(launches[i].offset, DC_NATIVE_SCALE);
+        shot->core.position = fixed3_add(shot->core.position, (fixed3_t){offset.x, offset.y, 0});
+        shot->missile.wait  = launches[i].delay * DC_MISSILE_STEPS;
+        if (shot->missile.wait) {
+            shot->traits &= ~MF_RENDERABLE;
+        }
+        // Fire_Missile 0x45a878 consumes the phase even without weave.
+        if (!shot->info->missile.weave) {
+            (void)P_DC_Random();
+        }
+        if (shot->info->blast.size) {
+            DC_ScatterMissile(shot, target->core.position);
+        } else if (offset.x || offset.y) {
+            DC_AimMissile(shot, target->core.position);
         }
     }
     return first;
@@ -114,7 +77,7 @@ mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
 
 /* EXP.EXE 0x421194 chooses the secondary weapon at type +0x110,
  * except for the two artillery units that aim their usual weapon. */
-bool DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell) {
+bool    DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell)   {
     int type = unit->native_type_id;
     if (type >= GAMESTAT_UNIT_COUNT || unit->ability_charge != DC_MAX_CHARGE || !(unit->traits & MF_ATTACK)) {
         return false;
@@ -141,7 +104,7 @@ bool DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell) {
 
 /* ground occupancy uses 0 for walkable and 1 for permanent terrain. Higher
  * values count overlapping fields so expiration cannot open a cliff. */
-void DC_TickField(mobj_t *field) {
+void    DC_TickField(mobj_t *field)                                    {
     bool                  done   = field->missile.age > 0x348;
     const DcGamestatBoom *blast  = &dc_gamestat_booms[field->type_id == MT_NAPALM ? DC_BOOM_NAPALM : DC_BOOM_DISEASE];
     ivec2_t               center = DC_OccupiedPosition(field);
@@ -185,10 +148,11 @@ void DC_TickField(mobj_t *field) {
     }
 }
 
-bool DC_SecondaryImpact(mobj_t *shot) {
+bool    DC_SecondaryImpact(mobj_t *shot)                               {
     // tick_missiles consumes a draw even for one impact animation
-    if (shot->type_id == MT_XENO_BOLT || shot->type_id == MT_TOWER_ROCKET || shot->type_id == MT_SCOUT_BOMB) {
+    if (shot->type_id == MT_XENO_BOLT || shot->type_id == MT_TOWER_ROCKET || shot->type_id == MT_SCOUT_BOMB || shot->type_id == MT_GORREM_ROUND) {
         (void)P_DC_Random();
+        shot->traits |= MF_RENDERABLE;
     }
     if (shot->type_id != MT_CANNONBALL || !shot->special.bombard) {
         return false;

@@ -13,6 +13,7 @@ typedef struct {
     mobj_t           *units[DC_MAX_TROOPS];
     dc_influence_t    intel[DC_ZONES];
     int               roster[DC_TASKS][DC_AI_CLASSES];
+    int               roster_only[DC_AI_CLASSES];
     int               counts[DC_ATTACK_GROUPS + DC_GUARD_GROUPS][DC_AI_CLASSES];
     int               sizes[DC_ATTACK_GROUPS + DC_GUARD_GROUPS];
 } Turn;
@@ -32,6 +33,12 @@ enum {
 
 static int      classify(const mobj_t *unit)                                                            {
     unsigned type = unit->native_type_id;
+    if (type == DC_TYPE_FIRESTORM_TOWER || type == DC_TYPE_XENOWORT_TOWER) {
+        return DC_TYPE_FIRESTORM;
+    }
+    if (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED) {
+        return OTHER_SLOT;
+    }
     if ((unit->traits & (MF_HARVESTER | MF_MOBILE)) == (MF_HARVESTER | MF_MOBILE)) {
         return DC_TYPE_EXPLOITER;
     }
@@ -65,8 +72,13 @@ static int      choose(const Turn *t, int task, int slot)                       
     return best - first;
 }
 
-static void     account(Turn *t, const dc_member_t *m)                                                  {
+static void     account(Turn *t, const dc_member_t *m, const mobj_t *unit)                              {
     ++t->roster[m->task][m->slot];
+    // a deployed tower only counts against the purchase goal if it
+    // received a slot in this roster. It no longer matches the mobile product.
+    if (unit->type_id == MT_MOBILE_TOWER || unit->type_id == MT_XENO_TOWER) {
+        ++t->roster_only[m->slot];
+    }
     if (m->task == DC_ATTACK || m->task == DC_DEFEND) {
         int group = m->group + (m->task == DC_DEFEND ? DEFENSE_START : 0);
         ++t->counts[group][m->slot];
@@ -76,7 +88,7 @@ static void     account(Turn *t, const dc_member_t *m)                          
 
 /* EXP ai_allocate_found_resources 0x478a46. Keep assignments through
  * casualties, reinforcements, alliances and changes in thinker order. */
-static void     allocate(Turn *t, mobj_t *const *units, int count)                                      {
+static void     allocate(Turn *t, mobj_t *const *units, int count, bool first)                          {
     dc_army_t *a = t->army;
     int        n = 0;
     for (int i = 0; i < count && n < DC_MAX_TROOPS; ++i) {
@@ -86,7 +98,7 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
         }
         // EXP ai_get_type 0x4771ef includes utility actors in class eight,
         // even when a stationary member cannot follow the order.
-        bool utility = u->type_id == MT_ESCORT || u->type_id == MT_RSCHIV2 || u->type_id == MT_NODE2 || u->type_id == MT_NODE3 || u->type_id == MT_SAUCER;
+        bool utility = u->type_id == MT_ESCORT || u->type_id == MT_RSCHIV2 || u->type_id == MT_NODE2 || u->type_id == MT_NODE3 || u->type_id == MT_SAUCER || u->type_id == MT_MOBILE_TOWER || u->type_id == MT_XENO_TOWER || u->type_id == MT_DROP_LINK;
         if (!utility && (!(u->traits & (MF_HARVESTER | MF_MOBILE)) || (!(u->traits & (MF_ATTACK | MF_HARVESTER)) && classify(u) == OTHER_SLOT))) {
             continue;
         }
@@ -100,9 +112,10 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
     int kept = 0;
     for (int i = 0; i < a->count; ++i) {
         dc_member_t m = a->members[i];
+        int         before = kept;
         for (int j = kept; j < n; ++j) {
             mobj_t *u = t->units[j];
-            if (u->id != m.id || classify(u) != m.slot || (m.task == DC_DEFEND && !a->defense[m.group].destination)) {
+            if (u->id != m.id || (classify(u) != m.slot && m.task != DC_CAPTURE) || (m.task == DC_DEFEND && !a->defense[m.group].destination)) {
                 continue;
             }
             // keep the unassigned tail in slot order when casualties open a hole
@@ -117,20 +130,27 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
                 ++m.stopped;
             }
             a->members[kept++] = m;
-            account(t, &m);
+            account(t, &m, u);
             break;
+        }
+        if (kept == before && !P_MobjById(m.id)) {
+            // general_run totals the rosters before unregistering casualties
+            ++t->roster_only[m.slot];
         }
     }
     if (kept < a->count) {
         memset(a->members + kept, 0, (a->count - kept) * sizeof(*a->members));
     }
-    a->count = n;
+    a->count = kept;
     // 0x478a46 counts the whole batch before 0x478d26 distributes it.
     // 0x478c1f uses the two existing rosters for the infantry alternative.
-    int pending[DC_AI_CLASSES]           = {0};
-    int quota[DC_TASKS][DC_AI_CLASSES]   = {0};
+    int pending[DC_AI_CLASSES]         = {0};
+    int quota[DC_TASKS][DC_AI_CLASSES] = {0};
     for (int j = kept; j < n; ++j) {
-        ++pending[classify(t->units[j])];
+        mobj_t *unit = t->units[j];
+        if (unit->type_id != MT_MOBILE_TOWER && unit->type_id != MT_XENO_TOWER) {
+            ++pending[classify(unit)];
+        }
     }
     quota[DC_CAPTURE][DC_TYPE_EXPLOITER] = pending[DC_TYPE_EXPLOITER];
     pending[DC_TYPE_EXPLOITER]           = 0;
@@ -155,18 +175,38 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
             ++quota[send ? DC_ATTACK : DC_DEFEND][slot];
         }
     }
-    for (int j = kept; j < n; ++j) {
-        mobj_t *u    = t->units[j];
-        int     slot = classify(u);
-        int     task = DC_CAPTURE;
-        while (task < DC_SCOUT && !quota[task][slot]) {
-            ++task;
+    // the counting pass excludes deployed weapons. The assigning pass
+    // includes them. At initialization ai_task_run and general_run each
+    // allocate once, so a mobile unit can be left for the next pass.
+    int passes = first ? 2 : 1;
+    for (int pass = 0; pass < passes; ++pass) {
+        int deferred = 0;
+        for (int j = a->count; j < n; ++j) {
+            mobj_t *unit = t->units[j];
+            int     slot = classify(unit);
+            int     task = DC_CAPTURE;
+            while (task < DC_TASKS && !quota[task][slot]) {
+                ++task;
+            }
+            if (task == DC_TASKS) {
+                deferred += (unit->traits & MF_MOBILE) != 0;
+                continue;
+            }
+            --quota[task][slot];
+            int     group = task == DC_ATTACK || task == DC_DEFEND ? choose(t, task, slot) : 0;
+            ivec2_t cell  = fixed2_cell(fixed3_xy(unit->core.position));
+            int     pos   = a->count++;
+            if (pos != j) {
+                memmove(t->units + pos + 1, t->units + pos, (size_t)(j - pos) * sizeof(*t->units));
+                t->units[pos] = unit;
+            }
+            a->members[pos] = (dc_member_t){.id = unit->id, .task = task, .group = group, .x = cell.x, .y = cell.y, .slot = slot};
+            account(t, &a->members[pos], unit);
         }
-        --quota[task][slot];
-        int     group = task == DC_ATTACK || task == DC_DEFEND ? choose(t, task, slot) : 0;
-        ivec2_t cell  = fixed2_cell(fixed3_xy(u->core.position));
-        a->members[j] = (dc_member_t){.id = u->id, .task = task, .group = group, .x = cell.x, .y = cell.y, .slot = slot};
-        account(t, &a->members[j]);
+        if (!deferred) {
+            break;
+        }
+        quota[DC_DEFEND][DC_TYPE_FIRESTORM] = deferred;
     }
 }
 
@@ -306,15 +346,21 @@ static int      target_zone(const Turn *t, int start, int strength, int frontier
         if (distance > frontier && !intel->unarmed) {
             continue;
         }
+        // EXP 0x47a423 evaluates the candidate alone. The second
+        // call at 0x47a4ca measures the route to that candidate.
+        int local  = DC_RouteThreat(t->zones, t->intel, t->owner, z, z, NULL);
+        int weight = distance <= frontier && (local || intel->conflict) ? frontier + 1 - distance : 0;
+        if (intel->unarmed) {
+            weight += frontier / 2;
+        }
+        if (!weight) {
+            continue;
+        }
         int threat = DC_RouteThreat(t->zones, t->intel, t->owner, start, z, NULL);
         if (threat < 0) {
             continue;
         }
-        int weight = distance <= frontier && (threat || intel->conflict) ? frontier + 1 - distance : 0;
-        if (intel->unarmed) {
-            weight += frontier / 2;
-        }
-        bool alternate = weight && strength < (int64_t)(threat ? threat : 1) * t->routes->threshold;
+        bool alternate = strength < (int64_t)(threat ? threat : 1) * t->routes->threshold;
         if (alternate) {
             if (!DC_Detour(t->zones, t->intel, t->owner, start, z, strength, path)) {
                 continue;
@@ -355,15 +401,24 @@ static void     attack(Turn *t)                                                 
     for (int i = 0; i < DC_ATTACK_GROUPS; ++i) {
         dc_group_t *g = &t->army->attack[i];
         if (g->status == DC_ADVANCE) {
-            claimed[g->destination] = true;
+            // krusty_attack_think marks an existing order by group
+            // index. Only new choices below mark a destination zone.
+            claimed[i] = true;
         } else if (g->status == DC_STATION) {
-            ++guards[g->destination];
+            ++guards[i];
         }
     }
     for (int i = 0; i < DC_ATTACK_GROUPS; ++i) {
-        dc_group_t *g        = &t->army->attack[i];
-        int         strength = DC_ArmyStrength(t->counts[i]);
-        int         dest     = g->destination;
+        dc_group_t *g                    = &t->army->attack[i];
+        int         ready[DC_AI_CLASSES] = {0};
+        for (int j = 0; j < t->army->count; ++j) {
+            const dc_member_t *unit = &t->army->members[j];
+            if (unit->task == DC_ATTACK && unit->group == i && unit->joined) {
+                ++ready[unit->slot];
+            }
+        }
+        int strength = DC_ArmyStrength(ready);
+        int dest     = g->destination;
         if (g->status == DC_ADVANCE) {
             const uint8_t *next   = t->routes->next[i];
             int            threat = DC_RouteThreat(t->zones, t->intel, t->owner, g->zone, dest, next[g->zone] ? next : NULL);
@@ -444,14 +499,14 @@ static void     march(Turn *t, int task, int index, dc_group_t *group, bool patr
         if (task == DC_DEFEND && (t->intel[zone].conflict || (unit->attack.target && P_CanTarget(unit, unit->attack.target)))) {
             ++rallied;
         }
-        if (unit->attack.target || unit->waypoints.count) {
+        if (unit->waypoints.count) {
             continue;
         }
         bool stalled = !P_HasMoveOrder(unit) && zone != group->zone && m->stopped >= STOP_LIMIT;
         if ((!stalled && m->order == group->zone) || (wait && !patrol && DC_ZoneDistance(t->zones, zone, group->zone) < 4)) {
             continue;
         }
-        if (!(unit->traits & MF_MOBILE)) {
+        if (!(unit->traits & MF_MOBILE) || unit->harvest.phase == HARVEST_PHASE_MINING) {
             // a stationary member accepts the destination but resumes
             // guarding in place when the order reaches its slot
             unit->movement.goal        = center(t->zones, group->zone);
@@ -500,7 +555,9 @@ static bool     unsafe_for_scout(const Turn *t, int zone, bool aircraft)        
 
 static void     scout(Turn *t)                                                                          {
     enum { DRAW_COUNT = 256, VENT_DRAW = 4, BORDER = 5, RETARGET_MASK = 63, OFFSET_MASK = 15, OFFSET_ORIGIN = 8 };
-    for (int i = 0; i < t->army->count; ++i) {
+    // scout_handle 0x47c0fe walks the list from its most recent
+    // registration. This determines who receives each random waypoint.
+    for (int i = t->army->count - 1; i >= 0; --i) {
         dc_member_t *m = &t->army->members[i];
         mobj_t      *u = t->units[i];
         if (m->task != DC_SCOUT) {
@@ -512,12 +569,10 @@ static void     scout(Turn *t)                                                  
             if (!leave) {
                 continue;
             }
-        } else if (P_HasMoveOrder(u)) {
+        } else if (P_HasMoveOrder(u) && u->special.guard_order != DC_GUARD_APPROACH && m->order && (!u->special.remaining || fixed2_equal(DC_ActiveGoal(u), u->movement.goal))) {
             continue;
         } else if (m->order == DC_BOMB_RUN) {
             m->order = DC_BOMBING;
-            continue;
-        } else if (u->attack.target) {
             continue;
         }
         ivec2_t goal = {-1, -1};
@@ -597,11 +652,12 @@ void            DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *c
     Turn t = {.ai = ctx, .map = map, .zones = DC_Zones(map), .army = DC_Army(map, owner), .routes = DC_Routes(map, owner), .owner = owner};
     if (!t.zones || !t.army) {
         if (ctx->features & AI_FEATURE_PRODUCTION) {
-            DC_KrustyPurchase(ctx, map, owner);
+            DC_KrustyPurchase(ctx, map, owner, t.roster_only);
         }
         return;
     }
-    if (!t.army->defense[0].zone) {
+    bool first = !t.army->defense[0].zone;
+    if (first) {
         int home = 1;
         while (home < DC_ZONES && t.zones->distance[owner][home] > 2) {
             ++home;
@@ -615,9 +671,9 @@ void            DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *c
         }
     }
     DC_ObserveZones(t.zones, t.intel, t.army, owner, units, count);
-    allocate(&t, units, count);
+    allocate(&t, units, count, first);
     if (ctx->features & AI_FEATURE_PRODUCTION) {
-        DC_KrustyPurchase(ctx, map, owner);
+        DC_KrustyPurchase(ctx, map, owner, t.roster_only);
     }
     if (ctx->features & AI_FEATURE_ECONOMY) {
         capture(&t);

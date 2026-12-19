@@ -90,13 +90,28 @@ static unsigned picture(const mobj_t *unit)                                     
 // Store a city slot's last visible type in the unused codes above six.
 // The cell belongs to this viewer and survives a save without actor IDs.
 static void     observe(void)                                                                                   {
+    // a lock reveals only the attacker's own cell (EXP do_object_vision,
+    // slot +0x10). This is separate from sharing the attacker's sight.
+    for (thinker_t *p = thinkercap.next; p && p != &thinkercap; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (!DC_DynamicSlot(unit) || unit->team >= DC_PLAYER_COUNT || unit->native_type_id == DC_TYPE_RESEARCH_SITE || !unit->special.spotted_for || unit->special.spotted_by >= DC_PLAYER_COUNT) {
+            continue;
+        }
+        ivec2_t at = fixed2_cell(fixed3_xy(unit->core.position));
+        if (L_Contains(&level, at.x, at.y)) {
+            unsigned viewer = unit->special.spotted_by;
+            level.sight.cells[L_Index(&level, at.x, at.y)] |= (DC_PLAYER_SIGHT >> viewer) | (viewer == (unsigned)consoleplayer ? SIGHT_EXPLORED : 0);
+        }
+    }
     for (thinker_t *p = thinkercap.next; p && p != &thinkercap; p = p->next) {
         const mobj_t *unit = (const mobj_t *)p;
         if (p->function != P_MobjThinker || unit->remove || (unit->hp <= 0 && unit->type_id != MT_VENT)) {
             continue;
         }
         unsigned code = picture(unit);
-        if (!code) {
+        // own city modules are always known. Retail keeps no perv
+        // marker under them. Preserve remembered enemy slots only.
+        if (!code || (code >= DC_SEEN_CITY && unit->team == consoleplayer)) {
             continue;
         }
         ivec2_t at = DC_OccupiedPosition(unit);

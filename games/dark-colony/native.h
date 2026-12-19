@@ -51,6 +51,8 @@ enum {
 
 enum { DC_AI_ROUTE_RISK = 13 };
 
+enum { DC_GUARD_IDLE, DC_GUARD_APPROACH, DC_GUARD_ORDERED };
+
 /* IDs stored in the type byte of SCN, TRO and GAMESTAT. MT_* instead
  * indexes the engine's actor table and can represent several native IDs. */
 enum {
@@ -250,6 +252,7 @@ enum {
 
 enum {
     DC_COLUMN_FLYING        = 12,
+    DC_COLUMN_EXPOSURE      = 13,
     DC_COLUMN_STATIONARY    = 19,
     DC_COLUMN_HEADING       = 21,
     DC_COLUMN_RECHARGE      = 24,
@@ -274,6 +277,9 @@ enum {
     DC_NATIVE_SCALE      = 256,
     DC_FLIGHT_HEIGHT     = 600,
     DC_MISSILE_STEPS     = 4,
+    DC_ROUTE_STEPS       = 32,
+    DC_TARGET_RADIUS     = 16,
+    DC_MAX_EXPOSURE      = 31,
     DC_SHIP_TURNS        = 50,
     DC_SHIP_SPEED        = 50,
     DC_SHIP_LIMIT        = 8,

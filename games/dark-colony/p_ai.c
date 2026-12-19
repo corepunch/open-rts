@@ -4,7 +4,7 @@
 #include "dc_local.h"
 
 /* guards retain authored waypoints. All autonomous seats use Krusty. */
-static int  dc_ai_level(const level_t *map, int owner)                                                       {
+static int  dc_ai_level(const level_t *map, int owner)                                                              {
     const dc_skirmish_t *setup = DC_LevelSkirmish(map);
     if ((unsigned)owner >= DC_PLAYER_COUNT || D_PlayerIsHuman(owner)) {
         return AI_LEVEL_NONE;
@@ -22,7 +22,7 @@ static int  dc_ai_level(const level_t *map, int owner)                          
     }
 }
 
-static int  dc_ai_owned(int owner, int ui_id)                                                                {
+static int  dc_ai_owned(int owner, int ui_id)                                                                       {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
     if (!product || (unsigned)owner >= DC_PLAYER_COUNT) {
         return 0;
@@ -37,8 +37,7 @@ static int  dc_ai_owned(int owner, int ui_id)                                   
         if (th->function != P_MobjThinker || actor->owner != owner || actor->remove || actor->hp <= 0) {
             continue;
         }
-        bool deployed = (ui_id == DC_UI_FIRESTORM && actor->native_type_id == DC_TYPE_FIRESTORM_TOWER) || (ui_id == DC_UI_XENOWORT && actor->native_type_id == DC_TYPE_XENOWORT_TOWER);
-        if (DC_ProductActorMatches(actor->type_id, actor_id) || deployed) {
+        if (DC_ProductActorMatches(actor->type_id, actor_id)) {
             ++count;
         }
         if (product->product_class == RTS_PRODUCT_UNIT && actor->production) {
@@ -50,7 +49,7 @@ static int  dc_ai_owned(int owner, int ui_id)                                   
     return count;
 }
 
-static int  dc_ai_can_purchase(const level_t *map, int owner, int ui_id)                                     {
+static int  dc_ai_can_purchase(const level_t *map, int owner, int ui_id)                                            {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
     if (!product || product->faction != DC_PlayerRace(owner) || !G_ModelProductAvailable(NULL, owner, product)) {
         return AI_BUY_BLOCKED;
@@ -61,7 +60,7 @@ static int  dc_ai_can_purchase(const level_t *map, int owner, int ui_id)        
     return map->player_resources[owner][0] < product->cost ? AI_BUY_NEED_CREDITS : AI_BUY_OK;
 }
 
-static bool dc_ai_purchase(level_t *map, int owner, int ui_id)                                               {
+static bool dc_ai_purchase(level_t *map, int owner, int ui_id)                                                      {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
     if (!product || (unsigned)product->row_id >= DC_DEPEND_ROWS) {
         return false;
@@ -77,7 +76,7 @@ static bool dc_ai_purchase(level_t *map, int owner, int ui_id)                  
 
 /* done_troops 0x4775f3. The four AIMSG multipliers affect infantry,
  * walkers, artillery and heavy infantry. A tie keeps the earlier row. */
-static int  dc_ai_force(const level_t *map, int owner, const AiDoctrine *army, int *choice)                  {
+static int  dc_ai_force(const level_t *map, int owner, const AiDoctrine *army, const int *roster_only, int *choice) {
     const uint8_t *weights = DC_ArmyWeights(map, owner);
     int            minimum = INT_MAX;
     int            troops  = 0;
@@ -94,6 +93,9 @@ static int  dc_ai_force(const level_t *map, int owner, const AiDoctrine *army, i
         if (type >= DC_TYPE_GRAY && type < DC_TYPE_EXO_CENTER) {
             type -= DC_TYPE_GRAY;
         }
+        if ((unsigned)type < DC_AI_CLASSES) {
+            count += roster_only[type];
+        }
         if (type == DC_TYPE_TROOPER || (type >= DC_TYPE_REAPER && type <= DC_TYPE_OSPREY)) {
             troops += count;
             if (weights && type != DC_TYPE_OSPREY) {
@@ -108,13 +110,13 @@ static int  dc_ai_force(const level_t *map, int owner, const AiDoctrine *army, i
     return troops;
 }
 
-void        DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner)                                       {
+void        DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner, const int *roster_only)                      {
     const faction_t *side = R_OwnerFaction(map, owner);
     if (!side) {
         return;
     }
     int choice = -1;
-    int troops = dc_ai_force(map, owner, &side->doctrine, &choice);
+    int troops = dc_ai_force(map, owner, &side->doctrine, roster_only, &choice);
     /* satisfy_build_goals 0x478f18 issues one action. Unavailable
      * modules are skipped, insufficient money stalls the current goal. */
     for (int i = 0; i < side->opening_count; ++i) {
@@ -136,13 +138,13 @@ void        DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner)          
     }
 }
 
-static bool dc_ai_is_base(const mobj_t *unit)                                                                {
+static bool dc_ai_is_base(const mobj_t *unit)                                                                       {
     return unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE && (unit->traits & MF_MOBILE) == 0 && unit->owner < DC_PLAYER_COUNT;
 }
 
 /* EXP 0x424da1 visits every seat on clock four, then one per
  * four clocks, including inactive seats. The game owns each unit's job. */
-static bool dc_ai_tick(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think) {
+static bool dc_ai_tick(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think)        {
     (void)think;
     if (R_Rules() != &g_ruleset) {
         return false;
@@ -164,7 +166,7 @@ static bool dc_ai_tick(AiContext *ctx, level_t *map, int owner, mobj_t *const *u
     return true;
 }
 
-static bool dc_ai_busy(const mobj_t *unit)                                                                   {
+static bool dc_ai_busy(const mobj_t *unit)                                                                          {
     return unit && R_Rules() == &g_ruleset;
 }
 

@@ -1,4 +1,5 @@
 #include "dc_local.h"
+#include "gamestat.h"
 #include "info.h"
 #include <assert.h>
 #include <stdio.h>
@@ -6,14 +7,14 @@
 
 // main-channel samples from ENGEXP AERO01. Compare the row visible
 // to the renderer as well as the countdown that selects the next row.
-static void advance(RtsGameModel *model, int turn) {
+static void    advance(RtsGameModel *model, int turn)                                                          {
     int until = (turn * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000;
     while (leveltime < until) {
         assert(rts_game_model_tick(model, RTS_TICK_MS));
     }
 }
 
-static void pose(const spritecache_t *cache, const mobj_t *unit, int sprite, int row, int frame, int timer) {
+static void    pose(const spritecache_t *cache, const mobj_t *unit, int sprite, int row, int frame, int timer) {
     const spritesheet_t *sheet = R_StateSprite(cache, gameinfo, sprite, NULL);
     assert(sheet && unit && unit->core.sprite_id == sprite);
     assert(unit->anim.frame == frame && unit->anim.timer == timer);
@@ -23,7 +24,7 @@ static void pose(const spritecache_t *cache, const mobj_t *unit, int sprite, int
     assert(angle == image->rotations / 2 && image->directions[angle].layers);
 }
 
-static void opening(RtsGameModel *model, const spritecache_t *cache) {
+static void    opening(RtsGameModel *model, const spritecache_t *cache)                                        {
     advance(model, 2);
     const mobj_t *city[DC_TYPE_BREED_POD + 1] = {0};
     for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
@@ -57,7 +58,7 @@ static void opening(RtsGameModel *model, const spritecache_t *cache) {
     pose(cache, atril, SPR_ATRIL, 36, 0, 2);
 }
 
-static void council(RtsGameModel *model, const spritecache_t *cache) {
+static void    council(RtsGameModel *model, const spritecache_t *cache)                                        {
     enum { COLUMNS = 6 };
     mobj_t *units[DC_TYPE_COUNCIL_COUNT - DC_TYPE_VATO];
     for (int type = DC_TYPE_VATO; type < DC_TYPE_COUNCIL_COUNT; ++type) {
@@ -87,7 +88,131 @@ static void council(RtsGameModel *model, const spritecache_t *cache) {
     pose(cache, scid, SPR_SCID, 17, 0, 0);
 }
 
-int         main(void) {
+enum { ENEMY = 2 };
+
+static mobj_t *place(int type, int team, ivec2_t cell)                                                         {
+    int     race = team == DC_TEAM_PLAYER ? DC_RACE_HUMAN : DC_RACE_GRAY;
+    mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center(cell), 0), DC_ScenarioActor(type, race));
+    assert(unit);
+    unit->ability_charge = DC_INITIAL_CHARGE;
+    if (type < GAMESTAT_UNIT_COUNT) {
+        unit->core.angle = (angle_t)dc_gamestat_units[type].values[DC_COLUMN_HEADING] << 24;
+    }
+    DC_AssignTeam(unit, team);
+    return unit;
+}
+
+// ENGEXP AERO01 with two facing rows appended to the scenario. Count
+// displayed FIRE turns, including repeated frames and alternate volleys.
+static void    battle(RtsGameModel *model, const spritecache_t *cache)                                         {
+    enum { COLUMNS = 6, ACTORS = 2 * COLUMNS };
+    static const struct {
+        int type;
+        int firing;
+        int death;
+        int health;
+    } formation[ACTORS] = {
+        {DC_TYPE_TROOPER,   166,   0,  604}, {DC_TYPE_REAPER,   123,   0, 604}, {DC_TYPE_SARGE,   163,   0,  500},
+        {DC_TYPE_FIRESTORM,   0,   0,  770}, {DC_TYPE_BARRAGER,   0,  14,   0}, {DC_TYPE_SCID,      0,   4,    0},
+        {DC_TYPE_GRAY,      175,   0,  366}, {DC_TYPE_SY_DEMON,  96,   0,  66}, {DC_TYPE_GORREM,   52, 125,    0},
+        {DC_TYPE_XENOWORT,    0,   0,  800}, {DC_TYPE_ORTU,       0,   0, 800}, {DC_TYPE_VATO,      0,   0, 1600}
+    };
+    uint32_t ids[ACTORS];
+    int      firing[ACTORS] = {0};
+    for (int i = 0; i < ACTORS; ++i) {
+        ivec2_t cell = {8 + 6 * (i % COLUMNS), 44 + 3 * (i / COLUMNS)};
+        ids[i] = place(formation[i].type, i < COLUMNS ? DC_TEAM_PLAYER : ENEMY, cell)->id;
+        assert(ids[i] == ids[0] + i);
+    }
+    // a real SCN places both rows before the first visibility sweep
+    P_UpdateSight();
+    int observations = 0;
+    for (int turn = 2; turn <= 240; ++turn) {
+        advance(model, turn);
+        for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+            const mobj_t *unit = (const mobj_t *)p;
+            if (p->function != P_MobjThinker || unit->remove || unit->id < ids[0] || unit->id > ids[ACTORS - 1]) {
+                continue;
+            }
+            int i = (int)(unit->id - ids[0]);
+            assert(i < ACTORS && unit->id == ids[i] && unit->native_type_id == formation[i].type);
+            ++observations;
+            firing[i] += unit->anim.sequence >= DC_ANIM_FIRE && unit->anim.sequence <= DC_ANIM_FIRE_C && unit->anim.mode != DC_ANIM_OFF;
+            if (formation[i].death) {
+                assert((unit->hp <= 0) == (turn >= formation[i].death));
+                assert((unit->anim.sequence == DC_ANIM_DIE) == (turn > formation[i].death));
+            }
+            if (unit->type_id == MT_SY_DEMON && turn == 53) {
+                pose(cache, unit, SPR_SCYT, 96, 0, 0);
+            }
+            if (unit->type_id == MT_REAPER && (turn == 56 || turn == 57)) {
+                // the second SCYTFIREB frame marker delays this hit
+                assert(unit->hp == (turn == 56 ? 772 : 758));
+            }
+        }
+    }
+    assert(observations == 2704);
+    for (int i = 0; i < ACTORS; ++i) {
+        const mobj_t *unit = P_MobjById(ids[i]);
+        assert(firing[i] == formation[i].firing);
+        assert((unit ? unit->hp : 0) == formation[i].health);
+    }
+    // the lock reveals the shooter to the victim without extending
+    // the sight of the dead Gorrem to surrounding cells
+    unsigned enemy = DC_PLAYER_SIGHT >> ENEMY;
+    advance(model, 420);
+    assert(level.sight.cells[L_Index(&level, 20, 44)] & enemy);
+    assert(!(level.sight.cells[L_Index(&level, 19, 44)] & enemy));
+    assert(!(level.sight.cells[L_Index(&level, 21, 44)] & enemy));
+    advance(model, 448);
+    assert(!(level.sight.cells[L_Index(&level, 20, 44)] & enemy));
+    advance(model, 1100);
+    const mobj_t *reaper = P_MobjById(ids[1]);
+    assert(reaper && reaper->hp == 598 && level.random_index == 109);
+    assert(reaper->core.position.x == 2698 * DC_NATIVE_SCALE && reaper->core.position.y == 12157 * DC_NATIVE_SCALE);
+    pose(cache, P_MobjById(ids[2]), SPR_SARG, 147, 3, 0);
+}
+
+// a longer shot hits before the next visibility sweep. Wake and check
+// the guard radius again, without pursuing an unseen shooter.
+static void    skirmish(RtsGameModel *model, const spritecache_t *cache)                                       {
+    static const struct {
+        int     type;
+        int     team;
+        ivec2_t cell;
+    } formation[] = {
+        {DC_TYPE_TROOPER, DC_TEAM_PLAYER, { 8, 44}}, {DC_TYPE_GORREM, ENEMY, { 8, 52}},
+        {DC_TYPE_REAPER,  DC_TEAM_PLAYER, {17, 44}}, {DC_TYPE_GORREM, ENEMY, {17, 52}},
+        {DC_TYPE_SARGE,   DC_TEAM_PLAYER, {26, 44}}, {DC_TYPE_GRAY,   ENEMY, {26, 52}},
+        {DC_TYPE_TROOPER, DC_TEAM_PLAYER, {31, 44}}, {DC_TYPE_ATRIL,  ENEMY, {31, 55}}
+    };
+    for (size_t i = 0; i < sizeof(formation) / sizeof(*formation); ++i) {
+        place(formation[i].type, formation[i].team, formation[i].cell);
+    }
+    P_UpdateSight();
+    const mobj_t *trooper = DC_Occupant((ivec2_t){ 8, 44}, false, false);
+    const mobj_t *reaper  = DC_Occupant((ivec2_t){17, 44}, false, false);
+    const mobj_t *scout   = DC_Occupant((ivec2_t){26, 52}, false, false);
+    assert(trooper && reaper && scout);
+    advance(model, 4);
+    assert(ivec2_equal(fixed2_cell(scout->movement.goal), (ivec2_t){123, 21}));
+    advance(model, 14);
+    assert(reaper->hp == 771 && trooper->hp == 681 && level.random_index == 86);
+    advance(model, 39);
+    const mobj_t *guard = DC_Occupant((ivec2_t){14, 90}, false, false);
+    assert(!P_HasMoveOrder(reaper) && !P_HasMoveOrder(trooper));
+    pose(cache, guard, SPR_SCYT, 3, 0, 1);
+    advance(model, 40);
+    pose(cache, guard, SPR_SCYT, 24, 0, 0);
+    advance(model, 48);
+    assert(trooper->hp == 562 && (trooper->core.angle >> 24) == 10);
+    pose(cache, trooper, SPR_TRSC, 32, 0, 0);
+    advance(model, 320);
+    assert(level.random_index == 129 && reaper->hp == 423);
+    pose(cache, reaper, SPR_REAP, 8, 0, 0);
+}
+
+int            main(void)                                                                                      {
     if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
         puts("SKIP: Council Wars assets unavailable");
         return 0;
@@ -100,9 +225,39 @@ int         main(void) {
     opening(model, cache);
     assert(rts_game_model_load(model, &config));
     council(model, cache);
+    assert(rts_game_model_load(model, &config));
+    battle(model, cache);
+    assert(rts_game_model_load(model, &config));
+    skirmish(model, cache);
+    // a terrain-adjusted block pops one turn later than a direct stop
+    config.map_path = "SCENARIO/AEROGEN/AERO07.MAP";
+    assert(rts_game_model_load(model, &config));
+    advance(model, 232);
+    const mobj_t *walker = DC_Occupant((ivec2_t){25, 108}, false, false);
+    pose(cache, walker, SPR_SCYT, 18, 2, 1);
+    advance(model, 233);
+    pose(cache, walker, SPR_SCYT, 1, 0, 0);
+    advance(model, 360);
+    assert(level.random_index == 240);
+    // the replacement city tower sees over the ridge. A mobile
+    // Xenowort waits at its exit until the unarmed guard check.
+    config.map_path = "SCENARIO/AEROGEN/AERO08.MAP";
+    assert(rts_game_model_load(model, &config));
+    advance(model, 4);
+    assert(level.player_resources[3][0] == 2100 && level.player_resources[6][0] == 2100 && level.random_index == 101);
+    advance(model, 16);
+    assert(level.sight.cells[L_Index(&level, 75, 81)] & (DC_PLAYER_SIGHT >> 3));
+    advance(model, 53);
+    const mobj_t *tower = DC_Occupant((ivec2_t){68, 83}, false, false);
+    pose(cache, tower, SPR_XENO, 3, 0, 0);
+    advance(model, 54);
+    pose(cache, tower, SPR_XENO, 36, 0, 0);
+    advance(model, 420);
+    assert(level.random_index == 164);
+    pose(cache, tower, SPR_XENO, 70, 4, 1);
     R_FreeSpriteCache(cache);
     free(cache);
     rts_game_model_destroy(model);
-    puts("PASS: native FIN turns, directional frames, city rows and Council Wars sentries");
+    puts("PASS: native FIN turns, directional frames, cities, Council Wars sentries, volleys and deaths");
     return 0;
 }

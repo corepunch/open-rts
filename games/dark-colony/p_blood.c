@@ -220,7 +220,31 @@ static const struct { const char *name; int state; } blood_labels[] = {
 /* 0x4385a8 / 0x438df2: exact type-prefix lookup in the common FIN label
  * namespace, probing even numeric facings and packing only families A-G. */
 int  P_DC_BloodStates(uint16_t native_type, int out[7]) {
-    if (native_type >= GAMESTAT_UNIT_COUNT) return 0;
+    if (native_type >= GAMESTAT_UNIT_COUNT) {
+        if (!DC_CouncilActor(native_type)) {
+            return 0;
+        }
+        static const struct {
+            uint16_t first;
+            uint16_t count;
+        } groups[DC_TYPE_COUNCIL_COUNT - DC_TYPE_VATO] = {
+            [DC_TYPE_VATO        - DC_TYPE_VATO] = {S_VATO_BLOOD, 5},
+            [DC_TYPE_URUR        - DC_TYPE_VATO] = {S_URUR_BLOOD, 1},
+            [DC_TYPE_PIMP        - DC_TYPE_VATO] = {S_PIMP_BLOOD, 7},
+            [DC_TYPE_SCID        - DC_TYPE_VATO] = {S_SCID_BLOOD, 1},
+            [DC_TYPE_SNAKE       - DC_TYPE_VATO] = {S_SNAK_BLOOD, 7},
+            [DC_TYPE_PROTOTYPE_A - DC_TYPE_VATO] = {S_CARA_BLOOD, 4},
+            [DC_TYPE_PROTOTYPE_B - DC_TYPE_VATO] = {S_CARB_BLOOD, 4},
+            [DC_TYPE_PROTOTYPE_C - DC_TYPE_VATO] = {S_CARC_BLOOD, 4},
+            [DC_TYPE_PROTOTYPE_D - DC_TYPE_VATO] = {S_CARD_BLOOD, 4},
+            [DC_TYPE_TRANSMITTER - DC_TYPE_VATO] = {S_SCID_BLOOD, 1},
+        };
+        unsigned slot = native_type - DC_TYPE_VATO;
+        for (int i = 0; i < groups[slot].count; ++i) {
+            out[i] = groups[slot].first + i;
+        }
+        return groups[slot].count;
+    }
     int count = 0;
     for (char family = 'A'; family <= 'G'; ++family) {
         int state = S_NULL;
@@ -274,7 +298,10 @@ void A_DC_Damage(mobj_t *target)                        {
     if (P_MobjIsHidden(target) || DC_DROP_FLIGHT(target) || DC_IsEffect(target)) {
         return;
     }
-    target->special.blood_pending = 1;
+    // EXP missile_do_damage 0x45ab18 uses the signed post-hit HP.
+    // A fatal hit ending at -256 can therefore leave this byte zero.
+    int pending = target->special.blood_pending;
+    target->special.blood_pending = level.native_data && target->hp < UINT8_MAX - pending ? (uint8_t)(pending - (uint8_t)target->hp) : UINT8_MAX;
     if (!level.native_data) {
         DC_TickBlood(target);
     }

@@ -30,10 +30,22 @@ typedef struct {
     union {
         uint16_t research_ticks;
         uint16_t dock_ticks;
+        uint16_t guard_hp;
     };
-    uint8_t  artifact_count;
-    uint8_t  artifacts[10];
-    uint8_t  rejoin;
+    union {
+        struct {
+            uint8_t artifact_count;
+            uint8_t artifacts[10];
+        };
+        struct {
+            uint8_t spotted_by;
+            uint8_t spotted_for;
+        };
+    };
+    union {
+        uint8_t rejoin;
+        uint8_t flight_steps;
+    };
     uint16_t slot;
     // the field coverage mask and ordinary actor state are mutually exclusive
     union {
@@ -49,7 +61,10 @@ typedef struct {
     uint8_t  habitat;
     uint8_t  confused;
     uint8_t  rebounds;
-    uint8_t  wait;
+    union {
+        uint8_t wait;
+        uint8_t guard_order;
+    };
     uint16_t distance;
     int16_t  velocity[3];
     uint32_t link;
@@ -95,6 +110,9 @@ typedef struct {
     if (!DC_DROP_FLIGHT(actor)) { \
         (actor)->special.rejoin    = 0; \
         (actor)->special.remaining = 0; \
+        if ((actor)->native_type_id != DC_TYPE_HYYK && (actor)->special.guard_order == DC_GUARD_APPROACH) { \
+            (actor)->special.guard_order = DC_GUARD_IDLE; \
+        } \
     } \
 } while (0)
 
@@ -104,6 +122,19 @@ typedef struct {
     } \
     if ((actor)->native_type_id == DC_TYPE_PETRA7_VENT) { \
         HASH((actor)->special.dock_ticks); \
+    } \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->native_type_id != DC_TYPE_RESEARCH_SITE && (actor)->native_type_id != DC_TYPE_PETRA7_VENT && (actor)->special.guard_hp) { \
+        HASH((actor)->special.guard_hp); \
+    } \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->native_type_id != DC_TYPE_RESEARCH_SITE && (actor)->special.spotted_for) { \
+        HASH((actor)->special.spotted_by); \
+        HASH((actor)->special.spotted_for); \
+    } \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->native_type_id != DC_TYPE_HYYK && (actor)->special.guard_order) { \
+        HASH((actor)->special.guard_order); \
+    } \
+    if (!DC_DROP_FLIGHT(actor) && ((actor)->traits & MF_FLY) && (actor)->special.flight_steps) { \
+        HASH((actor)->special.flight_steps); \
     } \
     if ((actor)->movement.path.count) { \
         const navpath_t *route_ = &(actor)->movement.path; \

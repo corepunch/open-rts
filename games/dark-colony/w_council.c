@@ -9,6 +9,7 @@
  * expansion maps consume the additional rows of the DC_TYPE_COUNCIL_COUNT-entry retail file. */
 static uint8_t gun_sound[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
 static uint8_t turn_speed[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
+static uint8_t exposure[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
 static bool    stationary[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
 static int     primary[DC_TYPE_COUNCIL_COUNT - GAMESTAT_UNIT_COUNT];
 
@@ -61,6 +62,13 @@ bool     DC_CanIdleTurn(unsigned type)     {
     return DC_CouncilActor(type) && !stationary[type - GAMESTAT_UNIT_COUNT];
 }
 
+int      DC_Exposure(unsigned type)        {
+    if (type < GAMESTAT_UNIT_COUNT) {
+        return dc_gamestat_units[type].values[DC_COLUMN_EXPOSURE];
+    }
+    return DC_CouncilActor(type) ? exposure[type - GAMESTAT_UNIT_COUNT] : 0;
+}
+
 int      DC_CouncilWeapon(unsigned type)   {
     if (type < GAMESTAT_UNIT_COUNT || type >= DC_TYPE_COUNCIL_COUNT || !DC_CouncilActor(type)) {
         return -1;
@@ -98,31 +106,36 @@ bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors,
         if (index >= count || actors[index].native_type_id != native_type) continue;
         mobjtype_t *actor = &actors[index++];
         char sprite[9];
-        int turn, speed, day, night, weapon, layer, hp, fixed;
-        if (sscanf(start, "%8s %*d %d %d %d %d %d %*d %*d %*d %*d %d %d %*d %*d %*d %*d %*d %*d %*d %d",
-                   sprite, &turn, &speed, &day, &night, &weapon, &layer, &hp, &fixed) != 9 || turn < 0 || turn > UINT8_MAX ||
+        int turn, speed, day, night, weapon, layer, hp, seen, fixed;
+        if (sscanf(start, "%8s %*d %d %d %d %d %d %*d %*d %*d %*d %d %d %*d %d %*d %*d %*d %*d %*d %d",
+                   sprite, &turn, &speed, &day, &night, &weapon, &layer, &hp, &seen, &fixed) != 10 || turn < 0 || turn > UINT8_MAX || (unsigned)seen > DC_MAX_EXPOSURE ||
             strcasecmp(sprite, actor->id == MT_TRANSMITTER ? "SCID" : actor->name) ||
             speed < 0 || speed > 255 || day < 0 || day > 255 ||
             night < 0 || night > 255 || hp <= 0) {
             ok = false;
             break;
         }
-        actor->armor_class = layer;
-        actor->max_hp      = hp;
-        actor->speed = DC_SPEED(speed);
-        actor->traits = MF_RENDERABLE | MF_SELECTABLE;
+        actor->armor_class   = layer;
+        actor->max_hp        = hp;
+        actor->speed         = DC_SPEED(speed);
+        actor->traits        = MF_RENDERABLE | MF_SELECTABLE;
+        actor->damage_action = A_DC_Damage;
         if (speed) actor->traits |= MF_MOBILE;
         if (layer == DC_ARMOR_AIR) {
             actor->traits |= MF_FLY;
         }
+        // FUNKYTOWER retains the city tower's elevated line of sight.
+        // It occupies a city slot and does not reserve a flight cell.
         if (native_type == DC_TYPE_PIMP_TOWER) {
             actor->traits = MF_RENDERABLE;
         }
-        actor->sight.day = day;
-        actor->sight.night = night;
+        actor->sight.day      = day;
+        actor->sight.night    = night;
+        actor->sight.airborne = native_type == DC_TYPE_PIMP_TOWER;
         DC_ConfigureWeapon(actor, weapon);
         unsigned slot = native_type - GAMESTAT_UNIT_COUNT;
         turn_speed[slot] = (uint8_t)turn;
+        exposure[slot]   = (uint8_t)seen;
         stationary[slot] = fixed != 0;
         primary[slot]    = weapon;
         gun_sound[slot]  = 0;

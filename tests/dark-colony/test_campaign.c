@@ -342,7 +342,7 @@ static void    exercises(RtsGameModel *model, int race, int number) {
     if (number == 3) {
         buy(model, race ? DC_UI_BREEDPOD : DC_UI_SCIPOD, 1);
         buy(model, race ? DC_UI_SLOM : DC_UI_SENTINEL, 8);
-        tick(model, (race ? 15 : 25) * RTS_TICRATE);
+        tick(model, 15 * RTS_TICRATE);
         int type = race ? MT_SLOM : MT_SENTINEL;
         for (int wave = 0; wave < 2; ++wave) {
             int idx = 0;
@@ -433,9 +433,17 @@ static void    rescue(RtsGameModel *model, const char *only) {
             continue;
         }
         load(model, path);
-        const bool dishes = i == 5;
+        bool dishes    = missions[i].count == 6;
         bool diversion = missions[i].type == MT_GRAY_COMMANDER && missions[i].count == 3;
-        tick(model, (dishes ? 21 : diversion ? 18 : missions[i].type == MT_GRAY_COMMANDER ? 11 : 12) * RTS_TICRATE);
+        bool escort    = missions[i].type == MT_GRAY_COMMANDER && missions[i].count == 2;
+        bool escape    = missions[i].type == MT_HUMAN_COMMANDER;
+        int  interval  = escort ? 4 : escape ? 7 : 22;
+        tick(model, (dishes ? 21 : diversion ? 16 : escort ? 30 : 12) * RTS_TICRATE);
+        if (escort) {
+            // take the western path before crossing the abduction wires
+            move_force(MT_GRAY_COMMANDER, 15, 80, true);
+            tick(model, 30 * RTS_TICRATE);
+        }
         if (diversion) {
             // cross the first wire, draw the Reapers away and double back
             // to the exit after ALIEN09 block 5 arms the final trip.
@@ -454,48 +462,47 @@ static void    rescue(RtsGameModel *model, const char *only) {
             if (worker) {
                 G_RunTiccmd(0, &(ticcmd_t){.order = TC_HARVEST, .count = 1, .units = {worker->id}, .position = fixed3_from_fixed2(level.resource_vents[0].attachment, 0)});
             }
-        }
-        if (dishes) {
-            int waves = DC_Debrief(false, 1).rank ? 10 : 9;
-            for (int wave = 0; wave < waves && !G_LevelOutcome(); ++wave) {
+            for (int wave = 0; wave < 31 && !G_LevelOutcome(); ++wave) {
                 buy(model, DC_UI_GRAY, 4);
                 move_force(MT_GREY, 13, 71, false);
             }
         }
         for (int j = 0; j < missions[i].count && !G_LevelOutcome(); ++j) {
-            ivec2_t target = missions[i].route[j];
-            static const int waves[] = {7, 6, 8, 10, 10, 10};
-            int attempts = dishes ? waves[j] : missions[i].type == MT_HUMAN_COMMANDER ? 15 : 5;
+            static const int waves[]  = {8, 7, 9, 16, 16, 16};
+            ivec2_t          target   = missions[i].route[j];
+            int              attempts = dishes ? waves[j] : escort || escape ? 25 : 5;
             for (int k = 0; k < attempts && !G_LevelOutcome(); ++k) {
-                if (dishes) {
-                    ticcmd_t cmd = {.order = TC_ORDER, .position = fixed3_from_fixed2(fixed2_cell_center(target), 0)};
-                    // hold four infantry at the base for the counter-landing
-                    int guards = 4;
-                    for (thinker_t *th = thinkercap.next; th != &thinkercap && cmd.count < MAXCOMMANDUNITS; th = th->next) {
-                        mobj_t *unit = (mobj_t *)th;
-                        if (!unit->owner && (unit->traits & MF_ATTACK) && (unit->traits & MF_MOBILE)) {
-                            if (guards && unit->type_id == MT_GREY && DC_OccupiedPosition(unit).y > 65) {
-                                --guards;
-                                continue;
-                            }
-                            cmd.units[cmd.count++] = unit->id;
-                        }
-                    }
-                    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-                        mobj_t *unit = (mobj_t *)th;
-                        if (!unit->remove && unit->hp > 0 && unit->type_id == MT_COMMS_DISH && P_VisibleToPlayer(unit)) {
-                            cmd.order  = TC_ATTACK;
-                            cmd.target = unit->id;
-                            break;
-                        }
-                    }
-                    G_RunTiccmd(0, &cmd);
-                    buy(model, DC_UI_GRAY, 3);
-                    tick(model, 2 * RTS_TICRATE);
-                } else {
+                if (!dishes) {
                     move_force(missions[i].type, target.x, target.y, true);
-                    tick(model, 22 * RTS_TICRATE);
+                    tick(model, interval * RTS_TICRATE);
+                    continue;
                 }
+                // assemble a rear guard at the landing zone. Keep the two
+                // infantry at home when the next column leaves.
+                enum { DEFENDERS = 7 };
+                ticcmd_t guard   = {.order = TC_ORDER, .position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){13, 73}), 0)};
+                ticcmd_t assault = {.order = TC_ORDER, .position = fixed3_from_fixed2(fixed2_cell_center(target), 0)};
+                int      reserve = 2;
+                for (thinker_t *p = thinkercap.next; p != &thinkercap && assault.count < MAXCOMMANDUNITS; p = p->next) {
+                    const mobj_t *unit = (const mobj_t *)p;
+                    if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->team || (unit->traits & (MF_MOBILE | MF_ATTACK)) != (MF_MOBILE | MF_ATTACK)) {
+                        continue;
+                    }
+                    ivec2_t pos  = DC_OccupiedPosition(unit);
+                    bool    hold = reserve && unit->type_id == MT_GREY && pos.y > 65;
+                    reserve -= hold;
+                    if (guard.count < DEFENDERS && pos.y > 54 && pos.x < 35) {
+                        guard.units[guard.count++] = unit->id;
+                    } else if (!hold) {
+                        assault.units[assault.count++] = unit->id;
+                    }
+                }
+                if (guard.count) {
+                    G_RunTiccmd(0, &guard);
+                }
+                G_RunTiccmd(0, &assault);
+                buy(model, DC_UI_GRAY, 3);
+                tick(model, 2 * RTS_TICRATE);
             }
         }
         assert(G_LevelOutcome() == OUTCOME_VICTORY);
@@ -604,6 +611,14 @@ static bool    engage(mobj_t *unit, const mobj_t *site, int priority, bool focus
             if (!(m->traits & MF_ATTACK)) {
                 score += 200;
             }
+            // Urur can silence the anti-aircraft screen from outside
+            // the towers' range before attacking city modules.
+            if (unit->type_id == MT_URUR) {
+                score += m->hp / 32;
+                if (m->type_id == MT_ATRIL || m->type_id == MT_GORREM || m->type_id == MT_GREY || m->type_id == MT_XENO_TOWER) {
+                    score -= 120;
+                }
+            }
             if (m == site) {
                 score -= priority;
             }
@@ -635,106 +650,97 @@ static bool    engage(mobj_t *unit, const mobj_t *site, int priority, bool focus
     return true;
 }
 
-// stagger the three Gorrem across the artillery choke so a shell
-// aimed at the leading unit cannot catch the entire squad.
-static void    cross_batteries(RtsGameModel *model) {
-    enum { SQUAD = 3, INTERVAL = 5, CROSSING = 24 };
-    uint32_t ids[SQUAD];
-    int      count = 0;
-    for (thinker_t *p = thinkercap.next; p != &thinkercap && count < SQUAD; p = p->next) {
-        const mobj_t *unit = (const mobj_t *)p;
-        if (p->function == P_MobjThinker && !unit->owner && unit->type_id == MT_GORREM && !unit->remove && unit->hp > 0) {
-            ids[count++] = unit->id;
-        }
-    }
-    for (int time = 0; time < INTERVAL * (SQUAD - 1) + CROSSING && !G_LevelOutcome(); ++time) {
-        for (int i = 0; i < count; ++i) {
-            int     elapsed = time - INTERVAL * i;
-            mobj_t *unit    = P_MobjById(ids[i]);
-            if (elapsed < 0 || !unit || unit->remove || unit->hp <= 0 || engage(unit, NULL, 0, false)) {
-                continue;
-            }
-            ivec2_t pos  = DC_OccupiedPosition(unit);
-            ivec2_t goal = pos.x <= 68 && pos.y >= 97 ? (ivec2_t){57, 106} : pos.x <= 72 && pos.y >= 91 ? (ivec2_t){63, 102} : (ivec2_t){72, 94};
-            if (!P_HasMoveOrder(unit) || !(elapsed % 4)) {
-                single_order(unit, goal, false);
-            }
-        }
-        tick(model, RTS_TICRATE);
-    }
-}
-
-// cross wire six before the final attack to let the saucer collect the commander
+// the first Gorrem draws the artillery away from the others. Send
+// each one through the mountain pass five seconds after its predecessor.
 static void    council_raid(RtsGameModel *model) {
     const char *map = "SCENARIO/COUNCIL/COUN04.MAP";
     if (!DC_CouncilMap("data/DCOLONY/SCENARIO/COUNCIL/COUN04.MAP")) {
         return;
     }
     load(model, map);
-    static const ivec2_t approach[] = {
-        { 27, 51}, { 35, 55}, { 40, 54}, { 50, 54}, { 57, 57}, { 65, 50}, { 69, 53}, { 74, 56},
-        { 76, 64}, { 74, 71}, { 77, 78}, { 77, 86}, { 58,106}, { 47,109}, { 36,107}, { 28,114},
-        { 26,118}, { 29,126}, { 44,128}, { 55,128}, { 59,118}, { 70,111}, { 81,111}, { 92,111},
-        {103,106}, {114,113}, {125,113}, {136,105}, {138, 94}, {146, 83}, {145, 74}, {137, 72},
-        {131, 67}, {131, 62}, {130, 56}, {133, 59}, {132, 58}, {133, 57}, {134, 56}, {135, 55},
-        {135, 54}, {135, 53}, {135, 51}
+    static const ivec2_t pass[] = {
+        { 27, 51}, { 35, 55}, { 40, 54}, { 50, 54}, { 57, 57}, { 65, 50}, { 73, 49}, { 78, 56},
+        { 76, 61}, { 74, 70}, { 74, 74}, { 78, 81}, { 77, 88}, { 69, 97}, { 58,106}, { 47,109},
+        { 39,106}, { 33,111}, { 27,117}, { 26,118}, { 29,126}, { 44,128}, { 55,128}, { 59,118},
+        { 70,111}, { 81,111}, { 92,111}, {103,106}, {114,113}, {125,113}, {136,105}
     };
-    static const ivec2_t targets[] = {
-        {137, 41}, {129, 35}, {115, 35}, {102, 30}, {123, 31}, {119, 31}, {115, 31}, {110, 31}, {103, 31}
+    static const ivec2_t orders[] = {
+        {138, 94}, {146, 83}, {145, 74}, {137, 72}, {131, 67}, {131, 62}, {130, 56}, {133, 59},
+        {132, 58}, {133, 57}, {134, 56}, {135, 55}, {135, 54}, {135, 53}, {135, 51}, {137, 41},
+        {129, 35}, {115, 35}, {102, 30}, {123, 31}, {119, 31}, {115, 31}, {110, 31}, {103, 31}
     };
-    for (int attack = 0; attack < 2; ++attack) {
-        const ivec2_t *orders = attack ? targets : approach;
-        unsigned       length = attack ? sizeof(targets) / sizeof(*targets) : sizeof(approach) / sizeof(*approach);
-        for (unsigned i = 0; i < length && G_LevelOutcome() == OUTCOME_NONE; ++i) {
-            enum { CHECKS = 3, BATTERIES = 12, RIDGE = 29, CROSS_WIRE = 34 };
-            if (!attack && i == BATTERIES) {
-                cross_batteries(model);
+    enum { SQUAD = 3, CHECKS = 3, INTERVAL = 5, TIMEOUT = 10 * CHECKS, PASS = sizeof(pass) / sizeof(*pass), ORDERS = sizeof(orders) / sizeof(*orders) };
+    uint32_t ids[SQUAD];
+    int      point[SQUAD]  = {0};
+    int      expiry[SQUAD] = {0};
+    int      count         = 0;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap && count < SQUAD; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (p->function == P_MobjThinker && !unit->owner && unit->type_id == MT_GORREM && !unit->remove && unit->hp > 0) {
+            ids[count++] = unit->id;
+        }
+    }
+    assert(count == SQUAD);
+    bool crossed[SQUAD] = {false};
+    bool arrived        = false;
+    for (int t = 0; t < 500 * CHECKS && !G_LevelOutcome(); ++t) {
+        for (int i = 0; i < SQUAD; ++i) {
+            mobj_t *unit = P_MobjById(ids[i]);
+            if (!unit || t < i * INTERVAL * CHECKS) {
+                continue;
             }
-            bool crossing = !attack && i == CROSS_WIRE;
-            for (int step = 0; step < CHECKS * (attack ? 45 : 14); ++step) {
-                bool close = false;
-                for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
-                    mobj_t *unit = (mobj_t *)p;
-                    if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->owner || unit->type_id != MT_GORREM) {
-                        continue;
-                    }
-                    ivec2_t d        = ivec2_sub(DC_OccupiedPosition(unit), orders[i]);
-                    int     distance = abs(d.x) + abs(d.y);
-                    close |= distance <= 3;
-                    if (!crossing && engage(unit, NULL, 0, false)) {
-                        continue;
-                    }
-                    if (!step || (crossing && step == 2) || (!P_HasMoveOrder(unit) && distance > 2)) {
-                        single_order(unit, orders[i], false);
-                    }
-                }
-                tick(model, RTS_TICRATE / CHECKS);
-                if (G_LevelOutcome() || (!attack && !crossing && close && step >= CHECKS * 3)) {
-                    break;
+            ivec2_t at    = DC_OccupiedPosition(unit);
+            ivec2_t delta = ivec2_sub(at, pass[point[i]]);
+            crossed[i] |= at.x > 35;
+            if (abs(delta.x) + abs(delta.y) <= 3 || (expiry[i] && t >= expiry[i])) {
+                expiry[i] = 0;
+                if (++point[i] == PASS) {
+                    arrived = true;
+                    continue;
                 }
             }
-            if (!attack && (i >= RIDGE || i == 6 || i == 11 || i == 15 || i == 19)) {
-                for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
-                    mobj_t *unit = (mobj_t *)p;
-                    if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->owner || unit->type_id != MT_GORREM) {
-                        continue;
-                    }
-                    G_RunTiccmd(0, &(ticcmd_t){.order = TC_MODE, .target = 0, .count = 1, .units = {unit->id}});
-                    G_RunTiccmd(0, &(ticcmd_t){.order = TC_STOP,              .count = 1, .units = {unit->id}});
+            if (!expiry[i] || !P_HasMoveOrder(unit) || !(t % TIMEOUT)) {
+                single_order(unit, pass[point[i]], true);
+                if (!expiry[i]) {
+                    expiry[i] = t + TIMEOUT;
                 }
-                tick(model, 3 * RTS_TICRATE);
-            }
-            if (!attack && i == 4) {
-                int passed = 0;
-                for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-                    mobj_t *unit = (mobj_t *)th;
-                    if (th->function == P_MobjThinker && unit->type_id == MT_GORREM && !unit->owner && DC_OccupiedPosition(unit).x > 35) {
-                        ++passed;
-                    }
-                }
-                assert(passed == 3);
             }
         }
+        if (arrived) {
+            break;
+        }
+        tick(model, RTS_TICRATE / CHECKS);
+    }
+    assert(arrived && crossed[0] && crossed[1] && crossed[2]);
+    // cover the approach to wire six, then sweep the prototype hangars
+    int next   = 0;
+    int start  = 0;
+    int resume = 0;
+    for (int t = 0; t < 850 * CHECKS && !G_LevelOutcome(); ++t) {
+        bool close   = false;
+        bool grouped = true;
+        for (int i = 0; i < SQUAD; ++i) {
+            mobj_t *unit = P_MobjById(ids[i]);
+            if (!unit) {
+                continue;
+            }
+            ivec2_t delta    = ivec2_sub(DC_OccupiedPosition(unit), orders[next]);
+            int     distance = abs(delta.x) + abs(delta.y);
+            close   |= distance <= 3;
+            grouped &= distance <= 15;
+            if (engage(unit, NULL, 0, false)) {
+                resume = t + 3 * CHECKS;
+            } else if (t == start || (!P_HasMoveOrder(unit) && distance > 2)) {
+                single_order(unit, orders[next], false);
+            }
+        }
+        if ((t >= resume && t - start >= 2 * CHECKS && close && grouped) || t - start >= TIMEOUT) {
+            if (++next == ORDERS) {
+                next = ORDERS - 4;
+            }
+            start = t + 1;
+        }
+        tick(model, RTS_TICRATE / CHECKS);
     }
     assert(G_LevelOutcome() == OUTCOME_VICTORY && find_actor(0, MT_GRAY_COMMANDER));
     printf("PASS: %s won by raid orders at tick %d\n", map, leveltime);
@@ -953,6 +959,7 @@ enum {
     FOCUS           = 1 << 10,
     AIR_STRIKE      = 1 << 11,
     SNIPERS         = 1 << 12,
+    INTERCEPT       = 1 << 13,
     GROUND_SCREEN   = -2,
 };
 
@@ -967,46 +974,51 @@ typedef struct {
     int         switch_to_infantry;
     unsigned    orders;
     int         interval;
+    int         defense;
+    int         wave;
+    int         well_radius;
 } Offensive;
 
 /* targets are city owners in assault order. Times are seconds after
- * the opening. Keep guard fighters before investing in advanced units. */
+ * the opening. Keep guard fighters before investing in advanced units.
+ * Defense and well searches are in cells. A wave is the minimum fighting
+ * strength to resume an interrupted assault. Zero leaves a limit off. */
 static const Offensive offensives[] = {
-    {HUMAN,    3, "2",      165,  780, 0,  0,    0, BRING_COMMANDER | RESEARCH,                              15},
-    {HUMAN,    4, "2",      420, 4100, 3,  4,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN,         10},
-    {HUMAN,    5, "21",     500, 3400, 3,  4,    0, WALKERS | RESEARCH | INSPIRE | SUSTAIN,                  15},
-    {HUMAN,    7, "32",     480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15},
-    {HUMAN,    8, "32",     480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15},
-    {HUMAN,    9, "124",    420, 4100, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  10},
-    {HUMAN,   10, "2",      270, 1100, 0,  0,    0, RESEARCH,                                                15},
-    {HUMAN,   12, "21",     360, 4800, 3,  4,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN,         15},
-    {HUMAN,   13, "312",    600, 2100, 4,  3,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                    15},
-    {HUMAN,   15, "421",    145, 3000, 0,  0,    0, EXPAND | RESEARCH | INSPIRE,                             10},
-    {ALIEN,    3, "1",      480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15},
-    {ALIEN,    4, "21",     210, 4400, 4,  5,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  10},
-    {ALIEN,    6, "2",      620, 4100, 3,  4,    1, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  10},
-    {ALIEN,    7, "721",    620, 2850, 3,  4,    1, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15},
-    {ALIEN,    8, "7",      500, 4100, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | SIEGE,          15},
-    {ALIEN,   10, "1",      420, 4100, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  10},
-    {ALIEN,   11, "1",      620, 2700, 4,  4,    0, WALKERS | INSPIRE | SUSTAIN | SNIPERS,                   20},
-    {ALIEN,   12, "72",     600, 3350, 4,  5,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                    30},
-    {ALIEN,   13, "21",     500, 4100, 4,  5,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN | SIEGE,            20},
-    {ALIEN,   15, "124",    310, 4100, 4,  5,    0, WALKERS | RESEARCH | SUSTAIN,                            20},
-    {AERO,     1, "234",      0, 3100, 0,  0,    0, ASSAULT,                                                 15},
-    {AERO,     2, "234",    420, 3360, 3,  4,    0, WALKERS | RESEARCH | INSPIRE,                            15},
-    {AERO,     3, "23",     420, 2400, 3,  6,    0, WALKERS | RESEARCH | INSPIRE,                            15},
-    {AERO,     4, "52",     480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15},
-    {AERO,     5, "23",     420, 2400, 3,  6,    0, WALKERS | RESEARCH | INSPIRE,                            15},
-    {AERO,     6, "217",    820, 3350, 3,  4,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                    30},
-    {AERO,     7, "234",    360, 4100, 4,  5,    0, WALKERS | RESEARCH | SUSTAIN,                            15},
-    {AERO,     8, "634",    600, 4100, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN,           15},
-    {COUNCIL,  1, "71",      50, 2700, 0,  0,    0, ASSAULT,                                                 15},
-    {COUNCIL,  2, "1",      420, 4100, 3,  4,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN,         15},
-    {COUNCIL,  3, "712",    500, 4100, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | SIEGE,          30},
-    {COUNCIL,  5, "52",     480, 2900, 3,  4,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                    15},
-    {COUNCIL,  6, "124",    420, 3300, 3,  4,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                    15},
-    {COUNCIL,  7, "574",    480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15},
-    {COUNCIL,  8, "31742",  480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15},
+    {HUMAN,    3, "2",     165,  780, 0,  0,    0, BRING_COMMANDER | RESEARCH,                                 15,  0,  0,  0},
+    {HUMAN,    4, "2",     510, 4100, 4,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15, 25,  0,  0},
+    {HUMAN,    5, "21",    300, 4100, 4,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             15,  0,  0,  0},
+    {HUMAN,    7, "32",    240, 3800, 3,  3,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN,            20,  0,  0,  0},
+    {HUMAN,    8, "32",    640, 4400, 5,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             10, 15, 16, 60},
+    {HUMAN,    9, "214",   460, 4200, 3,  6,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             15,  0,  0,  0},
+    {HUMAN,   10, "2",     420, 4100, 3,  4,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN,            15,  0,  0,  0},
+    {HUMAN,   12, "21",    490, 4400, 3,  5,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN | INTERCEPT,           20, 25,  0,  0},
+    {HUMAN,   13, "312",   600, 2100, 4,  3,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                       15,  0,  0,  0},
+    {HUMAN,   15, "421",   210, 3000, 0,  0,    0, EXPAND | RESEARCH | INSPIRE,                                15,  0,  0,  0},
+    {ALIEN,    3, "1",     580, 4400, 4,  6,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       25, 30,  0, 60},
+    {ALIEN,    4, "21",    390, 5100, 4,  4,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       25, 25, 20,  0},
+    {ALIEN,    6, "2",     620, 4100, 3,  4,    1, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     10,  0,  0,  0},
+    {ALIEN,    7, "721",   620, 2850, 3,  4,    1, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15,  0,  0,  0},
+    {ALIEN,    8, "7",     500, 4100, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | SIEGE,             15,  0,  0,  0},
+    {ALIEN,   10, "1",     420, 4100, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     20,  0,  0,  0},
+    {ALIEN,   11, "1",     580, 4500, 4,  6,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       25, 30,  0, 55},
+    {ALIEN,   12, "72",    600, 3350, 4,  5,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                       30,  0,  0,  0},
+    {ALIEN,   13, "21",    500, 4100, 4,  5,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN | SIEGE,               10,  0,  0,  0},
+    {ALIEN,   15, "214",   510, 4100, 4,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15, 25,  0,  0},
+    {AERO,     1, "234",     0, 3100, 0,  0,    0, ASSAULT,                                                    15,  0,  0,  0},
+    {AERO,     2, "234",   420, 3360, 3,  4,    0, WALKERS | RESEARCH | INSPIRE,                               15,  0,  0,  0},
+    {AERO,     3, "23",    370, 4100, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     10, 18,  0,  0},
+    {AERO,     4, "52",    480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15,  0,  0,  0},
+    {AERO,     5, "23",    420, 2400, 3,  6,    0, WALKERS | RESEARCH | INSPIRE,                               15,  0,  0,  0},
+    {AERO,     6, "217",   820, 3350, 3,  4,    0, MIXED | RESEARCH | INSPIRE | SUSTAIN,                       30,  0,  0,  0},
+    {AERO,     7, "234",   360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0, 60},
+    {AERO,     8, "634",   550, 5000, 3,  6,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       25, 15, 32,  0},
+    {COUNCIL,  1, "71",     50, 2700, 0,  0,    0, ASSAULT,                                                    10,  0,  0,  0},
+    {COUNCIL,  2, "1",     760, 4400, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             15, 20, 24,  0},
+    {COUNCIL,  3, "712",   370, 4100, 4,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     10, 18,  0,  0},
+    {COUNCIL,  5, "52",    480, 3500, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             15,  0,  0,  0},
+    {COUNCIL,  6, "124",   420, 4100, 3,  4,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN,            15,  0,  0,  0},
+    {COUNCIL,  7, "574",   410, 4100, 4,  4,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       10, 25,  0,  0},
+    {COUNCIL,  8, "31742", 760, 4400, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             15, 20, 24,  0},
 };
 
 /* higher commander ranks have different weapons. Protect the first
@@ -1015,29 +1027,28 @@ static const struct {
     int       rank;
     Offensive plan;
 } veterans[] = {
-    {1, {HUMAN,    4, "2",      410, 3250, 3,  4,    0, WALKERS | RESEARCH | INSPIRE | SUSTAIN,                  15}},
-    {1, {HUMAN,    5, "21",     480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15}},
-    {1, {HUMAN,    7, "23",     600, 4100, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN,           10}},
-    {1, {HUMAN,    8, "32",     650, 2600, 4,  5,    0, MIXED | RESEARCH | INSPIRE,                              15}},
-    {1, {HUMAN,    9, "124",    480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15}},
-    {1, {HUMAN,   12, "21",     600, 4100, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN,           20}},
-    {2, {HUMAN,   12, "21",     360, 4800, 3,  4,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN,         10}},
-    {2, {HUMAN,   15, "421",    190, 3000, 0,  0,    0, EXPAND | RESEARCH | INSPIRE,                             25}},
-    {1, {ALIEN,    4, "12",     480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  10}},
-    {1, {ALIEN,    6, "2",      480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  15}},
-    {1, {ALIEN,    8, "7",      620, 3650, 3,  4,    1, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  10}},
-    {2, {ALIEN,   10, "1",      600, 4100, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN,           15}},
-    {2, {ALIEN,   11, "1",      480, 3200, 3,  4,    0, WALKERS | INSPIRE | SUSTAIN | SNIPERS,                   15}},
-    {2, {ALIEN,   12, "72",     620, 3200, 4,  4,    0, WALKERS | INSPIRE | SUSTAIN | SNIPERS,                   25}},
-    {2, {ALIEN,   13, "21",     620, 3200, 4,  4,    0, WALKERS | INSPIRE | SUSTAIN | SNIPERS,                   25}},
-    {2, {ALIEN,   15, "124",    220, 4100, 3,  4,    0, WALKERS | RESEARCH | SUSTAIN,                            20}},
-    {1, {AERO,     6, "217",    650, 2600, 4,  5,    0, MIXED | RESEARCH | INSPIRE,                              20}},
-    {1, {AERO,     7, "234",    360, 4100, 4,  5,    0, WALKERS | RESEARCH | SUSTAIN,                            15}},
-    {1, {AERO,     8, "634",    600, 4100, 4,  5,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                  25}},
-    {1, {COUNCIL,  3, "712",    600, 2800, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN | FOCUS,   30}},
-    {1, {COUNCIL,  5, "52",     410, 3600, 3,  6,    0, WALKERS | RESEARCH | INSPIRE | SUSTAIN | SIEGE,          15}},
-    {1, {COUNCIL,  7, "574",    600, 4100, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN,           15}},
-    {1, {COUNCIL,  8, "31742",  600, 4100, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN,           15}},
+    {1, {HUMAN,    4, "2",     360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0,  0}},
+    {1, {HUMAN,    7, "23",    360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0,  0}},
+    {1, {HUMAN,    8, "32",    760, 4400, 4,  3,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       10, 15,  0, 60}},
+    {1, {HUMAN,   12, "21",    600, 4100, 4,  5,    0, RESEARCH | INSPIRE | EXPAND | MIXED | SUSTAIN,              20,  0,  0,  0}},
+    {2, {HUMAN,   12, "21",    370, 4100, 5,  3,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       10, 18,  0,  0}},
+    {2, {HUMAN,   15, "421",   190, 3000, 0,  0,    0, EXPAND | RESEARCH | INSPIRE,                                 5,  0,  0,  0}},
+    {1, {ALIEN,    3, "1",     360, 4400, 5,  4,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       15, 20,  0, 60}},
+    {1, {ALIEN,    6, "2",     480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15,  0,  0,  0}},
+    {1, {ALIEN,    8, "7",     490, 4400, 4,  4,    1, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15, 20,  0,  0}},
+    {2, {ALIEN,   10, "1",     360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0,  0}},
+    {2, {ALIEN,   11, "1",     580, 4400, 4,  6,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN,                       25, 30,  0, 55}},
+    {2, {ALIEN,   12, "72",    360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0,  0}},
+    {2, {ALIEN,   13, "21",    510, 4100, 4,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15, 25,  0,  0}},
+    {1, {AERO,     4, "52",    360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0,  0}},
+    {1, {AERO,     6, "217",   510, 4100, 4,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15, 25,  0,  0}},
+    {1, {AERO,     7, "234",   290, 4600, 4,  4,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN | INTERCEPT,           15, 18,  0, 60}},
+    {1, {AERO,     8, "634",   550, 5000, 4,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS | INTERCEPT, 15, 15,  0, 60}},
+    {1, {COUNCIL,  3, "712",   480, 3800, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                     15,  0,  0,  0}},
+    {1, {COUNCIL,  5, "52",    360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0,  0}},
+    {1, {COUNCIL,  6, "124",   360, 4400, 3,  3,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,         10, 15,  0,  0}},
+    {1, {COUNCIL,  7, "574",   360, 4400, 4,  5,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             20, 25, 32,  0}},
+    {1, {COUNCIL,  8, "31742", 700, 4500, 3,  6,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS,             25, 25,  0,  0}},
 };
 
 static void    position_squad(int native, ivec2_t cell, bool passive, bool commander) {
@@ -1080,7 +1091,7 @@ static void    commission(int button, int quantity) {
 
 /* meet the two captive Gorrem, then fly cover while they tap the
  * Exploiters. ALIEN11 restores passive income only above 1000 credits. */
-static void    recover_gorrem(int time) {
+static void    recover_gorrem(int time, int rank) {
     if (time > 300) {
         return;
     }
@@ -1108,6 +1119,10 @@ static void    recover_gorrem(int time) {
         } else if (!P_HasMoveOrder(unit)) {
             single_order(unit, (ivec2_t){63, 21}, false);
         }
+    }
+    if (!rank && time > 45 && time <= 110 && !(time % 15)) {
+        position_squad(DC_TYPE_ORTU, (ivec2_t){73, 24}, false, false);
+        position_squad(DC_TYPE_ZISP, (ivec2_t){72, 21}, true,  false);
     }
     if (time >= 30 && time <= 130 && !(time % 10)) {
         position_squad(DC_TYPE_GRAY,           (ivec2_t){63, 21}, false, false);
@@ -1141,30 +1156,55 @@ static void    transmitter(int time) {
     }
 }
 
-/* leave the recovered aircraft on defense during the assault */
-static void    cover_city(mobj_t *aircraft, ivec2_t base) {
-    if (!aircraft) {
+// the recovered aircraft circles its city. Individual fighters can
+// close on visible guns without waiting for the next group order.
+static void    intercept(mobj_t *unit, ivec2_t center, bool patrol) {
+    if (!unit) {
         return;
     }
     const mobj_t *target = NULL;
-    int           best   = 28 * 28;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        const mobj_t *unit = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || !unit->team || unit->team >= DC_PLAYER_COUNT || (unit->traits & (MF_MOBILE | MF_ATTACK)) != (MF_MOBILE | MF_ATTACK) || P_IsAlly(aircraft, unit) || !P_VisibleToPlayer(unit) || !P_CanTarget(aircraft, unit)) {
+    int           best   = patrol ? 28 * 28 : 15 * 15;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        const mobj_t *enemy = (const mobj_t *)p;
+        if (p->function != P_MobjThinker || enemy->remove || enemy->hp <= 0 || !enemy->team || enemy->team >= DC_PLAYER_COUNT || !(enemy->traits & MF_ATTACK) || (patrol && !(enemy->traits & MF_MOBILE)) || !P_VisibleToPlayer(enemy) || !P_CanTarget(unit, enemy)) {
             continue;
         }
-        ivec2_t delta    = ivec2_sub(base, DC_OccupiedPosition(unit));
+        ivec2_t delta    = ivec2_sub(center, DC_OccupiedPosition(enemy));
         int     distance = delta.x * delta.x + delta.y * delta.y;
         if (distance < best) {
             best   = distance;
-            target = unit;
+            target = enemy;
         }
     }
-    ivec2_t delta = ivec2_sub(DC_OccupiedPosition(aircraft), base);
-    if (target) {
-        single_order(aircraft, DC_OccupiedPosition(target), false);
-    } else if (abs(delta.x) + abs(delta.y) > 6) {
-        single_order(aircraft, base, false);
+    ivec2_t delta = ivec2_sub(DC_OccupiedPosition(unit), center);
+    if (target && (patrol || !P_InAttackRange(unit, target))) {
+        single_order(unit, DC_OccupiedPosition(target), false);
+    } else if (patrol && !target && abs(delta.x) + abs(delta.y) > 6) {
+        single_order(unit, center, false);
+    }
+}
+
+static void    defend_city(ivec2_t base, int radius) {
+    const mobj_t *threat = NULL;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || (unit->traits & (MF_MOBILE | MF_ATTACK)) != (MF_MOBILE | MF_ATTACK)) {
+            continue;
+        }
+        ivec2_t at = DC_OccupiedPosition(unit);
+        if (!unit->team) {
+            if (!radius && unit->type_id != MT_GRAY_COMMANDER && unit->type_id != MT_HUMAN_COMMANDER) {
+                intercept(unit, at, false);
+            }
+        } else if (!threat && radius && P_VisibleToPlayer(unit)) {
+            ivec2_t delta = ivec2_sub(at, base);
+            if (delta.x * delta.x + delta.y * delta.y <= radius * radius) {
+                threat = unit;
+            }
+        }
+    }
+    if (threat) {
+        position_squad(-1, DC_OccupiedPosition(threat), false, false);
     }
 }
 
@@ -1204,7 +1244,7 @@ static bool    assign_vents(const Offensive *plan, bool gray, int time, ivec2_t 
         }
     }
     for (int i = 0; i <= waiting; ++i) {
-        int best = frontier ? 85 * 85 : outposts ? 94 * 94 : INT_MAX;
+        int best = plan->well_radius ? plan->well_radius * plan->well_radius : frontier ? 85 * 85 : outposts ? 94 * 94 : INT_MAX;
         int next = -1;
         for (int k = 0; k < level.resource_vent_count; ++k) {
             const resourcevent_t *deposit = &level.resource_vents[k];
@@ -1541,9 +1581,15 @@ static void    pilot(mobj_t *fly, mobj_t *site, int seconds, int rank) {
     }
     ivec2_t pos  = DC_OccupiedPosition(fly);
     ivec2_t goal = DC_OccupiedPosition(site);
-    int priority = fly->type_id == MT_VATO ? 0 : fly->type_id == MT_TOXX && rank != 2 ? 250 : 50;
+    int priority = fly->type_id == MT_VATO ? 75 : fly->type_id == MT_TOXX && rank != 2 ? 250 : 50;
+    if (fly->type_id == MT_URUR) {
+        priority = rank ? 180 : 0;
+    }
     if (!engage(fly, site, priority, false)) {
-        int     distance = fly->type_id == MT_TOXX && rank == 2 ? 8 : fly->type_id == MT_TOXX || fly->type_id == MT_PORT ? 7 : 6;
+        int     distance = (fly->type_id == MT_TOXX && rank == 2) || (fly->type_id == MT_VATO && rank) ? 8 : fly->type_id == MT_TOXX || fly->type_id == MT_PORT ? 7 : 6;
+        if (fly->type_id == MT_URUR) {
+            distance = rank ? 7 : 9;
+        }
         ivec2_t delta = ivec2_sub(goal, pos);
         if (abs(delta.x) > abs(delta.y)) {
             goal.x += delta.x > 0 ? -distance : distance;
@@ -1604,6 +1650,7 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
     int     vent         = -1;
     int     fallen       = 0;
     int     defend_till  = 0;
+    bool    advancing    = !plan->wave;
     ivec2_t base         = {0};
     for (int time = 0; time < plan->seconds && !G_LevelOutcome(); time += 5) {
         mobj_t *targets[DC_PLAYER_COUNT] = {0};
@@ -1664,7 +1711,7 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
             }
         }
         if (theft) {
-            recover_gorrem(time);
+            recover_gorrem(time, rank);
         }
         if (!time && vato) {
             commission(DC_UI_SYDEMON, 5);
@@ -1674,9 +1721,21 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
         } else {
             economy(plan, gray, time, &vent, base, infantry, fighters);
         }
+        if (theft && time >= 200 && time < 1200 && !(time % 10)) {
+            // shield the first Brozaar on the eastern vent
+            position_squad(-1, (ivec2_t){110, 102}, false, true);
+        }
         if (theft && !find_actor(0, MT_SLUG)) {
             tick(model, 5 * RTS_TICRATE);
             continue;
+        }
+        if (stores && time >= 125 && time <= 350 && !(time % 10)) {
+            // screen the western approach to the second vent
+            position_squad(-1, (ivec2_t){58, 94}, false, false);
+        }
+        if (plan->series == ALIEN && plan->number == 3 && time >= 20 && time <= (rank ? 300 : 400) && !(time % 15)) {
+            // protect the cryogenic chamber before the northern raid
+            position_squad(-1, rank ? (ivec2_t){90, 13} : (ivec2_t){84, 20}, false, true);
         }
         if (plan->series == ALIEN && plan->number == 3 && time < 100 && !(time % 30)) {
             position_squad(DC_TYPE_GRAY_COMMANDER, (ivec2_t){94, 10}, true, false);
@@ -1713,9 +1772,9 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
             target = targets[*team - '0'];
         }
         if (plan->series == HUMAN && plan->number == 15 && time < plan->muster && !(time % 15)) {
-            cover_city(find_actor(0, MT_TOXX), base);
+            intercept(find_actor(0, MT_TOXX), base, true);
         }
-        if (vato && time <= 135) {
+        if (vato && time <= 185) {
             transmitter(time);
         }
         if (stores && !time) {
@@ -1728,14 +1787,9 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
             }
         }
         /* cover the exposed starting well until the strike force is ready */
-        if (time < plan->muster && !(time % 100)) {
-            if (stores && time >= 100) {
-                position_squad(plan->orders & AIR_STRIKE ? GROUND_SCREEN : -1, (ivec2_t){86, 91}, false, false);
-            } else if (plan->series == COUNCIL && plan->number == 7) {
-                // keep the returning commander at home while the line screens the near well
-                ivec2_t rally = rank ? (ivec2_t){110, 20} : (ivec2_t){101, 17};
-                position_squad(-1, rally, false, !rank);
-            }
+        if (plan->series == COUNCIL && plan->number == 7 && time < plan->muster && !(time % 100)) {
+            ivec2_t rally = rank ? (ivec2_t){110, 20} : (ivec2_t){101, 17};
+            position_squad(-1, rally, false, !rank);
         }
         if (time < plan->muster && !(time % 50)) {
             if (jungle && time >= 50) {
@@ -1755,16 +1809,35 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
         if (time >= plan->muster && !(time % 15) && retreat && !targets[1] && !targets[2]) {
             position_squad(-1, (ivec2_t){9, 23}, false, false);
         }
+        // let the veteran commander lead smaller columns in the second assault
+        enum { SECOND_ASSAULT = 1020 };
+        bool reinforce = stores && rank && time >= SECOND_ASSAULT;
+        int  wave      = reinforce ? 16 : plan->wave;
+        int  interval  = reinforce ? 15 : plan->interval;
+        if (reinforce && time == SECOND_ASSAULT) {
+            advancing = true;
+        }
+        if (wave && time >= plan->muster) {
+            if (fighters >= wave) {
+                advancing = true;
+            } else if (fighters < wave / 3) {
+                advancing = false;
+            }
+        }
+        if (plan->defense && time > 40 && (time < plan->muster || !advancing) && !(time % 15)) {
+            ivec2_t rally = stores && rank ? (ivec2_t){base.x - 8, base.y - 1} : (ivec2_t){base.x + 2, base.y + 4};
+            position_squad(-1, rally, false, false);
+        }
         // AERO08 block 12 drops three groups behind our lines. Cover
         // the base on approach and recall ground troops after freeing Urur.
-        if (council_hive && (time < plan->muster || find_actor(0, MT_URUR))) {
+        if (council_hive && ((!rank && time < plan->muster) || find_actor(0, MT_URUR))) {
             if (!(time % 10)) {
-                ivec2_t rally = find_actor(0, MT_URUR) ? (ivec2_t){4, 5} : rank ? (ivec2_t){11, 14} : (ivec2_t){12, 12};
+                ivec2_t rally = find_actor(0, MT_URUR) ? (ivec2_t){rank ? 14 : 10, 13} : (ivec2_t){6, 9};
                 position_squad(-1, rally, false, true);
             }
-        } else if (time >= plan->muster && target && !(time % plan->interval)) {
+        } else if (advancing && time >= plan->muster && target && !(time % interval)) {
             bool finish = plan->series == ALIEN && plan->number == 10 && time >= 1000 && !find_actor(1, MT_EXCOPOD);
-            position_squad(plan->orders & AIR_STRIKE ? GROUND_SCREEN : -1, DC_OccupiedPosition(target), false, finish || (plan->orders & BRING_COMMANDER));
+            position_squad(plan->orders & AIR_STRIKE ? GROUND_SCREEN : -1, DC_OccupiedPosition(target), false, finish || reinforce || (plan->orders & BRING_COMMANDER));
         }
         int  aircraft = vato ? MT_VATO : council_hive ? MT_URUR : gray ? MT_PORT : MT_TOXX;
         bool airborne = (council_hive || vato) && find_actor(0, aircraft);
@@ -1802,6 +1875,21 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
                 }
             }
         }
+        bool pursue = (plan->orders & INTERCEPT) && !(time % 10);
+        int  radius = base.x && (!vato || time >= 150) ? plan->defense : 0;
+        if (pursue) {
+            defend_city(base, 0);
+        }
+        if (airborne && council_hive && rank && !(time % 10)) {
+            commission(DC_UI_SCIPOD2, 1);
+            commission(DC_UI_RSCHBAY, 1);
+            if (!(time % 45)) {
+                commission(DC_UI_MEDI_CRAFT, 1);
+            }
+        }
+        if (radius) {
+            defend_city(base, radius);
+        }
         if (target && (airborne || (plan->number == 15 && (gray || time >= plan->muster)))) {
             /* each fallen control center in COUN08 calls another landing
              * at (7,66). Intercept the landing before resuming the raid. */
@@ -1809,11 +1897,11 @@ static void    offensive(RtsGameModel *model, const Offensive *plan, const char 
             // first hive falls. Let Urur cover the returning ground force.
             if (council_hive && fallen == 1 && !targets[3] && targets[4]) {
                 fallen      = 2;
-                defend_till = time + 105;
+                defend_till = time + (rank ? 105 : 60);
             }
             if (council_hive && !fallen) {
                 fallen      = 1;
-                defend_till = time + 100;
+                defend_till = time + (rank ? 70 : 165);
             }
             if (vato) {
                 if (!(time % 15)) {

@@ -5,7 +5,7 @@
 
 // DC.EXE 0x440dc4 searches from the order back to the unit. Scratch
 // space belongs to the level. Only the resulting route survives a tick.
-enum { STEPS = 32, BUCKETS = 256, LOCAL_POPS = 256, OUTSIDE = 255, PUSH_WAIT = 4 };
+enum { BUCKETS = 256, LOCAL_POPS = 256, OUTSIDE = 255, PUSH_WAIT = 4 };
 
 typedef struct {
     uint32_t stamp;
@@ -71,6 +71,11 @@ bool            DC_Yield(mobj_t *unit, int incoming)                            
     static const uint8_t raster[] = {0, 1, 2, 5, 8, 7, 6, 3};
     static const int8_t  prefer[] = {2, -2, 1, -1, 3, -3, 0};
     if ((unsigned)incoming >= sizeof(polar) / sizeof(*polar) || !(unit->traits & MF_MOBILE) || P_HasMoveOrder(unit) || unit->waypoints.count || unit->harvest.phase != HARVEST_PHASE_NONE || unit->capturable || unit->attack.target) {
+        return false;
+    }
+    // a blocked exit requests a push each turn. The guard handles
+    // it after object_asleep pops, without interrupting the sleep.
+    if (unit->special.guard_wait || unit->special.turning) {
         return false;
     }
     const dc_zones_t *zones = DC_Zones(&level);
@@ -231,7 +236,7 @@ static bool     search(const level_t *map, const dc_zones_t *zones, const mobj_t
         }
         nodes[here].cost = 0;
     }
-    for (here = target; here != source && route->count < STEPS;) {
+    for (here = target; here != source && route->count < DC_ROUTE_STEPS;) {
         here = nodes[here].parent;
         route->points[route->count++] = fixed2_cell_center(L_Cell(map, here));
     }
@@ -245,7 +250,7 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
     bool              air    = (unit->traits & MF_FLY) != 0;
     navpath_t         route  = {0};
     // EXP move_one_square completes the reserved leg before taking +0xa6/+0xa8.
-    if (!air && unit->special.remaining && P_HasMoveOrder(unit)) {
+    if (unit->special.remaining && P_HasMoveOrder(unit)) {
         // keep only the reserved leg. Even a repeat order starts a new search.
         navpath_t *path = &unit->movement.path;
         if (path->current < path->count) {
@@ -254,6 +259,9 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
             path->complete = true;
         }
         unit->special.rejoin = 0;
+        if (unit->native_type_id != DC_TYPE_HYYK && unit->special.guard_order == DC_GUARD_APPROACH) {
+            unit->special.guard_order = DC_GUARD_IDLE;
+        }
         unit->movement.goal  = goal;
         return true;
     }
@@ -285,7 +293,9 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
     P_ClearMove(unit);
     route.goal                   = ivec2_equal(chosen, fixed2_cell(goal)) ? goal : fixed2_cell_center(chosen);
     unit->movement.path          = route;
-    unit->movement.goal          = route.goal;
+    // a pending rotation keeps the requested coordinates at +0xa6.
+    // DC_MoveStep resolves the adjusted endpoint when the turn ends.
+    unit->movement.goal          = unit->special.turning && !air ? goal : route.goal;
     unit->movement.order_arrived = false;
     unit->core.momentum          = fixed3_zero();
     return true;
@@ -301,7 +311,7 @@ static bool     rejoin(mobj_t *unit, const dc_zones_t *zones, int resume)       
     }
     unit->special.rejoin = local.complete ? (uint8_t)local.count : 0;
     int tail = route->count - resume - 1;
-    if (local.complete && local.count + tail < STEPS) {
+    if (local.complete && local.count + tail < DC_ROUTE_STEPS) {
         memcpy(local.points + local.count, route->points + resume + 1, (size_t)tail * sizeof(*local.points));
         local.count   += tail;
         local.complete = route->complete;
@@ -372,9 +382,13 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
             if (ivec2_equal(start, fixed2_cell(unit->movement.goal))) {
                 P_ClearMove(unit);
                 unit->movement.order_arrived = true;
-                // Handle_Block popped the move and did not push another one.
-                DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
-                DC_TickGuard(unit);
+                // Handle_Block skips pushing a new route only when
+                // the random offset itself lands on the current cell.
+                // A later terrain correction still consumes a route pop.
+                if (ivec2_equal(start, goal)) {
+                    DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
+                    DC_TickGuard(unit);
+                }
                 return false;
             }
             continue;

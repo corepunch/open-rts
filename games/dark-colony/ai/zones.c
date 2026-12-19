@@ -228,10 +228,12 @@ static int  strength(int type, int count, int *air)                             
     for (int i = 0; i < GAMESTAT_WEAPON_COUNT; ++i) {
         const DcGamestatWeapon *weapon = &dc_gamestat_weapons[i];
         if (weapon->id == gun && (unsigned)weapon->weapon_class < GAMESTAT_MBULLET_ROWS) {
-            int factor = dc_gamestat_mbullet.values[weapon->weapon_class][1];
-            int target = armor == DC_ARMOR_AIR ? 50 : dc_gamestat_mbullet.values[1][armor];
+            // ai_compute_zones reads the converted 8.8 table. The
+            // special aircraft divisor remains the literal 50.
+            int factor = dc_gamestat_mbullet.values[weapon->weapon_class][1] * 256 / 100;
+            int target = armor == DC_ARMOR_AIR ? 50 : dc_gamestat_mbullet.values[1][armor] * 256 / 100;
             if (air) {
-                *air = dc_gamestat_mbullet.values[weapon->weapon_class][DC_ARMOR_AIR];
+                *air = dc_gamestat_mbullet.values[weapon->weapon_class][DC_ARMOR_AIR] * 256 / 100;
             }
             return target ? count * factor * 25 / target : 0;
         }
@@ -287,12 +289,14 @@ static void observe(dc_influence_t *area, int type, int team, int owner)        
     oppose(area, &area->flying_team, &area->flying, team, flying ? value : 0);
 }
 
-/* last sighting per original object slot at KAI+0x1202. Use stable
- * open-rts IDs because the thinker list compacts when an actor dies. */
+/* KAI+0x1202 is keyed by original slot. An observed replacement
+ * suppresses the old sighting even if the old cell is still hidden. */
 void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_army_t *army, int owner, mobj_t *const *units, int count) {
-    const mobj_t eye  = {.owner = owner, .team = owner};
-    uint32_t     seen = level.sight.allies[owner];
-    int          kept = 0;
+    const uint32_t slot_bit         = UINT32_C(1) << 31;
+    const mobj_t   eye              = {.owner = owner, .team = owner};
+    uint32_t       seen             = level.sight.allies[owner];
+    int            kept             = 0;
+    bool           own[MAX_OBJECTS] = {0};
     for (int i = 0; i < army->sightings; ++i) {
         dc_contact_t c = army->contacts[i];
         if (!L_Contains(&level, c.x, c.y) || !level.sight.cells || (level.sight.cells[L_Index(&level, c.x, c.y)] & seen) || (level.peace[owner] & (DC_PLAYER_SIGHT >> c.team))) {
@@ -304,7 +308,9 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
     army->sightings = kept;
     for (int i = 0; i < count; ++i) {
         const mobj_t *u = units[i];
-        if (u->remove || u->hp <= 0 || u->team >= DC_PLAYER_COUNT || u->native_type_id >= DC_TYPE_COUNCIL_COUNT || (u->traits & (MF_MISSILE | MF_NOBLOCKMAP)) || P_MobjIsHidden(u)) {
+        // EXP 0x477bd9 counts a visible rotting slot until it is released.
+        // The acquisition path independently requires a live occupant.
+        if (u->remove || u->team >= DC_PLAYER_COUNT || u->native_type_id >= DC_TYPE_COUNCIL_COUNT || (u->traits & (MF_MISSILE | MF_NOBLOCKMAP)) || (u->hp > 0 && P_MobjIsHidden(u)) || DC_IsEffect(u)) {
             continue;
         }
         int type = u->native_type_id;
@@ -317,12 +323,17 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
         if (!L_Contains(&level, cell.x, cell.y)) {
             continue;
         }
+        unsigned slot = DC_DynamicSlot(u) ? u->special.slot : 0;
         if (u->team == owner) {
+            if (slot < MAX_OBJECTS) {
+                own[slot] = true;
+            }
             observe(&intel[DC_ZoneAt(zones, &level, cell)], type, owner, owner);
             continue;
         }
-        int j = 0;
-        while (j < kept && army->contacts[j].id != u->id) {
+        uint32_t key = slot ? slot_bit | slot : u->id;
+        int      j   = 0;
+        while (j < kept && army->contacts[j].id != key && army->contacts[j].id != u->id) {
             ++j;
         }
         if (j == kept) {
@@ -331,11 +342,15 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
             }
             j = army->sightings++;
         }
-        army->contacts[j] = (dc_contact_t){u->id, cell.x, cell.y, type, u->team};
+        army->contacts[j] = (dc_contact_t){key, cell.x, cell.y, type, u->team};
     }
     for (int i = 0; i < army->sightings; ++i) {
         const dc_contact_t *c    = &army->contacts[i];
         ivec2_t             cell = {c->x, c->y};
+        unsigned            slot = c->id ^ slot_bit;
+        if (slot < MAX_OBJECTS && own[slot]) {
+            continue;
+        }
         observe(&intel[DC_ZoneAt(zones, &level, cell)], c->type, c->team, owner);
     }
 }

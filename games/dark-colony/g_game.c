@@ -33,12 +33,15 @@ static const uint8_t mine_blast[] = {
     5,10,15,20,15,10,5
 };
 /* MBULLET.TXT classes 3 and 6, converted to the native 8.8 multipliers. */
-static const uint16_t artillery_damage[] = {256,89,0,64,179,460,38,128,0,25};
-static const uint16_t mine_damage[] = {419,64,0,64,128,332,33,5,0,5};
-static const uint16_t infantry_damage[] = {64,30,64,46,64,230,12,128,0,12};
-static const uint16_t turret_damage[] = {256,84,128,84,168,204,84,128,0,84};
-static const uint16_t bomb_damage[] = {17,64,0,20,64,115,12,64,0,12};
-static const uint8_t bomb_blast[] = {0,0,0,0,100,0,0,0,0};
+static const uint16_t infantry_damage[]  = { 64,30, 64,46, 64,230,12,128,0,12};
+static const uint16_t melee_damage[]     = {256,64,  0,64,128,256,25,128,0,25};
+static const uint16_t bomb_damage[]      = { 17,64,  0,20, 64,115,12, 64,0,12};
+static const uint16_t artillery_damage[] = {256,89,  0,64,179,460,38,128,0,25};
+static const uint16_t siphon_damage[]    = {256,64, 64,64,128,256,25,512,0,25};
+static const uint16_t turret_damage[]    = {256,84,128,84,168,204,84,128,0,84};
+static const uint16_t mine_damage[]      = {419,64,  0,64,128,332,33,  5,0, 5};
+static const uint16_t ua_damage[]        = {256,84,128,84,168,204,84,128,0,12};
+static const uint8_t  bomb_blast[]       = {0,0,0,0,100,0,0,0,0};
 /* DC.EXE 0x4758f4; flight mode 2 advances four entries each native tick. */
 static const int8_t rocket_weave[] = {
     0,19,38,55,70,83,92,98,99,98,92,83,70,55,38,19,
@@ -508,11 +511,16 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
       .damage_action = A_DC_Damage, .name = "Zisp", .sprite_name = "SPRITES/ZISP.SPR",
       .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE | MF_FLY,
       .speed = DC_SPEED(47), .max_hp = 400 },
-    { .id = MT_INFANTRY_ROUND, .name = "Infantry round", .max_hp = 1,
-      .traits = MF_MISSILE,
-      .missile = { .step = 60 * DC_NATIVE_SCALE, .period_ms = WORLD_CLOCK_MS,
-                   .lifetime = (4 * 256 + 1024) / 60 + 1 },
-      .blast = { .damage_factors = infantry_damage, .armor_classes = 10 } },
+#define ROUND(id_, name_, speed_, range_, factors_, flags_) \
+    { .id = id_, .name = name_, .max_hp = 1, .traits = MF_MISSILE | (flags_), \
+      .missile = { .step = (speed_) * DC_NATIVE_SCALE, .period_ms = WORLD_CLOCK_MS, .lifetime = ((range_) * 256 + 1024) / (speed_) + 1 }, \
+      .blast = { .damage_factors = factors_, .armor_classes = GAMESTAT_MBULLET_COLS } }
+    ROUND(MT_INFANTRY_ROUND, "Infantry round", 60, 4, infantry_damage, 0),
+    ROUND(MT_MELEE_ROUND,    "Melee round",    60, 2, melee_damage,    0),
+    ROUND(MT_SARGE_ROUND,    "Sarge round",    60, 8, siphon_damage,   0),
+    ROUND(MT_GORREM_ROUND,   "Gorrem round",   60, 9, siphon_damage,   0),
+    ROUND(MT_UA_ROUND,       "UA round",       90, 9, ua_damage,       MF_RENDERABLE),
+#undef ROUND
     { .id = MT_SCOUT_BOMB, .name = "Scout bomb", .max_hp = 1,
       .traits = MF_MISSILE,
       .missile = { .step = 15 * FIXED_ONE / 256, .period_ms = 66,
@@ -542,6 +550,7 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
                    .lifetime = (256 + 1024) / 60 + 1 },
       .blast = { mine_blast, 7, mine_damage, 10 } },
     { .id = MT_TURRET_CARRIER, .native_type_id = DC_TYPE_FIRESTORM, .name = "Firestorm",
+      .damage_action = A_DC_Damage,
       .sprite_name = "SPRITES/TURR.SPR", .sight = {7,4,false},
       .traits = MF_SELECTABLE | MF_RENDERABLE | MF_MOBILE,
       .speed = DC_SPEED(15), .max_hp = 800,
@@ -724,13 +733,11 @@ static fixed3_t draw_position(const mobj_t *unit)                               
     return position;
 }
 
-// EXP guard_stuff 0x41ce8f does not acquire a distant attacker for
-// a human-controlled scout. It can still engage a target in range.
+// EXP missile_do_damage 0x45ab18 never replaces orders with the
+// attacker's coordinates. The next guard check uses the hit point
+// loss to extend the search, even if the original shooter is gone.
 static bool     can_retaliate(const mobj_t *unit)                                     {
-    if (unit->move_only && P_HasMoveOrder(unit)) {
-        return false;
-    }
-    return !(unit->traits & MF_MOBILE) || !(unit->traits & MF_FLY) || DC_SeatAI(&level, unit->owner) != DC_AI_OFF;
+    return !level.native_data && !unit->move_only;
 }
 
 static void     dc_draw_fog(app_t *app, const level_t *map, const tileset_t *tileset) {
@@ -752,6 +759,27 @@ void DC_ConfigureWeapon(mobjtype_t *actor, int id) {
         actor->attack.damage       = weapon->damage;
         actor->attack.cooldown_ms  = weapon->rate_of_fire * WORLD_CLOCK_MS;
         direct_class[actor->id]    = weapon->weapon_class + 1;
+        switch (actor->id) {
+            case MT_TROOPER:
+            case MT_GREY:
+                actor->attack.projectile_type = MT_INFANTRY_ROUND;
+                break;
+            case MT_REAPER:
+            case MT_SY_DEMON:
+            case MT_SCID:
+                actor->attack.projectile_type = MT_MELEE_ROUND;
+                break;
+            case MT_CYBORG:
+                actor->attack.projectile_type = MT_SARGE_ROUND;
+                break;
+            case MT_GORREM:
+                actor->attack.projectile_type = MT_GORREM_ROUND;
+                break;
+            case MT_VATO:
+            case MT_URUR:
+                actor->attack.projectile_type = MT_UA_ROUND;
+                break;
+        }
         break;
     }
 }
@@ -781,7 +809,7 @@ void G_InitGame(void) {
 
     for (int i = 0; i < num_actor_types; ++i) {
         mobjtype_t *actor = &DARK_COLONY_ACTOR_TYPES[i];
-        if (actor->native_type_id >= GAMESTAT_UNIT_COUNT || actor->id == MT_INFANTRY_ROUND) {
+        if (actor->native_type_id >= GAMESTAT_UNIT_COUNT || (actor->traits & MF_MISSILE)) {
             continue;
         }
         const int *row = dc_gamestat_units[actor->native_type_id].values;
@@ -789,9 +817,6 @@ void G_InitGame(void) {
         if (actor->id < MT_HUMAN_COMMANDER) {
             if ((actor->traits & MF_ATTACK) && !actor->attack.projectile_type) {
                 DC_ConfigureWeapon(actor, gun);
-                if (actor->id == MT_TROOPER || actor->id == MT_GREY) {
-                    actor->attack.projectile_type = MT_INFANTRY_ROUND;
-                }
             }
             continue;
         }
@@ -816,6 +841,7 @@ void G_InitGame(void) {
     runtime_info.sound         = &dc_soundinfo;
     runtime_info.draw_fog      = dc_draw_fog;
     runtime_info.mobj_ticker   = DC_TickGuard;
+    runtime_info.corpse_ticker = DC_TickCorpse;
     runtime_info.active_goal   = DC_ActiveGoal;
     runtime_info.move_step     = DC_MoveStep;
     runtime_info.can_retaliate = can_retaliate;
@@ -863,7 +889,7 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
             scenario -= 4;
         }
         *scenario = '\0';
-        if (!DC_LoadWeapons(out, root) || !DC_LoadAnimations(out, root)) {
+        if (!DC_LoadAnimations(out, root)) {
             P_FreeLevel(out);
             return false;
         }
