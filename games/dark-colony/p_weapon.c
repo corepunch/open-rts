@@ -354,3 +354,83 @@ void    A_DC_ArtilleryExplode(mobj_t *actor) {
     A_Explode(actor);
     P_SetMobjState(actor, state);
 }
+
+// ENGEXP 0x4fb7e8, stride 0x118, fields +0x48..+0x54 in GAMESTAT order.
+// UK 0x4f1880 agrees on all 106 base rows. Store the bounds in pixels.
+static const int16_t hit_bounds[DC_TYPE_COUNCIL_COUNT][4] = {
+    { -16, -12,  12,  43}, { -20, -17,  20,  23}, { -28, -24,  22,  51}, { -35, -35,  32,  28}, { -32, -12,  32,  95},
+    { -39, -37,  19,  29}, { -30, -28,  30,  32}, { -29, -12,  31,  54}, { -15, -12,  12,  34}, { -22, -15,  22,  28},
+    { -35, -18,  23,  52}, { -29, -12,  31,  54}, { -20, -15,  19,  35}, { -28, -26,  22,  24}, { -36, -28,  36,  39},
+    { -29, -12,  31,  54}, {-110, -12,   6, 137}, { -32, -37,  16,  68}, {  -7,  36,  46, 254}, {  -7,  36,  45, 254},
+    {  11, -14, 104,  86}, {  11, -14,  93, 109}, { -91,  38,  -3, 233}, { -23, -17,  14,  20}, { -17, -42, 158,  14},
+    { -16, -12,  12,  23}, { -12, -12,  12,  12}, { -29, -12,  31,  54}, {-105, -19,  20, 239}, { -91, -41, -48, 205},
+    {  -3,   3, 104, 154}, {  -3,   3, 104, 154}, {   3, -21,  97, 174}, {   3, -21,  97, 174}, { -84,  43, -14, 143},
+    { -84,  43, -14, 143}, { -12, -12,  12,  12}, { -15, -12,  15,  13}, { -16, -12,  12,  23}, { -29, -12,  31,  54},
+    { -18, -14,  17,  54}, { -30, -16,  12,  24}, { -12, -12,  58,  21}, { -12, -12,  12,  26}, { -18, -14,  20,  27},
+    { -12, -12,  12,  12}, { -12, -12,  12,  12}, { -29, -25,  33,  56}, { -17, -15,  77,  82}, { -19, -23,  22,  28},
+    {  -6, -24,   7,  19}, { -17, -41,  47,  12}, { -17, -41,  47,  12}, { -17, -41,  47,  12}, { -12, -64,  46,  12},
+    { -12, -64,  46,  12}, { -12, -64,  46,  12}, { -17, -41,  47,  12}, { -17, -41,  47,  12}, { -17, -41,  47,  12},
+    { -12, -64,  46,  12}, { -12, -64,  46,  12}, { -12, -64,  46,  12}, { -22, -21,  22,  14}, { -18,  -3,  16,  30},
+    { -26, -11,  22,  33}, { -24, -10,  23,  34}, { -25, -12,  17,  42}, { -52, -37,  51,  55}, { -16, -12,  12,  43},
+    { -16, -12,  12,  43}, { -16, -12,  12,  43}, { -16, -12,  12,  43}, { -15, -12,  12,  34}, { -15, -12,  12,  34},
+    { -15, -12,  12,  34}, { -15, -12,  12,  34}, { -18, -12,  66,  64}, { -20, -15,  62,  77}, { -27, -21, 154,  19},
+    { -19, -11, 160,  20}, { -36,   9,  41, 266}, { -41, -12,  35,  94}, { -35, -26,  12,  25}, { -12, -14,  58,  82},
+    { -45, -21,  34, 149}, { -12, -17, 161, 315}, { -27, -25,  27,  15}, { -31, -20,  32,  34}, { -25, -15,  19,  52},
+    { -53, -12,  12, 126}, { -32, -12,  12, 170}, { -65, -69, -33,  82}, {-120, -74, 121,  99}, { 142,-118, 143,-117},
+    { -12, -14,  58,  77}, { -23, -13,  25,  20}, { -24, -12,  22,  32}, { -19, -12,  12,  25}, { -45, -21,  34, 149},
+    { -45, -21,  34, 149}, { -53, -12,  12, 126}, { -53, -12,  12, 126}, { -19, -17, 160,  12}, {  -8, -14, 160,  17},
+    { -40, -36,  44,  37}, { -24, -26,  18,  22}, { -47, -35,  19,  35}, { -34, -27,  37,  70}, { -23, -15, 158,  29},
+    { -16, -12,  15,  12}, { -21, -13,  16,  41}, { -36,   8,  41, 265}, { -26, -12,  22,  36}, { -31, -16,  29,  39},
+    { -32, -23,  33,  34}, { -31, -12,  26,  38}, { -23, -15, 158,  29},
+};
+
+// EXP Check_For_Hit 0x44a146 samples the shot after each flight step.
+// Rank matching occupants in X, Y, air, ground, buried order.
+mobj_t *DC_MissileHit(const mobj_t *shot) {
+    const blastdef_t *blast = &shot->info->blast;
+    bool              air   = blast->damage_factors && blast->armor_classes > DC_ARMOR_AIR && blast->damage_factors[DC_ARMOR_AIR];
+    ivec2_t           cell  = fixed2_cell(fixed3_xy(shot->core.position));
+    mobj_t           *hit   = NULL;
+    int               best  = 0;
+    int               tie   = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker || unit == shot->target || unit->remove || unit->hp <= 0 || (unit->traits & (MF_NOBLOCKMAP | MF_MISSILE)) || unit->native_type_id >= DC_TYPE_COUNCIL_COUNT || unit->team == DC_TEAM_RESEARCH) {
+            continue;
+        }
+        bool flying = (unit->traits & MF_FLY) != 0;
+        if ((flying && !air) || P_IsAlly(shot, unit)) {
+            continue;
+        }
+        if ((unit->traits & MF_CLOAKED) && (shot->team >= DC_PLAYER_COUNT || !(P_Detectors(unit) & (DC_PLAYER_SIGHT >> shot->team)))) {
+            continue;
+        }
+        irect_t occupied = DC_OccupiedBounds(unit);
+        if (!occupied.w) {
+            continue;
+        }
+        int x = SDL_clamp(cell.x, occupied.x, occupied.x + occupied.w - 1);
+        int y = SDL_clamp(cell.y, occupied.y, occupied.y + occupied.h - 1);
+        if (abs(x - cell.x) > 1 || abs(y - cell.y) > 1) {
+            continue;
+        }
+        bool city = occupied.w > 1;
+        if (!city) {
+            const int16_t *rect = hit_bounds[unit->native_type_id];
+            int            dx   = shot->core.position.x / DC_NATIVE_SCALE - unit->core.position.x / DC_NATIVE_SCALE;
+            int            dy   = shot->core.position.y / DC_NATIVE_SCALE - unit->core.position.y / DC_NATIVE_SCALE;
+            if (dx < rect[0] * 8 || dy < rect[1] * 8 || dx >= rect[2] * 8 || dy >= rect[3] * 8) {
+                continue;
+            }
+        }
+        int layer = flying ? 0 : (unit->traits & MF_LANDMINE) ? 2 : 1;
+        int order = (x - cell.x) * 9 + (y - cell.y) * 3 + layer;
+        int score = (city ? 1 : 4) + (x == cell.x) + (y == cell.y);
+        if (score > best || (score == best && order < tie)) {
+            best = score;
+            tie  = order;
+            hit  = unit;
+        }
+    }
+    return hit;
+}
