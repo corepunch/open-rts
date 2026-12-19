@@ -1,6 +1,7 @@
 /* headless observations only. Keep the synthetic media clock out of the game. */
 #include "engine.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "i_platform.h"
 #include "info.h"
 #include "../interface/movie/avi.h"
@@ -149,6 +150,48 @@ static bool     snapshot(FILE *reference)                                       
     return true;
 }
 
+/* compare no-input openings on the native clock. IDs are local to
+ * each run. Pair initial actors by owner, type and 8.8 coordinates. */
+static bool     timeline(FILE *reference, int turn)                                            {
+    char line[256];
+    snprintf(line, sizeof(line), "tick %d %d %d\n", turn, level.daylight.tics, level.daylight.phase);
+    if (!emit(reference, line)) {
+        return false;
+    }
+    for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
+        snprintf(line, sizeof(line), "team %d %d\n", owner, level.player_resources[owner][0]);
+        if (!emit(reference, line)) {
+            return false;
+        }
+    }
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || DC_IsEffect(unit)) {
+            continue;
+        }
+        const dc_army_t *army  = DC_Army(&level, unit->owner);
+        int              task  = -1;
+        int              order = 0;
+        if (army) {
+            for (int i = 0; i < army->count; ++i) {
+                if (army->members[i].id == unit->id) {
+                    task  = army->members[i].task;
+                    order = army->members[i].order;
+                    break;
+                }
+            }
+        }
+        enum { SCALE = FIXED_ONE / 256 };
+        int x = unit->core.position.x / SCALE;
+        int y = unit->core.position.y / SCALE;
+        snprintf(line, sizeof(line), "actor %u %u %u %d %d %d %u %d %d %d %d %u\n", unit->id, unit->team, unit->native_type_id, x, y, unit->hp, unit->ability_charge, unit->core.state_id, unit->core.state_frame, task, order, unit->core.angle >> 24);
+        if (!emit(reference, line)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int             main(int argc, char **argv) {
     Capture         capture = {.now = 1000000};
     const RtsConfig config  = {.data_directory = argc > 2 ? argv[2] : ".", .user_directory = "."};
@@ -166,8 +209,9 @@ int             main(int argc, char **argv) {
         I_ShutdownSound();
         return failures != 0;
     }
-    if ((argc != 5 && argc != 6) || strcmp(argv[1], "--trace")) {
-        fputs("dc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
+    bool turns = argc > 1 && !strcmp(argv[1], "--turns");
+    if ((argc != 5 && argc != 6) || (!turns && strcmp(argv[1], "--trace"))) {
+        fputs("dc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --turns ROOT MAP TURNS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
         return 2;
     }
     char *end   = NULL;
@@ -182,10 +226,17 @@ int             main(int argc, char **argv) {
     }
     RtsGameModelConfig options = {.data_root = argv[2], .map_path = argv[3]};
     RtsGameModel      *model   = rts_game_model_create();
-    bool ok = model && rts_game_model_load(model, &options) && snapshot(reference);
-    for (long i = 0; ok && i < ticks; ++i) {
-        capture.now = 1000000 + (uint64_t)(i + 1) * 1000000 / RTS_TICRATE;
-        ok = rts_game_model_tick(model, RTS_TICK_MS) && snapshot(reference);
+    int64_t limit = turns ? ((int64_t)ticks * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000 : ticks;
+    int     last  = 0;
+    bool    ok    = limit <= INT_MAX && model && rts_game_model_load(model, &options) && (turns ? timeline(reference, 0) : snapshot(reference));
+    for (int64_t i = 1; ok && i <= limit; ++i) {
+        capture.now = 1000000 + (uint64_t)i * 1000000 / RTS_TICRATE;
+        ok = rts_game_model_tick(model, RTS_TICK_MS);
+        int turn = (int)(i * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE));
+        if (ok && (!turns || turn != last)) {
+            ok = turns ? timeline(reference, turn) : snapshot(reference);
+        }
+        last = turn;
     }
     if (reference) {
         if (ok && (fgetc(reference) != EOF || ferror(reference))) {
