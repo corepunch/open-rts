@@ -9630,3 +9630,47 @@ EXP do_building_code 0x41c6ce tests for an empty cell before the
 population test at 0x41c9eb. A full roster with a blocked exit leaves
 the purchase pending until the gate clears. Reproduce with test_skirmish,
 test_dropship and test_alien_production.
+
+## Native type inventory and external maps (2026-12-19)
+
+**Confirmed from the data.** The nine base GAMESTAT.TXT files have
+106 entries. The three English EXP/GAMESTAT/GAMESTAT.TXT files have
+118 and share the first 106 rows with the base game. GXMESTAT.TXT
+still has 106. Count excludes the engine's field marker 255 and
+the capacity of script variable arrays. Keep the existing numbers
+for SCN, trigger conditions, actor state and saved orders.
+
+27 entries lacked individual DC_TYPE names. A scan of 941 installed
+map/profile combinations, the additional SCNs including demo and extra,
+POP files and literal reinforce, reinforce2 and newtype arguments found
+direct placements for vent 40. The commanders already span 69..76.
+The four missing names 70, 71, 74, 75 denote captain and major in the
+respective armies. The other 22 entries still exist in the retail
+loader. Expressions such as s(0,2,7) and s(0,2,15) read script variables.
+
+**Runtime observations.** On isolated copies of the supplied English
+ReBuild data with the original Council Wars disc, launch ENGEXP.EXE
+(SHA-256 2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92).
+Use a separate copy of EXP/SCENARIO/AEROGEN/AERO01.SCN. Append ordinary
+object rows X Y TYPE TEAM -1 CAPTURE, on cells two tiles apart starting
+at (11,10), seven per row. Repeat with team 0, team 2 and a separate
+batch for 51..62. Read active records starting at slot 184 as described
+in the live opening measurements above. The original assigns each row
+its own record. These experiments never change the executable.
+
+| Types | Observations and consequences |
+|---|---|
+| 7, 15 | Carry All becomes 7 for Humans or 15 for Grays, 800 HP, speed 28, ATRIL poses and no weapon. The Gray carriers moved under AI control. |
+| 27, 39 | Escort and Defense Node 3 use ATRIL poses, speed 24, 800 HP and no weapon. |
+| 35, 38 | Research Pod 2 has 400 HP and the upper occupancy layer. Defense Node 2 has 750 HP and weapon 35. The EXP city table at 0x4a0a10 retains row 34 on both tiers and uses 25 for its remaining defense slots. |
+| 40 | The scenario registers a Petra-7 deposit. Keep the existing public constant as an alias. |
+| 51..62 | All twelve LIGHT records exist with 300 HP. ONEFSTAND0 is in LIGHT1F.FIN at 0..25 with SIDE.SPR. TWOFSTAND0 is in LIGHT2F.FIN at 0..27 with LLLL.SPR. The first set is 51..53 and 57..59. |
+| 70, 71, 74, 75 | Both sides chose their campaign starting rank for added commanders. Preserve skirmish ranks and career progression. |
+| 77, 78, 93 | Both unattached thieves on the Gray side start as 78 and detach into 12. A directly placed 93 moves without the scripted carrier's cargo state. |
+| 96, 99, 101, 102 | PCFORMAT uses PCFOSTAND0. Fuel and energy rows have 500, 5000 and 10000 HP. Capture 2 gives the credit state 10. EXP do_capturable at 0x41c466 credits current HP. |
+
+**Unknown.** No evidence of a Carry All boarding command, purchase or
+further tech tree options was found. The names alone do not enable
+them. The source of the assertion at widget.c line 152 on the first
+hand-combined UK + expansion installation remains unclear. The supplied
+ReBuild resource layout worked with the same original English executable.
