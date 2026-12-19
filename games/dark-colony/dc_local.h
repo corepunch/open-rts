@@ -121,6 +121,8 @@ int            DC_CouncilWeapon(unsigned type);
 int            DC_CouncilGunSound(unsigned type);
 bool           DC_InitialDependency(int team, int row);
 bool           DC_BasePosition(int team, fixed3_t *out);
+bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out);
+bool           DC_ExitReserved(ivec2_t cell, bool airborne);
 bool           DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell);
 void           DC_TickField(mobj_t *field);
 void           DC_TickWildlife(bool first);

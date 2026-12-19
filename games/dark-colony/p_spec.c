@@ -370,7 +370,7 @@ static void capture(mobj_t *actor) {
  * the research module leaves. The same site can hold several rewards. */
 static void research(mobj_t *site) {
     dc_special_t *state = &site->special;
-    if (!state->artifact_count || state->artifact_count > sizeof(state->artifacts)) {
+    if (state->artifact_count > sizeof(state->artifacts)) {
         return;
     }
     ivec2_t cell   = DC_OccupiedPosition(site);
@@ -383,7 +383,10 @@ static void research(mobj_t *site) {
         return;
     }
     state->research_ticks = 0;
-    if (DC_SpawnReinforcement(worker->team, cell.x, cell.y, state->artifacts[0])) {
+    // research_get reports an exhausted site on the next completed interval.
+    if (!state->artifact_count) {
+        P_RemoveMobj(site);
+    } else if (DC_SpawnReinforcement(worker->team, cell.x, cell.y, state->artifacts[0])) {
         --state->artifact_count;
         memmove(state->artifacts, state->artifacts + 1, state->artifact_count);
     }

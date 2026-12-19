@@ -41,8 +41,10 @@ static int  dc_ai_owned(int owner, int ui_id)                                   
         if (DC_ProductActorMatches(actor->type_id, actor_id) || deployed) {
             ++count;
         }
-        if (product->product_class == RTS_PRODUCT_UNIT && actor->production && actor->production->queue_count > 0 && actor->production->product_class == RTS_PRODUCT_UNIT && actor->production->product_type == product->product_type) {
-            count += actor->production->queue_count;
+        if (product->product_class == RTS_PRODUCT_UNIT && actor->production) {
+            for (int slot = 0; slot < actor->production->queue_count; ++slot) {
+                count += P_ProductionItem(actor->production, slot).actor_id == actor_id;
+            }
         }
     }
     return count;

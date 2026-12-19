@@ -217,7 +217,7 @@ int G_ModelFindProducerIndex(const RtsGameModel *model, int owner,
     return -1;
 }
 
-#ifndef RTS_MODULE_WARCRAFT_2
+#if !defined(RTS_MODULE_WARCRAFT_2) && !defined(RTS_AUTHORED_EXIT)
 static bool model_position_available(const mobj_t *spawned, fixed2_t at, fixed_t radius) {
     if (radius < FIXED_LIT(0.32)) radius = FIXED_LIT(0.32);
     if (at.x - radius < 0 || at.y - radius < 0 ||
@@ -347,13 +347,13 @@ static bool spawn_finished_product(const StaticProductDefinition *product,
             new_unit->radius = FIXED_LIT(1.2);
     }
     fixed2_t spot = {0, 0};
-#ifndef RTS_MODULE_WARCRAFT_2
+#if !defined(RTS_MODULE_WARCRAFT_2) && !defined(RTS_AUTHORED_EXIT)
     fixed_t radius = new_unit->radius > FIXED_LIT(0.05) ? new_unit->radius : FIXED_LIT(0.42);
     bool use_special_release = false;
 #endif
     if (building) {
         spot = P_BuildingPosition(actor_id, site);
-#ifdef RTS_MODULE_WARCRAFT_2
+#if defined(RTS_MODULE_WARCRAFT_2) || defined(RTS_AUTHORED_EXIT)
     } else if (!G_ModelSpecialReleaseSpawnPoint(active_model, producer, product, new_unit, &spot)) {
 #else
     } else if (G_ModelSpecialReleaseSpawnPoint(active_model, producer, product, new_unit, &spot)) {
@@ -391,7 +391,7 @@ static bool spawn_finished_product(const StaticProductDefinition *product,
     if (state_id > 0 && !P_SetMobjState(new_unit, state_id)) return false;
     if (product->product_class == RTS_PRODUCT_BUILDING) P_SyncBuildingBlocking();
     model_emit_build_completion(active_model, new_unit, producer, product);
-#ifndef RTS_MODULE_WARCRAFT_2
+#if !defined(RTS_MODULE_WARCRAFT_2) && !defined(RTS_AUTHORED_EXIT)
     if (use_special_release) {
         order_barracks_exit_spacing(new_unit, producer, spot);
     }
@@ -490,6 +490,11 @@ bool G_QueueProduct(mobj_t *producer, const StaticProductDefinition *product) {
     uint16_t actor_id = G_ModelActorIdForProduct(product);
     if (actor_id == 0 || !P_ActorType(actor_id)) return false;
 
+#ifdef RTS_AUTHORED_EXIT
+    if (product->product_class != RTS_PRODUCT_UNIT) {
+        return G_PlayerBuildProduct(producer, product);
+    }
+#endif
     if (G_ModelProductTrainingTimeMs(product) > 0) {
         if (!enqueue_product(producer, product, actor_id)) return false;
         pay_product(owner, product);

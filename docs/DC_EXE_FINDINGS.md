@@ -9421,3 +9421,42 @@ EXP tick_missiles 0x45b9d5 reads the shooter's +0xd0 at collision time.
 The old engine allowed targeting a friendly unit under LunaTek but rejected
 the shot using the projectile's own empty status. Check a bolt in flight
 with and without the effect in test_projectiles.
+
+### Production channels, city cells and research rewards
+
+EXP Load_Object_Types 0x45307f/0x453097 reads the gate and queue selectors
+(GAMESTAT columns 22 and 20, zero based). make_troop 0x427485 appends
+product bytes to the chosen channel. get_que 0x4250f3 maps center,
+barracks, factory and research bay to channels 2, 0, 1 and 3. Preserve
+the menu tech tree independently of this dispatch. On D2PLAY01 an upgrade
+lost two paid Reapers, and a Reaper, Firestorm, Reaper sequence delivered
+both Reapers first. Sync_Building 0x45f677 clears the channel on creation
+of a vacant slot, Del_Building 0x45fba3 on destruction. The upgrade
+of a standing slot retains it. The original slot budget is larger than
+the 50-order per-producer storage in this engine.
+
+EXP 0x41c868/0x41c883 adds the 0x425057 table to the city anchor.
+The gate must be empty (0x3ff) then reserved (0x3fe) on the appropriate
+layer. At 0x41cc26 the occupying unit gets its +0x35 cleared. The port
+asks only an idle friendly blocker to move. The exact reaction and
+cancellation policy remain unverified. In both ENGEXP opening samples
+of AERO01 the Sy-Demon and Gray appeared at turns 23 and 50 at cells
+(14,90) and (12,84). Before the change the engine produced them at 22
+and 49 at (14,89) and (14,85) despite the same charges at 4 and 12.
+
+The 0x4a0650 table read at 0x45f90d has four distinct cells per slot,
+followed by repeated entries. Slot 5 is excluded. Damage kernels,
+research, abilities and placement query these cells. A center-only
+lookup missed every barracks cell on AERO01.
+
+EXP research_check 0x41b0cc requests the next item at 450 turns,
+then calls set_troop_around 0x425bcf, which searches the proper
+occupancy layer via 0x4259de. An empty FIFO removes the site at the
+next completed interval. The legacy D2PLAY01 simulation stacked five
+rewards at (56,43) through turn 2700. Reproduce the corrected order,
+exhaustion and factory change in test_skirmish. The 35 of 55 MPLAYER
+scripts that use research include both random and predefined rewards.
+
+The first two AERO01 births now agree in turn and position in dc-compare
+--turns. The next Sy-Demon was at 80 versus 64 in this intermediate
+build. Do not equate release duration with time spent waiting for a gate.

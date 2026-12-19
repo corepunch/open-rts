@@ -197,8 +197,6 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
 
 void G_FreeLevelData(level_t *map) { DC_FreeWeapons(map); }
 
-void G_ProductionBegin(int elapsed_ms) { (void)elapsed_ms; DC_RunPurchases(); }
-
 const uint32_t *G_AllianceMasks(const level_t *map) { return map->peace; }
 
 void G_ClockEnd(int64_t before, int64_t clock) {
@@ -267,7 +265,8 @@ bool G_LoadExtra(const void *data, size_t size) {
     return true;
 }
 
-/* A queue of units takes one product; buildings and research do not. */
+// make_troop appends type bytes to the producer's FIFO, including mixed orders.
 bool G_QueueLocksProduct(const StaticProductDefinition *product) {
-    return product->product_class == RTS_PRODUCT_UNIT;
+    (void)product;
+    return false;
 }
