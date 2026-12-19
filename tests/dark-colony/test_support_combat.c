@@ -138,6 +138,22 @@ int main(void) {
     G_InitGame();
     level = (level_t){.width=40,.height=40};
     P_InitThinkers();
+    // AERO01 Reapers used to stop shooting when the first shot returned
+    // them to an indefinite idle frame. Stationary guards must fire again.
+    mobj_t *reaper = spawn(MT_REAPER, 10, 10, 0);
+    mobj_t *hive   = spawn(MT_ALIEN_MINDHIVE, 11, 10, 1);
+    reaper->traits |= MF_ATTACK;
+    int health = hive->hp;
+    for (int i = 0; i < RTS_TICRATE * 3; ++i) {
+        P_Ticker();
+    }
+    CHECK(hive->hp < health);
+    health = hive->hp;
+    for (int i = 0; i < RTS_TICRATE * 3; ++i) {
+        P_Ticker();
+    }
+    CHECK(hive->hp < health);
+    P_FreeThinkers();
     artifacts();
     const int healers[] = {MT_MEDI_CRAFT,MT_ZISP};
     for (int i = 0; i < 2; ++i) {
