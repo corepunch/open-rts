@@ -9890,3 +9890,234 @@ not the expected test session. Three isolated reruns and the complete
 isolated sanitizer suite passed. No two-machine test was performed.
 The other eight games retained their caddb09f results on 275 native
 cases, including 20 pre-existing nonzero results.
+
+## World turns, orders and fog in DC and The Council Wars (2026-12-19)
+
+### Reference and scope
+
+This section supersedes earlier timing estimates for the measured openings.
+The UK DC.EXE SHA-256 is
+`65028ee7dca7db0fffd32160e282a5b360d8cf505fd55b53d1002063357a582b`.
+The English ENGEXP.EXE SHA-256 is
+`2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92`.
+The named EXP.EXE export used for function addresses has SHA-256
+`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`.
+Use addresses only with the corresponding image.
+
+The two running games used their own executables and data under Wine.
+A read-only recorder sampled the clock before and after the object table.
+The conventional slot base is world +0x7d48 in ENGEXP and +0x7d28 in UK,
+stride 0xdc. XY on the map are words +0 and +4. The height is +2, heading
+is +9, charge is +10 and health is +12. The two 256-entry random tables
+match every dword in m_random.c at file offsets 0x766e4 and 0x76a04
+respectively. Read the one-byte running index at 0x4792e4 or 0x479204.
+The index is sampled at turn boundaries. These samples cannot rule out
+a full extra wrap or identify every consumer within a turn.
+
+### Order and movement
+
+* EXP Tick 0x423098 refreshes sight every 16 turns, then runs renat_handle
+  and trigger_do on multiples of eight before do_unit, missiles and AI.
+  On HUMAN01 the waypoint from (41,12) turns the Gray from 216 to 226
+  on turn 16. The old script order gave it that heading on turn 17.
+  Keep trip wires on completed movement and count the launch height once.
+  Production releases and their first guard checks precede AI decisions.
+  The ordering of those two random draws is visible at AERO01 turn 64.
+* The command at +0xa6/+0xa8 and the active destination at +0x2e/+0x30
+  have separate lifetimes. Stage the requested goal for routing and expose
+  the active goal when the step handler consumes it. Atril 173 receives
+  (121,17) on turn 84 but continues toward (116,17) through turn 102.
+  Its active destination changes on turn 103. Reissuing the same order
+  also discards the old route tail once its reserved step has finished.
+* The northwest branch of probe_square 0x45cee0 reads the south cost
+  when the western square is blocked. Muddle_To 0x41d8c4 revisits the join
+  with the original route on subsequent steps. Handle_Block 0x41dc42 can
+  issue another search on the same turn. Step completion 0x41a185 and
+  route completion 0x41e070 are separate transitions. Flight retains the
+  last integrated 8.8 coordinates. After returning to (3,3) the Osprey
+  stopped at (911,900) in these units.
+* EXP mobiles_init 0x4269ee writes peace between side 9 and each player
+  in both directions. The diagonal entry for wildlife is clear.
+  init_zone_locations 0x47849a uses the second AI coordinate pair (+0xbc8),
+  falling back to the first (+0xbd0). The clear station depends on the
+  initial occupants. ai_compute_zones 0x477bd9 stores the actual visible
+  cell. In the flyby the scout was last seen at (16,9) on turn 300.
+  By turn 332 this cell was visibly empty. Recording (15,8), already
+  reserved but unseen, gave the AI a false contact through turn 1644.
+* EXP get_threat 0x479b42 marks the path and one ring, then expands.
+  The copy at 0x479e60 restores the input to the output, and 0x479e7c
+  reads the original buffer again. This gives two rings in total.
+  A third ring caused worker 218 to abandon a safe approach on turn 2900.
+  capture_handle 0x47ba37 starts at the worker's current zone and admits
+  empty ground slots. In army_handle_minor 0x4867cd a newly joined member
+  waits for the group. The patrol flag applies to the first defense group.
+* ai_get_type 0x4771ef places the special utility actors in class eight,
+  including stationary members. A preplaced deployed worker does not claim
+  another deposit. A stationary member receiving an order restarts its
+  guard check without changing its active destination.
+
+### Combat and object lifetime
+
+* Acquire_Target_Range 0x44a817 walks cell rings in the table at 0x4491ba.
+  The native guard uses a reserved target square when checking visibility.
+  Lock_And_Fire 0x41aa8d pivots after a complete movement step. Infantry,
+  scout bombers and both deployed towers now use that schedule. A human
+  scout keeps a retreat order under fire. A weapon sleep includes the
+  pop and the next decision. The three Osprey bombs launch at 2898, 2910
+  and 2922 and damage their target at 2907, 2919 and 2931.
+* Update_Missiles 0x45be0e runs four passes after the unit loop. Fire_Missile
+  0x45a878 consumes the phase draw and tick_missiles 0x45b7cc selects an
+  impact animation even for a single variant. The flyby took 37 damage
+  on turns 269 and 286. do_unit 0x422a6b keeps damage pending at +0xc7.
+  The hit on turn 2919 could start the next blood sequence only at 2927.
+  Keep the resulting overlay as an independent ordinary mobj.
+* mob_set_troop 0x4251f4 selects commander rank from player +0x19c0 even
+  at rank zero. Preserve the skirmish setting and the player's earned rank.
+  Aircraft receive height 600 at 0x4258a3. start_dropship 0x4226aa uses
+  seat 8 and a manifest belonging to the receiving player. The first
+  AERO01 ship occupied slot 7 on turns 16 through 176. At 177 the flag
+  at world +0x19a8+7 was cleared in do_drop_ship 0x421ff7. Coordinates
+  remain in the sleeping slot. Reclaim the engine object when the slot
+  becomes available. Do not treat those bytes as another live transport.
+* In a temporary AERO01 copy, put a Carry All at (11,9), three infantry
+  at (8,9..11) and repeat for both factions. Types 7 and 15 remained
+  unarmed ground units. Clicking the carrier moved a soldier to a nearby
+  cell. Clicking a soldier with the carrier selected moved the carrier.
+  All three troops were independently present after it departed. No
+  boarding or unloading command was observed. Scripted aircraft can
+  still deliver or extract passengers.
+* stealing_check 0x41bdc7 starts deployment when a siphon loses its worker.
+  object_deploying 0x420c84 restores type 12 after PSYCSTLSTAND14 finishes.
+  Both added Gray actors 190 and 191 retained type 78 through turn 23,
+  changed on 24 and began rotating on 25. An order can wait during release.
+* do_capturable 0x41c466 samples the low two bits of the daylight clock,
+  ground before air. The AERO01 phase starts at 2250. With type 99, 101
+  and 102 stores at (11,12), (13,12) and (15,12), side 0 already has
+  15500 credits at turn 2. State 10 releases collision immediately. The
+  next turn runs rot 0x41f11e and draws one variant for each store. In
+  a repeat with three initial commanders the stores vacated their slots
+  at turn 152. With four initial commanders the original asserts when
+  another arrives. Keep the four-commander comparison to turns 3..60.
+  Reproducing the crash is outside the fidelity goal.
+* ORTSDC1 version 9 reuses unused bytes of the fixed-size per-actor
+  extension. Preserve earlier state signatures and the aircraft and
+  mining pose migrations. A save from ee4f0d1e5af8 at engine tick 200
+  loaded and ran through tick 600. A mid-fight save on the controlled
+  flyby reproduced the same consistency value 200 engine ticks later.
+
+### Sight and rendering
+
+The native map pointer is world +0x46f4c in ENGEXP, +0x46f2c in UK.
+Read the row pointers at map +0x804. Use mask `0xff83fc00` to compare
+exploration, current sight of eight sides and the last-seen object field.
+Ignore low occupancy bits, which have different meanings in open-rts.
+In addition to full sweeps, the endpoints of a reserved move receive
+immediate current sight. The neutral delivery ship provides no extra sight.
+
+perv_register_building 0x475863 and perv_set_ghost 0x475989 assign
+codes 1..6 to types 37, 40, 41, 42, 47, 48, in that order. Bits 10..17
+hold (code times eight) plus the low three team bits. A fresh look
+discards the previous picture. A depleted vent loses its marker on
+rediscovery. An operating extractor takes precedence. draw_sprites
+0x44ff01 draws the first standing pose under fog and gates type 37 on
+the observer's research module. A remembered actor cannot be attacked
+or selected. The minimap uses the same history and the team palette.
+building_visible 0x45f278 tests each square of the city slot. Cache the
+last observed type for that slot in the unused codes above six. These
+additional city codes are a port representation of the separate original
++0xc24 cache. The grid comparisons below contain no observed city slot.
+Corner visibility and unseen upgrades have a separate synthetic test.
+
+Use the terrain GIF for full RGB precision. In the first RMP bank look
+up intensity times eight plus the day/night selector directly. Both
+horizontal pixels use the even sample. EXP drawspritelist 0x474f5b calls
+gamelight 0x484bda before the terrain pass. The inner span at 0x47ea03
+adds light bytes with saturation and mask FC. Selectors 0 and 1 use
+the third bank at ambient 16. The team color follows the value before
+the %TeamColour label. The native mirrored span includes its right-hand
+pixel. Keep the FIN order within each signed depth band. This last
+tie rule agrees with the beacon and tower, but complete queue ordering
+for overlapping sprites has not been established.
+
+ENGEXP animated the beacon with BEACSTAND14. The Brozaar in AERO01
+slot 160 changes to type 48 at turn 82 and uses SDPLSTAND14 at 109.
+The prior working loop used SLUGRETRACT14, which is the folding animation.
+Keep the separate Exploiter working cycle.
+
+### Repeating the measurements
+
+Build dc-compare in embedded mode as above. In addition to the earlier
+retail trace syntax, a tick line can end in `move SLOT X Y` to issue
+a real player click at that world turn (coordinates in 8.8). Rows
+`order SLOT X Y` check a newly commanded destination in cells. Rows
+`sight COUNT HEX` run-length encode the grid in increasing map indices.
+Supply the complete grid on every sampled turn if any are present.
+The original `goal` rows remain accepted. In --detail the motion goal
+is the active destination. An altered trace with a changed first sight
+run and a changed slot 154 destination reported both differences and
+exited nonzero.
+
+Use UK HUMAN01 and English CW AERO01 without input. For the third run,
+make a temporary AERO01 scenario copy, omit the opening reinforcement at
+(9,9) and its first message, and add these SCN placement records.
+
+```text
+11 9 5 0 -1 0
+18 11 40 15 15000
+20 11 41 2 -1 0
+21 8 37 0 -1 0
+```
+
+Issue moves for slot 184 on turn 221 to (4416,2576) and on 282 to
+(904,984). The game selects team two's racial tower variant.
+The original recorded the site, vent and tower as 8, 16 and 34.
+They were in sight at turn 280 and remembered at 405. A research
+building was absent, so only the vent and tower should be drawn.
+
+| Recording | Turns | AI destinations | Compared cells | Unequal turns or cells |
+|---|---:|---:|---:|---:|
+| UK HUMAN01 | 2..3001 | 0 | 24192000 | 0 |
+| ENGEXP AERO01 | 2..3001 | 228 | 43008000 | 0 |
+| ENGEXP controlled flyby | 2..3001 | 370 | 43008000 | 0 |
+
+All 598 recorded destinations matched. All three openings matched the
+troop multiset, random index and balances on every turn. On the extended
+AERO01 recording through 3010, compare 159215 pose/type/health rows,
+24072 balances and 3009 indices. The seven mobile or deployed types
+0, 8, 10, 11, 14, 48, 69 have 90038 paired observations. Height,
+charge and active destination agree throughout. All 100 changes match
+in cell and turn. The prior 15:40:21 comparison found 228 early
+coordinates across 73 changes. The extra placement probes for the Human
+and Gray teams ran on turns 3..60, lights on 0..60, with zero unequal
+troop, balance or random-index samples.
+
+The following counts compare exact RGB on the 512 by 448 battlefield
+starting at screen (4,6). The port used the same camera and its own
+simulated sight. The native desktop capture can straddle a render
+boundary. The cursor and selection indicators within this rectangle
+are included in the comparison. The port rendered without input overlays.
+
+| Scene | Turn | Equal pixels | Total pixels |
+|---|---:|---:|---:|
+| HUMAN01 | 3158 | 229101 | 229376 |
+| Scout under fire | 280 | 227150 | 229376 |
+| Scout home | 405 | 228218 | 229376 |
+| Scrolled back to the fog | 438 | 229361 | 229376 |
+
+The vent rectangle at (387,77), size 34 by 22, and the tower at
+(455,64), size 31 by 29, both matched completely at turn 438. Residual
+differences include animation phase, palette cycling, selection and
+cursor pixels. The combined 99.59957% measures these four rectangles
+of battlefield only. It cannot certify every campaign, late battle,
+UI, random consumer or AI decision.
+
+Use test_fog, test_skirmish, test_dropship, test_support_combat,
+test_projectiles, test_blood_fin, test_vent_states and test_ai_skirmish.
+The command-only campaign test repositions the guards, covers landings
+and staggers the COUN04 artillery crossing. Fresh starts and all six
+series reached all 60 outcomes, including the 16 CW missions. This
+tests winnability in the port. No full command stream for these wins
+was replayed in the original. No transport changes or network session
+are part of this comparison. The menu, save format and 22050 Hz mixer
+remain engine choices. The separate CW packages include four 44100 Hz
+tracks. Missing PP.AVI and output device latency are outside scope.
