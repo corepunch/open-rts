@@ -414,7 +414,11 @@ void        DC_TickSupport(int64_t clock) {
         if (actor->special.bombard && (actor->traits & MF_ATTACK) && !(actor->traits & MF_MISSILE)) {
             bombard(actor);
         }
-        if (actor->type_id >= MT_VATO && actor->type_id != MT_HUMAN_COMMANDER && actor->type_id != MT_GRAY_COMMANDER && (actor->traits & MF_ATTACK)) {
+        /* EXP guard_stuff 0x41ce8f runs independently of the art loop.
+         * A stationary Reaper has no frame callback to acquire its next shot. */
+        bool guard = (actor->traits & (MF_ATTACK | MF_MOBILE)) == (MF_ATTACK | MF_MOBILE) && actor->core.tics < 0 && !P_HasMoveOrder(actor);
+        bool extra = actor->type_id >= MT_VATO && actor->type_id != MT_HUMAN_COMMANDER && actor->type_id != MT_GRAY_COMMANDER;
+        if ((guard || extra) && (actor->traits & MF_ATTACK)) {
             A_Look(actor);
         }
         if (actor->type_id != MT_MEDI_CRAFT && actor->type_id != MT_ZISP) {
