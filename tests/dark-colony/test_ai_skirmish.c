@@ -490,15 +490,34 @@ static int test_campaign_roles(void) {
 static int test_map_sweep(void) {
     char map[64];
     int maps = 0;
-    for (int set = 0; set < 3; ++set) {
-        const char *prefix = set == 0 ? "D2" : set == 1 ? "J2" : "D4";
-        int last = set == 1 ? 9 : 10;
-        for (int n = 1; n <= last; ++n) {
-            snprintf(map, sizeof(map), "SCENARIO/MPLAYER/%sPLAY%02d.MAP", prefix, n);
+    static const struct {
+        const char *prefix;
+        int         last;
+    } sets[] = {
+        {"D2", 10}, {"J2", 9}, {"D4", 10}, {"A2", 1},
+        {"D8", 10}, {"J4", 7}, {"J6",  2}, {"J8", 7},
+    };
+    for (size_t set = 0; set < sizeof(sets) / sizeof(*sets); ++set) {
+        for (int n = 1; n <= sets[set].last; ++n) {
+            snprintf(map, sizeof(map), "SCENARIO/MPLAYER/%sPLAY%02d.MAP", sets[set].prefix, n);
+            // only the two UK installations ship D8PLAY07
+            if (!strcmp(map, "SCENARIO/MPLAYER/D8PLAY07.MAP")) {
+                FILE *file = fopen("data/DCOLONY/SCENARIO/MPLAYER/D8PLAY07.MAP", "rb");
+                if (!file) {
+                    continue;
+                }
+                fclose(file);
+            }
             RtsGameModel *model = duel(map, A, n & 1, 0);
-            if (!model) { fprintf(stderr, "sweep: %s failed to load\n", map); return rts_fail("ai_skirmish", "a retail map failed to load"); }
-            log_t log; init_log(&log);
-            if (!fast_forward(model, 5 * 60, &log)) return rts_fail("ai_skirmish", "sweep tick failed");
+            if (!model) {
+                fprintf(stderr, "sweep: %s failed to load\n", map);
+                return rts_fail("ai_skirmish", "a retail map failed to load");
+            }
+            log_t log;
+            init_log(&log);
+            if (!fast_forward(model, 5 * 60, &log)) {
+                return rts_fail("ai_skirmish", "sweep tick failed");
+            }
             census_t c; census(1, &c);
             /* Every start must be placed on the map (maps wider than 128 cells
              * once wrapped their right-hand objects to negative coordinates). */
@@ -514,8 +533,14 @@ static int test_map_sweep(void) {
                 }
             }
             P_FreeMobjList(&l);
-            // count completed orders even if the opening wave already took losses.
-            if (log.ai_purchase[1] < 3 || log.built[1] < 1 || c.units + log.died[1] < 3) {
+            // A2PLAY01 starts with two armies, no deposits and no city anchors.
+            // The infantry scouts can fight even with production unavailable.
+            if (!level.resource_vent_count) {
+                REQUIRE(!strcmp(map, "SCENARIO/MPLAYER/A2PLAY01.MAP"), "only the crypt has no deposits");
+                const AiStats *stats = P_AiStats(rts_game_model_ai(model), 1);
+                REQUIRE(stats->scouts && log.died[0] && log.died[1], "the starting troops find and fight the other side");
+                REQUIRE(!log.ai_harvest[1] && !log.ai_purchase[1] && !c.credits, "the crypt has no income or purchases");
+            } else if (log.ai_purchase[1] < 3 || log.built[1] < 1 || c.units + log.died[1] < 3) {
                 fprintf(stderr, "sweep: %s: purchases=%d units=%d\n", map, log.ai_purchase[1], c.units);
                 return rts_fail("ai_skirmish", "the AI did not build on a retail map");
             }

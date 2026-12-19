@@ -9782,3 +9782,74 @@ also works on vent thinkers with zero hit points.
 
 Exercise test_dropship, test_corner_movement, test_bottleneck_movement,
 test_multiplayer_units, test_skirmish and test_vent_states.
+
+### Krusty assignment and 3000 turns of original AERO01
+
+**Confirmed.** EXP ai_allocate_found_resources 0x478a46 counts the
+unassigned slots before the second pass at 0x478d26. It allocates
+worker, carrier and scout quotas before dividing the remaining classes.
+The infantry condition at 0x478c1f uses the two pre-existing rosters.
+Subgroups are assigned while consuming the quotas in slot order.
+The new slot is distinct from a stable engine ID. Removed members no
+longer swap an arbitrary recruit ahead of the others. The slot is
+included in the actor checksum and archive. EXP 0x4234d3 runs wildlife
+before the mobile scan, which matters for the first step of slot 184.
+
+**Measurement.** Record the English ENGEXP opening described above,
+with no player orders at default speed. The new read-only trace has
+continuous turn numbers 2 through 3010. Read world +0x94c before and
+after each sample. Require the SCN duration and transition, +0x530
+minus 2250 equal to +0x52c at startup, and active slots at +0x7d48.
+As before a live read can catch a partial update within a turn.
+Use the first 3000 consecutive observations for comparison.
+
+The new dc-compare --retail mode consumes one tick line per native
+turn followed by world RANDOM_INDEX, eight team OWNER CREDITS lines,
+then active actor rows. The actor fields are slot, team, type, X, Y,
+HP, charge, state, order, AI status, cell X and heading. Optional goal
+rows contain slot, target X, target Y, push byte and Z. Positions are
+8.8 words. Compare the multiset of live mobile-slot actors excluding
+vents, effects and carriers. Compare owner, type, position, HP and
+heading. Require complete teams, ordered turns and an RNG index.
+Continue past mismatches, report the first difference in each category
+and exit nonzero on any divergence.
+
+```sh
+make PLATFORM=embedded MOVIES=1 dc-compare
+build/movies/dc-compare --retail "$CW" SCENARIO/AEROGEN/AERO01.MAP 3001 "$TRACE"
+```
+
+| Compared with the same original run | caddb09f | Revised simulation |
+|---|---:|---:|
+| First unequal troop sample | 5 | 11 |
+| First unequal RNG index | 23 | 53 |
+| First unequal balance | 2086 | 2166 |
+| Equal eight-side balances | 2084 | 2164 |
+| Equal complete troop samples | 3 | 9 |
+| Equal random indices, including later coincidences | 76 | 51 |
+| Exact XY pairs out of 30000 | 150 | 1322 |
+| Median positional error in cells | 7.5752 | 1.5746 |
+
+Pair the ten initially mobile units in order of owner, type and
+initial X/Y. For this recording use slots 154, 155, 160, 161, 166,
+167, 173, 176, 178, 179 with engine IDs lower by 136. Retain the same
+pair through extractor transitions. Each unit contributes 3000 samples.
+The first 305 turns from the rebuilt caddb09f matched its archived
+--detail output byte for byte.
+
+**Partial.** The first deviation is side 4 Atril 176. At turn 11 the
+original has (23695,8832), heading zero. The current simulation has
+(23680,8832), heading 253. Its earlier assigned destination differs
+as well. At 53 the original RNG index is 191 versus 193. A local
+debug run found a blocked wildlife route. At 2166 side 2 has 550
+credits versus 568. The longer exact RNG prefix comes with fewer
+equal indices over the entire run. No claim of identical decisions
+or exact path overlap follows from the improved positional median.
+
+**Ordinary games.** test_ai_skirmish now runs both available map
+inventories. A2PLAY01 has no center anchors or vents and starts both
+armies with zero credits. The correct test observes recon and losses
+on both sides without purchases. D8PLAY07 exists in the UK sets.
+All 55 common maps repeated deterministically over 90 turns. As before,
+D4PLAY09 gave different results in the two installations and each
+agreed with its own repeat. Keep the existing compatibility check.

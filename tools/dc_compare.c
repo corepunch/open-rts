@@ -230,6 +230,127 @@ static bool     timeline(FILE *reference, int turn, bool detail)                
     return true;
 }
 
+// ENGEXP slots are independent of engine actor IDs. Compare the multiset
+// of active troops at each sample. Require all sides and a continuous clock.
+typedef struct {
+    int owner;
+    int type;
+    int x;
+    int y;
+    int hp;
+    int heading;
+} Troop;
+
+static int      compare_troop(const void *a, const void *b) {
+    const Troop *x = a;
+    const Troop *y = b;
+    const int left[]  = {x->owner, x->type, x->x, x->y, x->hp, x->heading};
+    const int right[] = {y->owner, y->type, y->x, y->y, y->hp, y->heading};
+    for (size_t i = 0; i < sizeof(left) / sizeof(*left); ++i) {
+        if (left[i] != right[i]) {
+            return left[i] < right[i] ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+static bool     retail(FILE *file, RtsGameModel *model, int limit, Capture *capture) {
+    char  line[512];
+    Troop expected[MAX_OBJECTS];
+    Troop actual[MAX_OBJECTS];
+    int   last        = -1;
+    int   first       = -1;
+    int   last_tick   = 0;
+    int   rng_errors  = 0;
+    int   bank_errors = 0;
+    int   unit_errors = 0;
+    if (!fgets(line, sizeof(line), file)) {
+        return false;
+    }
+    while (last < limit) {
+        int turn;
+        if (sscanf(line, "tick %d", &turn) != 1 || turn < 0 || turn > limit || (last >= 0 && turn != last + 1)) {
+            fprintf(stderr, "missing or invalid retail sample following turn %d\n", last);
+            return false;
+        }
+        if (first < 0) {
+            first = turn;
+        }
+        while ((int64_t)last_tick * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) < turn) {
+            capture->now = 1000000 + (uint64_t)++last_tick * 1000000 / RTS_TICRATE;
+            if (!rts_game_model_tick(model, RTS_TICK_MS)) {
+                return false;
+            }
+        }
+        int count = 0;
+        int rng   = -1;
+        int teams = 0;
+        int money[DC_PLAYER_COUNT];
+        while (fgets(line, sizeof(line), file) && strncmp(line, "tick ", 5)) {
+            int side, value, slot;
+            Troop unit;
+            if (sscanf(line, "team %d %d", &side, &value) == 2 && (unsigned)side < DC_PLAYER_COUNT) {
+                money[side] = value;
+                teams |= 1 << side;
+            } else if (sscanf(line, "world %d", &value) == 1) {
+                rng = value;
+            } else if (sscanf(line, "actor %d %d %d %d %d %d %*d %*d %*d %*d %*d %d", &slot, &unit.owner, &unit.type, &unit.x, &unit.y, &unit.hp, &unit.heading) == 7) {
+                if (slot >= DYNAMIC_OBJECT_FIRST && unit.hp > 0 && unit.type != DC_TYPE_PETRA7_VENT) {
+                    if (count == MAX_OBJECTS) {
+                        return false;
+                    }
+                    expected[count++] = unit;
+                }
+            } else if (strncmp(line, "goal ", 5)) {
+                return false;
+            }
+        }
+        if (teams != (1 << DC_PLAYER_COUNT) - 1 || (unsigned)rng > UINT8_MAX || (feof(file) && turn < limit)) {
+            fprintf(stderr, "incomplete retail trace at turn %d\n", turn);
+            return false;
+        }
+        if (rng != level.random_index && !rng_errors++) {
+            printf("first RNG difference at turn %d expected %d actual %u\n", turn, rng, level.random_index);
+        }
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+            if (money[i] != level.player_resources[i][0]) {
+                if (!bank_errors++) {
+                    printf("first balance difference at turn %d side %d expected %d actual %d\n", turn, i, money[i], level.player_resources[i][0]);
+                }
+                break;
+            }
+        }
+        int size = 0;
+        for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+            const mobj_t *unit = (const mobj_t *)p;
+            if (!DC_DynamicSlot(unit) || unit->hp <= 0 || unit->type_id == MT_VENT) {
+                continue;
+            }
+            if (size == MAX_OBJECTS) {
+                return false;
+            }
+            actual[size++] = (Troop){unit->team, unit->native_type_id, unit->core.position.x / DC_NATIVE_SCALE, unit->core.position.y / DC_NATIVE_SCALE, unit->hp, (int)(unit->core.angle >> 24)};
+        }
+        qsort(expected, count, sizeof(Troop), compare_troop);
+        qsort(actual,   size,  sizeof(Troop), compare_troop);
+        int i = 0;
+        while (i < size && i < count && !compare_troop(expected + i, actual + i)) {
+            ++i;
+        }
+        if ((i != size || i != count) && !unit_errors++) {
+            printf("first troop difference at turn %d (%d recorded, %d simulated)\n", turn, count, size);
+            if (i < count && i < size) {
+                Troop a = expected[i];
+                Troop b = actual[i];
+                printf("side/type/x/y/hp/heading expected %d %d %d %d %d %d actual %d %d %d %d %d %d\n", a.owner, a.type, a.x, a.y, a.hp, a.heading, b.owner, b.type, b.x, b.y, b.hp, b.heading);
+            }
+        }
+        last = turn;
+    }
+    printf("retail turns %d..%d samples %d unequal turns RNG=%d balances=%d troops=%d\n", first, last, last - first + 1, rng_errors, bank_errors, unit_errors);
+    return first >= 0 && !ferror(file) && !rng_errors && !bank_errors && !unit_errors;
+}
+
 int             main(int argc, char **argv) {
     Capture         capture = {.now = 1000000};
     const RtsConfig config  = {.data_directory = argc > 2 ? argv[2] : ".", .user_directory = "."};
@@ -247,10 +368,11 @@ int             main(int argc, char **argv) {
         I_ShutdownSound();
         return failures != 0;
     }
-    bool detail = argc > 1 && !strcmp(argv[1], "--detail");
-    bool turns  = detail || (argc > 1 && !strcmp(argv[1], "--turns"));
-    if ((argc != 5 && argc != 6) || (!turns && strcmp(argv[1], "--trace"))) {
-        fputs("dc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --turns|--detail ROOT MAP TURNS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
+    bool measured = argc == 6 && !strcmp(argv[1], "--retail");
+    bool detail   = argc > 1 && !strcmp(argv[1], "--detail");
+    bool turns    = measured || detail || (argc > 1 && !strcmp(argv[1], "--turns"));
+    if ((argc != 5 && argc != 6) || (!measured && !turns && strcmp(argv[1], "--trace"))) {
+        fputs("dc-compare --retail ROOT MAP LAST_TURN RECORDING\ndc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --turns|--detail ROOT MAP TURNS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
         return 2;
     }
     char *end   = NULL;
@@ -267,7 +389,14 @@ int             main(int argc, char **argv) {
     RtsGameModel      *model   = rts_game_model_create();
     int64_t limit = turns ? ((int64_t)ticks * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000 : ticks;
     int     last  = 0;
-    bool    ok    = limit <= INT_MAX && model && rts_game_model_load(model, &options) && (turns ? timeline(reference, 0, detail) : snapshot(reference));
+    bool    ok    = limit <= INT_MAX && model && rts_game_model_load(model, &options);
+    if (measured) {
+        ok = ok && retail(reference, model, (int)ticks, &capture);
+        fclose(reference);
+        rts_game_model_destroy(model);
+        return ok ? 0 : 1;
+    }
+    ok = ok && (turns ? timeline(reference, 0, detail) : snapshot(reference));
     for (int64_t i = 1; ok && i <= limit; ++i) {
         capture.now = 1000000 + (uint64_t)i * 1000000 / RTS_TICRATE;
         ok = rts_game_model_tick(model, RTS_TICK_MS);

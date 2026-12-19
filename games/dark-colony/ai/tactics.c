@@ -87,7 +87,12 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
         if (!(u->traits & (MF_ATTACK | MF_HARVESTER)) && classify(u) == OTHER_SLOT) {
             continue;
         }
-        t->units[n++] = u;
+        int pos = n++;
+        while (pos && u->special.slot && t->units[pos - 1]->special.slot > u->special.slot) {
+            t->units[pos] = t->units[pos - 1];
+            --pos;
+        }
+        t->units[pos] = u;
     }
     int kept = 0;
     for (int i = 0; i < a->count; ++i) {
@@ -97,7 +102,8 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
             if (u->id != m.id || classify(u) != m.slot || (m.task == DC_DEFEND && !a->defense[m.group].destination)) {
                 continue;
             }
-            t->units[j]    = t->units[kept];
+            // keep the unassigned tail in slot order when casualties open a hole
+            memmove(t->units + kept + 1, t->units + kept, (size_t)(j - kept) * sizeof(*t->units));
             t->units[kept] = u;
             ivec2_t pos    = DC_OccupiedPosition(u);
             if (m.x != pos.x || m.y != pos.y) {
@@ -116,23 +122,44 @@ static void     allocate(Turn *t, mobj_t *const *units, int count)              
         memset(a->members + kept, 0, (a->count - kept) * sizeof(*a->members));
     }
     a->count = n;
-    int  scout = t->roster[DC_SCOUT][DC_TYPE_TROOPER];
-    int  army  = t->roster[DC_ATTACK][DC_TYPE_TROOPER] + t->roster[DC_DEFEND][DC_TYPE_TROOPER];
-    int  id    = DC_PlayerRace(t->owner) == DC_RACE_GRAY ? DC_UI_ORTU : DC_UI_OSPREY;
-    bool air   = G_ModelProductAvailable(NULL, t->owner, G_ModelProductByUIId(NULL, id));
+    // 0x478a46 counts the whole batch before 0x478d26 distributes it.
+    // 0x478c1f uses the two existing rosters for the infantry alternative.
+    int pending[DC_AI_CLASSES]           = {0};
+    int quota[DC_TASKS][DC_AI_CLASSES]   = {0};
     for (int j = kept; j < n; ++j) {
-        mobj_t *u = t->units[j];
-        int     slot = classify(u);
-        int     task = DC_DEFEND;
-        if (slot == DC_TYPE_EXPLOITER) {
-            task = DC_CAPTURE;
-        } else if (t->ai->features & AI_FEATURE_ATTACK) {
-            if (slot == DC_TYPE_OSPREY || (slot == DC_TYPE_TROOPER && !air && scout * SCOUT_RATIO <= army)) {
-                task = DC_SCOUT;
-            } else if (slot != DC_TYPE_FIRESTORM && (SHARE_SCALE - ASSAULT_SHARE) * t->roster[DC_ATTACK][slot] < ASSAULT_SHARE * t->roster[DC_DEFEND][slot]) {
-                task = DC_ATTACK;
+        ++pending[classify(t->units[j])];
+    }
+    quota[DC_CAPTURE][DC_TYPE_EXPLOITER] = pending[DC_TYPE_EXPLOITER];
+    pending[DC_TYPE_EXPLOITER]           = 0;
+    if (t->ai->features & AI_FEATURE_ATTACK) {
+        int id = DC_PlayerRace(t->owner) == DC_RACE_GRAY ? DC_UI_ORTU : DC_UI_OSPREY;
+        if (!pending[DC_TYPE_OSPREY] && !G_ModelProductAvailable(NULL, t->owner, G_ModelProductByUIId(NULL, id))) {
+            int scouts = t->roster[DC_SCOUT][DC_TYPE_TROOPER];
+            int army   = t->roster[DC_ATTACK][DC_TYPE_TROOPER] + t->roster[DC_DEFEND][DC_TYPE_TROOPER];
+            if (scouts * SCOUT_RATIO <= army) {
+                quota[DC_SCOUT][DC_TYPE_TROOPER] = pending[DC_TYPE_TROOPER];
+                pending[DC_TYPE_TROOPER]         = 0;
             }
         }
+        quota[DC_SCOUT][DC_TYPE_OSPREY] = pending[DC_TYPE_OSPREY];
+        pending[DC_TYPE_OSPREY]         = 0;
+    }
+    for (int slot = 0; slot < DC_AI_CLASSES; ++slot) {
+        for (int k = 0; k < pending[slot]; ++k) {
+            int defense = t->roster[DC_DEFEND][slot] + quota[DC_DEFEND][slot];
+            int attack  = t->roster[DC_ATTACK][slot] + quota[DC_ATTACK][slot];
+            bool send   = (t->ai->features & AI_FEATURE_ATTACK) && slot != DC_TYPE_FIRESTORM && (SHARE_SCALE - ASSAULT_SHARE) * attack < ASSAULT_SHARE * defense;
+            ++quota[send ? DC_ATTACK : DC_DEFEND][slot];
+        }
+    }
+    for (int j = kept; j < n; ++j) {
+        mobj_t *u    = t->units[j];
+        int     slot = classify(u);
+        int     task = DC_CAPTURE;
+        while (task < DC_SCOUT && !quota[task][slot]) {
+            ++task;
+        }
+        --quota[task][slot];
         int     group = task == DC_ATTACK || task == DC_DEFEND ? choose(t, task, slot) : 0;
         ivec2_t cell  = DC_OccupiedPosition(u);
         a->members[j] = (dc_member_t){.id = u->id, .task = task, .group = group, .x = cell.x, .y = cell.y, .slot = slot};
