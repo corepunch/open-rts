@@ -134,7 +134,7 @@ static int artifact_flight(void)                                {
                 frames |= 1u << core->state_frame;
             }
             if (unit->movement.order_arrived) {
-                reached = fixed2_equal(fixed3_xy(core->position), goal);
+                reached = ivec2_equal(fixed2_cell(fixed3_xy(core->position)), fixed2_cell(goal)) && fixed2_near(fixed3_xy(core->position), goal, 47 * DC_NATIVE_SCALE);
                 break;
             }
         }

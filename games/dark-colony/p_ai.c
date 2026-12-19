@@ -171,7 +171,7 @@ static bool dc_ai_busy(const mobj_t *unit)                                      
 static const AiGameInterface dc_ai_interface = {
     .name          = "dark-colony",
     .features      = AI_FEATURE_ALL,
-    .after_mission = true,
+    .after_production = true,
     .script_idle   = true,
     .player_level  = dc_ai_level,
     .owned         = dc_ai_owned,

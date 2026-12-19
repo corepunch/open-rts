@@ -84,7 +84,12 @@ static void draw_native_parts(app_t *app, const level_t *map,
         if (part->layer == 1 || part->layer == 2)
             R_RenderSpriteShadow(app, sprite, part->lump, dst, part->flags);
         if (sprite->shadowmap && part->layer == 2) continue;
-        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) continue;
+        if (part->flags & RTS_FRAME_FLIP_X) {
+            ++dst.x;
+        }
+        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) {
+            continue;
+        }
         int intensity = part->intensity > 0 ? part->intensity : 16;
         uint32_t flags = (part->flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
         if (part->layer == 3) {
@@ -145,7 +150,7 @@ static void check_sequence(app_t *app, SDL_Surface *surface, spritecache_t *cach
         CHECK(!memcmp(expected_pixels, surface->pixels, bytes));
         if (f == (start + end) / 2)
             CHECK(SDL_SaveBMP(surface, M_va("/private/tmp/%s.bmp", label_name)) == 0);
-        bool native_timer = ticks66 || first_state == S_BRRKPOD_BUILD_TRSC1;
+        bool native_timer = ticks66 || first_state == S_BRRKPOD_BUILD_TRSC1 || first_state == S_SLUG_WORK1;
         int boundary;
         if (first_state == S_DROP_UNLOAD1) {
             /* DC.EXE 0x423544–0x42358f maps DROP raw 0 to two ticks. */
@@ -217,8 +222,7 @@ int main(void) {
         {"EXPL", "EXPLDIE0", S_EXPL_DIE1, S_EXPL_CORPSE},
         {"EXPL", "EXPLDEPLOY14", S_EXPL_DEPLOY1, S_EXPL_WORK1},
         {"SLUG", "SLUGDEPLOY14", S_SLUG_DEPLOY1, S_SLUG_WORK1},
-        /* Preserve the corrected mining cycle's authored frames. */
-        {"SLUG", "SLUGRETRACT14", S_SLUG_WORK1, S_SLUG_WORK1},
+        {"SLUG", "SDPLSTAND14", S_SLUG_WORK1, S_SLUG_WORK1},
         {"SLUG", "SLUGRETRACT14", S_SLUG_RETRACT1, S_NULL},
         {"TURR", "TURRDIE0", S_TURR_DIE1, S_NULL},
         {"TONG", "TONGDIE0", S_TONG_DIE1, S_NULL},
@@ -240,7 +244,9 @@ int main(void) {
     static const struct { const char *file, *label; int first, last; } weapons[] = {
         {"ATRIL", "PUSBULLET0", S_PUS_BULLET1, S_PUS_BULLET1},
         {"TURR", "TURRBULLET0", S_TURR_BULLET1, S_TURR_BULLET1},
-        {"XENO", "XENOBULLET0", S_XENO_BULLET1, S_XENO_BULLET1},
+        {"XENO", "XENOBULLET0",  S_XENO_BULLET1, S_XENO_BULLET1},
+        {"SPAK", "XENOEXPLODE0", S_XENO_IMPACT,  S_NULL},
+        {"SMAE", "TURREXPLODE0", S_TOWER_IMPACT, S_NULL},
         {"TURR", "SMOKEXPLODE0", S_ROCKET_SMOKE1, S_NULL},
         {"NUKE", "NUKE", S_NUKE1, S_NULL},
         {"SMAY", "SMAY", S_SMAY1, S_NULL},

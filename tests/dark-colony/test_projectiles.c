@@ -40,10 +40,15 @@ int main(void) {
         CHECK(shot->core.sprite_id == (i ? SPR_ATRIL : SPR_BARR));
         CHECK(shot->core.frame == (i ? 321 : 282));
         CHECK(shot->missile.duration == 17); /* floor(4*256/60). */
-        for (int tic = 0; tic < 18; ++tic) P_Ticker();
-        CHECK(target->hp == hp && blocker->hp == 800 && shot->core.position.z > 0);
-        CHECK(shot->core.position.z == 17 * 640 * 4);
-        for (int tic = 0; tic < 20 && (shot->traits & MF_MISSILE); ++tic) P_Ticker();
+        int start = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        for (int tick = 0; tick < 6 && leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) < start + 2; ++tick) {
+            P_Ticker();
+        }
+        CHECK(shot->missile.age == 8 && target->hp == hp && blocker->hp == 800);
+        CHECK(shot->core.position.z == (17 * 630 * 4 / DC_NATIVE_SCALE) * DC_NATIVE_SCALE);
+        for (int tic = 0; tic < 20 && (shot->traits & MF_MISSILE); ++tic) {
+            P_Ticker();
+        }
         CHECK(!(shot->traits & MF_MISSILE));
         CHECK(target->hp == hp - 187); /* Lands in cell 13: 75% of 250. */
         CHECK(ally->hp == ally_hp - 31); /* 50% at quarter friendly damage. */
@@ -84,7 +89,7 @@ int main(void) {
         assert(shot);
         source->special.confused = confused;
         for (int tic = 0; tic < 100 && !shot->remove && (shot->traits & MF_MISSILE); ++tic) {
-            P_MobjThinker(shot);
+            P_Ticker();
         }
         CHECK(confused ? target->hp < 800 : target->hp == 800);
     }

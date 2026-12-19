@@ -46,7 +46,7 @@ unsigned G_LevelObjectives(mobj_t *const *units, int count) {
 
 /* Units and structures; not vents, beacons, mines, projectiles or effects. */
 bool G_UnitHoldsSide(const mobj_t *unit) {
-    if (unit->capturable == DC_CAPTURE_CREDIT || DC_IsEffect(unit)) {
+    if (unit->capturable == DC_CAPTURE_CREDIT || unit->capturable == DC_CAPTURE_SPENT || DC_IsEffect(unit)) {
         return false;
     }
     switch (unit->type_id) {
@@ -117,21 +117,48 @@ static bool mining(const mobj_t *unit) {
     return unit && !unit->remove && unit->hp > 0 && unit->team < DC_PLAYER_COUNT && (unit->traits & MF_HARVESTER) && unit->harvest.phase == HARVEST_PHASE_MINING && (unsigned)unit->harvest.target < (unsigned)level.resource_vent_count && level.resource_vents[unit->harvest.target].active;
 }
 
-static void detach(mobj_t *unit) {
+// EXP stealing_check 0x41bdc7 starts deployment after the link fails.
+// object_deploying 0x420c84 restores the original type at the last frame.
+static void withdraw(mobj_t *unit)    {
     mobj_t *worker = P_MobjById(unit->special.link);
     if (worker && worker->special.link == unit->id) {
         worker->special.link = 0;
     }
-    unit->special.link   = 0;
-    unit->native_type_id = unit->info->native_type_id;
-    unit->traits         = unit->info->traits | (unit->traits & MF_SELECTED);
+    unit->special.link       = 0;
+    unit->special.transition = 0;
+    P_SetMobjState(unit, unit->type_id == MT_CYBORG ? S_SARG_SIPHON : S_PSYC_SIPHON);
+}
+
+static void tick_siphon(mobj_t *unit) {
+    mobj_t *worker = P_MobjById(unit->special.link);
+    if (mining(worker) && worker->special.link == unit->id) {
+        return;
+    }
+    if (!unit->special.transition) {
+        withdraw(unit);
+    }
+    enum { FRAME_TURNS = 2 };
+    int state = unit->type_id == MT_CYBORG ? S_SARG_SIPHON : S_PSYC_SIPHON;
+    int frame = ++unit->special.transition / FRAME_TURNS;
+    if (frame < P_StateFrames(&states[state])) {
+        if (unit->core.state_id != state || unit->core.state_frame != frame) {
+            P_SetMobjStateFrame(unit, state, frame);
+        }
+        return;
+    }
+    unit->special.transition = 0;
+    unit->native_type_id     = unit->info->native_type_id;
+    unit->traits             = unit->info->traits | (unit->traits & MF_SELECTED);
     P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
 }
 
-static bool siphon(mobj_t *unit) {
+static bool siphon(mobj_t *unit)      {
     if (unit->special.link) {
-        detach(unit);
+        withdraw(unit);
         return true;
+    }
+    if (DC_IsSiphon(unit)) {
+        return false;
     }
     enum { RADIUS = 11, SPAN = 2 * RADIUS };
     ivec2_t origin = DC_OccupiedPosition(unit);
@@ -290,7 +317,7 @@ bool        DC_UseAbility(mobj_t *unit) {
     return false;
 }
 
-static void bombard(mobj_t *unit) {
+static void bombard(mobj_t *unit)  {
     if (unit->attack.cooldown_left_ms > 0) {
         return;
     }
@@ -338,13 +365,13 @@ static void bombard(mobj_t *unit) {
     }
 }
 
-/* EXP.EXE guard_stuff / do_capturable, X then Y, air before ground */
+// EXP do_capturable 0x41c466 scans X, then Y, ground before air.
 static void capture(mobj_t *actor) {
     ivec2_t at = DC_OccupiedPosition(actor);
     for (int x = at.x - 2; x <= at.x + 2; ++x) {
         for (int y = at.y - 2; y <= at.y + 2; ++y) {
             for (int layer = 0; layer < 2; ++layer) {
-                const mobj_t *unit = DC_Occupant((ivec2_t){x, y}, !layer, false);
+                const mobj_t *unit = DC_Occupant((ivec2_t){x, y}, layer != 0, false);
                 if (!unit || unit->capturable || unit->team >= DC_PLAYER_COUNT || unit->allegiance == ALLEGIANCE_NEUTRAL) {
                     continue;
                 }
@@ -358,7 +385,11 @@ static void capture(mobj_t *actor) {
                 } else {
                     int *money = &level.player_resources[unit->team][0];
                     *money = *money <= INT_MAX - actor->hp ? *money + actor->hp : INT_MAX;
-                    P_RemoveMobj(actor);
+                    // start_rotting removes occupancy immediately. The original
+                    // slot stays reserved until rot counts 150 more turns.
+                    actor->capturable         = DC_CAPTURE_SPENT;
+                    actor->traits             = MF_RENDERABLE | MF_NOBLOCKMAP;
+                    actor->special.transition = 0;
                 }
                 return;
             }
@@ -368,7 +399,7 @@ static void capture(mobj_t *actor) {
 
 /* EXP.EXE 0x41b0cc restarts the entire interval when the worker or
  * the research module leaves. The same site can hold several rewards. */
-static void research(mobj_t *site)        {
+static void research(mobj_t *site) {
     dc_special_t *state = &site->special;
     if (state->artifact_count > sizeof(state->artifacts)) {
         return;
@@ -392,19 +423,52 @@ static void research(mobj_t *site)        {
     }
 }
 
+static bool sentry(const mobj_t *unit)                                              {
+    return level.native_data && (unit->type_id == MT_MOBILE_TOWER || unit->type_id == MT_XENO_TOWER || unit->type_id == MT_TROOPER || unit->type_id == MT_GREY || unit->type_id == MT_SCOUT || unit->type_id == MT_ORTU);
+}
+
+bool        DC_CanLook(const mobj_t *unit)                                          {
+    return !DC_IsSiphon(unit) && !sentry(unit) && (unit->type_id == MT_DROPSHIP || (!unit->special.bombard && (!unit->special.remaining || !P_HasMoveOrder(unit))));
+}
+
+// EXP Acquire_Target_Range walks rings of floor(sqrt(dx*dx+dy*dy)).
+// The target reserves the next cell before its sprite crosses the edge.
+bool        DC_WithinRange(const mobj_t *unit, const mobj_t *target, fixed_t range) {
+    ivec2_t origin = fixed2_cell(fixed3_xy(unit->core.position));
+    irect_t bounds = DC_OccupiedBounds(target);
+    if (!bounds.w) {
+        ivec2_t at = DC_OccupiedPosition(target);
+        bounds     = (irect_t){at.x, at.y, 1, 1};
+    }
+    int dx    = SDL_clamp(origin.x, bounds.x, bounds.x + bounds.w - 1) - origin.x;
+    int dy    = SDL_clamp(origin.y, bounds.y, bounds.y + bounds.h - 1) - origin.y;
+    int limit = fixed_floor_int(range) + 1;
+    return dx * dx + dy * dy < limit * limit;
+}
+
 // EXP guard_stuff 0x41d2df and object_asleep 0x419ddc. The direction
 // lottery runs on a guard check, even for weapons on a fixed mount.
-static void idle_guard(mobj_t *unit)                                   {
+static void idle_guard(mobj_t *unit)                                                {
     enum { SHORT_CHECKS = 3, SHORT_SLEEP = 15, LONG_SLEEP = 45 };
     dc_special_t *s = &unit->special;
-    if (!level.native_data || !(unit->traits & MF_ATTACK) || unit->native_type_id >= GAMESTAT_UNIT_COUNT || unit->capturable || (unit->traits & MF_MISSILE)) {
+    if (!level.native_data || DC_IsSiphon(unit) || !(unit->traits & MF_ATTACK) || unit->native_type_id >= GAMESTAT_UNIT_COUNT || unit->capturable || (unit->traits & MF_MISSILE)) {
         return;
     }
-    if (unit->attack.target || P_HasMoveOrder(unit) || unit->waypoints.count || s->bombard) {
+    bool guard  = sentry(unit);
+    bool moving = P_HasMoveOrder(unit);
+    if ((!guard && unit->attack.target) || moving || unit->waypoints.count || s->bombard) {
+        if (guard && moving && !s->remaining && unit->attack.target && s->guard_wait) {
+            --s->guard_wait;
+            return;
+        }
         s->guard_wait   = 0;
         s->guard_checks = 0;
-        s->turning      = 0;
-        return;
+        if (!moving) {
+            s->turning = 0;
+        }
+        if (!guard || !moving || unit->move_only || s->remaining || s->turning || s->bombard) {
+            return;
+        }
     }
     if (s->guard_wait) {
         --s->guard_wait;
@@ -414,6 +478,39 @@ static void idle_guard(mobj_t *unit)                                   {
     if (s->turning) {
         s->turning = !DC_Pivot(unit, s->guard_facing, row[GAMESTAT_UNIT_TURN_SPEED]);
         if (s->turning) {
+            return;
+        }
+    }
+    // EXP Lock_And_Fire 0x41aa8d starts aiming only after a guard
+    // rotation has finished. Reload sleeps for the weapon period plus pop.
+    if (guard) {
+        mobj_t *target = P_AttackTarget(unit);
+        if (target && level.sight.cells && unit->team < DC_PLAYER_COUNT) {
+            // EXP Acquire_Target_Range walks occupied cells. The visible
+            // tail of a moving unit is no longer available for a new lock.
+            ivec2_t at = DC_OccupiedPosition(target);
+            if (!L_Contains(&level, at.x, at.y) || !(level.sight.cells[L_Index(&level, at.x, at.y)] & level.sight.allies[unit->team])) {
+                target = NULL;
+            }
+        }
+        if (moving && !target) {
+            return;
+        }
+        unit->attack.target = target;
+        if (target) {
+            fixed3_t delta = fixed3_sub(target->core.position, unit->core.position);
+            uint8_t  angle = DC_Heading(delta.x / DC_NATIVE_SCALE, delta.y / DC_NATIVE_SCALE);
+            s->guard_checks = 0;
+            if (DC_Pivot(unit, angle, row[GAMESTAT_UNIT_TURN_SPEED]) && !unit->attack.cooldown_left_ms) {
+                int state = mobjinfo[unit->type_id].missilestate;
+                if (state != S_NULL) {
+                    P_SetMobjState(unit, state);
+                }
+                if (unit->traits & MF_MOBILE) {
+                    P_Attack(unit);
+                }
+                s->guard_wait = unit->attack.cooldown_left_ms / WORLD_CLOCK_MS + 1;
+            }
             return;
         }
     }
@@ -427,8 +524,30 @@ static void idle_guard(mobj_t *unit)                                   {
     }
 }
 
+// advance guards in slot order alongside movers. New passengers
+// entering after the thinker pass take their first turn in support.
+void        DC_TickGuard(mobj_t *unit)                                              {
+    int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    int64_t clock  = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    if (clock != before && unit->type_id != MT_DROPSHIP) {
+        // the beacon is placed on turn zero. Both FIN frames last two turns.
+        if (unit->core.state_id == S_BEAC_STAND1 && level.native_data) {
+            int frame = (int)((clock + 1) / 2 % 2);
+            if (unit->core.state_frame != frame) {
+                P_SetMobjStateFrame(unit, S_BEAC_STAND1, frame);
+            }
+        }
+        if (unit->native_type_id != DC_TYPE_FIELD && (unit->special.blood_wait || unit->special.blood_pending)) {
+            DC_TickBlood(unit);
+        }
+        if (unit->special.slot) {
+            idle_guard(unit);
+        }
+    }
+}
+
 // EXP 0x4251f4 initializes heading before the new slot gets its guard turn.
-void        G_UnitProduced(mobj_t *unit, const mobj_t *producer)       {
+void        G_UnitProduced(mobj_t *unit, const mobj_t *producer)                    {
     if (!producer || !(unit->traits & MF_MOBILE) || unit->native_type_id >= GAMESTAT_UNIT_COUNT) {
         return;
     }
@@ -438,7 +557,7 @@ void        G_UnitProduced(mobj_t *unit, const mobj_t *producer)       {
 
 // EXP 0x41b4ab samples the ground layer including a reserved approach.
 // A replacement inherits the elapsed time until the site is empty.
-static void dock_worker(mobj_t *actor)                                {
+static void dock_worker(mobj_t *actor)                                              {
     int index = actor->resource_vent_index;
     if ((unsigned)index >= (unsigned)level.resource_vent_count) {
         return;
@@ -459,6 +578,12 @@ static void dock_worker(mobj_t *actor)                                {
         actor->special.dock_ticks = 0;
         return;
     }
+    // A worker allocated after the deposit reserves its last step
+    // after that deposit has already checked its ground slot this turn.
+    if (!actor->special.dock_ticks && worker->special.slot > actor->special.slot && !worker->harvest.timer_ms && worker->harvest.phase == HARVEST_PHASE_TO_MINE && P_HasMoveOrder(worker)) {
+        worker->harvest.timer_ms = DC_ATTACH_TICKS * WORLD_CLOCK_MS;
+        return;
+    }
     if (actor->special.dock_ticks < DC_ATTACH_TICKS) {
         ++actor->special.dock_ticks;
     }
@@ -470,7 +595,7 @@ static void dock_worker(mobj_t *actor)                                {
     }
 }
 
-void        DC_TickSupport(int64_t clock)                             {
+void        DC_TickSupport(int64_t clock)                                           {
     int64_t phase = level.daylight.duration ? level.daylight.tics : clock;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;
@@ -487,11 +612,8 @@ void        DC_TickSupport(int64_t clock)                             {
             DC_TickField(actor);
             continue;
         }
-        if (actor->native_type_id == DC_TYPE_SARGE_SIPHON || actor->native_type_id == DC_TYPE_GORREM_SIPHON) {
-            mobj_t *worker = P_MobjById(actor->special.link);
-            if (!mining(worker) || worker->special.link != actor->id) {
-                detach(actor);
-            }
+        if (DC_IsSiphon(actor)) {
+            tick_siphon(actor);
             continue;
         }
         if (actor->type_id == MT_VENT) {
@@ -508,7 +630,21 @@ void        DC_TickSupport(int64_t clock)                             {
             actor->core.momentum = fixed3_sub(actor->core.position, before);
             continue;
         }
-        if (actor->capturable && !(clock & 3)) {
+        if (actor->capturable == DC_CAPTURE_SPENT) {
+            if (!actor->special.transition) {
+                // EXP rot 0x41f11e selects the death sequence on the next turn
+                (void)P_DC_Random();
+                bool fuel = actor->type_id == MT_FUEL || actor->type_id == MT_FUEL_500 || actor->type_id == MT_FUEL_DEPOT;
+                P_SetMobjState(actor, fuel ? S_FUEL_SPENT : S_FILL_SPENT);
+            }
+            if (++actor->special.transition >= DC_ROT_TURNS) {
+                P_RemoveMobj(actor);
+            } else if (actor->core.state_id == S_STORE_EMPTY) {
+                P_MobjSetHidden(actor, true);
+            }
+            continue;
+        }
+        if (actor->capturable && !(phase % DC_CAPTURE_PERIOD)) {
             capture(actor);
         }
         if (actor->remove) {
@@ -536,7 +672,9 @@ void        DC_TickSupport(int64_t clock)                             {
         if ((guard || extra) && (actor->traits & MF_ATTACK)) {
             A_Look(actor);
         }
-        idle_guard(actor);
+        if (!actor->special.slot) {
+            idle_guard(actor);
+        }
         if (actor->type_id != MT_MEDI_CRAFT && actor->type_id != MT_ZISP) {
             continue;
         }

@@ -74,6 +74,9 @@ int main(void) {
     part->remap = 4;
     unit.team = 1;
     draw_pixels(&app, &sheet, &game, &unit, pixels);
+    CHECK(pixels[0] == BACKGROUND && pixels[1] == remapped[1]);
+    part->offset.x = -1;
+    draw_pixels(&app, &sheet, &game, &unit, pixels);
     CHECK(pixels[0] == remapped[1] && pixels[1] == remapped[0]);
     part->intensity = 8;
     draw_pixels(&app, &sheet, &game, &unit, pixels);

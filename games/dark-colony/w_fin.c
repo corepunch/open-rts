@@ -90,11 +90,17 @@ static bool read_layer(const dc_fin_command_t *command, spritelayer_t *out) {
     return true;
 }
 
-bool DC_FINLayer(const dc_fin_t *fin, int index, spritelayer_t *out) {
+bool       DC_FINLayer(const dc_fin_t *fin, int index, spritelayer_t *out)     {
     return index >= 0 && index < fin->command_count && read_layer(&fin->commands[index], out);
 }
 
-bool DC_FINFrame(const dc_fin_t *fin, int index, spritedirection_t *out) {
+// EXP compcode uses signed depth bands. Keep authored order within a
+// band so a muzzle flash or a turret stays above its own hull.
+static int layer_key(const spritelayer_t *layer)                               {
+    return layer->remap & 1 ? layer->remap / 2 + 1 : -(layer->remap / 2);
+}
+
+bool       DC_FINFrame(const dc_fin_t *fin, int index, spritedirection_t *out) {
     if (!fin->header || index < 0 || index >= SDL_SwapLE16(fin->header->frame_count))
         return false;
     const dc_fin_frame_t *frame = &fin->frames[index];
@@ -102,10 +108,17 @@ bool DC_FINFrame(const dc_fin_t *fin, int index, spritedirection_t *out) {
     spritelayer_t *layers = calloc((size_t)count + 1, sizeof(*layers));
     if (!layers) return false;
     for (int i = 0; i < count; ++i) {
-        if (!read_layer(&fin->frame_commands[index][i], &layers[i])) {
+        spritelayer_t part;
+        if (!read_layer(&fin->frame_commands[index][i], &part)) {
             free(layers);
             return false;
         }
+        int j = i;
+        while (j > 0 && layer_key(&part) > layer_key(&layers[j - 1])) {
+            layers[j] = layers[j - 1];
+            --j;
+        }
+        layers[j] = part;
     }
     free(out->layers);
     *out = (spritedirection_t){ .ticks = SDL_SwapLE16(frame->ticks), .layers = layers };

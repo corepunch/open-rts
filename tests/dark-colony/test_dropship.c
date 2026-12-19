@@ -1,5 +1,5 @@
 #include "engine.h"
-#include "dark-colony.h"
+#include "dc_local.h"
 #include "t_local.h"
 #include "../../games/dark-colony/info.h"
 
@@ -25,10 +25,27 @@ static int expansion(RtsGameModel *model)              {
     for (int i = 0; i < 390; ++i) {
         RTS_CHECK(rts_game_model_tick(model, RTS_TICK_MS), "AERO01", "tick");
         int turn = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-        if (turn == last || turn < 8 || turn > 191) {
+        if (turn == last || turn < 4 || turn > 191) {
             continue;
         }
         last = turn;
+        if (turn == 4 || turn == 5 || turn == 84 || turn == 102 || turn == 103) {
+            // ENGEXP commits a queued order after the reserved step, even
+            // when the destination arrives nineteen turns before that pop.
+            int  slot  = turn < 8 ? 155 : 173;
+            bool found = false;
+            for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+                const mobj_t *unit = (const mobj_t *)p;
+                if (!DC_DynamicSlot(unit) || unit->special.slot != slot) {
+                    continue;
+                }
+                fixed2_t request = slot == 155 ? FIXED2_LIT(89.5, 39.5) : FIXED2_LIT(121.5, 17.5);
+                fixed2_t active  = turn == 4 ? (fixed2_t){0} : turn >= 84 && turn < 103 ? FIXED2_LIT(116.5, 17.5) : request;
+                RTS_CHECK(fixed2_equal(unit->movement.goal, request) && fixed2_equal(DC_ActiveGoal(unit), active), "AERO01", "queued and active destinations");
+                found = true;
+            }
+            RTS_CHECK(found, "AERO01", "moving slot found");
+        }
         if (turn == 8) {
             const mobj_t *scout = DC_Occupant((ivec2_t){22, 89}, false, false);
             RTS_CHECK(scout && scout->team == 2 && scout->special.slot == 155, "AERO01", "the scout reserves its next cell before translation");
@@ -64,6 +81,7 @@ static int expansion(RtsGameModel *model)              {
             if (p->function != P_MobjThinker || ship->type_id != MT_DROPSHIP || ship->owner) {
                 continue;
             }
+            RTS_CHECK(ship->team == DC_TEAM_NEUTRAL, "AERO01", "the ship has a neutral seat while its manifest belongs to the player");
             int time   = turn < 66 ? 66 - turn : turn < 126 ? 1 : turn == 126 ? 0 : turn - 127;
             int height = DC_FLIGHT_HEIGHT + 3 * time * time;
             RTS_CHECK(ship->core.position.z == height * DC_NATIVE_SCALE, "AERO01", "measured vertical trajectory");
@@ -77,6 +95,33 @@ static int expansion(RtsGameModel *model)              {
         }
     }
     RTS_CHECK(count == 4, "AERO01", "all passengers arrived");
+    // spot checks from ENGEXP.EXE. Include a deferred patrol, an
+    // occupied route, the next extractor and a late scout decision.
+    static const struct {
+        int turn, slot, x, y, facing, rng, credits;
+    } checkpoints[] = {
+        { 309, 166, 28459,  9424, 224, 208,  85},
+        { 421, 190,  5488, 23929,  32, 196, 260},
+        { 526, 188, 16783, 15242, 164, 195, 425},
+        {2171, 209, 10613, 11907, 255,  50, 550},
+        {2676, 218, 27776,  6272, 128,  49, 343},
+        {3001, 155, 15428,  3918, 160, 122, 886}
+    };
+    for (size_t i = 0; i < sizeof(checkpoints) / sizeof(*checkpoints); ++i) {
+        while (leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) < checkpoints[i].turn) {
+            RTS_CHECK(rts_game_model_tick(model, RTS_TICK_MS), "AERO01", "advance through the opening");
+        }
+        RTS_CHECK(level.random_index == checkpoints[i].rng && level.player_resources[2][0] == checkpoints[i].credits, "AERO01", "random sequence and income");
+        bool found = false;
+        for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+            const mobj_t *unit = (const mobj_t *)p;
+            if (p->function == P_MobjThinker && !unit->remove && unit->type_id != MT_DROPSHIP && unit->special.slot == checkpoints[i].slot) {
+                RTS_CHECK(unit->core.position.x == checkpoints[i].x * DC_NATIVE_SCALE && unit->core.position.y == checkpoints[i].y * DC_NATIVE_SCALE && (unit->core.angle >> 24) == (unsigned)checkpoints[i].facing, "AERO01", "position and heading");
+                found = true;
+            }
+        }
+        RTS_CHECK(found, "AERO01", "recorded troop present");
+    }
     return 0;
 }
 

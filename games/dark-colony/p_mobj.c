@@ -118,11 +118,29 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
     return unit;
 }
 
+// EXP keeps incoming orders (+0xa6/+0xa8) separate from the
+// destination currently being followed (+0x2e/+0x30).
+fixed2_t    DC_ActiveGoal(const mobj_t *unit)                                  {
+    if (!level.native_data || !DC_Zones(&level) || unit->type_id == MT_DROPSHIP || unit->native_type_id == DC_TYPE_FIELD) {
+        return unit->movement.goal;
+    }
+    return (fixed2_t){unit->special.active_x * DC_NATIVE_SCALE, unit->special.active_y * DC_NATIVE_SCALE};
+}
+
+static void take_goal(mobj_t *unit, fixed2_t goal)                             {
+    fixed2_t center = fixed2_cell_center(fixed2_cell(goal));
+    unit->special.active_x = (uint16_t)(center.x / DC_NATIVE_SCALE);
+    unit->special.active_y = (uint16_t)(center.y / DC_NATIVE_SCALE);
+}
+
 // EXP 0x419f11 reserves the next cell before rotation. Keep the 8.8
 // velocity for the whole leg. The remainder carries into the next leg.
-bool    DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
+bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
     if (!level.native_data || !unit->info || !(unit->traits & MF_MOBILE) || unit->type_id == MT_DROPSHIP || !DC_Zones(&level)) {
         return false;
+    }
+    if (DC_IsSiphon(unit)) {
+        return true;
     }
     int           speed  = (unit->speed + DC_SPEED(1) / 2) / DC_SPEED(1);
     int           turn   = DC_TurnSpeed(unit->native_type_id);
@@ -137,37 +155,52 @@ bool    DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
         *travel = state->remaining && (unit->core.angle >> 24) == state->heading;
         return true;
     }
-    fixed2_t at   = fixed3_xy(unit->core.position);
-    ivec2_t  dest = fixed2_cell(goal);
+    const mobj_t *target = unit->attack.target;
+    if (!state->remaining && !unit->move_only && target && !target->remove && target->hp > 0 && !DC_CanLook(unit) && P_VisibleTo(unit, target) && P_InAttackRange(unit, target)) {
+        return true;
+    }
+    // an interrupted guard sleep pops before its pending rotation
+    if (state->turning) {
+        state->turning = !DC_Pivot(unit, state->guard_facing, turn);
+        if (state->turning) {
+            return true;
+        }
+    }
+    if (!flight && !state->remaining && !fixed2_equal(unit->movement.path.goal, goal)) {
+        if (!DC_PlanRoute(&level, unit, goal)) {
+            P_ClearMove(unit);
+            return true;
+        }
+        goal = unit->movement.goal;
+    }
+    fixed2_t at = fixed3_xy(unit->core.position);
     if (state->remaining == 1) {
         state->remaining = 0;
-        if (final && ivec2_equal(fixed2_cell(at), dest)) {
-            if (flight || unit->harvest.phase != HARVEST_PHASE_NONE) {
-                unit->core.position = fixed3_with_xy(unit->core.position, goal);
-            }
-            P_ClearMove(unit);
-            unit->movement.order_arrived = true;
-        } else {
-            if (!flight) {
-                ++unit->movement.path.current;
-            }
-            *travel = true;
+        // EXP 0x41a185 pops only the step. The route itself is popped
+        // on the next turn, before the unit can check for guard targets.
+        if (!flight) {
+            ++unit->movement.path.current;
         }
+        *travel = true;
         return true;
     }
     if (!state->remaining) {
+        take_goal(unit, goal);
         ivec2_t cell = fixed2_cell(at);
+        ivec2_t dest = fixed2_cell(DC_ActiveGoal(unit));
         ivec2_t next;
-        if (ivec2_equal(cell, dest)) {
-            if (flight || unit->harvest.phase != HARVEST_PHASE_NONE) {
-                unit->core.position = fixed3_with_xy(unit->core.position, goal);
-            }
+        if (final && ivec2_equal(cell, dest)) {
+            // flight also stops at the last integrated 8.8 position
             P_ClearMove(unit);
             unit->movement.order_arrived = true;
             return true;
         }
         if (!flight) {
-            if (!DC_NextStep(unit, &next)) {
+            bool ready = DC_NextStep(unit, &next);
+            if (!fixed2_equal(goal, unit->movement.goal)) {
+                take_goal(unit, unit->movement.goal);
+            }
+            if (!ready) {
                 return true;
             }
         } else {
@@ -181,15 +214,23 @@ bool    DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
                 }
                 if (!(unit->traits & MF_ATTACK) && abs(d.x) <= 1 && abs(d.y) <= 1 && blocker && blocker->owner == unit->owner && !P_HasMoveOrder(blocker) && !unit->attack.target) {
                     unit->movement.goal = fixed2_cell_center(next);
+                    take_goal(unit, unit->movement.goal);
                 }
                 if (ivec2_equal(next, cell)) {
                     return true;
                 }
             }
         }
-        if ((unsigned)next.x > UINT8_MAX || (unsigned)next.y > UINT8_MAX) {
+        if ((unsigned)next.x > UINT8_MAX || (unsigned)next.y > UINT8_MAX || !L_Contains(&level, next.x, next.y)) {
             P_ClearMove(unit);
             return true;
+        }
+        // EXP start_moving_one_square preserves current sight at both
+        // ends of a step until the next complete visibility sweep.
+        if (unit->team < DC_PLAYER_COUNT && level.sight.cells && L_Contains(&level, cell.x, cell.y)) {
+            uint32_t mask = DC_PLAYER_SIGHT >> unit->team;
+            level.sight.cells[L_Index(&level, cell.x, cell.y)] |= mask;
+            level.sight.cells[L_Index(&level, next.x, next.y)] |= mask;
         }
         fixed2_t center = fixed2_cell_center(next);
         int x = (center.x - at.x) / DC_NATIVE_SCALE;
@@ -332,21 +373,21 @@ void           DC_TickDropship(mobj_t *ship)                                    
     A_DC_Drop(ship);
 }
 
-bool           DC_StartDropship(int team, ivec2_t origin, const DropshipPayload *payload, int payload_count) {
+mobj_t        *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload *payload, int payload_count) {
     if (!payload || payload_count <= 0 || payload_count > DROPSHIP_MAX_PAYLOAD_TYPES || (unsigned)team >= DC_PLAYER_COUNT || !L_Contains(&level, origin.x, origin.y)) {
-        return false;
+        return NULL;
     }
     for (int i = 0; i < payload_count; ++i) {
         bool pickup = payload[i].type == DC_PICKUP;
         if (payload[i].count <= 0 || pickup != (payload[0].type == DC_PICKUP) || (!pickup && !DC_ScenarioActor(payload[i].type, DC_PlayerRace(team)))) {
-            return false;
+            return NULL;
         }
     }
     int active = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *other = (const mobj_t *)th;
         if (th->function == P_MobjThinker && !other->remove && other->type_id == MT_DROPSHIP && other->owner == team && ++active >= DC_SHIP_LIMIT) {
-            return false;
+            return NULL;
         }
     }
     int     dx    = P_DC_Random() & 1 ? 1 : -1;
@@ -354,10 +395,13 @@ bool           DC_StartDropship(int team, ivec2_t origin, const DropshipPayload 
     ivec2_t start = ivec2_add(origin, (ivec2_t){dx, dy});
     mobj_t *ship  = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center(start), 0), MT_DROPSHIP);
     if (!ship) {
-        return false;
+        return NULL;
     }
     bool saucer = DC_PlayerRace(team) == DC_RACE_GRAY;
+    // the recipient owns the manifest. The ship is a neutral object.
     DC_AssignTeam(ship, team);
+    ship->team           = DC_TEAM_NEUTRAL;
+    ship->allegiance     = ALLEGIANCE_NEUTRAL;
     ship->native_type_id = saucer ? DC_TYPE_SAUCER : DC_TYPE_DROPSHIP;
     ship->traits         = MF_RENDERABLE | MF_FLY | MF_NOBLOCKMAP;
     ship->drop           = (dc_drop_t){.origin = origin, .payload_count = payload_count, .vertical = DC_SHIP_TURNS};
@@ -368,5 +412,5 @@ bool           DC_StartDropship(int team, ivec2_t origin, const DropshipPayload 
     ship->drop.stage = DC_SHIP_DESCEND;
     P_SetMobjState(ship, saucer ? S_SAUC_MOVE : S_DROP_MOVE1);
     S_ActorSound(ship, SE_ACTIVE);
-    return true;
+    return ship;
 }

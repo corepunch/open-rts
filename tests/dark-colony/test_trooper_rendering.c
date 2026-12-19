@@ -78,7 +78,9 @@ static void check_death(app_t *app, SDL_Surface *surface, spritecache_t *cache, 
     attacker.allegiance = ALLEGIANCE_ENEMY;
     attacker.attack.target = unit;
     unit->hp = 1;
-    assert(P_Attack(&attacker));
+    // the render fixture is off the thinker list, outside missile collision
+    assert(P_CanTarget(&attacker, unit));
+    P_DamageMobj(unit, &attacker, 1);
     assert(!P_MobjIsSelected(unit) && unit->core.state_id == mobjinfo[unit->type_id].deathstate);
     static uint32_t actual[PIXELS], expected[PIXELS];
     /* The clear colour reads back as its nearest screen-palette entry. */

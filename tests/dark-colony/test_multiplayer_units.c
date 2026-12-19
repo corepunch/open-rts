@@ -49,9 +49,9 @@ static void check_sarge(app_t *app, const spritecache_t *cache,
 static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface *surface) {
     assert(osprey->traits & MF_FLY);
     assert(actor_type_by_id(MT_ORTU)->traits & MF_FLY);
-    assert(osprey->core.position.z == mobjinfo[MT_DROPSHIP].spawnz);
+    assert(osprey->core.position.z == DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE);
     mobj_t *ortu = P_SpawnMobj(fixed3_zero(), MT_ORTU);
-    assert(ortu && ortu->core.position.z == mobjinfo[MT_DROPSHIP].spawnz);
+    assert(ortu && ortu->core.position.z == DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE);
     P_RemoveMobj(ortu);
     P_Ticker();
     const spritesheet_t *sprite = R_StateSprite(cache, gameinfo, SPR_SCGM, NULL);
@@ -99,7 +99,7 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
     assert(fixed2_distance_squared64(osprey->movement.goal, goal) == 0);
     for (int tic = 0; tic < 180 && !osprey->movement.order_arrived; ++tic) P_Ticker();
     assert(osprey->movement.order_arrived);
-    assert(fixed2_distance_squared64(fixed3_xy(osprey->core.position), goal) < FIXED_LIT_64(0.01));
+    assert(fixed2_near(fixed3_xy(osprey->core.position), goal, 47 * DC_NATIVE_SCALE));
     assert(osprey->core.position.z == start.z);
     assert(states[osprey->core.state_id].group == 1);
     P_RemoveMobj(ground);
@@ -112,7 +112,7 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
     assert(!osprey->movement.path.count && !level.nav);
     for (int tic = 0; tic < 180 && !osprey->movement.order_arrived; ++tic) P_Ticker();
     assert(osprey->movement.order_arrived);
-    assert(fixed2_distance_squared64(fixed3_xy(osprey->core.position), goal) < FIXED_LIT_64(0.01));
+    assert(fixed2_near(fixed3_xy(osprey->core.position), goal, 47 * DC_NATIVE_SCALE));
 }
 
 int main(void) {

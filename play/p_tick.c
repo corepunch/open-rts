@@ -135,5 +135,8 @@ void P_Ticker(void) {
         }
     }
     G_ClockEnd(before, clock);
+    if (clock != before && gameinfo && gameinfo->missile_steps) {
+        P_RunMissiles(gameinfo->missile_steps);
+    }
     leveltime++;
 }

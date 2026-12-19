@@ -57,6 +57,7 @@ typedef struct {
     int                               race;
     int                               money;
     int                               ai;
+    uint8_t                           color;
     uint8_t                           disabled[DC_DEPEND_ROWS];
     int                               allies_count;
     int                               allies[DARK_COLONY_SCN_LIST_VALUES];
@@ -351,9 +352,10 @@ static bool scenario_load(const char *path, ScenarioFile *out, uint32_t *digest)
         int team = DC_TEAM_SPAWNER, active = 0;
         if (sscanf(token, "TEAM %d %d", &team, &active) >= 1) {
             if (team >= 0 && team < DC_SCN_MAX_TEAMS) {
-                current_team = team;
+                current_team            = team;
                 out->teams[team].number = team;
                 out->teams[team].active = active != 0;
+                out->teams[team].color  = team % DC_PLAYER_COUNT;
                 if (team + 1 > out->team_count) out->team_count = team + 1;
                 team_count++;
             } else {
@@ -382,6 +384,10 @@ static bool scenario_load(const char *path, ScenarioFile *out, uint32_t *digest)
                 if (value_count > 0) team_info->money = values[0];
             } else if (strcmp(section, "%Money") == 0) {
                 if (value_count > 0) team_info->ai = values[0];
+            } else if (strcmp(section, "%AI") == 0) {
+                if (value_count && (unsigned)values[0] < DC_PLAYER_COUNT) {
+                    team_info->color = (uint8_t)values[0];
+                }
             } else if (strcmp(section, "%TeamColour") == 0) {
                 /* like %Money, %Depend follows the values it identifies */
                 for (int i = 0; i < value_count && values[i] >= 0; ++i) {
@@ -646,15 +652,6 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
         char *dot = strrchr(scenario->tileset_file, '.');
         if (dot) *dot = '\0';
         snprintf(out->tileset_name, sizeof(out->tileset_name), "%s", M_Upper(scenario->tileset_file));
-        if (pth.bytes) {
-            ivec2_t starts[DC_PLAYER_COUNT];
-            for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
-                const ScenarioTeam *info = &scenario->teams[i];
-                ivec2_t             seat = info->ai_slots[0];
-                starts[i] = seat.x && seat.y ? seat : info->ai_slots[1];
-            }
-            DC_BuildZones(&scenario->zones, out, starts);
-        }
         load_dark_colony_camera_from_scenario(scenario, out);
         load_dark_colony_resource_vents_from_scenario(scenario, out);
         if (scenario->header_value_count >= 6) {
@@ -670,6 +667,9 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
         }
         for (int team = 0; team < scenario->team_count && team < DC_PLAYER_COUNT; ++team) {
             const ScenarioTeam *info = &scenario->teams[team];
+            if (!scenario->skirmish) {
+                out->player_colors[team] = info->color;
+            }
             /* 0x419bc0 maps the eight SCN troop rows to native types */
             static const uint8_t types[DC_RACE_COUNT][DARK_COLONY_SCN_UPGRADE_ROWS] = {
                 [DC_RACE_HUMAN] = {DC_TYPE_TROOPER, DC_TYPE_REAPER,   DC_TYPE_BARRAGER, DC_TYPE_EXPLOITER, DC_TYPE_SENTINEL, DC_TYPE_OSPREY, DC_TYPE_FIRESTORM, DC_TYPE_SARGE},
@@ -812,7 +812,7 @@ typedef struct {
 /* EXP Drop_Smoke 0x45aa34 uses the missile pool. Visuals and release
  * animations have thinkers here but never occupy a retail troop slot. */
 bool        DC_IsEffect(const mobj_t *unit) {
-    return (unit->traits & MF_MISSILE) || unit->type_id == MT_ROCKET_SMOKE || unit->type_id == MT_PRODUCTION_RELEASE || unit->type_id == MT_BLOOD || unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE;
+    return (unit->traits & MF_MISSILE) || (unit->info && (unit->info->traits & MF_MISSILE)) || unit->type_id == MT_ROCKET_SMOKE || unit->type_id == MT_PRODUCTION_RELEASE || unit->type_id == MT_BLOOD || unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE;
 }
 
 bool        DC_TroopLimitReached(int owner) {
@@ -924,6 +924,11 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
     u->attack.target = NULL;
     u->harvest.target = -1;
     u->native_type_id = DC_ActorType(u, type);
+    if (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED) {
+        // a preplaced extractor occupies its site from the first turn
+        u->traits &= ~MF_MOBILE;
+        P_SetMobjState(u, type == DC_TYPE_EXPLOITER_DEPLOYED ? S_EXPL_WORK1 : S_SLUG_WORK1);
+    }
     /* Sync_Building initializes city slots separately from mob_set_troop.
      * EXP 0x426caf writes a presence bit into the tower's health slot. */
     u->ability_charge = city_origin ? 0 : DC_INITIAL_CHARGE;
@@ -990,7 +995,7 @@ static void spawn_dynamic(InitialUnits *units, const ScenarioFile *scenario, Sce
 
 int load_dark_colony_initial_units(void) {
     /* The active level already owns the parsed SCN used for terrain setup. */
-    const ScenarioFile *scenario = level.native_data;
+    ScenarioFile *scenario = level.native_data;
     if (!scenario) return 0;
     InitialUnits units = {0};
     for (int team = 0; team < scenario->team_count && team < DC_PLAYER_COUNT; ++team) {
@@ -1051,6 +1056,21 @@ int load_dark_colony_initial_units(void) {
                 }
             }
         }
+    }
+    // EXP init_zone_locations 0x478543 uses the city anchor at +0xbc8
+    // and falls back to the first SCN pair. Search after placing the city.
+    if (scenario->zones.file.bytes) {
+        ivec2_t starts[DC_PLAYER_COUNT];
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+            const ScenarioTeam *info   = &scenario->teams[i];
+            ivec2_t             anchor = info->ai_slots[1];
+            ivec2_t             start  = anchor.x && anchor.y ? anchor : info->ai_slots[0];
+            starts[i] = start;
+            if (info->active && L_Contains(&level, start.x, start.y)) {
+                DC_FindClearSpot(start, false, &starts[i]);
+            }
+        }
+        DC_BuildZones(&scenario->zones, &level, starts);
     }
     return units.count;
 }

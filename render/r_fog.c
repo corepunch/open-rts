@@ -144,7 +144,7 @@ void R_DrawMinimapFog(const level_t *map, irect_t rect) {
     }
 }
 
-void R_DrawFog(app_t *app, const level_t *map) {
+static void draw_fog(app_t *app, const level_t *map, const uint8_t *rows, int selector, const uint8_t *lights) {
     if (!map->sight.cells || !screens[0].pixels || app->cell.w <= 0 || app->cell.h <= 0) return;
     ensure_fogmap();
     irect_t view = G_WorldViewport(app);
@@ -182,7 +182,7 @@ void R_DrawFog(app_t *app, const level_t *map) {
     int x1 = dst.x + dst.w < x_limit ? dst.x + dst.w : x_limit;
     int y1 = dst.y + dst.h < height ? dst.y + dst.h : height;
     if (dst.w <= 0 || dst.h <= 0 || x0 >= x1 || y0 >= y1) return;
-    const uint16_t *light = fade_corners(app, map);
+    const uint16_t *light = rows ? NULL : fade_corners(app, map);
     for (int ty = 0; ty < tiles.h; ++ty) {
         int tile_y = dst.y + ty * app->cell.h;
         int top = tile_y > y0 ? tile_y : y0;
@@ -202,17 +202,22 @@ void R_DrawFog(app_t *app, const level_t *map) {
                 corners[3] = faded_corner(map, light, ivec2_add(cell, (ivec2_t){1, 1}));
             }
             bool uniform = corners[0] == corners[1] && corners[0] == corners[2] && corners[0] == corners[3];
-            if (uniform && corners[0] == FOG_FINE) continue;
+            if (!rows && uniform && corners[0] == FOG_FINE) {
+                continue;
+            }
             /* Settled corners keep DC's 17-level nested quantization. */
             bool native = !((corners[0] | corners[1] | corners[2] | corners[3]) & 3);
             int shift = native ? 2 : 0;
             for (int y = top; y < bottom; ++y) {
                 uint8_t *row = screens[0].pixels + (size_t)y * screens[0].w;
-                if (uniform) {
-                    if (!corners[0]) memset(row + left, fogmap[0][0], (size_t)(right - left));
-                    else {
-                        const uint8_t *shade = fogmap[corners[0]];
-                        for (int x = left; x < right; ++x) row[x] = shade[row[x]];
+                if (uniform && !lights) {
+                    if (!corners[0]) {
+                        memset(row + left, rows ? 0 : fogmap[0][0], (size_t)(right - left));
+                    } else {
+                        const uint8_t *shade = rows ? rows + ((corners[0] >> 2) * 8 + selector) * 256 : fogmap[corners[0]];
+                        for (int x = left; x < right; ++x) {
+                            row[x] = shade[row[x]];
+                        }
                     }
                     continue;
                 }
@@ -227,16 +232,41 @@ void R_DrawFog(app_t *app, const level_t *map) {
                     int b = finelerp[corners[1]][corners[3]][ly];
                     samples = finelerp[a][b];
                 }
-                if (app->cell.w == 32) {
-                    for (int x = left; x < right; ++x)
+                if (rows) {
+                    // adjacent terrain pixels share the even light sample
+                    const uint8_t *extra = lights ? lights + (size_t)y * screens[0].w : NULL;
+                    for (int x = left; x < right; ++x) {
+                        int column = (x - tile_x) * 32 / app->cell.w;
+                        int index  = samples[column & ~1] * 8 + selector;
+                        if (extra) {
+                            int sample = x - ((x - tile_x) & 1);
+                            if (sample >= 0 && extra[sample]) {
+                                index = SDL_min(index + extra[sample], 255) & 0xfc;
+                            }
+                        }
+                        row[x] = rows[index * 256 + row[x]];
+                    }
+                } else if (app->cell.w == 32) {
+                    for (int x = left; x < right; ++x) {
                         row[x] = fogmap[samples[x - tile_x] << shift][row[x]];
+                    }
                 } else {
-                    for (int x = left; x < right; ++x)
+                    for (int x = left; x < right; ++x) {
                         row[x] = fogmap[samples[(x - tile_x) * 32 / app->cell.w] << shift][row[x]];
+                    }
                 }
             }
         }
     }
+}
+
+void        R_DrawFog(app_t *app, const level_t *map)                                                          {
+    draw_fog(app, map, NULL, 0, NULL);
+}
+
+void        R_ShadeTerrain(app_t *app, const level_t *map, const tileset_t *tileset, const uint8_t *lights)    {
+    int selector = map->daylight.weight * 7 >> 8;
+    draw_fog(app, map, tileset->fog_rows, selector < 0 ? 0 : selector > 7 ? 7 : selector, lights);
 }
 
 /* ── Tile-based fog of war ────────────────────────────────────────────── */

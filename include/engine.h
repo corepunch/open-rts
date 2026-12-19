@@ -588,6 +588,7 @@ typedef struct mobj_s mobj_t;
 typedef struct app_s app_t;
 typedef struct spritecache_s spritecache_t;
 typedef struct gameinfo_s gameinfo_t;
+typedef struct sightmemory_s sightmemory_t;
 typedef bool (*harvestdropoffmatchf_t)(const mobj_t *unit, int resource_type,
                                      const mobj_t *base, fixed2_t *position);
 typedef struct production_s production_t;
@@ -876,6 +877,7 @@ struct gameinfo_s {
     int game_speed; /* Default simulation speed in percent, 10..200; 0 means 100. */
     const struct soundinfo_s *sound; /* NULL: the game has no sounds yet. */
     void (*draw_fog)(app_t *app, const struct level_s *map, const tileset_t *tileset);
+    const uint8_t *(*ground_lights)(const app_t *app, const level_t *map, mobj_t *const *units, int count, const spritecache_t *cache);
     /* Optional: one hit's damage to hit points. damage is the weapon's, after
      * the versus table; divisor (1 for a direct hit) splits it for splash and
      * bounces once the game has added its upgrades, before armor. The game may
@@ -893,11 +895,20 @@ struct gameinfo_s {
      * unit's tracked order target or facing. Its attack receives NULL. */
     bool (*autonomous_attack)(const struct mobj_s *attacker);
     bool (*autonomous_attack_ready)(const struct mobj_s *attacker);
+    bool (*can_retaliate)(const mobj_t *unit);
+    bool (*can_look)(const mobj_t *unit);
+    bool (*within_range)(const mobj_t *unit, const mobj_t *target, fixed_t range);
     /* Optional: cells added to a weapon's reach (a StarCraft Bunker's +1). */
     fixed_t (*range_bonus)(const struct mobj_s *attacker, const weapondef_t *weapon);
     /* Optional: further teams (sight bits, 0x40000000 >> team) that see what
      * this mobj sees (StarCraft Parasite). */
     uint32_t (*sight_teams)(const struct mobj_s *mobj);
+    /* optional viewer history in unused visibility bits. A fresh look
+     * invalidates the previous picture before the game records a new one. */
+    uint32_t   sight_history;
+    void     (*observe_sight)(void);
+    int      (*recall_sight)(sightmemory_t *images, int capacity);
+    bool     (*viewer_sight)(const mobj_t *unit, bool in_sight);
     /* Optional: false when the game's rules keep this attacker off this
      * victim whatever the weapon (Z robots need grenades for buildings). */
     bool (*can_target)(const struct mobj_s *attacker, const struct mobj_s *victim);
@@ -911,6 +922,7 @@ struct gameinfo_s {
     /* Optional per-object palette translation. Used when a game's sprite
      * owner can differ from its sight/AI team after ownership changes. */
     int (*mobj_palette)(const struct mobj_s *mobj);
+    const uint8_t *(*sprite_colors)(unsigned team);
     /* Optional transport hooks. can_board returns false to block a boarding
      * order the engine would otherwise accept (wrong domain, not infantry,
      * etc.). on_carrier_lost runs for each boarded passenger when its
@@ -919,6 +931,11 @@ struct gameinfo_s {
     void (*on_carrier_lost)(struct mobj_s *passenger, struct mobj_s *carrier);
     /* optional game-defined collision at a projectile sample */
     struct mobj_s *(*missile_hit)(const struct mobj_s *shot);
+    /* nonzero runs that many projectile steps together after a world turn */
+    unsigned missile_steps;
+    bool (*is_effect)(const mobj_t *unit);
+    /* optional active destination while a new order waits for a step to finish */
+    fixed2_t       (*active_goal)(const mobj_t *unit);
     /* a native cell route owns occupancy, corners and group arrival */
     bool           (*cell_route)(const level_t *map, struct mobj_s *unit, fixed2_t goal);
     /* a game may handle one movement step and choose the travel animation */
@@ -1089,6 +1106,7 @@ void P_InitThinkers(void);
 void P_AddThinker(thinker_t *thinker);
 void P_RemoveThinker(thinker_t *thinker);
 void P_RunThinkers(void);
+void P_RunMissiles(unsigned steps);
 void P_FreeThinkers(void);
 void P_MobjThinker(mobj_t *mobj);
 void P_TickWaypoints(mobj_t *actor);
@@ -1587,8 +1605,9 @@ typedef struct tileset_s {
     int draw_y_offset;
     /* Optional native terrain light-selector rows at full intensity, indexed
      * by night level 0..7 (DC.EXE 0x40a7b3/0x44ee68). Zero means none. */
-    int light_row_count;
-    uint8_t light_rows[8][256];
+    int            light_row_count;
+    uint8_t        light_rows[8][256];
+    const uint8_t *fog_rows;
 } tileset_t;
 
 typedef struct cachedsprite_s {
@@ -1940,17 +1959,18 @@ int P_SightBrightness(const level_t *map, ivec2_t cell);
  * only (never simulation state, never hashed). P_UpdateSight refreshes the picture of each one
  * in sight and keeps it once it is out of sight; a memory whose ground comes back into sight is
  * dropped (the structure, if it still stands, is seen again). Drawn only on fogged ground. */
-typedef struct {
-    uint32_t id;
-    uint16_t type_id;
-    uint8_t owner, team;
-    int hp, max_hp;
-    angle_t aim;
+struct sightmemory_s {
+    uint32_t   id;
+    uint16_t   type_id;
+    uint8_t    owner, team;
+    int        hp, max_hp;
+    angle_t    aim;
     mobjcore_t core;
-} sightmemory_t;
+};
 int P_SightMemory(const sightmemory_t **out); /* count of remembered structures */
 int R_FogSample(const int corners[4], ivec2_t pixel);
 void R_DrawFog(app_t *app, const level_t *map);
+void R_ShadeTerrain(app_t *app, const level_t *map, const tileset_t *tileset, const uint8_t *lights);
 void R_DrawMinimapFog(const level_t *map, irect_t rect);
 void R_DrawFogTiles(app_t *app, const level_t *map, const tileset_t *tileset);
 void R_FreeSprite(spritesheet_t *sprite);
@@ -2949,7 +2969,7 @@ typedef struct AiGameInterface {
     const char *name;
     uint32_t    features;            /* AiFeature mask the game enables. */
     int         think_interval_tics; /* zero uses AI_THINK_INTERVAL_TICKS */
-    bool        after_mission;       /* use the interactive order for scenario-sensitive decisions */
+    bool        after_production;    /* include this turn's releases in the decision */
     bool        script_idle;         /* visit idle seats in script order without assigning them a plan */
     /* AI_LEVEL_NONE owners never run the generic controller. */
     int  (*player_level)(const level_t *map, int owner);

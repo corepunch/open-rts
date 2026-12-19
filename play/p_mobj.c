@@ -656,6 +656,9 @@ static bool within_attack_range(const mobj_t *attacker, const mobj_t *target, fi
 #ifdef RTS_MODULE_WARCRAFT_2
     return W2_InAttackRange(attacker, target, fixed_floor_int(range));
 #else
+    if (gameinfo && gameinfo->within_range) {
+        return gameinfo->within_range(attacker, target, range);
+    }
     const weapondef_t *weapon = P_MobjWeapon(attacker, target);
     fixed_t least = weapon ? weapon->min_range : 0;
 #ifdef RTS_MODULE_STARCRAFT
@@ -780,12 +783,9 @@ mobj_t *P_AttackTarget(const mobj_t *attacker) {
 /* Doom's damage source wakes the victim and becomes its target. Keep an
  * existing live enemy so repeated hits do not restart its pursuit. */
 void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
-#ifdef RTS_MODULE_DARK_COLONY
-    /* the move-only stance must survive damage en route (HTRAIN2) */
-    if (target->move_only && P_HasMoveOrder(target)) {
+    if (gameinfo && gameinfo->can_retaliate && !gameinfo->can_retaliate(target)) {
         return;
     }
-#endif
 #ifdef RTS_MODULE_WARCRAFT_2
     if ((target->move_only && target->w2.march != W2_ADVANCE && P_HasMoveOrder(target)) || target->harvest.phase != HARVEST_PHASE_NONE || target->w2.repair.target || target->w2.build_phase || target->w2.cast.spell || target->w2.ground.active || !P_CanTarget(target, source)) {
         return;
@@ -1184,11 +1184,9 @@ void A_Attack(mobj_t *unit) {
 }
 
 void A_Look(mobj_t *unit) {
-#ifdef RTS_MODULE_DARK_COLONY
-    if (unit && unit->type_id != MT_DROPSHIP && unit->special.bombard) {
+    if (unit && gameinfo && gameinfo->can_look && !gameinfo->can_look(unit)) {
         return;
     }
-#endif
 #ifdef RTS_MODULE_WARCRAFT_2
     if (unit && (unit->w2.cast.spell || unit->w2.repair.target)) return;
 #endif
@@ -1298,13 +1296,17 @@ static mobj_t *missile_collision(const mobj_t *missile, fixed2_t start, fixed2_t
     return hit;
 }
 
-static void tick_missile(mobj_t *missile) {
+static void tick_missile(mobj_t *missile, bool substep) {
     if (!missile || missile->remove) return;
 
     const missiledef_t *flight = missile->info ? &missile->info->missile : NULL;
     if (flight && (flight->period_ms > 0 || flight->timed)) {
         int period = flight->period_ms > 0 ? flight->period_ms * RTS_TICRATE : 1000;
-        missile->missile.clock += 1000;
+        if (substep) {
+            missile->missile.clock = period;
+        } else {
+            missile->missile.clock += 1000;
+        }
         while (missile->missile.clock >= period) {
             missile->missile.clock -= period;
             if (missile->missile.wait > 0) { missile->missile.wait--; continue; }
@@ -1347,6 +1349,7 @@ static void tick_missile(mobj_t *missile) {
                     int damage = missile_damage(missile, hit);
 #ifdef RTS_MODULE_DARK_COLONY
                     damage = DC_DaylightDamage(missile->target, DC_DefendedDamage(hit, DC_ImpactDamage(missile->target, damage)));
+                    missile->core.position = hit->core.position;
 #endif
                     P_DamageMobj(hit, missile->target, damage);
                     P_ExplodeMissile(missile);
@@ -1358,7 +1361,9 @@ static void tick_missile(mobj_t *missile) {
                 return;
             }
         }
-        if (missile->missile.age) P_TickMobjState(missile);
+        if (!substep && missile->missile.age) {
+            P_TickMobjState(missile);
+        }
         return;
     }
 
@@ -1384,6 +1389,24 @@ static void tick_missile(mobj_t *missile) {
                                                    missile->core.momentum);
     }
     P_TickMobjState(missile);
+}
+
+// simultaneous salvos are linked newest first. Update each projectile
+// once per pass so an impact can affect the following collision tests.
+void        P_RunMissiles(unsigned steps)                {
+    for (unsigned i = 0; i < steps; ++i) {
+        bool active = false;
+        for (thinker_t *p = thinkercap.prev; p && p != &thinkercap; p = p->prev) {
+            mobj_t *shot = (mobj_t *)p;
+            if (p->function == P_MobjThinker && !shot->remove && (shot->traits & MF_MISSILE)) {
+                tick_missile(shot, true);
+                active = true;
+            }
+        }
+        if (!active) {
+            break;
+        }
+    }
 }
 
 bool P_HasMoveOrder(const mobj_t *unit) {
@@ -1586,7 +1609,7 @@ static bool update_unit_harvest(level_t *map,
             vent->attachment, fixed3_xy(unit->core.position));
         if (animated_transfer) {
             if (!turn_unit_toward(unit, unit->info->harvest.dock_angle, dt_ms)) return true;
-        } else if (fixed2_length_squared64(att_delta) > FIXED_LIT_64(0.000001)) {
+        } else if (!(game_info && game_info->cell_route && map->native_data) && fixed2_length_squared64(att_delta) > FIXED_LIT_64(0.000001)) {
             angle_t desired = angle_from_map_vector_fixed(map, att_delta.x, att_delta.y);
             if (!turn_unit_toward(unit, desired, dt_ms)) return false;
             unit->core.angle = desired;
@@ -1671,8 +1694,9 @@ static bool update_unit_harvest(level_t *map,
         return true;
     }
     claim_vent(vent, unit);
-    if (!P_HarvesterWorksOutside(unit, vent) && P_CheckPosition(map, unit, vent->attachment))
+    if (!(game_info && game_info->cell_route && map->native_data) && !P_HarvesterWorksOutside(unit, vent) && P_CheckPosition(map, unit, vent->attachment)) {
         unit->core.position = fixed3_from_fixed2(vent->attachment, unit->core.position.z);
+    }
     if (unit->harvest.phase != HARVEST_PHASE_MINING &&
         unit->harvest.phase != HARVEST_PHASE_TURNING) {
         unit->harvest.phase = HARVEST_PHASE_TURNING;
@@ -1796,7 +1820,7 @@ static void tick_actor(mobj_t *u) {
                 moving = P_MoveUnitTo(map, u, goal);
         }
         if (in_attack) moving = false;
-        if (moving && !in_attack && !autonomous_attack(u)) {
+        if (moving && !in_attack && !autonomous_attack(u) && (!game_info || !game_info->can_look || game_info->can_look(u))) {
             mobj_t *target = P_AttackTarget(u);
             if (target) {
                 u->attack.target = target;
@@ -1961,7 +1985,11 @@ void P_MobjThinker(mobj_t *mobj) {
     if (mobj->type_id == MT_W2_EFFECT) { P_TickMobjState(mobj); return; }
 #endif
     if (mobj->traits & MF_MISSILE) {
-        tick_missile(mobj);
+        if (!gameinfo || !gameinfo->missile_steps) {
+            tick_missile(mobj, false);
+        } else if (mobj->missile.age) {
+            P_TickMobjState(mobj);
+        }
         return;
     }
     tick_actor(mobj);
