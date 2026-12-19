@@ -199,6 +199,15 @@ int main(void) {
                 CHECK(state->frame + frame >= sheet->numlumps);
     }
     static const struct { const char *file, *label; int first, last; } sequences[] = {
+        {"LENS", "LENSMOVE0",  S_LENS_MOVE, S_LENS_MOVE},
+        {"LENS", "LENSSTAND0", S_LENS_IDLE, S_LENS_IDLE},
+        {"HYYK", "HYYKMOVE0",  S_HYYK_MOVE, S_HYYK_MOVE},
+        {"HYYK", "HYYKSTAND0", S_HYYK_IDLE, S_HYYK_IDLE},
+        {"HYYK", "HYYKDIE0",   S_HYYK_DIE,  S_NULL},
+        {"MAKT", "MAKTDIE0",   S_MAKT_DIE,  S_NULL},
+        {"LUNA", "LUNADIE0",   S_LUNA_DIE,  S_NULL},
+        {"TEKT", "TEKTDIE0",   S_TEKT_DIE,  S_NULL},
+        {"SAWS", "SAUCMOVE0",  S_SAUC_MOVE, S_SAUC_MOVE},
         {"HUBU", "TRSCBUILD0", S_BRRKPOD_BUILD_TRSC1, S_NULL},
         {"BARR", "BARRDIE14", S_BARR_DIE1, S_BARR_CORPSE},
         {"SARG", "SARGDIE14", S_SARG_DIE1, S_SARG_CORPSE},

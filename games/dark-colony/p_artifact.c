@@ -132,7 +132,10 @@ void        A_DC_Artifact(mobj_t *source) {
             }
         }
     }
-    P_RemoveMobj(source);
+    // object_deploying finishes the source's native death sequence.
+    // Consuming an artifact must not award a combat kill.
+    source->hp = 0;
+    P_SetMobjState(source, mobjinfo[source->type_id].deathstate);
 }
 
 /* EXP 0x42058d changes heading every four or twelve steps and on impact.
@@ -164,15 +167,16 @@ static void bounce(mobj_t *ball) {
     }
     state->wait = 4 + (P_DC_Random() & 8);
     if (++state->rebounds > 32) {
-        P_RemoveMobj(ball);
+        ball->hp = 0;
+        P_SetMobjState(ball, S_HYYK_DIE);
         return;
     }
     int     sign    = P_DC_Random() & 1 ? -1 : 1;
     int     offset  = 48 + (P_DC_Random() & 31);
     uint8_t heading = (uint8_t)((ball->core.angle >> 24) + sign * offset);
     ivec2_t dir     = DC_Direction(heading);
-    state->velocity[0] = (int16_t)(dir.x * 47 / 800);
-    state->velocity[1] = (int16_t)(dir.y * 47 / 800);
+    state->velocity[0] = (int16_t)(dir.x * DC_ARTIFACT_SPEED / 800);
+    state->velocity[1] = (int16_t)(dir.y * DC_ARTIFACT_SPEED / 800);
     ball->core.angle   = (angle_t)heading << 24;
 }
 
@@ -193,7 +197,7 @@ void        DC_TickArtifact(mobj_t *unit) {
         return;
     }
     if (unit->core.position.z > 0) {
-        fixed_t z = unit->core.position.z - 2 * 47 * 256;
+        fixed_t z = unit->core.position.z - 2 * DC_ARTIFACT_SPEED * DC_NATIVE_SCALE;
         unit->core.position.z = z > 0 ? z : 0;
     } else if (unit->core.state_id == S_MAKT_LOWER) {
         P_SetMobjState(unit, S_MAKT_ARM);

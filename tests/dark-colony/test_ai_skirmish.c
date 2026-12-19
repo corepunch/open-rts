@@ -443,6 +443,29 @@ static int test_passive_schedule(void) {
     return 0;
 }
 
+static int test_blocked_worker(void) {
+    if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+        return 0;
+    }
+    RtsGameModel       *model  = rts_game_model_create();
+    RtsGameModelConfig  config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/AEROGEN/AERO01.MAP"};
+    REQUIRE(model && rts_game_model_load(model, &config), "AERO01 loads");
+    AiContext *ai = rts_game_model_ai(model);
+    P_AiSetFeatures(ai, AI_FEATURE_ECONOMY);
+    for (int tick = 0; tick < 16; ++tick) {
+        REQUIRE(rts_game_model_tick(model, RTS_TICK_MS), "initial worker assignment");
+    }
+    // advance the decision clock in isolation to keep the worker stationary
+    mobjlist_t units = P_ListMobjs();
+    for (int check = 0; check <= 11; ++check) {
+        DC_KrustyTurn(ai, &level, 3, units.items, units.count);
+        REQUIRE(P_AiStats(ai, 3)->harvest_orders == (check < 11 ? 1 : 2), "reconsider a blocked vent after eleven stationary checks");
+    }
+    P_FreeMobjList(&units);
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 static int test_campaign_roles(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN02.MAP"};
@@ -519,6 +542,7 @@ int main(void) {
     rc |= test_tactical_restore();
     rc |= test_determinism();
     rc |= test_passive_schedule();
+    rc |= test_blocked_worker();
     rc |= test_campaign_roles();
     rc |= test_map_sweep();
     if (!rc) puts("PASS: skirmish AI builds, attacks, scales AI+ income, honors toggles and alliances");

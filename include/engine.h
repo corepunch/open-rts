@@ -917,6 +917,10 @@ struct gameinfo_s {
      * carrier dies: the game may bail them out (RF) or kill them (WC2). */
     bool (*can_board)(const struct mobj_s *passenger, const struct mobj_s *carrier);
     void (*on_carrier_lost)(struct mobj_s *passenger, struct mobj_s *carrier);
+    /* a game may handle one movement step and choose the travel animation */
+    bool     (*move_step)(struct mobj_s *unit, fixed2_t goal, bool final, bool *travel);
+    /* optional sub-tick presentation shared by picking, overlays and drawing */
+    fixed3_t (*draw_position)(const struct mobj_s *unit);
 };
 
 /* State-machine and presentation fields of an ordinary mobj. */
@@ -1024,6 +1028,9 @@ struct mobj_s {
 };
 
 static inline void P_ClearMove(mobj_t *unit) {
+#ifdef MOBJ_GAME_CLEAR_MOVE
+    MOBJ_GAME_CLEAR_MOVE(unit);
+#endif
     unit->movement.path = (navpath_t){0};
     unit->movement.stuck_tics = unit->movement.replans = 0;
     unit->movement.best_goal_dist = unit->movement.best_leg_dist = 0;

@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "dark-colony.h"
 #include "t_local.h"
 #include "../../games/dark-colony/info.h"
 
@@ -8,6 +9,55 @@ static int troopers(const RtsRenderSnapshot *snapshot) {
         if (snapshot->units[i].owner == 0 && snapshot->units[i].type_id == MT_TROOPER)
             count++;
     return count;
+}
+
+static int expansion(RtsGameModel *model)              {
+    const char *map = "SCENARIO/AEROGEN/AERO01.MAP";
+    if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
+        return 0;
+    }
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = map};
+    RTS_CHECK(rts_game_model_load(model, &config), "AERO01", "load expansion");
+    const int turns[] = {82, 103, 119, 126};
+    const int cells[] = {9, 9, 8, 8, 8, 9, 8, 10};
+    int       count   = 0;
+    int       last    = -1;
+    for (int i = 0; i < 360; ++i) {
+        RTS_CHECK(rts_game_model_tick(model, RTS_TICK_MS), "AERO01", "tick");
+        int turn = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        if (turn == last || turn < 16 || turn > 176) {
+            continue;
+        }
+        last = turn;
+        if (turn == 16) {
+            RTS_CHECK(level.random_index == 86, "AERO01", "ENGEXP passive seats and wildlife");
+        }
+        if (turn == 30) {
+            const mobj_t *worker = DC_Occupant((ivec2_t){119, 90}, false, false);
+            RTS_CHECK(worker && worker->owner == 3 && worker->core.position.y == 23216 * DC_NATIVE_SCALE, "AERO01", "worker displacement in 8.8");
+        }
+        if (turn == 86) {
+            RTS_CHECK(level.player_resources[3][0] == 30, "AERO01", "first payment includes vent income");
+        }
+        for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+            const mobj_t *ship = (const mobj_t *)p;
+            if (p->function != P_MobjThinker || ship->type_id != MT_DROPSHIP || ship->owner) {
+                continue;
+            }
+            int time   = turn < 66 ? 66 - turn : turn < 126 ? 1 : turn == 126 ? 0 : turn - 127;
+            int height = DC_FLIGHT_HEIGHT + 3 * time * time;
+            RTS_CHECK(ship->core.position.z == height * DC_NATIVE_SCALE, "AERO01", "measured vertical trajectory");
+            if (ship->drop.released_count != count) {
+                RTS_CHECK(count < 4 && turn == turns[count], "AERO01", "passenger release turn");
+                ivec2_t cell = {cells[count * 2], cells[count * 2 + 1]};
+                const mobj_t *unit = DC_Occupant(cell, false, false);
+                RTS_CHECK(unit && !unit->owner && unit->type_id == (count ? MT_TROOPER : MT_HUMAN_COMMANDER), "AERO01", "correct passenger and landing cell");
+                ++count;
+            }
+        }
+    }
+    RTS_CHECK(count == 4, "AERO01", "all passengers arrived");
+    return 0;
 }
 
 int main(void) {
@@ -20,7 +70,14 @@ int main(void) {
     RTS_CHECK(rts_game_model_snapshot(model, &snapshot), "dropship", "initial snapshot");
     int initial = troopers(&snapshot);
     bool seen = false, delivered = false, departed = false;
-    int previous_id = -1, previous_state = -1, smooth_ticks = 0;
+    uint32_t previous_id    = 0;
+    int      previous_state = -1;
+    int      smooth_ticks   = 0;
+    int      released       = 0;
+    bool     descended      = false;
+    bool     ascending      = false;
+    fixed_t  previous_z     = 0;
+    const int turns[] = {80, 89, 105, 112, 135};
     fixed2_t previous_position = {0};
     for (int tick = 0; tick < 30 * 120; ++tick) {
         RTS_CHECK(rts_tick(model, &snapshot), "dropship", "tick reinforcement");
@@ -31,12 +88,20 @@ int main(void) {
         for (int i = 0; i < objects.count; ++i) {
             const mobj_t *unit = objects.items[i];
             if (unit->type_id == MT_DROPSHIP) {
-                RTS_CHECK(unit->core.position.z * g_cell_h == 50 * FIXED_ONE,
-                          "dropship", "retain 50 px altitude through every flight/unload state");
+                if (previous_id == unit->id) {
+                    descended |= unit->core.position.z < previous_z;
+                    ascending |= unit->core.position.z > previous_z;
+                }
+                previous_z = unit->core.position.z;
+                if (unit->drop.released_count != released) {
+                    int turn = (int)((int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE));
+                    RTS_CHECK(released < 5 && unit->drop.released_count == released + 1 && turn == turns[released], "dropship", "UK HUMAN01 release turn");
+                    ++released;
+                }
                 fixed2_t position = fixed3_xy(unit->core.position);
                 if (previous_id == unit->id) {
                     int64_t distance2 = fixed2_distance_squared64(position, previous_position);
-                    int64_t step = FIXED_STEP_PER_TIC(unit->speed) + 2; /* two 16.16 units of slack */
+                    int64_t step = DC_SHIP_SPEED * DC_NATIVE_SCALE;
                     RTS_CHECK(distance2 <= step * step, "dropship",
                               "movement never batches multiple tics into an animation step");
                     if (distance2 > 0 && previous_state == unit->core.state_id)
@@ -56,7 +121,8 @@ int main(void) {
     }
     fprintf(stderr, "dropship seen=%d delivered=%d departed=%d troopers=%d -> %d\n",
             seen, delivered, departed, initial, troopers(&snapshot));
-    RTS_CHECK(smooth_ticks > 0, "dropship", "move between animation frame changes");
+    RTS_CHECK(descended && ascending && released == 5 && smooth_ticks > 0, "dropship", "move between animation frame changes");
+    RTS_RUN(expansion(model));
     rts_game_model_destroy(model);
     RTS_CHECK(seen && delivered && departed, "dropship", "deliver all four Troopers and remove ship object");
     return 0;

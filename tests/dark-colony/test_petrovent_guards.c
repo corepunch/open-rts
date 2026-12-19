@@ -19,12 +19,16 @@ int main(void) {
         }
     }
     assert(count == 10);
-    fixed3_t start = guards[0]->core.position;
+    fixed3_t start     = guards[0]->core.position;
+    bool     patrolled = false;
     for (int tic = 0; tic < 60 * RTS_TICRATE; ++tic) {
         assert(rts_game_model_tick(model, RTS_TICK_MS));
         for (int i = 0; i < count; ++i) {
             mobj_t *guard = guards[i];
             fixed2_t position = fixed3_xy(guard->core.position);
+            if (i == 0 && fixed2_distance_squared64(fixed3_xy(start), position) >= fixed_sq64(FIXED_ONE)) {
+                patrolled = true;
+            }
             /* Crowded routes detour beyond the waypoint rectangle. */
             assert(!guard->remove && guard->hp == guard->max_hp);
             ivec2_t cell = fixed2_cell(position);
@@ -35,8 +39,8 @@ int main(void) {
             assert(!guard->attack.target);
         }
     }
-    assert(fixed2_distance_squared64(fixed3_xy(start),
-                                  fixed3_xy(guards[0]->core.position)) > 0);
+    // an exact loop can finish back at the starting cell
+    assert(patrolled);
 
     /* Exercise a whole loop without other guards crowding the shared endpoint. */
     for (int i = 1; i < count; ++i) P_RemoveMobj(guards[i]);

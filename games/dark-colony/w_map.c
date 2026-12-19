@@ -126,10 +126,16 @@ const dc_zones_t *DC_Zones(const level_t *map) {
 
 int  DC_SeatAI(const level_t *map, int owner) {
     const ScenarioFile *scenario = map ? map->native_data : NULL;
-    if (!scenario || owner <= 0 || owner >= DC_PLAYER_COUNT || owner >= scenario->team_count || !scenario->teams[owner].active) {
+    if (!scenario || owner <= 0 || owner >= DC_PLAYER_COUNT || owner >= scenario->team_count) {
         return DC_AI_OFF;
     }
-    return DC_ScriptAI(map, owner, scenario->teams[owner].ai);
+    const ScenarioTeam *seat = &scenario->teams[owner];
+    if (!seat->active) {
+        // EXP ai_tick tests the descriptor even on unused campaign seats.
+        // AERO01 seat 7 consumes a passive draw without commanding an army.
+        return !scenario->skirmish && seat->ai == DC_AI_GUARD ? DC_AI_GUARD : DC_AI_OFF;
+    }
+    return DC_ScriptAI(map, owner, seat->ai);
 }
 
 bool map_has_ai(const level_t *map, int owner) {
@@ -894,6 +900,9 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
     /* Sync_Building initializes city slots separately from mob_set_troop.
      * EXP 0x426caf writes a presence bit into the tower's health slot. */
     u->ability_charge = city_origin ? 0 : DC_INITIAL_CHARGE;
+    if (!city_origin && u->native_type_id < GAMESTAT_UNIT_COUNT) {
+        u->core.angle = (angle_t)dc_gamestat_units[u->native_type_id].values[DC_COLUMN_HEADING] << 24;
+    }
     DC_AssignTeam(u, team);
     if (city_slot == DC_CITY_TOWER && !netgame && !DC_LevelSkirmish(&level)) {
         u->max_hp = 1;

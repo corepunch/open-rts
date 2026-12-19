@@ -1820,6 +1820,10 @@ static void tick_actor(mobj_t *u) {
         u->movement.order_arrived = false;
         moving = false;
     }
+    bool travel = false;
+    if (moving && game_info && game_info->move_step && game_info->move_step(u, move_target, final, &travel)) {
+        moving = false;
+    }
     if (moving) {
         /* Small bends are taken while moving; large ones turn in place first. */
         fixed2_t delta = fixed2_sub(move_target, fixed3_xy(u->core.position));
@@ -1914,6 +1918,7 @@ static void tick_actor(mobj_t *u) {
         }
     }
 
+    moving |= travel;
     if (update_unit_harvest(map, u, dt_ms, game_info)) {
         moving = false;
         u->core.momentum = fixed3_zero();

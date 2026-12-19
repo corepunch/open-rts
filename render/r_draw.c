@@ -870,7 +870,8 @@ static bool unit_screen_rect_for_view(const app_t *app, const level_t *map, cons
                                       const spritesheet_t **sprite_out) {
     if (!app || !unit) return false;
     float sx = 0.0f, sy = 0.0f;
-    R_MapPositionToScreen(app, map, unit->core.position, &sx, &sy);
+    fixed3_t position = game_info && game_info->draw_position ? game_info->draw_position(unit) : unit->core.position;
+    R_MapPositionToScreen(app, map, position, &sx, &sy);
     const spritesheet_t *sprite = unit_sprite_sheet_for_view(unit, fallback_sprite, cache, game_info);
     if (!sprite || !sprite->lumps || sprite->numlumps <= 0) {
         float radius = unit_pick_radius_px(app, unit);
@@ -1222,7 +1223,8 @@ static bool world_actor_visible(const app_t *app, const mobj_t *unit) {
 
 static void draw_unit_overlay(app_t *app, const level_t *map, const mobj_t *unit, const spritecache_t *cache, const gameinfo_t *info, unitoverlaydrawf_t draw) {
     unitoverlaycontext_t ctx = {.app = app, .unit = unit, .cache = cache, .game_info = info};
-    R_MapPositionToScreen(app, map, unit->core.position, &ctx.anchor.x, &ctx.anchor.y);
+    fixed3_t position = info && info->draw_position ? info->draw_position(unit) : unit->core.position;
+    R_MapPositionToScreen(app, map, position, &ctx.anchor.x, &ctx.anchor.y);
     unit_screen_rect_for_view(app, map, unit, NULL, cache, info, 0, NULL, &ctx.bounds, NULL, NULL, NULL, NULL, NULL);
     draw(&ctx);
 }

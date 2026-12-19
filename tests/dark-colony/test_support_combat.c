@@ -75,7 +75,7 @@ static void artifacts(void) {
         }
         DC_TickSupport(i);
     }
-    assert(maktor->remove && enemy->special.distance && air->special.distance);
+    assert(maktor->hp == 0 && maktor->core.state_id == S_MAKT_DIE && enemy->special.distance && air->special.distance);
     for (int i = 81; i <= 260; ++i) {
         DC_TickSupport(i);
     }
@@ -130,7 +130,7 @@ static void artifacts(void) {
     for (int i = 1; i <= 500; ++i) {
         DC_TickSupport(i);
     }
-    assert(base->hp == 600 && hy->remove);
+    assert(base->hp == 600 && !hy->hp && hy->core.state_id == S_HYYK_DIE);
     P_FreeThinkers();
     puts("PASS: five artifact activations, both layers, expiration, recruitment and ricochets");
 }

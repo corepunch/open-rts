@@ -28,7 +28,7 @@ const char *const sprnames[NUM_COUNCIL_SPRITES] = {
     "TROOPER1", "TROOPER2", "TRSC", "TRUK", "TURR", "VCAL", "VCEA", "VENT",
     "VENT2", "WATC", "WEATH", "WINA", "WINB", "WINC", "WIND", "WINE", "WINF",
     "XENO", "YABA", "ZISP", "BURN", "BURN2", "PART2", "PART4", "ROBO", "SAUC2", "SAUC4",
-    "ARTF", "N1", "HAZE",
+    "ARTF", "N1", "HAZE", "SAWS",
     "VATO", "URUR", "PIMP", "SCID", "HORN", "CARR", "CARB", "SNAK", "PIMPTOWR",
 };
 
@@ -42,6 +42,11 @@ static void fire_once(mobj_t *unit) {
 /* sprite, first logical frame, frames, tics per frame, action, next state, group,
  * then TICS(...) where the frames' durations differ. Logical frames are the
  * SPR cell count plus the native FIN frame. */
+// default FIN frame delays at 19 Hz, converted at cumulative boundaries
+static const int16_t fin_cycle[] = {
+    5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5
+};
+
 const state_t states[NUM_DC_STATES] = {
     { 0, 0, 0, -1, NULL, S_NULL, 0, NULL },
     /* ALBU */
@@ -511,14 +516,30 @@ const state_t states[NUM_DC_STATES] = {
     POSE(BEEK_IDLE, BEAC, 66, 1),
     POSE(WATC_IDLE, WATC, 13, 1),
     POSE(CAM_IDLE,  CAMM, 17, 1),
-    POSE(LENS_IDLE, LENS, 23, 1), POSE(LENS_MOVE, LENS,  19, 2),
-    POSE(MAKT_IDLE, MAKT, 20, 1), POSE(MAKT_MOVE, MAKT,  52, 2),
-    POSE(LUNA_IDLE, LUNA, 62, 1), POSE(LUNA_MOVE, LUNA,  21, 2),
-    POSE(HYYK_IDLE, HYYK, 92, 1), POSE(HYYK_MOVE, HYYK,  56, 2),
-    POSE(TEKT_IDLE, TEKT, 49, 1), POSE(TEKT_MOVE, TEKT,   9, 2),
-    POSE(TOXX_IDLE, TOXX,  9, 1), POSE(TOXX_MOVE, TOXX,  21, 2),
-    POSE(PORT_IDLE, PORT,  1, 1), POSE(PORT_MOVE, PORT,  13, 2),
+    [S_LENS_IDLE] = { SPR_LENS,  23,  4, 0, NULL,      S_LENS_IDLE, 1, fin_cycle },
+    [S_LENS_MOVE] = { SPR_LENS,  19,  4, 0, NULL,      S_LENS_MOVE, 2, fin_cycle },
+    [S_MAKT_IDLE] = { SPR_MAKT,  20,  4, 0, NULL,      S_MAKT_IDLE, 1, fin_cycle },
+    [S_MAKT_MOVE] = { SPR_MAKT,  52,  4, 0, NULL,      S_MAKT_MOVE, 2, fin_cycle },
+    [S_LUNA_IDLE] = { SPR_LUNA,  62,  5, 0, NULL,      S_LUNA_IDLE, 1, fin_cycle },
+    [S_LUNA_MOVE] = { SPR_LUNA,  21,  5, 0, NULL,      S_LUNA_MOVE, 2, fin_cycle },
+    [S_HYYK_IDLE] = { SPR_HYYK,  92,  8, 0, NULL,      S_HYYK_IDLE, 1, fin_cycle },
+    [S_HYYK_MOVE] = { SPR_HYYK,  56, 23, 0, NULL,      S_HYYK_MOVE, 2, fin_cycle },
+    [S_TEKT_IDLE] = { SPR_TEKT,  49,  4, 0, NULL,      S_TEKT_IDLE, 1, fin_cycle },
+    [S_TEKT_MOVE] = { SPR_TEKT,   9,  4, 0, NULL,      S_TEKT_MOVE, 2, fin_cycle },
+    [S_TOXX_IDLE] = { SPR_TOXX,   9, 12, 0, A_Look,    S_TOXX_IDLE, 1, fin_cycle },
+    POSE(TOXX_MOVE, TOXX, 21, 2),
+    [S_PORT_IDLE] = { SPR_PORT,   1, 12, 0, A_Look,    S_PORT_IDLE, 1, fin_cycle },
+    POSE(PORT_MOVE, PORT, 13, 2),
 #undef POSE
+    [S_SAUC_MOVE] = { SPR_SAWS, 479,  6, 0, NULL,      S_SAUC_MOVE, 2, fin_cycle },
+    [S_MAKT_DIE]  = { SPR_MAKT, 190, 22, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_LUNA_DIE]  = { SPR_LUNA, 242, 35, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_HYYK_DIE]  = { SPR_HYYK, 196, 42, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_TEKT_DIE]  = { SPR_TEKT, 223, 27, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_TOXX_DIE]  = { SPR_TOXX,  27, 21, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_PORT_DIE]  = { SPR_TOXX,  47, 21, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_TOXX_FIRE] = { SPR_TOXX,  22,  5, 0, fire_once, S_TOXX_IDLE, 3, fin_cycle },
+    [S_PORT_FIRE] = { SPR_PORT,  14,  6, 0, fire_once, S_PORT_IDLE, 3, fin_cycle },
     /* ARTF.FIN POOPSTAND0 borrows cells 10..13 of LEFT.SPR */
     [S_RESEARCH_SITE] = { SPR_ARTF,   0,   4, 0, NULL, S_RESEARCH_SITE, 1, TICS(5,4,5,5) },
     [S_NAPALM]        = { SPR_N1,   100, 111, 4, NULL, S_NAPALM,        1, NULL },
@@ -978,7 +999,16 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     [MT_WATC]            = { .spawnstate = S_WATC_IDLE },
     [MT_CAM]             = { .spawnstate = S_CAM_IDLE },
 #define AIR(id) [MT_##id] = { .spawnstate = S_##id##_IDLE, .seestate = S_##id##_MOVE, .spawnz = 50 * FIXED_ONE / 32 }
-    AIR(AIRD), AIR(SHRI), AIR(LENS), AIR(MAKT), AIR(LUNA), AIR(HYYK), AIR(TEKT), AIR(TOXX), AIR(PORT),
+    AIR(AIRD), AIR(SHRI),
+#define RELIC(id, death, fire) [MT_##id] = { .spawnstate = S_##id##_IDLE, .seestate = S_##id##_MOVE, .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE, .deathstate = death, .missilestate = fire }
+    RELIC(LENS, S_LENS_BURST, S_NULL),
+    RELIC(MAKT, S_MAKT_DIE,   S_NULL),
+    RELIC(LUNA, S_LUNA_DIE,   S_NULL),
+    RELIC(HYYK, S_HYYK_DIE,   S_NULL),
+    RELIC(TEKT, S_TEKT_DIE,   S_NULL),
+    RELIC(TOXX, S_TOXX_DIE,   S_TOXX_FIRE),
+    RELIC(PORT, S_PORT_DIE,   S_PORT_FIRE),
+#undef RELIC
 #undef AIR
     [MT_RESEARCH_SITE] = { .spawnstate = S_RESEARCH_SITE },
     [MT_NAPALM]        = { .spawnstate = S_NAPALM },
