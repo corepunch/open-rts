@@ -179,6 +179,11 @@ semantics.
 - Prefer DC-shaped data structures and procedures over generic abstractions.
 - Derive positions, animation handoffs, frame choices, remaps, intensities, and
   sort order from MAP/SCN/SPR/FIN data or DC.EXE tables.
+- Use `dc-compare --frames ROOT MAP TURNS [REFERENCE]` for native-clock FIN
+  regressions. Pair retail actors by slot, type and position first. Compare
+  the pose and its layer records, including repeated parts. Count unavailable
+  samples separately. Verify rendering against independent captures at the
+  same viewport and turn before making any claim about screen pixels.
 - Do not add hacks keyed by sprite name, building name, mission name, or visual
   coincidence. Find the DC data field or code path that causes the behavior.
 - Treat Dark Colony world coordinates as bottom-up. Remove old top-left or
