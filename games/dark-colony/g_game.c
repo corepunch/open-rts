@@ -714,6 +714,15 @@ int  DC_DirectFactor(const mobj_t *attacker, const mobj_t *victim) {
     return dc_gamestat_mbullet.values[direct_class[type] - 1][armor] * 256 / 100;
 }
 
+/* EXP disconnect 0x429011 gives the lost slot to Krusty. Amounts
+ * reserved in the sidebar have already been deducted in open-rts. */
+static void handoff(int player) {
+    for (int i = 0; i < DC_DEPEND_ROWS; ++i) {
+        level.purchases[player][i].queued  += level.purchases[player][i].selected;
+        level.purchases[player][i].selected = 0;
+    }
+}
+
 void G_InitGame(void) {
     static bool initialized;
     gameinfo = &runtime_info;
@@ -748,10 +757,11 @@ void G_InitGame(void) {
         DC_ConfigureWeapon(actor, gun);
     }
     memcpy(runtime_states, states, sizeof(runtime_states));
-    runtime_info = game_info;
-    runtime_info.states = runtime_states;
-    runtime_info.sound = &dc_soundinfo;
-    runtime_info.draw_fog = dc_draw_fog;
+    runtime_info             = game_info;
+    runtime_info.states      = runtime_states;
+    runtime_info.sound       = &dc_soundinfo;
+    runtime_info.draw_fog    = dc_draw_fog;
+    runtime_info.player_left = handoff;
     initialized = true;
 }
 

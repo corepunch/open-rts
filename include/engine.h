@@ -858,6 +858,8 @@ struct gameinfo_s {
     int null_state;
     StateCoordMode state_coord_mode;
     selectionmarker_t selection_marker;
+    /* optional takeover of a departed network seat at a confirmed checkpoint */
+    void (*player_left)(int player);
     /* Either callback replaces the engine selection and health overlay. */
     unitoverlaydrawf_t draw_underlays; /* Ground marks drawn before all world sprites. */
     unitoverlaydrawf_t draw_overlays; /* Marks drawn after all world sprites. */

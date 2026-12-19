@@ -10,6 +10,13 @@
 uint32_t G_ConsistencyExtra(uint32_t hash) {
 #define HASH(v) hash = G_HashValue(hash, (uint32_t)(v))
     HASH(level.resource_digest);
+    if (netgame && netready) {
+        for (int p = 1; p < doomcom->numplayers; ++p) {
+            if (!D_PlayerIsHuman(p)) {
+                HASH(p);
+            }
+        }
+    }
     for (int p = 0; p < DC_PLAYER_COUNT; ++p) {
         HASH(level.peace[p]);
         HASH(level.alliance_offers[0][p]); HASH(level.alliance_offers[1][p]);

@@ -19,7 +19,7 @@ typedef struct {
 } result_t;
 typedef enum { DIRECT, LOSSY, DUPLICATED, MISMATCH, DESYNC, QUIT, MODEL,
                HOSTED, HOSTED_MAP, HOSTED_LOSSY, HOSTED_MIXED, MENU_HOSTED,
-               SPEED_MISMATCH, RESYNC, RESYNC_LOSSY } testmode_t;
+               SPEED_MISMATCH, RESYNC, RESYNC_LOSSY, HANDOFF } testmode_t;
 #define IS_RESYNC(mode) ((mode) == RESYNC || (mode) == RESYNC_LOSSY)
 #define IS_LOSSY_HOSTED(mode) ((mode) == HOSTED_LOSSY || (mode) == RESYNC_LOSSY)
 
@@ -334,7 +334,7 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
         argv[argc++] = hosts[p];
     }
     argv[argc] = NULL;
-    bool native_map = mode == HOSTED_MAP || mode == HOSTED_MIXED || mode == MENU_HOSTED || IS_RESYNC(mode);
+    bool native_map = mode == HANDOFF || mode == HOSTED_MAP || mode == HOSTED_MIXED || mode == MENU_HOSTED || IS_RESYNC(mode);
     const char *chosen_map = mode == HOSTED_MIXED || mode == MENU_HOSTED || IS_RESYNC(mode) ? "SCENARIO/MPLAYER/D2PLAY01.MAP" :
                                                   "SCENARIO/MPLAYER/J4PLAY01.MAP";
     char map[512];
@@ -402,7 +402,7 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
     } else init_world();
     D_CheckNetGame(G_Consistency() + (mode == MISMATCH && player == 1));
     uint32_t first_production_id = level.next_mobj_id;
-    if (native_map) {
+    if (native_map && mode != HANDOFF) {
         /* A real native base for every slot: queue a Barracks purchase through
          * the same command API as the sidebar, without granting test money. */
         assert(G_BuildOrder(actors[player], actors[player]->type_id == MT_EXCOPOD ? 80 : 41));
@@ -429,6 +429,9 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
         assert(G_QueueTiccmd(&(ticcmd_t){.order=TC_SPEED,.product=130}));
     int end = IS_RESYNC(mode) ? 130 : mode == MISMATCH || mode == SPEED_MISMATCH || mode == DESYNC || mode == MODEL || mode == HOSTED_MAP || mode == MENU_HOSTED ? 90 : TESTTICS;
     if (mode == QUIT && player == 1) end = 40;
+    if (mode == HANDOFF) {
+        end = player == 2 ? 40 : 180;
+    }
     bool trained = false;
     uint64_t deadline = SDL_GetTicks64() + 45000;
     while (gametic < end && !neterror[0] && SDL_GetTicks64() < deadline) {
@@ -490,7 +493,13 @@ static void peer(int player, int players, const struct sockaddr_in *addresses,
         assert(result.failed && gametic == 0);
         assert(strstr(neterror, "speed mismatch") || strstr(neterror, "killed"));
     }
-    if (native_map) {
+    if (mode == HANDOFF && player != 2) {
+        assert(playeringame[0] && playeringame[1] && !playeringame[2]);
+        assert(!D_PlayerIsHuman(2) && D_PlayerIsHuman(1));
+        assert(P_AiStats(rts_game_model_ai(model), 2)->purchases);
+        assert(!P_AiStats(rts_game_model_ai(model), 1)->purchases);
+    }
+    if (native_map && mode != HANDOFF) {
         bool barracks[MAXPLAYERS] = {0};
         bool troops[MAXPLAYERS] = {0};
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -629,6 +638,22 @@ static void network_test(testmode_t mode, int players) {
             assert(!strstr(results[p].error, "resources") && !strstr(results[p].error, "globals"));
         }
         assert(named >= 1);
+    } else if (mode == HANDOFF) {
+        int stayed = 0;
+        for (int p = 1; p < players; ++p) {
+            if (results[p].tics == 40) {
+                continue;
+            }
+            assert(results[p].resyncs == 1 && results[0].resyncs == 1);
+            assert(results[p].tics == 180 && results[0].tics == 180);
+            int from = results[p].resync_tic > results[0].resync_tic ? results[p].resync_tic : results[0].resync_tic;
+            assert(from >= 40 && from < 120);
+            for (int t = from; t < 180; ++t) {
+                assert(results[p].hashes[t] == results[0].hashes[t]);
+            }
+            ++stayed;
+        }
+        assert(stayed == 1);
     } else if (IS_RESYNC(mode)) {
         int from = 0;
         for (int p = 0; p < players; ++p) {
@@ -654,6 +679,11 @@ static void network_test(testmode_t mode, int players) {
 int main(int argc, char **argv) {
     assert(rts_test_net_port());
     assert(SDL_Init(SDL_INIT_TIMER) == 0);
+    if (argc == 2 && !strcmp(argv[1], "--handoff")) {
+        network_test(HANDOFF, 3);
+        SDL_Quit();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--commands")) {
         command_tests();
         SDL_Quit();
@@ -716,6 +746,7 @@ int main(int argc, char **argv) {
     network_test(RESYNC, 2);
     network_test(RESYNC_LOSSY, 2);
     network_test(QUIT, 2);
+    network_test(HANDOFF, 3);
     network_test(MODEL, 2);
     network_test(HOSTED, 4);
     network_test(HOSTED_MAP, 4);

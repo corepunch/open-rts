@@ -9,6 +9,9 @@ static int  dc_ai_level(const level_t *map, int owner)                          
     if ((unsigned)owner >= DC_PLAYER_COUNT || D_PlayerIsHuman(owner)) {
         return AI_LEVEL_NONE;
     }
+    if (netgame && owner < doomcom->numplayers) {
+        return AI_LEVEL_NORMAL;
+    }
     if (!setup) {
         return map_has_ai(map, owner) ? AI_LEVEL_NORMAL : AI_LEVEL_NONE;
     }

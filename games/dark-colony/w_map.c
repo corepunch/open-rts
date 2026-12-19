@@ -213,6 +213,9 @@ bool DC_PlayerActive(int player) {
 
 const char *DC_PlayerName(int player) {
     const dc_skirmish_t *setup = DC_LevelSkirmish(&level);
+    if (netgame && player >= 0 && player < doomcom->numplayers && !D_PlayerIsHuman(player)) {
+        return "AI PLAYER";
+    }
     if (setup && player >= 0 && player < DC_PLAYER_COUNT) {
         if (setup->players[player].type == DC_PLAYER_AI || setup->players[player].type == DC_PLAYER_AI_PLUS) {
             return setup->players[player].type == DC_PLAYER_AI ? "AI PLAYER" : "AI+ PLAYER";
@@ -888,9 +891,14 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
     } else if (type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX) {
         u->native_type_id = (race == DC_RACE_GRAY ? DC_TYPE_GRAY_COMMANDER : DC_TYPE_HUMAN_COMMANDER) + (type - DC_TYPE_HUMAN_COMMANDER) % DC_COMMANDER_RANKS;
     }
-    u->ability_charge = DC_INITIAL_CHARGE; /* DC.EXE 0x419d44: object byte +0x0a. */
+    /* Sync_Building initializes city slots separately from mob_set_troop.
+     * EXP 0x426caf writes a presence bit into the tower's health slot. */
+    u->ability_charge = city_origin ? 0 : DC_INITIAL_CHARGE;
     DC_AssignTeam(u, team);
-    u->hp = health < 0 ? u->max_hp : health;
+    if (city_slot == DC_CITY_TOWER && !netgame && !DC_LevelSkirmish(&level)) {
+        u->max_hp = 1;
+    }
+    u->hp = health < 0 || city_slot == DC_CITY_TOWER ? u->max_hp : health;
     if (mobj_type == MT_RESEARCH_SITE) {
         u->allegiance = ALLEGIANCE_NEUTRAL;
         u->owner      = 0;
