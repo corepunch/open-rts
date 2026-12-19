@@ -10221,3 +10221,194 @@ Version 10 of ORTSDC1 uses the previous producer-reference word for
 the four cursor bytes on ordinary actors. The separate release effect
 keeps its producer reference. Older city signatures are verified using
 their original frame numbers.
+
+## Combat and visibility on the FIN clock (2026-12-19)
+
+The measurements below use the English ENGEXP.EXE SHA-256
+`2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92`.
+Function addresses refer to the symbol-bearing EXP.EXE SHA-256
+`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`.
+Use the 0xdc-byte slot layout above. A world turn is 66 ms. The timer
+for an active row and the number of game ticks until the next movement
+step are independent.
+
+### Confirmed firing and death transitions
+
+* Load_Firing_Animations 0x452ca2 checks the exact FIRE0 and FIREA0
+  through FIREC0 names before filling missing headings. Lock_And_Fire
+  0x41aa8d draws at 0x41abe2 even for a single variant, writes the
+  selected set to +0x14 and calls Probe_Animation 0x4355a3 at 0x41ac45.
+  A missing family falls back to STAND played once. A FIRE14 label by
+  itself cannot enable that family. Vato illustrates this distinction.
+* Probe channel seven of the selected strip for up to eight named
+  launch points. Accumulate the duration of **preceding** FIN rows
+  and convert the offset to (8x, −8y) in native units. SCYTFIREB0
+  refers to SCYTDIE2 at (1,59) on frame index 2. That gives (8,−472)
+  after four turns. The projectile launched on turn 53 has 12 of its
+  16 wait substeps left at the end of that turn, zero on 56, and
+  damages the Reaper on 57. Direct damage at the first firing frame
+  failed this check.
+* Fire_Missile 0x45a878 consumes a phase draw even without weave.
+  Update_Missiles 0x45be0e and tick_missiles 0x45b7cc use four
+  substeps per world turn. The ENGEXP missile list head is at world
+  +0x4690a. The entries at +0x32cc8 have stride 0x28. Entries expose
+  the delay independently of the visible bullet. Check point hits
+  separately from artillery scatter and blast damage.
+* missile_do_damage 0x45ab18 uses the signed post-hit HP in its update
+  of the pending blood byte at +0xc7. When pending + HP is below 255,
+  subtract HP modulo 256, otherwise store 255. A fatal −256 can leave
+  zero pending, while −1900 leaves 108. A positive damage test alone
+  incorrectly consumed the Barrager blood draw on turn 15.
+* start_rotting 0x41ef65 removes occupancy on impact. The slot stays
+  in state 10 for 150 turns. At its next update rot 0x41f11e consumes
+  pending blood before selecting the DIE variant. In the facing rows
+  below, SCID, Barrager and Gorrem die on 4, 14 and 125 and start the
+  death animation on 5, 15 and 126. A finished pose can be hidden
+  before the slot is free. The port exposes zero HP for a dead unit.
+* set_visible_map 0x46704d still visits these dying slots. The sight
+  radius on a normal sweep scales by (150 − counter at +0x46) / 150
+  with a minimum of one for a positive radius. do_object_vision0101
+  0x4647f7 also reads the shooting exposure at +0x10. The top three
+  bits identify the target side and the low five hold the countdown
+  from GAMESTAT column 13. Reveal only the shooter's cell. In the
+  extended battle side two sees (20,44) on turn 420, neither lateral
+  neighbour, and loses the cell by turn 448.
+
+### Guards, movement and production
+
+**Confirmed.** An incoming hit changes HP without issuing a pursuit
+order. object_asleep 0x419ddc compares the saved HP before decrementing
+the delay. The next guard check can therefore precede the sight sweep
+that reveals a distant shooter. The separate reload delay survives a
+target's death. guard_stuff 0x41ce8f calls Acquire_Target_Range 0x44a817
+after a weapon-range miss. The approach radius is 4 for human ground
+troops, 9 after HP loss and 16 for AI. The last ring in the table built
+at 0x4491ba contains only the four axial cells. A human aircraft holds
+position on a miss. A guard approach ends on contact. An explicit attack
+retains its ordered target.
+
+An unarmed mobile tower calls go_to_sleep 0x419d7d with 7 at 0x41d0e0.
+An exit push at +0x35 does not interrupt that sleep. In AERO08 Xenowort
+284 is requested to move on 49, leaves sleep on 53 and first turns on
+54. In the range fixture below the Sy-Demon at (14,90) stays in STAND
+through 39 and turns on 40. Clearing the gate immediately moved it
+16 turns too early.
+
+start_moving_many_squares 0x41d391 caps the flight trace at 32 steps.
+move_many_squares 0x41e070 spends a turn popping the route. Handle_Block
+0x41dc42 can choose the present cell by random displacement. In that case
+the guard can resume immediately. If the terrain correction subsequently
+maps a different request back onto this cell there is still a route
+to pop. AERO07 slot 166 keeps SCYTMOVE14 row 18 on turn 232 and stands
+on 233. Slot 222 stands immediately on 295. Using either timing for both
+cases failed. A pending turn preserves raw +0xa6/+0xa8 until the adjusted
+destination reaches +0x2e/+0x30. Saly in the range fixture requests
+(38,105) on 56 and starts toward (36,103) on 57.
+
+### Krusty
+
+**Confirmed.** ai_tick 0x424da1 visits authored campaign descriptors even
+on inactive seats. AERO08 seat 5 has an allocated Krusty state at team
++0xbc4. Dropping that seat misses two draws on turn 4 and again on 24.
+Passive seats still consume the evaluation draw in ai_player_tick
+0x424c23. Closed skirmish seats have no such campaign descriptor.
+
+* ai_task_run 0x468d78 and general_run 0x478fa0 allocate on the first
+  visit. ai_allocate_found_resources 0x478a46 excludes deployed 41/42
+  in the counting pass but can assign them against a mobile quota.
+  ai_get_type 0x4771ef maps them to class one. A stationary drop link
+  belongs to class eight and can receive an order. On AERO08 turn 4
+  links 185 and 263 receive (69,74) and (99,43). Including every
+  unassigned tower in the purchase total selected a 600-credit unit
+  instead of a 900-credit Xenowort. Sides 3 and 6 each retain 2100.
+* general_run totals task rosters before the handlers unregister prior
+  casualties. In the extended battle the fallen Gorrem still counts
+  on turn 140. The next purchase on 172 produces a Gray on 210.
+  set_troop_at 0x425d55 reuses vacant slots. Visit a reused lower slot
+  before later occupants and retain stable player command IDs.
+* compute_army_strength 0x47a21d uses joined units and the converted
+  MBULLET 8.8 words. Three infantry and two walkers give 58. Three
+  aircraft give 96 with the literal aircraft divisor 50. ai_compute_zones
+  0x477bd9 retains intelligence on rotting slots. KAI +0x1202 indexes
+  sightings by slot. Our own replacement suppresses the obsolete contact
+  even when the previous enemy position is still hidden.
+* krusty_attack_think 0x47a7e9 marks existing advances by group, new
+  claims by zone. In find_a_good_target the first route probe at
+  0x47a423 starts at the candidate itself and the second at 0x47a4ca
+  checks the approach. scout_handle 0x47c0fe walks the list at +0x1faa
+  from the newest assignment. In the range fixture scout 189 takes
+  (123,21) before 155 takes (84,92). Reversing this order preserved
+  the random index while exchanging the destinations.
+
+### Reproduction and limits
+
+Use copies of AERO01 with its existing objects. For the close battle
+append six SCN rows for team 0 at y=44 with types 0,2,4,1,3,109 and
+six rows for team 2 at y=47 with types 8,10,12,9,13,106. The x values
+in both rows are 8,14,20,26,32,38. Finish each record with `-1 0`.
+For the range fixture append these eight records in order to a clean copy.
+
+```text
+8 44 0 0 -1 0
+8 52 12 2 -1 0
+17 44 2 0 -1 0
+17 52 12 2 -1 0
+26 44 4 0 -1 0
+26 52 8 2 -1 0
+31 44 0 0 -1 0
+31 55 11 2 -1 0
+```
+
+In tests that spawn the rows after loading, run the initial visibility
+sweep again. Otherwise the first death occurs on the wrong turn.
+The test uses ordinary map assets and no embedded retail recordings.
+
+```sh
+make PLATFORM=embedded MOVIES=1 dc-compare
+build/dc-compare --frames data/DCOLONY SCENARIO/AEROGEN/AERO01.MAP 3010 > /tmp/aero01.frames
+build/dc-compare --frames data/DCOLONY SCENARIO/AEROGEN/AERO01.MAP 3010 /tmp/aero01.frames
+make build/bin/tests/dark-colony/test_animation
+SDL_VIDEODRIVER=dummy build/bin/tests/dark-colony/test_animation
+```
+
+The frame trace gives turn and random index, then ID, team, type,
+native X/Y/Z, HP, heading, sprite, FIN row, direction, label, sequence,
+phase, timer, mode and hidden flag for each pose. Layer records follow
+in draw order. A dot denotes the current sheet. Replay against the same
+trace checks deterministic selection. To check the original independently,
+decode the FIN records selected by the captured set pointers.
+
+The close battle on turns 2–240 has 2704 paired slot samples, including
+inactive animation modes. With postmortem HP normalized to zero, position,
+HP, heading, phase, timer and mode all match. Comparable layer commands
+also agree. FIRE turns by actor are Trooper 166, Reaper 123, Sarge 163,
+Gray 175, Sy-Demon 96 and Gorrem 52. This gives 775 against the previous
+248. The difference came from both combat and animation selection.
+
+Independent Wine runs used the original executable with the AERO07 and
+AERO08 scenario files in the opening mission slot to isolate initial
+state from prior career progression. The gameplay and sight checks compare
+the random index, balances, active actor multiset, AI destinations and
+grid mask 0xff83fc00. There were zero mismatches on these samples.
+
+| Scene | Turns | AI destinations | Sight cells |
+|---|---:|---:|---:|
+| Extended close battle | 3–1100 | 413 | 15740928 |
+| Range | 3–320 | 366 | 4558848 |
+| Docking | 2–170 | 224 | 2422784 |
+| AERO07 | 2–360 | 155 | 8041600 |
+| AERO08 | 3–420 | 143 | 9363200 |
+
+The original city memory does not write a perv marker for the local
+city. The expanded tower at (66,81) in AERO08 retains elevated sight.
+Dropping the latter exposed a discrepancy at (75,81) on all sweeps from
+turn 16 through 420. The four RGB comparisons above now match 912447
+of 917504 battlefield pixels. The scout-home shot has 226835 matches,
+1383 fewer than the earlier build. The changed pixels lie around the
+aircraft and its shadow. The vent and tower samples still agree completely.
+
+**Unknown.** A separate attempt to start COUN04 in the opening slot
+requested the CD. No retail run of that setup was counted. A successful
+test-player route only establishes reachability. It cannot certify the
+original outcome under identical orders. These measurements do not cover
+arbitrary late-game choices, every effect, the menu or movie presentation.

@@ -614,6 +614,14 @@ plugin-specific behavior.
   Only the original retail programs were launched for observation. ReBuild
   was read as an archive. All commercial data stays outside this repository.
 
+- The supplied English `EXPENG/ENGEXP.EXE` (SHA-256
+  `2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92`)
+  supplied live world turns in Wine. The companion `EXP/EXP.EXE` below
+  supplied symbol addresses. The player-supplied CW animation comparison
+  against 7ffd4f95 provided the AERO01 sample pairs and test formations.
+  Separate captures used the unchanged executable with local scenario copies.
+  See [combat and visibility evidence](docs/DC_EXE_FINDINGS.md#combat-and-visibility-on-the-fin-clock-2026-12-19).
+
 - Local Russian installation `DC.EXE` (SHA-256 `1d626eb67245aafe4f3bdb76f5ae806715db780472b97a3e6458b7a340810161`), its `README.TXT`, and the English Council Wars disc `EXPENG/EXP/EXP.EXE` (`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`).
   The local Ghidra export with Watcom symbols was checked against instructions,
   resource tables, SCN records and TRO/MTG pairs. See

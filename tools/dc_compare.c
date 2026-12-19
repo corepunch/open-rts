@@ -150,9 +150,47 @@ static bool     snapshot(FILE *reference)                                       
     return true;
 }
 
+// include hidden rows and rotting actors. Unlike the gameplay trace,
+// a missing picture and a valid picture with no layers are distinct.
+static bool frames(FILE *reference, int turn, const spritecache_t *cache) {
+    char line[256];
+    snprintf(line, sizeof(line), "tick %d %u\n", turn, level.random_index);
+    if (!emit(reference, line)) {
+        return false;
+    }
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->remove || DC_IsEffect(unit)) {
+            continue;
+        }
+        int                   id    = unit->core.sprite_id;
+        int                   index = unit->core.frame;
+        const char           *stem  = id >= 0 && id < gameinfo->sprite_count ? gameinfo->sprnames[id] : NULL;
+        const spritesheet_t  *sheet = R_StateSprite(cache, gameinfo, id, unit->core.sprite_name);
+        const spriteframe_t  *frame = sheet && index >= 0 && index < sheet->spritedef.numframes ? &sheet->spritedef.spriteframes[index] : NULL;
+        const dc_animation_t *anim  = &unit->anim;
+        int                   row   = sheet ? index - sheet->numlumps : -1;
+        int                   dir   = frame && frame->directions && frame->rotations > 0 ? angle_to_direction(gameinfo->draw_angle(unit), frame->rotations, ANG90, false) : -1;
+        snprintf(line, sizeof(line), "pose %u %u %u %d %d %d %d %u %s %d %d %s %u %u %u %u %d\n", unit->id, unit->team, unit->native_type_id,
+                 unit->core.position.x / DC_NATIVE_SCALE, unit->core.position.y / DC_NATIVE_SCALE, unit->core.position.z / DC_NATIVE_SCALE, unit->hp, unit->core.angle >> 24,
+                 stem ? stem : "-", row, dir, frame && frame->frame_name[0] ? frame->frame_name : "-", anim->sequence, anim->frame, anim->timer, anim->mode, P_MobjIsHidden(unit));
+        if (!emit(reference, line)) {
+            return false;
+        }
+        const spritelayer_t *parts = dir < 0 ? NULL : frame->directions[dir].layers;
+        for (const spritelayer_t *part = parts; part && *part->sprite_name; ++part) {
+            snprintf(line, sizeof(line), "layer %s %u %d %d %u %u %u %u\n", part->sprite_name, part->lump, part->offset.x, part->offset.y, part->remap, part->intensity, part->layer, part->flags);
+            if (!emit(reference, line)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /* compare no-input openings on the native clock. IDs are local to
  * each run. Pair initial actors by owner, type and 8.8 coordinates. */
-static bool     timeline(FILE *reference, int turn, bool detail)                                            {
+static bool timeline(FILE *reference, int turn, bool detail)              {
     char line[256];
     snprintf(line, sizeof(line), "tick %d %d %d\n", turn, level.daylight.tics, level.daylight.phase);
     if (!emit(reference, line)) {
@@ -359,7 +397,7 @@ static bool          retail(FILE *file, RtsGameModel *model, int limit, Capture 
                 const uint32_t mask = UINT32_C(0xff83fc00);
                 for (int i = 0; i < run; ++i, ++cell) {
                     if (((level.sight.cells[cell] ^ bits) & mask) && ++different == 1) {
-                        printf("first sight difference at turn %d cell %d %d\n", turn, cell % level.width, cell / level.width);
+                        printf("first sight difference at turn %d cell %d %d expected %08" PRIx32 " actual %08" PRIx32 "\n", turn, cell % level.width, cell / level.width, bits & mask, level.sight.cells[cell] & mask);
                     }
                 }
             } else if (strncmp(line, "goal ", 5)) {
@@ -437,9 +475,10 @@ int             main(int argc, char **argv) {
     }
     bool measured = argc == 6 && !strcmp(argv[1], "--retail");
     bool detail   = argc > 1 && !strcmp(argv[1], "--detail");
-    bool turns    = measured || detail || (argc > 1 && !strcmp(argv[1], "--turns"));
+    bool sprites  = argc > 1 && !strcmp(argv[1], "--frames");
+    bool turns    = measured || detail || sprites || (argc > 1 && !strcmp(argv[1], "--turns"));
     if ((argc != 5 && argc != 6) || (!measured && !turns && strcmp(argv[1], "--trace"))) {
-        fputs("dc-compare --retail ROOT MAP LAST_TURN RECORDING\ndc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --turns|--detail ROOT MAP TURNS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
+        fputs("dc-compare --retail ROOT MAP LAST_TURN RECORDING\ndc-compare --trace ROOT MAP TICKS [REFERENCE]\ndc-compare --turns|--detail|--frames ROOT MAP TURNS [REFERENCE]\ndc-compare --media AVI_OR_WAV ...\n", stderr);
         return 2;
     }
     char *end   = NULL;
@@ -463,13 +502,18 @@ int             main(int argc, char **argv) {
         rts_game_model_destroy(model);
         return ok ? 0 : 1;
     }
-    ok = ok && (turns ? timeline(reference, 0, detail) : snapshot(reference));
+    spritecache_t *cache = NULL;
+    if (ok && sprites) {
+        cache = calloc(1, sizeof(*cache));
+        ok    = cache && R_InitSprites(options.data_root, &level, NULL, 0, cache);
+    }
+    ok = ok && (sprites ? frames(reference, 0, cache) : turns ? timeline(reference, 0, detail) : snapshot(reference));
     for (int64_t i = 1; ok && i <= limit; ++i) {
         capture.now = 1000000 + (uint64_t)i * 1000000 / RTS_TICRATE;
         ok = rts_game_model_tick(model, RTS_TICK_MS);
         int turn = (int)(i * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE));
         if (ok && (!turns || turn != last)) {
-            ok = turns ? timeline(reference, turn, detail) : snapshot(reference);
+            ok = sprites ? frames(reference, turn, cache) : turns ? timeline(reference, turn, detail) : snapshot(reference);
         }
         last = turn;
     }
@@ -481,6 +525,10 @@ int             main(int argc, char **argv) {
         fclose(reference);
     } else {
         ok = ok && fflush(stdout) == 0;
+    }
+    if (cache) {
+        R_FreeSpriteCache(cache);
+        free(cache);
     }
     rts_game_model_destroy(model);
     return !ok;
