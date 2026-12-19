@@ -38,18 +38,19 @@ static void check_refresh(void) {
     assert(sight(31, 24) & PLAYER);
     assert(!(sight(32, 24) & PLAYER));
     unit->core.position = fixed3_from_fixed2(FIXED2_LIT(25.5, 24.5), 0);
-    P_Ticker();
-    assert(!(sight(32, 24) & PLAYER));
-    P_Ticker();
-    assert(!(sight(32, 24) & PLAYER));
+    while (leveltime < 31) {
+        P_Ticker();
+        assert(!(sight(32, 24) & PLAYER));
+    }
     P_Ticker();
     assert(sight(32, 24) & PLAYER);
     assert(sight(17, 24) == SIGHT_EXPLORED);
     while (leveltime < 64) {
         level.sight.cells[L_Index(&level, 47, 47)] = PLAYER | SIGHT_EXPLORED;
         P_Ticker();
-        assert(!!(sight(47, 47) & PLAYER) == (leveltime % 3 != 0));
-        int clock = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        int clock  = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        int before = (leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        assert(!!(sight(47, 47) & PLAYER) == (clock == before || clock % DC_SIGHT_PERIOD != 0));
         assert(level.player_resources[0][0] == 100 + clock / 16 * 17);
     }
     P_FreeThinkers();

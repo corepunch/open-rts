@@ -1096,8 +1096,16 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
         }
         p->started = 1;
     }
+    /* ordinary blocks run once per eight native ticks. Trip wires
+     * still observe each cell crossing between these scans. */
+    enum { INTERVAL = DC_TRIGGER_PERIOD * WORLD_CLOCK_MS * RTS_TICRATE };
+    uint32_t previous = p->clock / INTERVAL;
     p->clock += dt_ms == RTS_TICK_MS ? 1000u : (uint32_t)dt_ms * RTS_TICRATE;
+    bool           scan = p->clock / INTERVAL != previous;
     const uint8_t *grid = script->grid.bytes;
+    if (!scan && !grid) {
+        return;
+    }
     for (int i = 0; i < ctx.count; ++i) {
         mobj_t *unit = units[i];
         if (unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || (unit->traits & MF_MISSILE)) {
@@ -1131,6 +1139,9 @@ void                   DC_UpdateScript(ScriptState *script, level_t *map, mobj_t
                 run(&ctx, grid[at + 2], hud);
             }
         }
+    }
+    if (!scan) {
+        return;
     }
     ctx.entrant = NULL;
     for (int id = 0; id < TRIGGERS; ++id) {

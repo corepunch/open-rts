@@ -330,10 +330,10 @@ int main(void) {
     CHECK(G_ArmorClass(worker) == DC_ARMOR_EXTRACTOR);
     CHECK(P_Deploy(scout) && !(scout->traits & MF_ATTACK) && scout->special.link == worker->id);
     CHECK(!P_Deploy(rival));
-    DC_TickIncome();
+    DC_TickIncome(DC_EXO_PERIOD);
     CHECK(vent.amount == 4975 && level.player_resources[0][0] == 12 && level.player_resources[1][0] == 12);
     CHECK(P_Deploy(scout) && !worker->special.link && (scout->traits & MF_ATTACK));
-    DC_TickIncome();
+    DC_TickIncome(DC_EXO_PERIOD);
     CHECK(vent.amount == 4950 && level.player_resources[0][0] == 12 && level.player_resources[1][0] == 37);
     CHECK(P_Deploy(rival) && rival->native_type_id == DC_TYPE_GORREM_SIPHON);
     worker->harvest.phase = HARVEST_PHASE_NONE;

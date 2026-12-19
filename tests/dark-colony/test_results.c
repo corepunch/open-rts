@@ -50,7 +50,10 @@ static void wipe(int team, bool by_owner) {
             P_RemoveMobj(unit);
     }
     P_FreeMobjList(&all);
-    for (int tic = 0; tic < 10 && !menuactive; ++tic) rts_game_model_tick(model, RTS_TICK_MS);
+    int scan = (DC_TRIGGER_PERIOD * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000;
+    for (int tic = 0; tic < scan && !menuactive; ++tic) {
+        rts_game_model_tick(model, RTS_TICK_MS);
+    }
 }
 
 static bool starts_with(const char *text, const char *prefix) {

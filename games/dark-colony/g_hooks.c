@@ -171,19 +171,19 @@ void G_ProductionBegin(int elapsed_ms) { (void)elapsed_ms; DC_RunPurchases(); }
 
 const uint32_t *G_AllianceMasks(const level_t *map) { return map->peace; }
 
-void G_ClockBegin(int64_t clock) {
-    DC_TickSupport(clock);
+void G_ClockEnd(int64_t before, int64_t clock) {
+    if (clock == before) {
+        return;
+    }
+    if (!(clock % DC_SIGHT_PERIOD)) {
+        P_UpdateSight();
+    }
     if (!(clock % DC_FAUNA_PERIOD)) {
         DC_TickWildlife(clock == DC_FAUNA_PERIOD);
     }
-}
-
-void G_ClockEnd(int64_t before, int64_t clock) {
-    /* Requested fog refresh: 10 Hz on the unchanged 30 Hz simulation clock. */
-    if ((leveltime + 1) % (RTS_TICRATE / 10) == 0) P_UpdateSight();
-    /* DC.EXE 0x418c52: base income retains its sixteen-native-tic cadence. */
-    if (clock != before && !(clock % DC_EFFECT_PERIOD)) {
-        DC_TickIncome();
+    DC_TickSupport(clock);
+    if (!level.mission) {
+        DC_TickIncome(clock);
     }
 }
 

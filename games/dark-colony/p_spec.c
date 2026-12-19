@@ -171,10 +171,15 @@ static bool siphon(mobj_t *unit) {
     return true;
 }
 
-/* EXP 0x41b86f consumes scaled yield on a common 16-tick boundary.
- * Only a living slot zero can receive the owner's or thief's share. */
-void        DC_TickIncome(void) {
+/* base credits follow the global clock (+0x94c). Venting and aircraft
+ * attrition follow the current day or night (+0x530), including tick zero. */
+void        DC_TickIncome(int64_t clock) {
+    bool exo                   = !(clock % DC_EXO_PERIOD);
+    bool venting               = !((level.daylight.duration ? level.daylight.tics : clock) % DC_EFFECT_PERIOD);
     bool base[DC_PLAYER_COUNT] = {false};
+    if (!exo && !venting) {
+        return;
+    }
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *actor = (mobj_t *)th;
         if (th->function && !actor->remove && actor->hp > 0 && actor->owner < DC_PLAYER_COUNT && (actor->type_id == MT_EXCOPOD || actor->type_id == MT_ALIEN_MINDHIVE)) {
@@ -182,13 +187,31 @@ void        DC_TickIncome(void) {
         }
     }
     for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
-        if (base[owner]) {
+        if (exo && base[owner]) {
             P_AddResource(&level, owner, 0, level.exo_income[owner]);
         }
     }
+    if (!venting) {
+        return;
+    }
+    bool skirmish = netgame || DC_LevelSkirmish(&level);
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *worker = (mobj_t *)th;
-        if (th->function != P_MobjThinker || !mining(worker)) {
+        if (th->function != P_MobjThinker || worker->remove || worker->hp <= 0) {
+            continue;
+        }
+        /* EXP do_unit 0x422b7b and DC 0x418477. Losing the center
+         * drains aircraft directly, without giving an enemy kill. */
+        if (skirmish && worker->team < DC_PLAYER_COUNT && !base[worker->team] && (worker->traits & (MF_FLY | MF_MOBILE | MF_MISSILE)) == (MF_FLY | MF_MOBILE)) {
+            if (worker->hp <= DC_AIRCRAFT_DECAY) {
+                worker->hp = 0;
+                P_RemoveMobj(worker);
+            } else {
+                worker->hp -= DC_AIRCRAFT_DECAY;
+            }
+            continue;
+        }
+        if (!mining(worker)) {
             continue;
         }
         resourcevent_t *vent = &level.resource_vents[worker->harvest.target];
@@ -367,6 +390,7 @@ static void research(mobj_t *site) {
 }
 
 void        DC_TickSupport(int64_t clock) {
+    int64_t phase = level.daylight.duration ? level.daylight.tics : clock;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;
         if (th->function != P_MobjThinker || actor->remove || actor->hp <= 0) {
@@ -408,14 +432,14 @@ void        DC_TickSupport(int64_t clock) {
                 }
             }
         }
-        if (!(clock % DC_EFFECT_PERIOD) && actor->special.confused && !--actor->special.confused && actor->attack.target && P_IsAlly(actor, actor->attack.target)) {
+        if (!(phase % DC_EFFECT_PERIOD) && actor->special.confused && !--actor->special.confused && actor->attack.target && P_IsAlly(actor, actor->attack.target)) {
             actor->attack.target = NULL;
             P_ClearMove(actor);
         }
-        if (!(clock % DC_EFFECT_PERIOD) && actor->special.inspired && !--actor->special.inspired) {
+        if (!(phase % DC_EFFECT_PERIOD) && actor->special.inspired && !--actor->special.inspired) {
             actor->special.factor = 0;
         }
-        if (!(clock % DC_CHARGE_PERIOD) && actor->native_type_id < GAMESTAT_UNIT_COUNT && actor->ability_charge < DC_MAX_CHARGE) {
+        if (!(phase % DC_CHARGE_PERIOD) && actor->native_type_id < GAMESTAT_UNIT_COUNT && actor->ability_charge < DC_MAX_CHARGE) {
             int recharge = dc_gamestat_units[actor->native_type_id].values[DC_COLUMN_RECHARGE];
             int charge   = actor->ability_charge + recharge;
             actor->ability_charge = charge > DC_MAX_CHARGE ? DC_MAX_CHARGE : (uint8_t)charge;

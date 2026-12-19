@@ -9149,3 +9149,31 @@ in this fixture already had zero HP. Exclude effects from troop and
 casualty counts, leaving the reservation for an actual unit intact.
 Run `build/bin/tests/dark-colony/test_skirmish` with dummy SDL drivers
 to exercise both sides of the limit.
+
+### Simulation clocks, visibility and loss of the central module
+
+**Confirmed.** Base 0x418b54 / EXP 0x42345b test the low four bits
+of +0x94c for sight. Base 0x418b72 and EXP 0x42347c test three bits
+for wildlife and regular trigger scans. EXP calls trigger_do at
+0x4234db before the base income branch 0x4235a2. Trip wires dispatch
+on cell entry. The former 10 Hz visibility policy is superseded.
+Keep the renderer's per-frame interpolation independent of these turns.
+
+Base 0x412d7c and EXP 0x41bb1e use +0x530, the elapsed day or night,
+for extraction. The same field gates ability recharge (mask 31) and
+effect durations (mask 15) at base 0x41840c / 0x41843c and EXP
+0x422afa / 0x422b3b. EXP 0x426423 reads the phase offset from SCN.
+58 of the 60 installed missions start off the global 16-tick boundary.
+Base 0x418477–0x4184e3 and EXP 0x422b7b–0x422c3f check modes 1 and 2,
+a missing city slot zero and the aerial type flag for live dynamic
+objects and subtract five HP without awarding a combat kill. Campaigns
+and training do not use this penalty.
+
+**Verified.** D2PLAY01 starts at 225. With its center removed, an
+Osprey previously stayed at 800 HP through phase tick 256. The tests
+now require 795 at 240 and 790 at 256, no damage to ground troops,
+no further damage after rebuilding and a commander charge at 256.
+ALIEN11.TRO block 1 now leaves 800 instead of 803 on the first income
+turn. Run test_exo_income, test_results, test_fog and test_skirmish.
+The old COUN04 test player's timing failed after changing visibility.
+Retest against the complete tactical changes before claiming a new win.

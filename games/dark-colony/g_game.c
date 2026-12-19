@@ -850,6 +850,12 @@ void G_MissionTicker(level_t *map, mobj_t *const *mobjs, int *count,
                      hudtext_t *hud, int dt_ms) {
     if (!map || !map->mission) return;
     update_mission(map, mobjs, count, hud, dt_ms);
+    /* EXP 0x4234db evaluates exomoney before crediting this same turn. */
+    int64_t clock  = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    int64_t before = ((int64_t)leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    if (clock != before) {
+        DC_TickIncome(clock);
+    }
 }
 
 bool G_UpdateProduction(level_t *map, mobj_t *const *units, int *unit_count, int dt_ms) {
