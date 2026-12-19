@@ -121,20 +121,14 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
 // EXP 0x419f11 reserves the next cell before rotation. Keep the 8.8
 // velocity for the whole leg. The remainder carries into the next leg.
 bool    DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
-    if (!level.native_data || !unit->info || unit->native_type_id >= GAMESTAT_UNIT_COUNT || !(unit->traits & MF_MOBILE) || unit->type_id == MT_DROPSHIP) {
+    if (!level.native_data || !unit->info || !(unit->traits & MF_MOBILE) || unit->type_id == MT_DROPSHIP || !DC_Zones(&level)) {
         return false;
     }
-    const int    *row    = dc_gamestat_units[unit->native_type_id].values;
-    int           speed  = row[GAMESTAT_UNIT_SPEED];
-    int           turn   = row[GAMESTAT_UNIT_TURN_SPEED];
+    int           speed  = (unit->speed + DC_SPEED(1) / 2) / DC_SPEED(1);
+    int           turn   = DC_TurnSpeed(unit->native_type_id);
     dc_special_t *state  = &unit->special;
     bool          flight = (unit->traits & MF_FLY) != 0;
-    // keep the shared steering solver for formation slots and obstructed
-    // ground legs. It can round blocked corners and resolve overlapping discs.
-    if (!flight && !state->remaining && (!final || (unit->movement.order_id && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE))) {
-        return false;
-    }
-    if (state->remaining == DC_LOCAL_DETOUR || speed <= 0 || !turn || unit->speed != DC_SPEED(speed)) {
+    if (speed <= 0 || !turn) {
         return false;
     }
     int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
@@ -148,62 +142,56 @@ bool    DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
     if (state->remaining == 1) {
         state->remaining = 0;
         if (final && ivec2_equal(fixed2_cell(at), dest)) {
-            unit->core.position = fixed3_with_xy(unit->core.position, goal);
+            if (flight || unit->harvest.phase != HARVEST_PHASE_NONE) {
+                unit->core.position = fixed3_with_xy(unit->core.position, goal);
+            }
             P_ClearMove(unit);
             unit->movement.order_arrived = true;
         } else {
+            if (!flight) {
+                ++unit->movement.path.current;
+            }
             *travel = true;
         }
         return true;
     }
     if (!state->remaining) {
         ivec2_t cell = fixed2_cell(at);
-        ivec2_t d    = ivec2_sub(dest, cell);
-        int     dx   = (d.x > 0) - (d.x < 0);
-        int     dy   = (d.y > 0) - (d.y < 0);
-        if (!d.x && !d.y) {
-            if (final) {
+        ivec2_t next;
+        if (ivec2_equal(cell, dest)) {
+            if (flight || unit->harvest.phase != HARVEST_PHASE_NONE) {
                 unit->core.position = fixed3_with_xy(unit->core.position, goal);
-                P_ClearMove(unit);
-                unit->movement.order_arrived = true;
             }
+            P_ClearMove(unit);
+            unit->movement.order_arrived = true;
             return true;
         }
-        // path_fly 0x45ea77 writes parents backwards, straight then diagonal.
         if (!flight) {
-            if (abs(d.x) * 2 <= abs(d.y)) {
-                dx = 0;
-            } else if (abs(d.y) * 2 <= abs(d.x)) {
-                dy = 0;
-            }
-        }
-        ivec2_t next = ivec2_add(cell, (ivec2_t){dx, dy});
-        if (!L_Contains(&level, next.x, next.y) || (unsigned)next.x > UINT8_MAX || (unsigned)next.y > UINT8_MAX) {
-            return false;
-        }
-        mobj_t *blocker = DC_Occupant(next, flight, false);
-        if (blocker || DC_ExitReserved(next, flight)) {
-            if (!flight) {
-                state->remaining = DC_LOCAL_DETOUR;
-                return false;
-            }
-            if (!DC_FindClearSpot(next, true, &next)) {
+            if (!DC_NextStep(unit, &next)) {
                 return true;
             }
-            // an unarmed flyer can settle beside a stationary friendly.
-            // A combat approach must keep its target when the pad is busy.
-            if (!(unit->traits & MF_ATTACK) && abs(d.x) <= 1 && abs(d.y) <= 1 && blocker && blocker->owner == unit->owner && !P_HasMoveOrder(blocker) && !unit->attack.target) {
-                unit->movement.goal = fixed2_cell_center(next);
+        } else {
+            // EXP path_fly 0x45ea77 writes parents backwards, straight then diagonal
+            ivec2_t d = ivec2_sub(dest, cell);
+            next = ivec2_add(cell, (ivec2_t){(d.x > 0) - (d.x < 0), (d.y > 0) - (d.y < 0)});
+            mobj_t *blocker = DC_Occupant(next, true, false);
+            if (blocker || DC_ExitReserved(next, true)) {
+                if (!DC_FindClearSpot(next, true, &next)) {
+                    return true;
+                }
+                if (!(unit->traits & MF_ATTACK) && abs(d.x) <= 1 && abs(d.y) <= 1 && blocker && blocker->owner == unit->owner && !P_HasMoveOrder(blocker) && !unit->attack.target) {
+                    unit->movement.goal = fixed2_cell_center(next);
+                }
+                if (ivec2_equal(next, cell)) {
+                    return true;
+                }
             }
-            if (ivec2_equal(next, cell)) {
-                return true;
-            }
+        }
+        if ((unsigned)next.x > UINT8_MAX || (unsigned)next.y > UINT8_MAX) {
+            P_ClearMove(unit);
+            return true;
         }
         fixed2_t center = fixed2_cell_center(next);
-        if (!flight && !P_MapCircleWalkable(&level, P_MobjMoveClass(unit), center, P_MobjRadius(unit), &at)) {
-            state->remaining = DC_LOCAL_DETOUR;
-            return false;
-        }
         int x = (center.x - at.x) / DC_NATIVE_SCALE;
         int y = (center.y - at.y) / DC_NATIVE_SCALE;
         state->heading   = DC_Heading(x, y);
@@ -212,29 +200,12 @@ bool    DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
         state->cell_x    = next.x;
         state->cell_y    = next.y;
     }
-    if (unit->harvest.phase == HARVEST_PHASE_TO_MINE && (unsigned)unit->harvest.target < (unsigned)level.resource_vent_count) {
-        const resourcevent_t *vent = &level.resource_vents[unit->harvest.target];
-        if (ivec2_equal(DC_OccupiedPosition(unit), vent->cell) && P_VentYields(vent)) {
-            if (!unit->harvest.timer_ms) {
-                unit->harvest.timer_ms = DC_ATTACH_TICKS * WORLD_CLOCK_MS;
-            }
-            if (unit->harvest.timer_ms > WORLD_CLOCK_MS) {
-                unit->harvest.timer_ms -= WORLD_CLOCK_MS;
-            }
-        }
-    }
     if (!DC_Pivot(unit, state->heading, turn) || state->remaining == 1) {
         return true;
     }
     ivec2_t  dir   = DC_Direction(state->heading);
     fixed2_t shift = {dir.x * speed / 2048 * DC_NATIVE_SCALE, dir.y * speed / 2048 * DC_NATIVE_SCALE};
     fixed2_t next  = fixed2_add(at, shift);
-    if (!flight && !P_MapCircleWalkable(&level, P_MobjMoveClass(unit), next, P_MobjRadius(unit), &at)) {
-        // retain the local detour until a fresh route replaces it, or the two
-        // steering modes can turn in opposite directions at a narrow corner
-        state->remaining = DC_LOCAL_DETOUR;
-        return false;
-    }
     unit->core.position = fixed3_with_xy(unit->core.position, next);
     unit->core.momentum = fixed3_from_fixed2(shift, 0);
     --state->remaining;

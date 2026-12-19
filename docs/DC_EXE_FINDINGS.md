@@ -9734,3 +9734,51 @@ uses two alignment bytes before the field masks. A vent reuses the
 site timer, since the two actor roles are disjoint. Both fields are
 initialized on migration. Verified by saving at tick 200 with caddb09f,
 loading in v8 and advancing to 230 on HUMAN02, AERO01 and COUN04.
+
+### Restored cell routing, gates and site timers
+
+**Confirmed and reproduced.** The path evidence under “Native path
+search and group movement” applies again. Six Troopers commanded to
+(20.5,20.5) on D2PLAY01 were assigned six different goals by the
+common formation solver. The order handler at DC 0x41bdd0 supplies one
+goal. Each ground unit now owns up to 32 reverse-search steps in its
+existing navpath. The PTH and search scratch belong to the loaded level.
+Stamp and bucket links have no effect on a subsequent search. Keep the
+remaining points, reservation and wait state in saves and checksums.
+
+Reuse the directional costs from the earlier path implementation at
+09291a4b. The local search marks occupied cells once before the search
+and allows 256 pops. Repeatedly querying the entire thinker list per
+neighbour made long campaigns especially expensive. EXP Handle_Block
+0x41dc42 and Muddle_To 0x41d8c4 distinguish an occupied tail from a
+blocked route. A failed detour may push an allied blocker and requests
+a four-turn sleep at 0x41e051. EXP We_Got_Pushed 0x41a8f8 uses
+find_a_clear_spot 0x41a2b1. Direction, inverse polar, polar and preferred
+offset tables are at 0x49ec70, 0x49ecb0, 0x49ecd0 and 0x49ecf0.
+The city sends direction zero at 0x41cc26. Preserve active work,
+patrol and attack orders when trying to yield. Exact attack-mode
+displacement and the full sleep stack remain **partial**.
+
+AERO01 slot 155 reserves (22,89) before crossing the boundary. Its
+first moved position on turn 8 is (5529,22912). Slots 189 and 190
+start from the measured release headings. The gate becomes available
+on reservation, which brings the seven hostile releases to turns 23,
+50, 64, 115, 127, 179 and 191. No mission-specific delay is used.
+The additional CW units now consume column 1 of their expansion table.
+Vato and Urur turn by 25, SCID by 10. Separate the 66 ms decision
+clock from draw interpolation. Only sample stalls on world turns,
+excluding the separate movement-state pop at 0x41a185. Retain the
+travel bound, test completion, occupied cells and recurring stops.
+
+**Mining.** EXP vent_check 0x41b4ab tracks the current ground occupant.
+The countdown starts on reservation and belongs to the vent. Before
+this change, three fresh D2PLAY01 wells tested with an idle worker, a
+move and a harvest order retained 30000, 30000 and 29955 after 208
+engine ticks. Support the first two approaches and retain elapsed
+docking time across substitution without an empty turn. On AERO01
+slot 160 becomes type 48 at turn 82 and side 3 reaches 30 credits at
+86. Entry into the empty state resets the counter. This special state
+also works on vent thinkers with zero hit points.
+
+Exercise test_dropship, test_corner_movement, test_bottleneck_movement,
+test_multiplayer_units, test_skirmish and test_vent_states.

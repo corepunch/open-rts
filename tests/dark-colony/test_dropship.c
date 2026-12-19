@@ -22,27 +22,39 @@ static int expansion(RtsGameModel *model)              {
     const int cells[] = {9, 9, 8, 8, 8, 9, 8, 10};
     int       count   = 0;
     int       last    = -1;
-    for (int i = 0; i < 360; ++i) {
+    for (int i = 0; i < 390; ++i) {
         RTS_CHECK(rts_game_model_tick(model, RTS_TICK_MS), "AERO01", "tick");
         int turn = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-        if (turn == last || turn < 16 || turn > 176) {
+        if (turn == last || turn < 8 || turn > 191) {
             continue;
         }
         last = turn;
+        if (turn == 8) {
+            const mobj_t *scout = DC_Occupant((ivec2_t){22, 89}, false, false);
+            RTS_CHECK(scout && scout->team == 2 && scout->special.slot == 155, "AERO01", "the scout reserves its next cell before translation");
+            RTS_CHECK(scout->core.position.x == 5529 * DC_NATIVE_SCALE && scout->core.position.y == 22912 * DC_NATIVE_SCALE, "AERO01", "first 8.8 step on the native route");
+            RTS_CHECK(ivec2_equal(fixed2_cell(scout->movement.goal), (ivec2_t){89, 39}), "AERO01", "recorded recon destination");
+        }
         if (turn == 16) {
             RTS_CHECK(level.random_index == 86, "AERO01", "ENGEXP passive seats and wildlife");
         }
-        if (turn == 23 || turn == 50) {
-            bool       gray = turn == 50;
-            ivec2_t    gate = gray ? (ivec2_t){12, 84} : (ivec2_t){14, 90};
-            const mobj_t *u = DC_Occupant(gate, false, false);
-            RTS_CHECK(u && u->owner == 2 && u->type_id == (gray ? MT_GREY : MT_SY_DEMON), "AERO01", "first two hostile releases");
+        if (turn == 23 || turn == 50 || turn == 64 || turn == 115 || turn == 127 || turn == 179 || turn == 191) {
+            bool          gray = turn == 50 || turn == 115 || turn == 179;
+            ivec2_t       gate = gray ? (ivec2_t){12, 84} : (ivec2_t){14, 90};
+            const mobj_t *u    = DC_Occupant(gate, false, false);
+            RTS_CHECK(u && u->owner == 2 && u->type_id == (gray ? MT_GREY : MT_SY_DEMON), "AERO01", "hostile releases through the third pair of queues");
             RTS_CHECK((u->core.angle >> 24) == (gray ? 216 : 32), "AERO01", "GAMESTAT release heading");
-            RTS_CHECK(level.random_index == (gray ? 171 : 107), "AERO01", "guard check on birth turn");
+            if (turn <= 50) {
+                RTS_CHECK(level.random_index == (gray ? 171 : 107), "AERO01", "guard check on birth turn");
+            }
         }
         if (turn == 30) {
             const mobj_t *worker = DC_Occupant((ivec2_t){119, 90}, false, false);
             RTS_CHECK(worker && worker->owner == 3 && worker->core.position.y == 23216 * DC_NATIVE_SCALE, "AERO01", "worker displacement in 8.8");
+        }
+        if (turn == 82) {
+            const mobj_t *worker = DC_Occupant((ivec2_t){119, 89}, false, false);
+            RTS_CHECK(worker && worker->native_type_id == DC_TYPE_BROZAAR_DEPLOYED, "AERO01", "site deploys Brozaar on the recorded turn");
         }
         if (turn == 86) {
             RTS_CHECK(level.player_resources[3][0] == 30, "AERO01", "first payment includes vent income");

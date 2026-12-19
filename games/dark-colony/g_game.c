@@ -820,6 +820,7 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
         P_FreeLevel(out);
         return false;
     }
+    runtime_info.cell_route = DC_Zones(out) ? DC_PlanRoute : NULL;
     DC_InitAlliances(out);
     char root[1024];
     snprintf(root, sizeof(root), "%s", path);

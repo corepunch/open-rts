@@ -6,7 +6,7 @@
 #include <stdio.h>
 
 /* Retail Bottlenecks (J2PLAY05): a trooper group crosses the map around a
- * ridge with the shared A* planner. The shortest eight-connected walk from the
+ * ridge with individual PTH routes. The shortest eight-connected walk from the
  * spawn block to the goal is about 113 cells; smoothing and crowding add little. */
 enum { TROOPERS = 12, MAX_TICS = 6000, MAX_TRAVEL_CELLS = 150 };
 
@@ -38,13 +38,17 @@ int main(void) {
     P_MoveUnitsAt(&level, units, TROOPERS, goal);
     for (int i = 0; i < TROOPERS; ++i)
         assert(P_HasMoveOrder(units[i]) &&
-               fixed2_distance_squared64(units[i]->movement.goal, goal) <= fixed_sq64(3 * FIXED_ONE));
+               fixed2_equal(units[i]->movement.goal, goal));
 
     fixed_t traveled[TROOPERS] = {0};
     int stalled[TROOPERS] = {0}, active[TROOPERS] = {0}, arrived = 0, tic;
     fixed3_t before[TROOPERS];
     for (tic = 0; tic < MAX_TICS && arrived < TROOPERS; ++tic) {
-        for (int i = 0; i < TROOPERS; ++i) before[i] = units[i]->core.position;
+        bool completing[TROOPERS];
+        for (int i = 0; i < TROOPERS; ++i) {
+            before[i]     = units[i]->core.position;
+            completing[i] = units[i]->special.remaining == 1;
+        }
         P_Ticker();
         arrived = 0;
         for (int i = 0; i < TROOPERS; ++i) {
@@ -52,8 +56,10 @@ int main(void) {
             fixed3_t delta = fixed3_planar_displacement(before[i], u->core.position);
             traveled[i] += fixed2_length(fixed3_xy(delta));
             if (u->movement.order_arrived) { ++arrived; continue; }
-            ++active[i];
-            stalled[i] += !delta.x && !delta.y;
+            if (leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) != (leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE)) {
+                ++active[i];
+                stalled[i] += !delta.x && !delta.y && !completing[i];
+            }
         }
     }
     if (arrived != TROOPERS) {
