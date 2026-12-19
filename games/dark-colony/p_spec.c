@@ -399,6 +399,17 @@ void        DC_TickSupport(int64_t clock) {
         if (actor->remove || actor->type_id == MT_DROPSHIP) {
             continue;
         }
+        /* EXP guard_stuff calls vent_check at 0x41cf99. A single stop
+         * on a deposit gives way to mining once the worker arrives. */
+        if ((actor->traits & MF_HARVESTER) && actor->waypoints.count == 1 && actor->harvest.phase == HARVEST_PHASE_NONE && !actor->capturable && ivec2_equal(DC_OccupiedPosition(actor), actor->waypoints.points[0])) {
+            for (int i = 0; i < level.resource_vent_count; ++i) {
+                const resourcevent_t *vent = &level.resource_vents[i];
+                if (ivec2_equal(vent->cell, actor->waypoints.points[0]) && P_VentYields(vent) && P_HarvestUnitTo(&level, actor, vent->attachment)) {
+                    actor->waypoints = (waypoints_t){0};
+                    break;
+                }
+            }
+        }
         if (!(clock % DC_EFFECT_PERIOD) && actor->special.confused && !--actor->special.confused && actor->attack.target && P_IsAlly(actor, actor->attack.target)) {
             actor->attack.target = NULL;
             P_ClearMove(actor);
