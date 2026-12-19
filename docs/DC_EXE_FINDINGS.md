@@ -9395,3 +9395,29 @@ All 80 native tests, 80 sanitizer tests and 19 network checks passed.
 The comparison of the other eight modules covered 275 tests with
 identical exit status before and after, including 20 pre-existing
 nonzero results.
+
+## Gameplay comparisons and corrections (2026-12-19)
+
+Addresses below refer to the English Council Wars EXP.EXE
+(9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9).
+The live samples are from UK DC.EXE and ENGEXP.EXE identified above.
+A test of open-rts or a static instruction check alone does not establish
+identical play on a running original.
+
+### Firestorm, Xenowort and LunaTek
+
+EXP make_upgrade 0x4276d8 stores tiers per type and owner. Lock_And_Fire
+0x41ab79 selects the corresponding weapon. DEPEND rows 71–74 and 37–40
+use deployed types 41 and 42. The SCN table at 0x425017 instead uses
+carrier types 1 and 9 for the initial troop rows. Keep these separate.
+The nine sets of DEPEND research rows and WEAPSTAT 34–36 and 40–42 agree.
+The tower projectile damage is 100/125/150. Defense factors are 256/204/170.
+Before correction, two D2PLAY01 purchases per tier spent 2000 then 4000
+per side but the shots stayed at 100 and an incoming 187 stayed at 187.
+The results now include 149 and 124 after armor. Use test_alien_production
+for all 48 purchases and test_support_combat for all 36 combat combinations.
+
+EXP tick_missiles 0x45b9d5 reads the shooter's +0xd0 at collision time.
+The old engine allowed targeting a friendly unit under LunaTek but rejected
+the shot using the projectile's own empty status. Check a bolt in flight
+with and without the effect in test_projectiles.

@@ -885,8 +885,10 @@ mobj_t *P_SpawnMissile(mobj_t *source, mobj_t *target, uint16_t type) {
     missile->allegiance = source->allegiance;
     missile->missile.damage = missile_info->damage;
 #ifdef RTS_MODULE_DARK_COLONY
+    if (source->info && type == source->info->attack.projectile_type) {
+        missile->missile.damage = weapon_damage(source, &source->info->attack);
+    }
     if (type == MT_SCOUT_BOMB && DC_WeaponLevel(source)) {
-        missile->missile.damage += 25 * DC_WeaponLevel(source);
         missile->traits |= MF_RENDERABLE;
         P_SetMobjState(missile, S_SPIKE_BULLET1);
     }

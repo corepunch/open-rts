@@ -65,6 +65,20 @@ int main(void) {
     CHECK(!projectile());
     P_FreeThinkers();
 
+    // LunaTek is tested at impact, including shots already in flight
+    source = spawn(MT_XENO_TOWER, 10, 10, 0);
+    target = spawn(MT_TROOPER,    13, 10, 0);
+    for (int confused = 0; confused < 2; ++confused) {
+        mobj_t *shot = P_SpawnMissile(source, target, MT_XENO_BOLT);
+        assert(shot);
+        source->special.confused = confused;
+        for (int tic = 0; tic < 100 && !shot->remove && (shot->traits & MF_MISSILE); ++tic) {
+            P_MobjThinker(shot);
+        }
+        CHECK(confused ? target->hp < 800 : target->hp == 800);
+    }
+    P_FreeThinkers();
+
     source = spawn(MT_TROOPER,10,10,0);
     target = spawn(MT_TROOPER,20,10,1);
     source->traits |= MF_ATTACK;
