@@ -107,6 +107,7 @@ static int parse_dark_colony_int_list(const char *token, int *out, int max_count
 
 static void scenario_destroy(ScenarioFile *scenario) {
     if (!scenario) return;
+    free(scenario->zones.search);
     W_FreeFile(&scenario->zones.file);
     free(scenario->objects);
     memset(scenario, 0, sizeof(*scenario));
@@ -636,6 +637,9 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
     replace_extension(path, sizeof(path), map.path, ".SCN");
     bool loaded = scenario_load(path, scenario, &out->resource_digest);
     scenario->zones.file = pth;
+    if (pth.bytes && !DC_InitPaths(&scenario->zones, count)) {
+        goto fail;
+    }
     if (loaded) {
         scenario->skirmish = DC_TakeSkirmish(map_path, &scenario->setup);
         if (scenario->skirmish && !apply_skirmish(scenario, out)) goto fail;

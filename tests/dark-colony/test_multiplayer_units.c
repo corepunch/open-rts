@@ -36,7 +36,11 @@ static void check_sarge(app_t *app, const spritecache_t *cache,
     netactive = false;
     for (int tic = 0; tic < 450 && !sarge->movement.order_arrived; ++tic) P_Ticker();
     assert(sarge->movement.order_arrived);
-    assert(fixed2_distance_squared64(fixed3_xy(sarge->core.position), goal) < FIXED_LIT_64(0.01));
+    // 8.8 movement keeps the projected remainder on the last diagonal.
+    assert(ivec2_equal(DC_OccupiedPosition(sarge), fixed2_cell(goal)));
+    fixed2_t delta = fixed2_sub(fixed3_xy(sarge->core.position), goal);
+    fixed_t  step  = sarge->speed * WORLD_CLOCK_MS / 1000;
+    assert(abs(delta.x) <= step && abs(delta.y) <= step);
     assert(!L_IsWalkable(&level, 68, 76)); /* Escape never edits terrain. */
     assert(!P_CheckPosition(&level, sarge, start));
     assert(!P_TryMove(sarge, fixed3_from_fixed2(start, 0))); /* Cannot re-enter. */

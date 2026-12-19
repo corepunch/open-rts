@@ -436,11 +436,45 @@ void        G_UnitProduced(mobj_t *unit, const mobj_t *producer)       {
     idle_guard(unit);
 }
 
+// EXP 0x41b4ab samples the ground layer including a reserved approach.
+// A replacement inherits the elapsed time until the site is empty.
+static void dock_worker(mobj_t *actor)                                {
+    int index = actor->resource_vent_index;
+    if ((unsigned)index >= (unsigned)level.resource_vent_count) {
+        return;
+    }
+    const resourcevent_t *vent   = &level.resource_vents[index];
+    mobj_t               *worker = DC_Occupant(vent->cell, false, false);
+    if (!worker || !(worker->traits & MF_HARVESTER) || worker->capturable || !P_VentYields(vent)) {
+        actor->special.dock_ticks = 0;
+        return;
+    }
+    if (worker->harvest.phase == HARVEST_PHASE_NONE && (!P_HasMoveOrder(worker) || ivec2_equal(fixed2_cell(worker->movement.goal), vent->cell)) && worker->waypoints.count <= 1) {
+        worker->harvest.target        = index;
+        worker->harvest.resource_type = vent->resource_type;
+        worker->harvest.phase         = HARVEST_PHASE_TO_MINE;
+        worker->waypoints             = (waypoints_t){0};
+    }
+    if (worker->harvest.target != index) {
+        actor->special.dock_ticks = 0;
+        return;
+    }
+    if (actor->special.dock_ticks < DC_ATTACH_TICKS) {
+        ++actor->special.dock_ticks;
+    }
+    if (worker->harvest.phase != HARVEST_PHASE_MINING) {
+        worker->harvest.timer_ms = (DC_ATTACH_TICKS - actor->special.dock_ticks) * WORLD_CLOCK_MS;
+    }
+    if (actor->special.dock_ticks == DC_ATTACH_TICKS) {
+        worker->native_type_id = worker->type_id == MT_SLUG ? DC_TYPE_BROZAAR_DEPLOYED : DC_TYPE_EXPLOITER_DEPLOYED;
+    }
+}
+
 void        DC_TickSupport(int64_t clock)                             {
     int64_t phase = level.daylight.duration ? level.daylight.tics : clock;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;
-        if (th->function != P_MobjThinker || actor->remove || actor->hp <= 0) {
+        if (th->function != P_MobjThinker || actor->remove || (actor->hp <= 0 && actor->type_id != MT_VENT)) {
             continue;
         }
         if (actor->type_id == MT_DROPSHIP) {
@@ -460,6 +494,10 @@ void        DC_TickSupport(int64_t clock)                             {
             }
             continue;
         }
+        if (actor->type_id == MT_VENT) {
+            dock_worker(actor);
+            continue;
+        }
         if (actor->type_id == MT_RESEARCH_SITE) {
             research(actor);
             continue;
@@ -475,17 +513,6 @@ void        DC_TickSupport(int64_t clock)                             {
         }
         if (actor->remove) {
             continue;
-        }
-        /* EXP guard_stuff calls vent_check at 0x41cf99. A single stop
-         * on a deposit gives way to mining once the worker arrives. */
-        if ((actor->traits & MF_HARVESTER) && actor->waypoints.count == 1 && actor->harvest.phase == HARVEST_PHASE_NONE && !actor->capturable && ivec2_equal(DC_OccupiedPosition(actor), actor->waypoints.points[0])) {
-            for (int i = 0; i < level.resource_vent_count; ++i) {
-                const resourcevent_t *vent = &level.resource_vents[i];
-                if (ivec2_equal(vent->cell, actor->waypoints.points[0]) && P_VentYields(vent) && P_HarvestUnitTo(&level, actor, vent->attachment)) {
-                    actor->waypoints = (waypoints_t){0};
-                    break;
-                }
-            }
         }
         if (!(phase % DC_EFFECT_PERIOD) && actor->special.confused && !--actor->special.confused && actor->attack.target && P_IsAlly(actor, actor->attack.target)) {
             actor->attack.target = NULL;

@@ -86,25 +86,17 @@ bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
     if (!map->native_data) {
         return false;
     }
-    /* EXP vent_check at 0x41b720 resets the countdown away from
-     * the worker. The timer belongs to the current docking order. */
+    // vent_check owns the countdown and signals completion on a world turn
     if (unit->harvest.phase == HARVEST_PHASE_TURNING) {
         if (!P_VentYields(vent)) {
             unit->harvest.phase    = HARVEST_PHASE_NONE;
             unit->harvest.target   = -1;
             unit->harvest.timer_ms = 0;
-            return true;
-        }
-        if (!unit->harvest.timer_ms) {
+        } else if (!unit->harvest.timer_ms) {
             unit->harvest.timer_ms = DC_ATTACH_TICKS * WORLD_CLOCK_MS;
             if (unit->type_id == MT_EXPLOITER) {
                 unit->core.angle = dc_direction_to_angle(DC_DOCK_DIRECTION);
             }
-        }
-        int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-        int64_t clock  = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-        if (before != clock) {
-            unit->harvest.timer_ms -= WORLD_CLOCK_MS;
         }
         return true;
     }
@@ -115,6 +107,7 @@ bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
         unit->harvest.target   = -1;
         unit->harvest.phase    = HARVEST_PHASE_NONE;
         unit->harvest.timer_ms = 0;
+        unit->native_type_id   = unit->info->native_type_id;
         P_DamageMobj(unit, NULL, DC_VENT_DAMAGE);
         if (!unit->remove && unit->hp > 0) {
             P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
@@ -188,6 +181,9 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
     }
     for (int i = 0; i < count; ++i) {
         mobj_t *unit = units[i];
+        if ((unit->traits & MF_HARVESTER) && unit->harvest.phase == HARVEST_PHASE_MINING && (cmd->order == TC_MOVE || cmd->order == TC_ORDER || cmd->order == TC_HARVEST || cmd->order == TC_STOP || cmd->order == TC_WAYPOINT || cmd->order == TC_PATH)) {
+            unit->native_type_id = unit->info->native_type_id;
+        }
         if (unit->type_id != MT_DROPSHIP && unit->special.bombard) {
             unit->special.bombard = false;
             unit->special.ground  = (fixed2_t){0};
@@ -199,15 +195,64 @@ void G_FreeLevelData(level_t *map) { DC_FreeWeapons(map); }
 
 const uint32_t *G_AllianceMasks(const level_t *map) { return map->peace; }
 
+bool DC_DynamicSlot(const mobj_t *unit)        {
+    return unit->thinker.function == P_MobjThinker && !unit->remove && unit->type_id != MT_DROPSHIP && !DC_IsEffect(unit) && (unit->type_id < MT_EXCOPOD || unit->type_id > MT_ALIEN_RSCHIVE) && unit->type_id != MT_CITY_TOWER && unit->type_id != MT_PIMPTOWR;
+}
+
+// EXP 0x4234d3 runs the wildlife orders before the mobile slot scan.
+void G_ClockBegin(int64_t clock)               {
+    if (!(clock % DC_FAUNA_PERIOD)) {
+        DC_TickWildlife(clock == DC_FAUNA_PERIOD);
+    }
+    if (!level.native_data) {
+        return;
+    }
+    // set_troop_at 0x425d55 reuses the last vacant mobile slot. Keep
+    // external IDs unchanged for command references and saved targets.
+    bool       used[MAX_OBJECTS] = {0};
+    int        end               = DYNAMIC_OBJECT_FIRST;
+    thinker_t *pending           = NULL;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (!DC_DynamicSlot(unit)) {
+            continue;
+        }
+        unsigned slot = unit->special.slot;
+        if (slot >= DYNAMIC_OBJECT_FIRST && slot < MAX_OBJECTS && !used[slot]) {
+            used[slot] = true;
+            if ((int)slot >= end) {
+                end = (int)slot + 1;
+            }
+        } else {
+            unit->special.slot = 0;
+            if (!pending) {
+                pending = p;
+            }
+        }
+    }
+    int free_slot = end - 1;
+    for (thinker_t *p = pending; p && p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (!DC_DynamicSlot(unit) || unit->special.slot) {
+            continue;
+        }
+        while (free_slot >= DYNAMIC_OBJECT_FIRST && used[free_slot]) {
+            --free_slot;
+        }
+        if (free_slot >= DYNAMIC_OBJECT_FIRST) {
+            unit->special.slot = (uint16_t)free_slot--;
+        } else if (end < MAX_OBJECTS) {
+            unit->special.slot = (uint16_t)end++;
+        }
+    }
+}
+
 void G_ClockEnd(int64_t before, int64_t clock) {
     if (clock == before) {
         return;
     }
     if (!(clock % DC_SIGHT_PERIOD)) {
         P_UpdateSight();
-    }
-    if (!(clock % DC_FAUNA_PERIOD)) {
-        DC_TickWildlife(clock == DC_FAUNA_PERIOD);
     }
     DC_TickSupport(clock);
     if (!level.mission) {

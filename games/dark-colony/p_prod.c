@@ -441,10 +441,8 @@ static bool     clear_gate(const mobj_t *producer, ivec2_t cell, bool air)      
         return L_Contains(&level, cell.x, cell.y) && (air || L_IsWalkable(&level, cell.x, cell.y));
     }
     if (unit->owner == producer->owner && (unit->traits & MF_MOBILE) && !P_HasMoveOrder(unit) && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE) {
-        ivec2_t free_cell;
-        if (DC_FindClearSpot(cell, air, &free_cell)) {
-            P_MoveUnitTo(&level, unit, fixed2_cell_center(free_cell));
-        }
+        // EXP 0x41cc26 sends direction zero to the occupant
+        DC_Yield(unit, 0);
     }
     return false;
 }

@@ -47,7 +47,9 @@ enum {
 };
 
 typedef struct {
-    blob_t  file;
+    blob_t              file;
+    struct dc_search_s *search;
+
     uint8_t x[DC_ZONES];
     uint8_t y[DC_ZONES];
     uint8_t links[DC_ZONES];
@@ -123,6 +125,11 @@ bool           DC_InitialDependency(int team, int row);
 bool           DC_BasePosition(int team, fixed3_t *out);
 mobj_t        *DC_MissileHit(const mobj_t *shot);
 irect_t        DC_OccupiedBounds(const mobj_t *unit);
+bool           DC_InitPaths(dc_zones_t *zones, size_t count);
+bool           DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal);
+bool           DC_NextStep(mobj_t *unit, ivec2_t *cell);
+bool           DC_Yield(mobj_t *unit, int direction);
+int            DC_TurnSpeed(unsigned type);
 bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel);
 bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out);
 bool           DC_ExitReserved(ivec2_t cell, bool airborne);
@@ -137,9 +144,9 @@ uint8_t        DC_Heading(int x, int y);
 bool           DC_Pivot(mobj_t *unit, uint8_t goal, int speed);
 void           DC_TickDropship(mobj_t *ship);
 int            DC_SeatAI(const level_t *map, int owner);
+bool           DC_DynamicSlot(const mobj_t *unit);
 bool           DC_IsEffect(const mobj_t *unit);
 bool           DC_TroopLimitReached(int owner);
-int            DC_TurnSpeed(unsigned type);
 void           DC_UnhandledType(const char *source, int type, ivec2_t cell);
 uint16_t       DC_ActorType(const mobj_t *unit, int type);
 uint16_t       DC_ScenarioActor(int type, int race);

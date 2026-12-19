@@ -170,6 +170,28 @@ int main(void) {
     tick(1);
     assert(active(vent) && !P_MobjIsHidden(vent));
 
+    // an ordinary move onto the vent starts docking. Replace the first
+    // worker without an empty turn, then leave the site empty for a turn.
+    tick(3);
+    assert(!vent->special.dock_ticks);
+    fixed3_t at = fixed3_from_fixed2(resource->attachment, 0);
+    exploiter = P_SpawnMobj(at, MT_EXPLOITER);
+    assert(exploiter);
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_MOVE, .count = 1, .units = {exploiter->id}, .position = at});
+    tick(42);
+    int partial = vent->special.dock_ticks;
+    assert(partial > 0 && partial < DC_ATTACH_TICKS);
+    P_RemoveMobj(exploiter);
+    mobj_t *replacement = P_SpawnMobj(at, MT_SLUG);
+    assert(replacement);
+    tick(3);
+    assert(vent->special.dock_ticks > partial && replacement->harvest.target == vent->resource_vent_index);
+    tick(2 * (DC_ATTACH_TICKS - partial));
+    assert(replacement->native_type_id == DC_TYPE_BROZAAR_DEPLOYED && replacement->harvest.phase == HARVEST_PHASE_MINING);
+    P_RemoveMobj(replacement);
+    tick(3);
+    assert(!vent->special.dock_ticks);
+
     check_harvester_attachment(MT_EXPLOITER, S_EXPL_DEPLOY1, S_EXPL_WORK1, resource, vent);
     check_harvester_attachment(MT_SLUG, S_SLUG_DEPLOY1, S_SLUG_WORK1, resource, vent);
 
