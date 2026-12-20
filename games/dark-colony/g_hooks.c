@@ -262,6 +262,7 @@ void            G_ClockBegin(int64_t clock)               {
     if (!level.native_data) {
         return;
     }
+    DC_TickConstruction(clock);
     // set_troop_at 0x425d55 reuses the last vacant mobile slot. Keep
     // external IDs unchanged for command references and saved targets.
     bool       used[MAX_OBJECTS] = {0};

@@ -2,7 +2,8 @@
 #define OPEN_RTS_GAMES_DARK_COLONY_MOBJ_DATA_H
 
 enum { DROPSHIP_MAX_PAYLOAD_TYPES = 5 };
-enum { DC_SHIP_LEGACY, DC_SHIP_DESCEND, DC_SHIP_TURN, DC_SHIP_MOVE, DC_SHIP_ALIGN, DC_SHIP_UNLOAD, DC_SHIP_ASCEND };
+enum { DC_SHIP_LEGACY, DC_SHIP_DESCEND, DC_SHIP_TURN, DC_SHIP_MOVE, DC_SHIP_ALIGN, DC_SHIP_UNLOAD, DC_SHIP_ASCEND, DC_SHIP_BUILD_IN, DC_SHIP_BUILD_OUT };
+enum { DC_BUILD_IDLE, DC_BUILD_WAITING, DC_BUILD_APPROACH, DC_BUILD_INSTALL, DC_BUILD_DEPART, DC_BUILD_DIRECT };
 typedef struct { int type; int count; } DropshipPayload;
 
 typedef struct {
@@ -54,7 +55,13 @@ typedef struct {
         struct {
             uint8_t  blood_wait;
             uint8_t  blood_pending;
-            uint16_t transition;
+            union {
+                uint16_t transition;
+                struct {
+                    uint8_t build_stage;
+                    uint8_t build_turns;
+                };
+            };
             uint16_t active_x;
             uint16_t active_y;
         };

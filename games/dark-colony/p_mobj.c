@@ -344,6 +344,20 @@ void           DC_TickDropship(mobj_t *ship)                                    
     if (drop->stage == DC_SHIP_LEGACY) {
         return;
     }
+    if (drop->stage == DC_SHIP_BUILD_IN || drop->stage == DC_SHIP_BUILD_OUT) {
+        bool depart = drop->stage == DC_SHIP_BUILD_OUT;
+        if (drop->steps >= DC_SHIP_TURNS + !depart) {
+            P_RemoveMobj(ship);
+            return;
+        }
+        int base = ship->native_type_id == DC_TYPE_SAUCER ? 1412 : 900;
+        int time = depart ? drop->steps : DC_SHIP_TURNS - drop->steps;
+        if (depart || time) {
+            ship->core.position.z = (base + 3 * time * time) * DC_NATIVE_SCALE;
+        }
+        ++drop->steps;
+        return;
+    }
     if (drop->stage == DC_SHIP_ASCEND) {
         if (drop->vertical == DC_SHIP_TURNS) {
             A_DC_Arrive(ship);
@@ -389,6 +403,38 @@ void           DC_TickDropship(mobj_t *ship)                                    
     A_DC_Drop(ship);
 }
 
+static mobj_t *launch_ship(int team, fixed2_t start)                                                         {
+    mobj_t *ship = P_SpawnMobj(fixed3_from_fixed2(start, 0), MT_DROPSHIP);
+    if (!ship) {
+        return NULL;
+    }
+    bool saucer = DC_PlayerRace(team) == DC_RACE_GRAY;
+    // the recipient owns the manifest. The ship is a neutral object.
+    DC_AssignTeam(ship, team);
+    ship->team           = DC_TEAM_NEUTRAL;
+    ship->allegiance     = ALLEGIANCE_NEUTRAL;
+    ship->native_type_id = saucer ? DC_TYPE_SAUCER : DC_TYPE_DROPSHIP;
+    ship->traits         = MF_RENDERABLE | MF_FLY | MF_NOBLOCKMAP;
+    ship->core.angle     = (angle_t)dc_gamestat_units[ship->native_type_id].values[DC_COLUMN_HEADING] << 24;
+    P_SetMobjState(ship, saucer ? S_SAUC_MOVE : S_DROP_MOVE1);
+    return ship;
+}
+
+// EXP city_get_drop_offset 0x45f101 and start_do_approach 0x4219f1.
+// the city has a dedicated vertical transport independent of landings.
+void           DC_BuildShip(const mobj_t *unit, int slot, bool depart)                                        {
+    static const int8_t offset[DC_CITY_MODULE_COUNT] = {17, -32, 32, 22, 31};
+    fixed2_t start = fixed3_xy(unit->core.position);
+    start.y += offset[slot] * 8 * DC_NATIVE_SCALE;
+    mobj_t *ship = launch_ship(unit->team, start);
+    if (ship) {
+        ship->drop.stage = depart ? DC_SHIP_BUILD_OUT : DC_SHIP_BUILD_IN;
+        if (!depart) {
+            S_ActorSound(ship, SE_ACTIVE);
+        }
+    }
+}
+
 mobj_t        *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload *payload, int payload_count) {
     if (!payload || payload_count <= 0 || payload_count > DROPSHIP_MAX_PAYLOAD_TYPES || (unsigned)team >= DC_PLAYER_COUNT || !L_Contains(&level, origin.x, origin.y)) {
         return NULL;
@@ -402,31 +448,22 @@ mobj_t        *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload 
     int active = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *other = (const mobj_t *)th;
-        if (th->function == P_MobjThinker && !other->remove && other->type_id == MT_DROPSHIP && other->owner == team && ++active >= DC_SHIP_LIMIT) {
+        if (th->function == P_MobjThinker && !other->remove && other->type_id == MT_DROPSHIP && other->owner == team && other->drop.stage <= DC_SHIP_ASCEND && ++active >= DC_SHIP_LIMIT) {
             return NULL;
         }
     }
     int     dx    = P_DC_Random() & 1 ? 1 : -1;
     int     dy    = P_DC_Random() & 1 ? 1 : -1;
     ivec2_t start = ivec2_add(origin, (ivec2_t){dx, dy});
-    mobj_t *ship  = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center(start), 0), MT_DROPSHIP);
+    mobj_t *ship  = launch_ship(team, fixed2_cell_center(start));
     if (!ship) {
         return NULL;
     }
-    bool saucer = DC_PlayerRace(team) == DC_RACE_GRAY;
-    // the recipient owns the manifest. The ship is a neutral object.
-    DC_AssignTeam(ship, team);
-    ship->team           = DC_TEAM_NEUTRAL;
-    ship->allegiance     = ALLEGIANCE_NEUTRAL;
-    ship->native_type_id = saucer ? DC_TYPE_SAUCER : DC_TYPE_DROPSHIP;
-    ship->traits         = MF_RENDERABLE | MF_FLY | MF_NOBLOCKMAP;
-    ship->drop           = (dc_drop_t){.origin = origin, .payload_count = payload_count, .vertical = DC_SHIP_TURNS};
+    ship->drop = (dc_drop_t){.origin = origin, .payload_count = payload_count, .vertical = DC_SHIP_TURNS};
     memcpy(ship->drop.payload, payload, (size_t)payload_count * sizeof(*payload));
-    ship->core.angle      = (angle_t)dc_gamestat_units[ship->native_type_id].values[DC_COLUMN_HEADING] << 24;
     ship->core.position.z = ship_height(ship);
     approach(ship, fixed2_cell_center(origin));
     ship->drop.stage = DC_SHIP_DESCEND;
-    P_SetMobjState(ship, saucer ? S_SAUC_MOVE : S_DROP_MOVE1);
     S_ActorSound(ship, SE_ACTIVE);
     return ship;
 }

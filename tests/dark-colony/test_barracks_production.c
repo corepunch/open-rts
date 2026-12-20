@@ -242,9 +242,11 @@ int main(void) {
         assert(build_click(ui, &app, objects, &click));
         P_FreeMobjList(&objects);
         assert(level.player_resources[0][0] == money - modules[i].cost);
-        for (int tic = 0; tic < 300 && states[module->core.state_id].group == 6; ++tic) {
-            if (tic == 50 && modules[i].image)
+        // the next module waits for departure before its own approach
+        for (int tic = 0; tic < 13 * RTS_TICRATE && states[module->core.state_id].group == 6; ++tic) {
+            if (tic == 225 && modules[i].image) {
                 screenshot(&app, surface, &tiles, cache, modules[i].image);
+            }
             assert(rts_tick(model, NULL));
         }
         assert(states[module->core.state_id].group == 1);

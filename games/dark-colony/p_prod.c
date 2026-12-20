@@ -179,25 +179,26 @@ int G_ModelBuildingFrameForProduct(const StaticProductDefinition *product) {
     return 0; /* All DC buildings initialize through mobjinfo[].spawnstate. */
 }
 
-int G_ModelBuildingStateForProduct(const gameinfo_t *game_info,
-                                  const StaticProductDefinition *product) {
-    if (!game_info || !game_info->states || !game_info->sprnames || !product) return -1;
+int G_ModelBuildingStateForProduct(const gameinfo_t *game_info, const StaticProductDefinition *product) {
+    if (!game_info || !game_info->states || !game_info->sprnames || !product) {
+        return -1;
+    }
     switch (product->product_type) {
-    case 16: return S_EXCOPOD_BUILD1;
-    case 17: return S_BRRKPOD_BUILD1;
-    case 18: return S_ROBOPOD_BUILD1;
-    case 19: return S_ROBOPOD2_BUILD1;
-    case 20: return S_SCNCPOD_BUILD1;
-    case 21: return S_SCNCPOD2_BUILD1;
-    case 22: return S_RSCHPOD_BUILD1;
-    case 28: return S_BIOHIV_BUILD1;
-    case 29: return S_WARHIVE_BUILD1;
-    case 30: return S_BRDRHIV_BUILD1;
-    case 31: return S_BRDRHIV2_BUILD1;
-    case 32: return S_MINDHIV_BUILD1;
-    case 33: return S_MNDHIV2_BUILD1;
-    case 34: return S_RSCHIV_BUILD1;
-    default: return -1;
+    case DC_TYPE_EXO_CENTER:       return S_EXCOPOD_BUILD1;
+    case DC_TYPE_BARRACKS:         return S_BRRKPOD_BUILD1;
+    case DC_TYPE_ROBOT_FACTORY:    return S_ROBOPOD_BUILD1;
+    case DC_TYPE_ROBOT_FACTORY_2:  return S_ROBOPOD2_BUILD1;
+    case DC_TYPE_SCIENCE_POD:      return S_SCNCPOD_BUILD1;
+    case DC_TYPE_SCIENCE_POD_2:    return S_SCNCPOD2_BUILD1;
+    case DC_TYPE_RESEARCH_BAY:     return S_RSCHPOD_BUILD1;
+    case DC_TYPE_MIND_HIVE:        return S_BIOHIV_BUILD1;
+    case DC_TYPE_WAR_FOLD:         return S_WARHIVE_BUILD1;
+    case DC_TYPE_GENE_SAC:         return S_BRDRHIV_BUILD1;
+    case DC_TYPE_GENE_SAC_2:       return S_BRDRHIV2_BUILD1;
+    case DC_TYPE_BREED_POD:        return S_MINDHIV_BUILD1;
+    case DC_TYPE_BREED_POD_2:      return S_MNDHIV2_BUILD1;
+    case DC_TYPE_NEUR_HIVE:        return S_RSCHIV_BUILD1;
+    default:                       return -1;
     }
 }
 
@@ -283,12 +284,10 @@ bool DC_ProductActorMatches(int actor, int required) {
 }
 
 static bool dc_unit_is_ready(const mobj_t *unit, int owner) {
-    if (!unit || P_MobjIsHidden(unit) || unit->owner != owner || unit->remove || unit->hp <= 0)
+    if (!unit || P_MobjIsHidden(unit) || unit->owner != owner || unit->remove || unit->hp <= 0) {
         return false;
-    if (gameinfo && gameinfo->states && unit->core.state_id >= 0 &&
-        unit->core.state_id < gameinfo->state_count &&
-        gameinfo->states[unit->core.state_id].group == 6) return false;
-    return true;
+    }
+    return !gameinfo || !gameinfo->states || (unsigned)unit->core.state_id >= (unsigned)gameinfo->state_count || gameinfo->states[unit->core.state_id].group != DC_GROUP_BUILD;
 }
 
 const StaticProductDefinition *DC_PrerequisiteProduct(int row_id) { return product_by_row_id(row_id); }
@@ -565,18 +564,24 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
 
 /* ── interactive production simulation (raw mobj_t arrays, not RtsGameModel) ── */
 
-/* all city modules share the authored FIN origin, including a new base */
-static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDefinition *product, uint16_t actor_id) {
-    int slot;
+int         DC_ModuleSlot(int actor_id)                                                                               {
     switch (actor_id) {
-    case MT_EXCOPOD:         case MT_ALIEN_MINDHIVE:  slot = DC_CITY_CENTER;   break;
-    case MT_BRRKPOD:         case MT_ALIEN_WARHIVE:   slot = DC_CITY_BARRACKS; break;
+    case MT_EXCOPOD:         case MT_ALIEN_MINDHIVE:  return DC_CITY_CENTER;
+    case MT_BRRKPOD:         case MT_ALIEN_WARHIVE:   return DC_CITY_BARRACKS;
     case MT_ROBOPOD:         case MT_ROBOPOD2:
-    case MT_ALIEN_BRDRHIVE:  case MT_ALIEN_BRDRHIVE2: slot = DC_CITY_FACTORY;  break;
+    case MT_ALIEN_BRDRHIVE:  case MT_ALIEN_BRDRHIVE2: return DC_CITY_FACTORY;
     case MT_SCNCPOD:         case MT_SCNCPOD2:
-    case MT_ALIEN_MINDHIVE2: case MT_ALIEN_MINDHIVE3: slot = DC_CITY_SCIENCE;  break;
-    case MT_RSCHPOD:         case MT_ALIEN_RSCHIVE:   slot = DC_CITY_RESEARCH; break;
-    default: return false;
+    case MT_ALIEN_MINDHIVE2: case MT_ALIEN_MINDHIVE3: return DC_CITY_SCIENCE;
+    case MT_RSCHPOD:         case MT_ALIEN_RSCHIVE:   return DC_CITY_RESEARCH;
+    default:                                          return -1;
+    }
+}
+
+// all city modules share the authored FIN origin, including a new base
+static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDefinition *product, uint16_t actor_id) {
+    int slot = DC_ModuleSlot(actor_id);
+    if (slot < 0) {
+        return false;
     }
     mobj_t *previous = NULL;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -607,11 +612,17 @@ static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDe
     int state = G_ModelBuildingStateForProduct(gameinfo, product);
     if (state > 0) {
         P_SetMobjState(building, state);
+        DC_StartConstruction(building);
     }
     if (previous) {
         // Sync_Building only resets the queue when creating an empty slot.
         building->production = previous->production;
         previous->production = NULL;
+        memcpy(building->special.seen_city, previous->special.seen_city, sizeof(building->special.seen_city));
+        if (previous->special.build_stage == DC_BUILD_DEPART && building->special.build_stage == DC_BUILD_WAITING) {
+            building->special.build_stage = DC_BUILD_DEPART;
+            building->special.build_turns = previous->special.build_turns;
+        }
         P_RemoveMobj(previous);
     }
     return true;

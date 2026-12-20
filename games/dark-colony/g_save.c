@@ -58,7 +58,18 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     }
     if (unit->type_id == MT_DROPSHIP) {
         const dc_drop_t *drop = &unit->drop;
-        return drop->stage <= DC_SHIP_ASCEND && drop->vertical <= DC_SHIP_TURNS && (unsigned)drop->payload_count <= DROPSHIP_MAX_PAYLOAD_TYPES && (unsigned)drop->payload_index <= (unsigned)drop->payload_count && drop->released_count >= 0 && drop->released_count <= DROPSHIP_MAX_PAYLOAD_TYPES * UINT8_MAX;
+        return drop->stage <= DC_SHIP_BUILD_OUT && drop->vertical <= DC_SHIP_TURNS && (unsigned)drop->payload_count <= DROPSHIP_MAX_PAYLOAD_TYPES && (unsigned)drop->payload_index <= (unsigned)drop->payload_count && drop->released_count >= 0 && drop->released_count <= DROPSHIP_MAX_PAYLOAD_TYPES * UINT8_MAX;
+    }
+    if (DC_ModuleSlot(unit->type_id) >= 0 && unit->special.build_stage) {
+        int stage = unit->special.build_stage;
+        int turns = unit->special.build_turns;
+        if (stage > DC_BUILD_DIRECT || turns > DC_SHIP_TURNS + 1 || (turns != 0) != (stage == DC_BUILD_APPROACH || stage == DC_BUILD_DEPART) || (unsigned)unit->core.state_id >= NUM_DC_STATES) {
+            return false;
+        }
+        const state_t *state = &states[unit->core.state_id];
+        if (stage != DC_BUILD_DEPART && (state->group != DC_GROUP_BUILD || (unsigned)unit->core.state_frame >= (unsigned)state->count)) {
+            return false;
+        }
     }
     if (unit->special.slot >= MAX_OBJECTS) {
         return false;

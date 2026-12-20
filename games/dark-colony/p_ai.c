@@ -127,7 +127,15 @@ void        DC_KrustyPurchase(AiContext *ctx, level_t *map, int owner, const int
                 continue;
             }
             id = choice;
-        } else if (dc_ai_owned(owner, id) >= goal->count || dc_ai_can_purchase(map, owner, id) == AI_BUY_BLOCKED) {
+        } else if (dc_ai_owned(owner, id) >= goal->count) {
+            // is_building 0x47735a waits for the module to finish. A
+            // paid foundation satisfies the ownership check only.
+            const StaticProductDefinition *product = G_ModelProductByUIId(NULL, id);
+            if (product && product->product_class == RTS_PRODUCT_BUILDING && !DC_PrerequisiteMet(owner, product->row_id)) {
+                return;
+            }
+            continue;
+        } else if (dc_ai_can_purchase(map, owner, id) == AI_BUY_BLOCKED) {
             continue;
         }
         if (id >= 0 && dc_ai_can_purchase(map, owner, id) == AI_BUY_OK && dc_ai_purchase(map, owner, id)) {
