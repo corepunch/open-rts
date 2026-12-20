@@ -63,6 +63,18 @@ static uint32_t city_sight(const mobj_t *unit)                                  
     return viewers;
 }
 
+bool            DC_TargetVisible(const mobj_t *unit, const mobj_t *target)                                      {
+    if (!level.native_data || !level.sight.cells || unit->team >= DC_PLAYER_COUNT || (target->traits & MF_CLOAKED)) {
+        return P_VisibleTo(unit, target);
+    }
+    uint32_t mask = level.sight.allies[unit->team];
+    if (city(target->type_id)) {
+        return (city_sight(target) & mask) != 0;
+    }
+    ivec2_t at = DC_OccupiedPosition(target);
+    return L_Contains(&level, at.x, at.y) && (level.sight.cells[L_Index(&level, at.x, at.y)] & mask);
+}
+
 static bool     visible(const mobj_t *unit, bool in_sight)                                                      {
     if (city(unit->type_id)) {
         return (city_sight(unit) & level.sight.allies[consoleplayer]) != 0;

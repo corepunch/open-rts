@@ -48,8 +48,8 @@ static const int16_t fin_cycle[] = {
     5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5
 };
 
-// the native guard fires on lock. Other users of the same art, such
-// as commanders, still take their shot on the firing frame.
+// the native guard fires on lock. Only the fallback ticker fires on
+// the shared infantry frame.
 static void infantry_fire(mobj_t *unit) {
     if (DC_CanLook(unit)) {
         A_Attack(unit);
@@ -128,7 +128,7 @@ const state_t states[NUM_DC_STATES] = {
     [S_BEON_STND] = { SPR_BEON, 26, 1, -1, NULL, S_BEON_STND, 1, NULL },
     /* ENGI */
     [S_ENGI_STND] = { SPR_ENGI, 29, 1, -1, NULL, S_ENGI_STND, 1, NULL },
-    [S_ENGI_DEPLOY1] = { SPR_ENGI, 87, 33, 0, NULL, S_ENGI_DEPLOYED, 5, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4) },
+    [S_ENGI_DEPLOY1] = { SPR_ENGI, 87, 33, 0, DC_ShowAnimation, S_ENGI_DEPLOYED, DC_GROUP_DEPLOY, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4) },
     [S_ENGI_DEPLOYED] = { SPR_ENGI, 119, 1, 0, A_Deploy, S_NULL, 5, NULL },
     [S_HMINE_STND1] = { SPR_ENGI, 85, 2, 4, NULL, S_HMINE_STND1, 1, NULL },
     [S_HMINE_ATTACK] = { SPR_ENGI, 85, 1, 0, A_Attack, S_HMINE_STND1, 3, NULL },
@@ -340,7 +340,7 @@ const state_t states[NUM_DC_STATES] = {
     [S_SLOM_STND1] = { SPR_SLOM, 50, 1, 4, A_Look, S_SLOM_STND1, 1, NULL },
     [S_SLOM_RUN1] = { SPR_SLOM, 66, 2, 10, A_Chase, S_SLOM_RUN1, 2, NULL },
     [S_SLOM_DIE1] = { SPR_SLOM, 132, 12, 0, NULL, S_NULL, 4, TICS(4,4,4,4,4,4,4,4,4,4,4,59) },
-    [S_SLOM_DEPLOY1] = { SPR_SLOM, 90, 21, 0, NULL, S_SLOM_DEPLOYED, 5, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4) },
+    [S_SLOM_DEPLOY1] = { SPR_SLOM, 90, 21, 0, DC_ShowAnimation, S_SLOM_DEPLOYED, DC_GROUP_DEPLOY, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4) },
     [S_SLOM_DEPLOYED] = { SPR_SLOM, 110, 1, 0, A_Deploy, S_NULL, 5, NULL },
     /* ZISP */
     [S_ZISP_STND1] = { SPR_ZISP, 72, 4, 4, A_Look, S_ZISP_STND1, 1, NULL },
@@ -453,7 +453,7 @@ const state_t states[NUM_DC_STATES] = {
     [S_TBLOODF0_237] = { SPR_TURR, 297, 5, 4, NULL, S_NULL, 0, NULL },
     [S_TURR_BULLET1] = { SPR_TURR, 173, 6, 4, NULL, S_TURR_BULLET1, 0, NULL },
     [S_TURR_RUN1] = { SPR_TURR, 76, 2, 4, NULL, S_TURR_RUN1, 2, NULL },
-    [S_TURR_DEPLOY1] = { SPR_TURR, 92, 17, 0, NULL, S_TURR_DEPLOYED, 5, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4) },
+    [S_TURR_DEPLOY1] = { SPR_TURR, 92, 17, 0, DC_ShowAnimation, S_TURR_DEPLOYED, DC_GROUP_DEPLOY, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4) },
     [S_TURR_DEPLOYED] = { SPR_TURR, 108, 1, 0, A_Deploy, S_NULL, 5, NULL },
     [S_T_STND1] = { SPR_TURR, 141, 2, 4, NULL, S_T_STND1, 1, NULL },
     [S_T_ATTACK] = { SPR_TURR, 141, 1, 0, A_Attack, S_T_STND1, 3, NULL },
@@ -509,7 +509,7 @@ const state_t states[NUM_DC_STATES] = {
     [S_XENO_RUN1] = { SPR_XENO, 130, 10, 4, A_Chase, S_XENO_RUN1, 2, NULL },
     [S_XENO_DIE1] = { SPR_XENO, 234, 8, 0, NULL, S_NULL, 4, TICS(6,6,6,6,6,59,60,59) },
     [S_XENO_BULLET1] = { SPR_XENO, 320, 6, 4, NULL, S_XENO_BULLET1, 0, NULL },
-    [S_XENO_DEPLOY1] = { SPR_XENO, 264, 12, 4, NULL, S_XENO_DEPLOYED, 5, NULL },
+    [S_XENO_DEPLOY1] = { SPR_XENO, 264, 12, 4, DC_ShowAnimation, S_XENO_DEPLOYED, DC_GROUP_DEPLOY, NULL },
     [S_XENO_DEPLOYED] = { SPR_XENO, 275, 1, 0, A_Deploy, S_NULL, 5, NULL },
     [S_XDEPLOY_STND1] = { SPR_XENO, 288, 2, 4, NULL, S_XDEPLOY_STND1, 1, NULL },
     [S_XDEPLOY_ATTACK] = { SPR_XENO, 289, 1, 0, A_Attack, S_XDEPLOY_STND1, 3, NULL },
@@ -824,7 +824,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     { // MT_BEACON
         .spawnstate = S_BEAC_STAND1,
         .spawnhealth = 800,
-        .flags = MF_RENDERABLE|MF_NOBLOCKMAP,
+        .flags = MF_RENDERABLE,
     },
     { // MT_EXCOPOD
         .doomednum = 16,

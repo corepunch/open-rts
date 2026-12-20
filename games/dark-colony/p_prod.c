@@ -287,7 +287,7 @@ static bool dc_unit_is_ready(const mobj_t *unit, int owner) {
     if (!unit || P_MobjIsHidden(unit) || unit->owner != owner || unit->remove || unit->hp <= 0) {
         return false;
     }
-    return !gameinfo || !gameinfo->states || (unsigned)unit->core.state_id >= (unsigned)gameinfo->state_count || gameinfo->states[unit->core.state_id].group != DC_GROUP_BUILD;
+    return unit->special.build_stage == DC_BUILD_UPGRADE || !gameinfo || !gameinfo->states || (unsigned)unit->core.state_id >= (unsigned)gameinfo->state_count || gameinfo->states[unit->core.state_id].group != DC_GROUP_BUILD;
 }
 
 const StaticProductDefinition *DC_PrerequisiteProduct(int row_id) { return product_by_row_id(row_id); }
@@ -440,9 +440,58 @@ static bool     clear_gate(const mobj_t *producer, ivec2_t cell, bool air)      
     }
     if (unit->owner == producer->owner && (unit->traits & MF_MOBILE) && !P_HasMoveOrder(unit) && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE) {
         // EXP 0x41cc26 sends direction zero to the occupant
-        DC_Yield(unit, 0);
+        DC_RequestPush(unit, 0);
     }
     return false;
+}
+
+static bool     release_blocked(const mobj_t *maker)                                                                                                                              {
+    return maker->special.build_stage != DC_BUILD_IDLE && (maker->special.build_stage != DC_BUILD_UPGRADE || maker->special.build_turns);
+}
+
+// do_building_code 0x41c6ce visits the city slots before troops.
+// a reused slot must take its first guard turn at its actual position
+// in the scan, including when it draws a new heading.
+void            DC_ReleaseUnits(void)                                                                                                                                             {
+    enum { FIRST_SHIP = DC_CITY_SLOT_COUNT + 1, SLOTS = FIRST_SHIP + DC_SHIP_LIMIT };
+    mobj_t *releases[DC_PLAYER_COUNT][SLOTS] = {0};
+    int     ships[DC_PLAYER_COUNT]           = {0};
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->owner >= DC_PLAYER_COUNT) {
+            continue;
+        }
+        int                 team = unit->owner;
+        const production_t *q    = unit->production;
+        if (unit->type_id == MT_DROPSHIP) {
+            if (unit->drop.stage >= DC_SHIP_BUILD_IN) {
+                releases[team][DC_CITY_SLOT_COUNT] = unit;
+            } else if (ships[team] < DC_SHIP_LIMIT) {
+                releases[team][FIRST_SHIP + ships[team]++] = unit;
+            }
+        } else if (q && q->release_active && q->actor_id != MT_TROOPER && q->time_left_ms <= WORLD_CLOCK_MS && !release_blocked(unit)) {
+            int slot = DC_ModuleSlot(unit->type_id);
+            if (slot >= 0) {
+                releases[team][slot] = unit;
+            }
+        }
+    }
+    for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
+        for (int slot = 0; slot < FIRST_SHIP + ships[team]; ++slot) {
+            mobj_t *unit = releases[team][slot];
+            if (!unit) {
+                continue;
+            }
+            if (slot < DC_CITY_SLOT_COUNT) {
+                G_ReleaseProduct(unit);
+            } else {
+                fixed3_t before = unit->core.position;
+                DC_AdvanceAnimation(unit);
+                DC_TickDropship(unit);
+                unit->core.momentum = fixed3_sub(unit->core.position, before);
+            }
+        }
+    }
 }
 
 void            G_ProductionBegin(int elapsed_ms)                                                                                                                                 {
@@ -456,6 +505,14 @@ void            G_ProductionBegin(int elapsed_ms)                               
         }
         production_t *q = maker->production;
         if (!q->queue_count || q->product_class != RTS_PRODUCT_UNIT) {
+            continue;
+        }
+        // do_building owns this slot until its ship clears the exit.
+        // orders are paid as soon as the prerequisite becomes available.
+        if (release_blocked(maker)) {
+            if (!q->release_active) {
+                q->time_left_ms = q->time_ms + elapsed_ms;
+            }
             continue;
         }
         if (!q->release_active) {
@@ -612,23 +669,19 @@ static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDe
     int state = G_ModelBuildingStateForProduct(gameinfo, product);
     if (state > 0) {
         P_SetMobjState(building, state);
-        DC_StartConstruction(building);
+        DC_StartConstruction(building, previous);
     }
     if (previous) {
         // Sync_Building only resets the queue when creating an empty slot.
         building->production = previous->production;
         previous->production = NULL;
         memcpy(building->special.seen_city, previous->special.seen_city, sizeof(building->special.seen_city));
-        if (previous->special.build_stage == DC_BUILD_DEPART && building->special.build_stage == DC_BUILD_WAITING) {
-            building->special.build_stage = DC_BUILD_DEPART;
-            building->special.build_turns = previous->special.build_turns;
-        }
         P_RemoveMobj(previous);
     }
     return true;
 }
 
-bool        G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id) {
+bool        G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id)     {
     if (!producer || !product || actor_id == 0) {
         return false;
     }
@@ -688,7 +741,7 @@ bool        G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefini
     return true;
 }
 
-static bool build_product(mobj_t *producer, const StaticProductDefinition *product, bool paid) {
+static bool build_product(mobj_t *producer, const StaticProductDefinition *product, bool paid)                        {
     if (!producer || !product || producer->remove || producer->hp <= 0 || producer->owner >= RTS_MODEL_MAX_PLAYERS || !G_ModelProductAvailable(NULL, producer->owner, product) || (!paid && level.player_resources[producer->owner][0] < product->cost)) {
         return false;
     }
@@ -708,12 +761,12 @@ static bool build_product(mobj_t *producer, const StaticProductDefinition *produ
 }
 
 /* the EXP make_building handler at 0x427586 takes a team and a slot */
-static bool build_base(int owner, const StaticProductDefinition *product) {
+static bool build_base(int owner, const StaticProductDefinition *product)                                             {
     fixed3_t base = {0};
     return product->faction == DC_PlayerRace(owner) && G_ModelProductAvailable(NULL, owner, product) && DC_BasePosition(owner, &base) && dc_build_city_module(owner, base, product, G_ModelActorIdForProduct(product));
 }
 
-bool        G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
+bool        G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product)                            {
     if (producer) {
         return build_product(producer, product, false);
     }
@@ -724,7 +777,7 @@ bool        G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition
     return true;
 }
 
-void        DC_SelectPurchase(int owner, int ui_id, bool refund) {
+void        DC_SelectPurchase(int owner, int ui_id, bool refund)                                                      {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
     if ((unsigned)owner >= DC_PLAYER_COUNT || !product || product->faction != DC_PlayerRace(owner) || (unsigned)product->row_id >= DC_DEPEND_ROWS) {
         return;
@@ -755,7 +808,7 @@ void        DC_SelectPurchase(int owner, int ui_id, bool refund) {
     *money -= product->cost;
 }
 
-void        DC_SubmitPurchases(int owner) {
+void        DC_SubmitPurchases(int owner)                                                                             {
     if ((unsigned)owner >= DC_PLAYER_COUNT) {
         return;
     }
@@ -770,7 +823,7 @@ void        DC_SubmitPurchases(int owner) {
     DC_RunPurchases();
 }
 
-void        DC_RunPurchases(void) {
+void        DC_RunPurchases(void)                                                                                     {
     /* 0x434c64 consumes queued products in DEPEND row order. Most
      * ticks have no pending purchases, so skip empty rows before lookup. */
     for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {

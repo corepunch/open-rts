@@ -901,6 +901,8 @@ struct gameinfo_s {
     bool (*autonomous_attack_ready)(const struct mobj_s *attacker);
     bool (*can_retaliate)(const mobj_t *unit);
     bool (*can_look)(const mobj_t *unit);
+    // a weapon may test a reserved square while other observers see the body
+    bool (*target_visible)(const mobj_t *unit, const mobj_t *target);
     bool (*within_range)(const mobj_t *unit, const mobj_t *target, fixed_t range);
     /* Optional: cells added to a weapon's reach (a StarCraft Bunker's +1). */
     fixed_t (*range_bonus)(const struct mobj_s *attacker, const weapondef_t *weapon);
@@ -2589,6 +2591,7 @@ bool     G_QueueProduct(mobj_t *producer, const StaticProductDefinition *product
 bool     G_QueueAllowsProduct(const production_t *queue, const StaticProductDefinition *product);
 /* Remove one queue slot, promoting the next product only when slot zero leaves. */
 void     G_RemoveProductionAt(mobj_t *producer, int slot);
+bool     G_ReleaseProduct(mobj_t *producer);
 int G_ModelRadarLevel(int owner);
 bool     G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinition *product);
 bool     G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product);

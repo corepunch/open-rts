@@ -131,7 +131,9 @@ static void     allocate(Turn *t, mobj_t *const *units, int count, bool first)  
             break;
         }
         if (kept == before && !P_MobjById(m.id)) {
-            // general_run totals the rosters before unregistering casualties
+            // general_run allocates reinforcements and totals the existing
+            // rosters before each task unregisters its casualties.
+            ++t->roster[m.task][m.slot];
             ++t->roster_only[m.slot];
         }
     }
@@ -197,7 +199,10 @@ static void     allocate(Turn *t, mobj_t *const *units, int count, bool first)  
                 memmove(t->units + pos + 1, t->units + pos, (size_t)(j - pos) * sizeof(*t->units));
                 t->units[pos] = unit;
             }
-            a->members[pos] = (dc_member_t){.id = unit->id, .task = task, .group = group, .x = cell.x, .y = cell.y, .slot = slot};
+            // army_handle_minor counts the registration turn when
+            // the actor still occupies its original square.
+            bool stationary = task != DC_SCOUT && !P_HasMoveOrder(unit);
+            a->members[pos] = (dc_member_t){.id = unit->id, .task = task, .group = group, .x = cell.x, .y = cell.y, .stopped = stationary, .slot = slot};
             account(t, &a->members[pos], unit);
         }
         if (!deferred) {
@@ -234,7 +239,11 @@ static void     capture(Turn *t)                                                
             m->stopped              = 0;
         }
         if (unit->harvest.phase == HARVEST_PHASE_NONE) {
-            waiting  = i;
+            // the newest registration heads the native list. The
+            // last waiting entry in that scan is our oldest member.
+            if (waiting < 0) {
+                waiting = i;
+            }
             m->order = 0;
         } else if ((unsigned)unit->harvest.target < (unsigned)t->map->resource_vent_count) {
             int zone  = DC_ZoneAt(t->zones, t->map, t->map->resource_vents[unit->harvest.target].cell);
@@ -270,7 +279,9 @@ static void     capture(Turn *t)                                                
         if (!zone || taken[zone] || t->zones->distance[t->owner][zone] >= t->zones->distance[t->owner][dest]) {
             continue;
         }
-        int start = DC_ZoneAt(t->zones, t->map, DC_OccupiedPosition(worker));
+        // capture_handle 0x47bc32 uses the body cell for route danger.
+        // the next reserved step may already be in another zone.
+        int start = DC_ZoneAt(t->zones, t->map, fixed2_cell(fixed3_xy(worker->core.position)));
         if (DC_RouteThreat(t->zones, t->intel, t->owner, start, zone, NULL) == 0) {
             best = i;
             dest = zone;
@@ -419,7 +430,9 @@ static void     attack(Turn *t)                                                 
         if (g->status == DC_ADVANCE) {
             const uint8_t *next   = t->routes->next[i];
             int            threat = DC_RouteThreat(t->zones, t->intel, t->owner, g->zone, dest, next[g->zone] ? next : NULL);
-            if (threat < 0 || (!threat && !t->intel[dest].conflict && !t->intel[dest].unarmed) || strength * 2 <= threat) {
+            // the call at 0x47abbe passes the platoon index to is_conflict.
+            // only the subsequent unarmed count uses the destination.
+            if (threat < 0 || (!threat && !t->intel[i].conflict && !t->intel[dest].unarmed) || strength * 2 <= threat) {
                 g->status = DC_CHOOSE;
             }
             continue;
@@ -437,8 +450,10 @@ static void     attack(Turn *t)                                                 
             int minimum  = INT_MAX;
             for (int j = 0; j < DC_GUARD_GROUPS; ++j) {
                 unsigned z = t->army->defense[j].destination;
-                int      d = DC_ZoneDistance(t->zones, g->zone, z);
-                if (d < UINT8_MAX && (guards[z] < minimum || (guards[z] == minimum && d < distance))) {
+                // find_good_station 0x479fbe measures from the candidate
+                // to the platoon. Reverse PTH routes can be longer.
+                int      d = DC_ZoneDistance(t->zones, z, g->zone);
+                if (d < UINT8_MAX && (guards[z] < minimum || (guards[z] == minimum && (d < distance || (d == distance && z < g->destination))))) {
                     minimum        = guards[z];
                     distance       = d;
                     g->destination = z;
@@ -456,7 +471,8 @@ static void     march(Turn *t, int task, int index, dc_group_t *group, bool patr
     if (!group->destination || !group->zone) {
         return;
     }
-    bool wait = false;
+    bool deploying[DC_MAX_TROOPS] = {0};
+    bool wait                     = false;
     for (int i = 0; i < t->army->count; ++i) {
         dc_member_t *m = &t->army->members[i];
         if (m->task != task || m->group != index) {
@@ -466,7 +482,14 @@ static void     march(Turn *t, int task, int index, dc_group_t *group, bool patr
         ivec2_t cell     = fixed2_cell(fixed3_xy(unit->core.position));
         int     zone     = DC_ZoneAt(t->zones, t->map, cell);
         int     distance = DC_ZoneDistance(t->zones, zone, group->zone);
-        if (m->slot == DC_TYPE_FIRESTORM && distance < 3 && m->stopped > DEPLOY_DELAY && P_Deploy(unit)) {
+        if ((unit->native_type_id == DC_TYPE_FIRESTORM || unit->native_type_id == DC_TYPE_XENOWORT) && distance < 3 && m->stopped > DEPLOY_DELAY) {
+            // army_handle_minor issues the order even when the city
+            // exclusion radius will reject it on the next object pass
+            deploying[i] = true;
+            m->stopped   = 0;
+            if (!P_Deploy(unit)) {
+                unit->special.guard_wait = 0;
+            }
             continue;
         }
         if (distance < 4 && !patrol) {
@@ -496,11 +519,12 @@ static void     march(Turn *t, int task, int index, dc_group_t *group, bool patr
         if (task == DC_DEFEND && (t->intel[zone].conflict || (unit->attack.target && P_CanTarget(unit, unit->attack.target)))) {
             ++rallied;
         }
-        if (unit->waypoints.count) {
+        if (deploying[i] || unit->waypoints.count) {
             continue;
         }
-        bool stalled = !P_HasMoveOrder(unit) && zone != group->zone && m->stopped >= STOP_LIMIT;
-        if ((!stalled && m->order == group->zone) || (wait && !patrol && DC_ZoneDistance(t->zones, zone, group->zone) < 4)) {
+        // at 60 stationary checks the group may advance without
+        // the straggler. An unchanged zone never issues a new order.
+        if (m->order == group->zone || (wait && !patrol && DC_ZoneDistance(t->zones, zone, group->zone) < 4)) {
             continue;
         }
         if (!(unit->traits & MF_MOBILE) || unit->harvest.phase == HARVEST_PHASE_MINING) {
@@ -514,9 +538,6 @@ static void     march(Turn *t, int task, int index, dc_group_t *group, bool patr
             // EXP 0x486b00 and 0x486b22 use move-only to rejoin a waiting group.
             unit->move_only = wait && m->joined;
             m->order        = group->zone;
-            if (stalled) {
-                m->stopped = 0;
-            }
         }
     }
     if (rallied) {
@@ -566,7 +587,7 @@ static void     scout(Turn *t)                                                  
             if (!leave) {
                 continue;
             }
-        } else if (P_HasMoveOrder(u) && u->special.guard_order != DC_GUARD_APPROACH && m->order && (!u->special.remaining || fixed2_equal(DC_ActiveGoal(u), u->movement.goal))) {
+        } else if (u->special.guard_order == DC_GUARD_ARRIVING || (P_HasMoveOrder(u) && u->special.guard_order != DC_GUARD_APPROACH && m->order && (!u->special.remaining || fixed2_equal(DC_ActiveGoal(u), u->movement.goal)))) {
             continue;
         } else if (m->order == DC_BOMB_RUN) {
             m->order = DC_BOMBING;

@@ -233,6 +233,17 @@ void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
     Progress *progress = &script->progress;
     ++progress->deaths[victim->team][victim->native_type_id];
     ++progress->lost[victim->team];
+    // start_rotting 0x41ef65 requests extraction at the actual death
+    // cell. The NOPICKUP command at team +0xbb4 suppresses this flight.
+    if (!netgame && !DC_LevelSkirmish(&level) && !(progress->no_pickup & (1u << victim->team)) && victim->native_type_id >= DC_TYPE_HUMAN_COMMANDER && victim->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
+        DropshipPayload pickup = {DC_PICKUP, (int)victim->id};
+        mobj_t         *ship   = DC_StartDropship(victim->team, fixed2_cell(fixed3_xy(victim->core.position)), &pickup, 1);
+        if (ship) {
+            // the missile pass runs after this turn's flight updates
+            ship->drop.stage = DC_SHIP_LAUNCH;
+            DC_SetAnimation(ship, DC_ANIM_STAND, DC_ANIM_LOOP);
+        }
+    }
     if (killer && killer->team < DC_PLAYER_COUNT && killer->team != victim->team) {
         ++progress->kills[killer->team];
     }

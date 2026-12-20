@@ -106,7 +106,8 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
     mobj_t *group[] = {ground, osprey};
     fixed2_t goal = FIXED2_LIT(68.5, 76.5);
     P_MoveUnitsAt(&level, group, 2, goal);
-    assert(!osprey->movement.path.count && osprey->movement.order_id);
+    assert(osprey->movement.order_id && osprey->movement.path.complete);
+    assert(osprey->movement.path.count > 0 && osprey->movement.path.count <= DC_ROUTE_STEPS);
     assert(fixed2_distance_squared64(osprey->movement.goal, goal) == 0);
     for (int tic = 0; tic < 180 && !osprey->movement.order_arrived; ++tic) P_Ticker();
     assert(osprey->movement.order_arrived);
@@ -120,7 +121,8 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
     memset(level.blocked, 1, (size_t)level.width * level.height);
     goal = FIXED2_LIT(70.5, 76.5);
     P_MoveUnitsAt(&level, &osprey, 1, goal);
-    assert(!osprey->movement.path.count && !level.nav);
+    assert(!level.nav && osprey->movement.path.complete);
+    assert(osprey->movement.path.count > 0 && fixed2_equal(osprey->movement.path.points[osprey->movement.path.count - 1], goal));
     for (int tic = 0; tic < 180 && !osprey->movement.order_arrived; ++tic) P_Ticker();
     assert(osprey->movement.order_arrived);
     assert(fixed2_near(fixed3_xy(osprey->core.position), goal, 47 * DC_NATIVE_SCALE));

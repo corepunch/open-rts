@@ -314,7 +314,7 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
             continue;
         }
         int type = u->native_type_id;
-        if (u->team != owner && ((level.peace[owner] & (DC_PLAYER_SIGHT >> u->team)) || !P_VisibleTo(&eye, u))) {
+        if (u->team != owner && !P_VisibleTo(&eye, u)) {
             continue;
         }
         // EXP ai_compute_zones 0x477bd9 records the visible position.
@@ -324,11 +324,15 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
             continue;
         }
         unsigned slot = DC_DynamicSlot(u) ? u->special.slot : 0;
-        if (u->team == owner) {
+        if (u->team == owner || (level.peace[owner] & (DC_PLAYER_SIGHT >> u->team))) {
+            // ai_compute_zones observes a reused slot before checking
+            // diplomacy. A visible ally replaces a former enemy too.
             if (slot < MAX_OBJECTS) {
                 own[slot] = true;
             }
-            observe(&intel[DC_ZoneAt(zones, &level, cell)], type, owner, owner);
+            if (u->team == owner) {
+                observe(&intel[DC_ZoneAt(zones, &level, cell)], type, owner, owner);
+            }
             continue;
         }
         uint32_t key = slot ? slot_bit | slot : u->id;
@@ -344,6 +348,7 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
         }
         army->contacts[j] = (dc_contact_t){key, cell.x, cell.y, type, u->team};
     }
+    kept = 0;
     for (int i = 0; i < army->sightings; ++i) {
         const dc_contact_t *c    = &army->contacts[i];
         ivec2_t             cell = {c->x, c->y};
@@ -351,6 +356,9 @@ void        DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_a
         if (slot < MAX_OBJECTS && own[slot]) {
             continue;
         }
+        army->contacts[kept++] = *c;
         observe(&intel[DC_ZoneAt(zones, &level, cell)], c->type, c->team, owner);
     }
+    memset(army->contacts + kept, 0, (army->sightings - kept) * sizeof(*army->contacts));
+    army->sightings = kept;
 }

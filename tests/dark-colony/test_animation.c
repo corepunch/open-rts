@@ -212,6 +212,70 @@ static void    skirmish(RtsGameModel *model, const spritecache_t *cache)        
     pose(cache, reaper, SPR_REAP, 8, 0, 0);
 }
 
+// ENGEXP turns 3 through 750. The first checksum includes the random
+// cursor, eight balances and the unordered multiset of living troops.
+// The second covers explored, observer and persistent bits on every cell.
+static void    campaign_openings(RtsGameModel *model)                                                          {
+    static const struct {
+        const char *map;
+        uint32_t    game;
+        uint32_t    sight;
+    } captures[] = {
+        {"SCENARIO/AEROGEN/AERO01.MAP", 0xb7fc3865u, 0x03e38bddu},
+        {"SCENARIO/AEROGEN/AERO02.MAP", 0x0993e569u, 0xc7fe1eedu},
+        {"SCENARIO/AEROGEN/AERO03.MAP", 0x142052cfu, 0xf237bf01u},
+        {"SCENARIO/AEROGEN/AERO04.MAP", 0x7cbf283bu, 0x7214732fu},
+        {"SCENARIO/AEROGEN/AERO05.MAP", 0x0c4a93f0u, 0xf8d969ddu},
+        {"SCENARIO/AEROGEN/AERO06.MAP", 0x4eb61a2eu, 0x6be6713du},
+        {"SCENARIO/AEROGEN/AERO07.MAP", 0x4f67c66eu, 0x5f8a9211u},
+        {"SCENARIO/AEROGEN/AERO08.MAP", 0xa80f9e80u, 0x5d421dcau},
+        {"SCENARIO/COUNCIL/COUN01.MAP", 0x11a8adb8u, 0x553f5225u},
+        {"SCENARIO/COUNCIL/COUN02.MAP", 0x80e93232u, 0x1d2e30a5u},
+        {"SCENARIO/COUNCIL/COUN03.MAP", 0xd4d3aff5u, 0x494f38f5u},
+        {"SCENARIO/COUNCIL/COUN04.MAP", 0xbac13902u, 0x2d5aa705u},
+        {"SCENARIO/COUNCIL/COUN05.MAP", 0x46b6e2d8u, 0xb825e5c5u},
+        {"SCENARIO/COUNCIL/COUN06.MAP", 0xe72f4bcbu, 0xe2dd8ecdu},
+        {"SCENARIO/COUNCIL/COUN07.MAP", 0x2bbcd210u, 0xa00d6029u},
+        {"SCENARIO/COUNCIL/COUN08.MAP", 0x9dcb1c7bu, 0x1619a5a5u},
+    };
+    const uint32_t seed = 2166136261u;
+    for (size_t i = 0; i < sizeof(captures) / sizeof(*captures); ++i) {
+        RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = captures[i].map};
+        uint32_t           game   = seed;
+        uint32_t           sight  = seed;
+        assert(rts_game_model_load(model, &config));
+        for (int turn = 3; turn <= 750; ++turn) {
+            advance(model, turn);
+            game = G_HashValue(game, level.random_index);
+            for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
+                game = G_HashValue(game, level.player_resources[team][0]);
+            }
+            uint32_t actors = 0;
+            for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+                const mobj_t *unit = (const mobj_t *)p;
+                if (!DC_DynamicSlot(unit) || unit->hp <= 0 || unit->type_id == MT_VENT) {
+                    continue;
+                }
+                uint32_t pose = G_HashValue(seed, unit->team);
+                pose = G_HashValue(pose, unit->native_type_id);
+                pose = G_HashValue(pose, unit->core.position.x / DC_NATIVE_SCALE);
+                pose = G_HashValue(pose, unit->core.position.y / DC_NATIVE_SCALE);
+                pose = G_HashValue(pose, unit->hp);
+                pose = G_HashValue(pose, unit->core.angle >> 24);
+                actors += G_HashValue(pose, unit->ability_charge);
+            }
+            game = G_HashValue(game, actors);
+            for (int cell = 0; cell < level.width * level.height; ++cell) {
+                sight = G_HashValue(sight, level.sight.cells[cell] & 0xff83fc00u);
+            }
+        }
+        if (game != captures[i].game || sight != captures[i].sight) {
+            fprintf(stderr, "%s turns 3..750 game=%08x sight=%08x\n", captures[i].map, game, sight);
+            assert(game == captures[i].game && sight == captures[i].sight);
+        }
+    }
+}
+
 int            main(void)                                                                                      {
     if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
         puts("SKIP: Council Wars assets unavailable");
@@ -363,8 +427,32 @@ int            main(void)                                                       
     advance(model, 420);
     assert(level.random_index == 164);
     pose(cache, tower, SPR_XENO, 70, 4, 1);
+    advance(model, 688);
+    const mobj_t *carrier = DC_Occupant((ivec2_t){56, 79}, false, false);
+    pose(cache, carrier, SPR_XENO, 0, 0, 0);
+    advance(model, 689);
+    pose(cache, carrier, SPR_XENO, 150, 0, 0);
+    advance(model, 712);
+    assert(carrier->native_type_id == DC_TYPE_XENOWORT_TOWER);
+    pose(cache, carrier, SPR_XENO, 174, 0, 0);
+    // a casualty counts for the allocation pass, then leaves the scout list
+    config.map_path = "SCENARIO/COUNCIL/COUN06.MAP";
+    assert(rts_game_model_load(model, &config));
+    advance(model, 1196);
+    const mobj_t *reinforcement = DC_Occupant((ivec2_t){9, 99}, false, false);
+    assert(reinforcement && reinforcement->type_id == MT_GREY && level.random_index == 87);
+    assert(ivec2_equal(fixed2_cell(reinforcement->movement.goal), (ivec2_t){36, 90}));
+    // a push after the step pop survives the pursuit-to-guard transition
+    advance(model, 2103);
+    assert(reinforcement == DC_Occupant((ivec2_t){46, 86}, false, false) && reinforcement->special.push);
+    advance(model, 2104);
+    assert(reinforcement == DC_Occupant((ivec2_t){47, 87}, false, false) && !reinforcement->special.push);
+    advance(model, 2108);
+    assert((reinforcement->core.angle >> 24) == 17 && level.random_index == 119);
+    pose(cache, reinforcement, SPR_GRAY, 38, 7, 0);
     R_FreeSpriteCache(cache);
     free(cache);
+    campaign_openings(model);
     rts_game_model_destroy(model);
     puts("PASS: native FIN turns, directional frames, cities, Council Wars sentries, volleys and deaths");
     return 0;

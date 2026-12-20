@@ -68,9 +68,19 @@ void destroy_mission(void *ptr) {
     free(mission);
 }
 
-static void repair(mobj_t *healer) {
+static void recharge(mobj_t *unit, int64_t phase) {
+    if (!(phase % DC_CHARGE_PERIOD) && unit->native_type_id < GAMESTAT_UNIT_COUNT && unit->ability_charge < DC_MAX_CHARGE) {
+        int amount = dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_RECHARGE];
+        unit->ability_charge = (uint8_t)SDL_min(unit->ability_charge + amount, DC_MAX_CHARGE);
+    }
+}
+
+static void repair(mobj_t *healer)                {
     /* EXP 0x41be6e visits expanding squares in X, Y, air, ground order.
      * Rank each occupied cell once, preserving the first actor per layer. */
+    if (healer->repair_wait) {
+        --healer->repair_wait;
+    }
     enum { RADIUS = 7, WIDTH = 2 * RADIUS + 1, MIN_CHARGE = 4, POWER = 36, RECOVERY = 50 };
     static const uint16_t factors[] = {256,128,128,128,128,256,128,128,0,512};
     if (healer->ability_charge < MIN_CHARGE || healer->repair_wait || P_HasMoveOrder(healer)) {
@@ -108,18 +118,19 @@ static void repair(mobj_t *healer) {
         target->hp             += amount > target->max_hp - target->hp ? target->max_hp - target->hp : amount;
         healer->ability_charge  = 0;
         healer->repair_wait     = RECOVERY;
+        DC_SetAnimation(healer, DC_ANIM_DEPLOY, DC_ANIM_ONCE);
     }
 }
 
 /* EXP 0x420a00 scans the edges in this order. The first visible
  * deployed extractor has one slot for a siphon, even across alliances. */
-static bool mining(const mobj_t *unit) {
+static bool mining(const mobj_t *unit)            {
     return unit && !unit->remove && unit->hp > 0 && unit->team < DC_PLAYER_COUNT && (unit->traits & MF_HARVESTER) && unit->harvest.phase == HARVEST_PHASE_MINING && (unsigned)unit->harvest.target < (unsigned)level.resource_vent_count && level.resource_vents[unit->harvest.target].active;
 }
 
 // EXP stealing_check 0x41bdc7 starts deployment after the link fails.
 // object_deploying 0x420c84 restores the original type at the last frame.
-static void withdraw(mobj_t *unit)    {
+static void withdraw(mobj_t *unit)                {
     mobj_t *worker = P_MobjById(unit->special.link);
     if (worker && worker->special.link == unit->id) {
         worker->special.link = 0;
@@ -129,7 +140,7 @@ static void withdraw(mobj_t *unit)    {
     P_SetMobjState(unit, unit->type_id == MT_CYBORG ? S_SARG_SIPHON : S_PSYC_SIPHON);
 }
 
-static void tick_siphon(mobj_t *unit) {
+static void tick_siphon(mobj_t *unit)             {
     mobj_t *worker = P_MobjById(unit->special.link);
     if (mining(worker) && worker->special.link == unit->id) {
         return;
@@ -152,7 +163,7 @@ static void tick_siphon(mobj_t *unit) {
     P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
 }
 
-static bool siphon(mobj_t *unit)      {
+static bool siphon(mobj_t *unit)                  {
     if (unit->special.link) {
         withdraw(unit);
         return true;
@@ -424,11 +435,16 @@ static void research(mobj_t *site) {
 }
 
 static bool    sentry(const mobj_t *unit)                                              {
-    return level.native_data && unit->info && unit->info->attack.projectile_type && !(unit->traits & MF_LANDMINE);
+    return level.native_data && unit->info && unit->info->attack.projectile_type;
 }
 
 bool           DC_CanLook(const mobj_t *unit)                                          {
     return !DC_IsSiphon(unit) && !sentry(unit) && (unit->type_id == MT_DROPSHIP || (!unit->special.bombard && (!unit->special.remaining || !P_HasMoveOrder(unit))));
+}
+
+fixed_t        DC_RangeBonus(const mobj_t *unit, const weapondef_t *weapon)            {
+    (void)weapon;
+    return unit->type_id == MT_THUNDERBOLT || unit->type_id == MT_ATRIL ? 2 * FIXED_ONE * DC_WeaponLevel(unit) : 0;
 }
 
 // EXP Acquire_Target_Range walks rings of floor(sqrt(dx*dx+dy*dy)).
@@ -461,23 +477,7 @@ static mobj_t *approach_target(mobj_t *unit)                                    
     if (!(unit->traits & MF_MOBILE) || (!ai && (unit->traits & MF_FLY))) {
         return NULL;
     }
-    int     radius = ai ? DC_TARGET_RADIUS : alert ? ALERT_RADIUS : GUARD_RADIUS;
-    mobj_t *target = NULL;
-    int     best   = ai ? radius * radius + 1 : (radius + 1) * (radius + 1);
-    ivec2_t origin = DC_OccupiedPosition(unit);
-    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
-        mobj_t *other = (mobj_t *)p;
-        if (p->function != P_MobjThinker || other->team >= DC_PLAYER_COUNT || !P_CanTarget(unit, other)) {
-            continue;
-        }
-        ivec2_t d    = ivec2_sub(DC_OccupiedPosition(other), origin);
-        int     dist = d.x * d.x + d.y * d.y;
-        if (dist < best && P_VisibleTo(unit, other)) {
-            best   = dist;
-            target = other;
-        }
-    }
-    return target;
+    return DC_Acquire(unit, ai ? DC_TARGET_RADIUS : alert ? ALERT_RADIUS : GUARD_RADIUS);
 }
 
 // EXP guard_stuff 0x41d2df and object_asleep 0x419ddc. The direction
@@ -488,9 +488,15 @@ static void    idle_guard(mobj_t *unit)                                         
     if (!level.native_data || DC_IsSiphon(unit) || unit->native_type_id >= DC_TYPE_COUNCIL_COUNT || unit->capturable || (unit->traits & MF_MISSILE)) {
         return;
     }
+    if (unit->native_type_id != DC_TYPE_HYYK && s->guard_order == DC_GUARD_ARRIVING) {
+        s->guard_order = DC_GUARD_IDLE;
+    }
     // a mobile tower has no weapon yet. EXP guard_stuff 0x41d0e0
     // sleeps for seven turns before checking for another exit push.
     if (!(unit->traits & MF_ATTACK)) {
+        if (s->push && !s->guard_wait && (unit->traits & MF_MOBILE) && DC_Yield(unit, false)) {
+            return;
+        }
         if (unit->type_id == MT_TURRET_CARRIER || unit->type_id == MT_XENOWORT) {
             if (P_HasMoveOrder(unit)) {
                 s->guard_wait = 0;
@@ -505,6 +511,9 @@ static void    idle_guard(mobj_t *unit)                                         
     }
     bool guard  = sentry(unit);
     bool moving = P_HasMoveOrder(unit);
+    if (moving && s->guard_order == DC_GUARD_YIELD) {
+        return;
+    }
     if (guard && s->guard_wait && !s->guard_checks) {
         return;
     }
@@ -517,6 +526,16 @@ static void    idle_guard(mobj_t *unit)                                         
         if (!guard || !moving || unit->move_only || s->remaining || s->turning || s->bombard) {
             return;
         }
+        // move_many_squares 0x41e070 pops an exhausted route before
+        // checking for targets. A blocked unit sleeps until pop or hit.
+        const navpath_t *path      = &unit->movement.path;
+        bool             on_goal   = ivec2_equal(DC_OccupiedPosition(unit), fixed2_cell(unit->movement.goal));
+        bool             exhausted = path->current >= path->count && fixed2_equal(path->goal, unit->movement.goal);
+        if (on_goal || exhausted || (unit->movement.stuck_tics && s->guard_hp == unit->hp)) {
+            return;
+        }
+        // the route is active while its first shot is still pending
+        DC_TakeGoal(unit, unit->movement.goal);
     }
     // EXP object_asleep 0x419ddc compares the saved HP before
     // counting down. A hit wakes the guard on the next world turn.
@@ -543,14 +562,17 @@ static void    idle_guard(mobj_t *unit)                                         
                 s->guard_order = DC_GUARD_IDLE;
             }
         }
-        mobj_t *target = P_AttackTarget(unit);
-        if (target && level.sight.cells && unit->team < DC_PLAYER_COUNT) {
-            // EXP Acquire_Target_Range walks occupied cells. The visible
-            // tail of a moving unit is no longer available for a new lock.
-            ivec2_t at = DC_OccupiedPosition(target);
-            if (!L_Contains(&level, at.x, at.y) || !(level.sight.cells[L_Index(&level, at.x, at.y)] & level.sight.allies[unit->team])) {
-                target = NULL;
-            }
+        int     radius = fixed_floor_int(unit->info->attack.range + DC_RangeBonus(unit, &unit->info->attack));
+        mobj_t *target = s->guard_order == DC_GUARD_ORDERED ? P_AttackTarget(unit) : DC_Acquire(unit, radius);
+        if (target && s->guard_order == DC_GUARD_APPROACH) {
+            // mode two pops into guard on contact. A pending push
+            // can now reserve a sidestep before lock and fire.
+            P_ClearMove(unit);
+            unit->movement.order_id = 0;
+            moving                  = false;
+        }
+        if (!moving && s->push && DC_Yield(unit, target != NULL)) {
+            return;
         }
         if (moving && !target) {
             return;
@@ -560,11 +582,6 @@ static void    idle_guard(mobj_t *unit)                                         
             if (target->team < DC_PLAYER_COUNT) {
                 s->spotted_by  = target->team;
                 s->spotted_for = DC_Exposure(unit->native_type_id);
-            }
-            if (s->guard_order == DC_GUARD_APPROACH) {
-                // move_many_squares mode 2 returns to guard on contact.
-                P_ClearMove(unit);
-                unit->movement.order_id = 0;
             }
             fixed3_t delta = fixed3_sub(target->core.position, unit->core.position);
             uint8_t  angle = DC_Heading(delta.x / DC_NATIVE_SCALE, delta.y / DC_NATIVE_SCALE);
@@ -584,8 +601,12 @@ static void    idle_guard(mobj_t *unit)                                         
             }
             return;
         }
+        // guard_stuff changes to STAND only after a weapon-range
+        // miss. During a pivot the MOVE strip continues until lock.
+        DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
         target = approach_target(unit);
         if (target && P_MoveUnitTo(&level, unit, fixed3_xy(target->core.position))) {
+            DC_TakeGoal(unit, unit->movement.goal);
             unit->move_only = false;
             s->guard_order  = DC_GUARD_APPROACH;
             s->guard_wait   = 1;
@@ -608,12 +629,30 @@ static void    idle_guard(mobj_t *unit)                                         
 void           DC_TickGuard(mobj_t *unit)                                              {
     int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
     int64_t clock  = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    if (clock == before && unit->attack.target && sentry(unit) && unit->special.guard_order != DC_GUARD_ORDERED) {
+        // a transient aim is re-evaluated by the next guard pass.
+        // suppress a pursuit between scans if the victim just moved.
+        unit->attack.target = NULL;
+    }
     if (clock != before && unit->type_id != MT_DROPSHIP) {
         if (unit->native_type_id != DC_TYPE_FIELD && (unit->special.blood_wait || unit->special.blood_pending)) {
             DC_TickBlood(unit);
         }
+        if (DC_IsDeploying(unit)) {
+            if (unit->anim.sequence == DC_ANIM_DEPLOY && unit->anim.mode == DC_ANIM_OFF) {
+                A_Deploy(unit);
+                DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
+                unit->special.guard_wait   = 0;
+                unit->special.guard_checks = 0;
+            }
+            return;
+        }
         if (unit->special.slot) {
             idle_guard(unit);
+            if (unit->type_id == MT_MEDI_CRAFT || unit->type_id == MT_ZISP) {
+                recharge(unit, level.daylight.duration ? level.daylight.tics : clock);
+                repair(unit);
+            }
         }
     }
 }
@@ -624,6 +663,9 @@ void           G_UnitProduced(mobj_t *unit, const mobj_t *producer)             
         return;
     }
     unit->core.angle = (angle_t)dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_HEADING] << 24;
+    if (level.native_data && unit->type_id != MT_TROOPER) {
+        return;
+    }
     // a release animation can end between world turns. Leave that
     // unit's first guard roll in slot order with the upcoming scan.
     int64_t before = ((int64_t)leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
@@ -634,6 +676,11 @@ void           G_UnitProduced(mobj_t *unit, const mobj_t *producer)             
     DC_AdvanceAnimation(unit);
     DC_ShowAnimation(unit);
     idle_guard(unit);
+    // a newly released unit runs after the movement pass. Its
+    // pursuit can take the first step on the very next turn.
+    if (unit->special.guard_order == DC_GUARD_APPROACH) {
+        unit->special.guard_wait = 0;
+    }
 }
 
 // EXP 0x41b4ab samples the ground layer including a reserved approach.
@@ -701,9 +748,11 @@ void           DC_TickSupport(int64_t clock)                                    
             continue;
         }
         if (actor->type_id == MT_DROPSHIP) {
-            fixed3_t before = actor->core.position;
-            DC_TickDropship(actor);
-            actor->core.momentum = fixed3_sub(actor->core.position, before);
+            if (!level.native_data) {
+                fixed3_t before = actor->core.position;
+                DC_TickDropship(actor);
+                actor->core.momentum = fixed3_sub(actor->core.position, before);
+            }
             continue;
         }
         if (actor->type_id == MT_NAPALM || actor->type_id == MT_DISEASE) {
@@ -755,10 +804,9 @@ void           DC_TickSupport(int64_t clock)                                    
         if (!(phase % DC_EFFECT_PERIOD) && actor->special.inspired && !--actor->special.inspired) {
             actor->special.factor = 0;
         }
-        if (!(phase % DC_CHARGE_PERIOD) && actor->native_type_id < GAMESTAT_UNIT_COUNT && actor->ability_charge < DC_MAX_CHARGE) {
-            int recharge = dc_gamestat_units[actor->native_type_id].values[DC_COLUMN_RECHARGE];
-            int charge   = actor->ability_charge + recharge;
-            actor->ability_charge = charge > DC_MAX_CHARGE ? DC_MAX_CHARGE : (uint8_t)charge;
+        bool healer = actor->type_id == MT_MEDI_CRAFT || actor->type_id == MT_ZISP;
+        if (!actor->special.slot || !healer) {
+            recharge(actor, phase);
         }
         if (actor->special.bombard && (actor->traits & MF_ATTACK) && !(actor->traits & MF_MISSILE)) {
             bombard(actor);
@@ -778,12 +826,8 @@ void           DC_TickSupport(int64_t clock)                                    
         if (actor->special.guard_wait && !actor->special.guard_checks && sentry(actor)) {
             --actor->special.guard_wait;
         }
-        if (actor->type_id != MT_MEDI_CRAFT && actor->type_id != MT_ZISP) {
-            continue;
+        if (!actor->special.slot && healer) {
+            repair(actor);
         }
-        if (actor->repair_wait) {
-            --actor->repair_wait;
-        }
-        repair(actor);
     }
 }
