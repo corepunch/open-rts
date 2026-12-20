@@ -1,4 +1,5 @@
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "info.h"
 #include "gamestat.h"
 
@@ -73,9 +74,19 @@ void DC_DrawUnitOverlays(const unitoverlaycontext_t *ctx) {
     int sprite = 0;
     while (sprite < NUMSPRITES && strcmp(type->sprite, sprnames[sprite])) ++sprite;
     if (sprite == NUMSPRITES) return;
-    ivec2_t origin = ivec2_add(selection_origins[sprite],
-                              (ivec2_t){unit->core.render_offset.x, L_ScreenDY(unit->core.render_offset.y)});
-    origin = ivec2_add(origin, (ivec2_t){(int)lroundf(ctx->anchor.x), (int)lroundf(ctx->anchor.y)});
+    ivec2_t anchor = {(int)lroundf(ctx->anchor.x), (int)lroundf(ctx->anchor.y)};
+    if (level.native_data && ctx->game_info->draw_position && ctx->app) {
+        // cl_world_to_screen 0x40c685 truncates the signed distance
+        // from the view center before adding the CLIENT origin.
+        irect_t view   = G_WorldViewport(ctx->app);
+        ivec2_t center = {view.x + view.w / 2, view.y + view.h / 2};
+        fvec2_t at;
+        R_MapPositionToScreen(ctx->app, &level, DC_ViewPosition(unit), &at.x, &at.y);
+        anchor.x = center.x + (int)(at.x - center.x);
+        anchor.y = center.y + (int)(at.y - center.y);
+    }
+    ivec2_t offset = {unit->core.render_offset.x, L_ScreenDY(unit->core.render_offset.y)};
+    ivec2_t origin = ivec2_add(ivec2_add(anchor, selection_origins[sprite]), offset);
     irect_t first = client->cells[0].rect;
     origin = ivec2_sub(origin, (ivec2_t){first.w / 2, first.h});
     int rank = (flags & 0x70) >> 4;
@@ -87,8 +98,8 @@ void DC_DrawUnitOverlays(const unitoverlaycontext_t *ctx) {
     int health = (int)((int64_t)unit->hp * 100 / unit->max_hp);
     int color = health > 80 ? 0 : health > 60 ? 1 : health > 40 ? 2 : health > 20 ? 3 : 4;
     int frame = color + ((flags & 2) ? 5 : (flags & 4) ? 10 : 0);
-    ivec2_t offset = {0, (flags & 4) ? -8 - 3 * rank : -2};
-    draw_marker(ctx, client, frame, ivec2_add(origin, offset));
+    ivec2_t marker = {0, (flags & 4) ? -8 - 3 * rank : -2};
+    draw_marker(ctx, client, frame, ivec2_add(origin, marker));
     /* 0x433857: commander ability meter above the star and rank badge. */
     if (flags & 8) {
         int meter = unit->ability_charge * 9 / 32;

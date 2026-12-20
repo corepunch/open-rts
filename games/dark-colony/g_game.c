@@ -717,7 +717,7 @@ bool DC_TakeSkirmish(const char *map, dc_skirmish_t *setup) {
 
 // display the midpoint on the first of two presentation tics. The
 // underlying positions and collision decisions stay on the world clock.
-static fixed3_t draw_position(const mobj_t *unit)                                     {
+fixed3_t        DC_ViewPosition(const mobj_t *unit)                                   {
     fixed3_t position = unit->core.position;
     bool     ship     = unit->type_id == MT_DROPSHIP;
     bool     step     = unit->special.remaining && unit->special.remaining != DC_LOCAL_DETOUR;
@@ -726,6 +726,11 @@ static fixed3_t draw_position(const mobj_t *unit)                               
         position.y -= unit->core.momentum.y / 2;
         position.z -= unit->core.momentum.z / 2;
     }
+    return position;
+}
+
+static fixed3_t draw_position(const mobj_t *unit)                                     {
+    fixed3_t position = DC_ViewPosition(unit);
     // EXP draw_engine_sprite 0x44b55e truncates the horizontal
     // coordinate and projects (height - y - 1) >> 3 vertically.
     enum { PIXEL = FIXED_ONE / 32 };
