@@ -53,6 +53,9 @@ enum { DC_AI_ROUTE_RISK = 13 };
 
 enum { DC_GUARD_IDLE, DC_GUARD_APPROACH, DC_GUARD_ORDERED, DC_GUARD_YIELD, DC_GUARD_ARRIVING };
 
+// bombard stores the point order or a secondary gun number
+enum { DC_BOMBARD_GROUND = 1 };
+
 /* IDs stored in the type byte of SCN, TRO and GAMESTAT. MT_* instead
  * indexes the engine's actor table and can represent several native IDs. */
 enum {

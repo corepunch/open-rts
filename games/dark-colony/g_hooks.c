@@ -211,11 +211,18 @@ bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units, in
         if (cmd->order == TC_SPELL) {
             DC_ArmSecondary(unit, cmd->target, cell);
         } else if (unit->type_id == MT_THUNDERBOLT || unit->type_id == MT_ATRIL) {
-            P_ClearMove(unit);
-            unit->attack.target   = NULL;
-            unit->waypoints       = (waypoints_t){0};
-            unit->special.ground  = fixed2_cell_center(cell);
-            unit->special.bombard = true;
+            // a new point order waits for the reserved step to finish
+            fixed2_t point = fixed2_cell_center(cell);
+            if (unit->special.remaining && P_HasMoveOrder(unit)) {
+                P_MoveUnitTo(&level, unit, point);
+            } else {
+                P_ClearMove(unit);
+            }
+            unit->attack.target       = NULL;
+            unit->waypoints           = (waypoints_t){0};
+            unit->special.guard_order = DC_GUARD_IDLE;
+            unit->special.ground      = point;
+            unit->special.bombard     = DC_BOMBARD_GROUND;
         }
     }
     return true;

@@ -102,6 +102,33 @@ static mobj_t *place(int type, int team, ivec2_t cell)                          
     return unit;
 }
 
+// the same Barrager received two target clicks in ENGEXP. A request
+// made during a step cannot release the occupied cell midway through it.
+static void    bombardment(RtsGameModel *model)                                                                {
+    mobj_t *gun = place(DC_TYPE_BARRAGER, DC_TEAM_PLAYER, (ivec2_t){4, 10});
+    advance(model, 58);
+    ticcmd_t order = {.order = TC_ATTACK_GROUND, .count = 1, .units = {gun->id}, .position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){16, 3}), 0)};
+    G_RunTiccmd(DC_TEAM_PLAYER, &order);
+    advance(model, 59);
+    assert((gun->core.angle >> 24) == 27 && gun->anim.sequence == DC_ANIM_MOVE);
+    advance(model, 77);
+    order.position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){8, 7}), 0);
+    G_RunTiccmd(DC_TEAM_PLAYER, &order);
+    advance(model, 78);
+    assert(gun->core.position.x == 1362 * DC_NATIVE_SCALE && gun->special.remaining);
+    advance(model, 82);
+    assert(gun->core.position.x == 1407 * DC_NATIVE_SCALE && !gun->special.remaining);
+    advance(model, 88);
+    assert(!gun->attack.cooldown_left_ms);
+    advance(model, 89);
+    assert((gun->core.angle >> 24) == 224 && gun->attack.cooldown_left_ms > 0);
+    assert(gun->anim.sequence == DC_ANIM_FIRE_A && !gun->anim.frame);
+    advance(model, 165);
+    assert(gun->anim.sequence == DC_ANIM_STAND);
+    advance(model, 166);
+    assert(gun->anim.sequence == DC_ANIM_FIRE_A && !gun->anim.frame);
+}
+
 // ENGEXP AERO01 with two facing rows appended to the scenario. Count
 // displayed FIRE turns, including repeated frames and alternate volleys.
 static void    battle(RtsGameModel *model, const spritecache_t *cache)                                         {
@@ -289,6 +316,8 @@ int            main(void)                                                       
     opening(model, cache);
     assert(rts_game_model_load(model, &config));
     council(model, cache);
+    assert(rts_game_model_load(model, &config));
+    bombardment(model);
     assert(rts_game_model_load(model, &config));
     battle(model, cache);
     assert(rts_game_model_load(model, &config));
