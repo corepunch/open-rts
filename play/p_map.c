@@ -250,31 +250,36 @@ uint8_t *P_IdleBlockers(const level_t *map, const mobj_t *exclude, uint32_t orde
     return cells;
 }
 
-static void adopt_route(mobj_t *unit, const navpath_t *path) {
+static void set_route(mobj_t *unit, fixed2_t goal, const navpath_t *path)                      {
+    // a cell mover switching to shared navigation must release its old leg.
+    // ordinary replans keep the closest distances until the order is cleared.
+#ifdef MOBJ_GAME_CLEAR_MOVE
     P_ClearMove(unit);
-    unit->movement.path = *path;
-    unit->movement.goal = path->goal;
+#endif
+    unit->movement.path          = path ? *path : (navpath_t){0};
+    unit->movement.goal          = goal;
+    unit->movement.stuck_tics    = 0;
+    unit->movement.replans       = 0;
+    unit->movement.plan_pending  = !path;
     unit->movement.order_arrived = false;
-    unit->core.momentum = fixed3_zero();
+    unit->core.momentum          = fixed3_zero();
+    if (!path) {
+        unit->movement.plan_seq = ++plan_sequence;
+    }
 }
 
-static void defer_route(mobj_t *unit, fixed2_t goal) {
-    P_ClearMove(unit);
-    unit->movement.goal = goal;
-    unit->movement.plan_pending = true;
-    unit->movement.plan_seq = ++plan_sequence;
-    unit->movement.order_arrived = false;
-    unit->core.momentum = fixed3_zero();
-}
-
-/* Plan now if the tic's budget allows, otherwise queue. False: no route exists. */
+// queue the request once this tic's planning budget is exhausted
 static bool assign_route(const level_t *map, mobj_t *unit, fixed2_t goal, const uint8_t *soft) {
-    if (over_budget()) { defer_route(unit, goal); return true; }
+    if (over_budget()) {
+        set_route(unit, goal, NULL);
+        return true;
+    }
     navpath_t path;
-    fixed2_t position = fixed3_xy(unit->core.position);
-    if (!P_NavPlan(map, P_MobjMoveClass(unit), P_MobjRadius(unit), position, goal, soft, &path))
+    fixed2_t  position = fixed3_xy(unit->core.position);
+    if (!P_NavPlan(map, P_MobjMoveClass(unit), P_MobjRadius(unit), position, goal, soft, &path)) {
         return false;
-    adopt_route(unit, &path);
+    }
+    set_route(unit, path.goal, &path);
     return true;
 }
 
@@ -297,8 +302,12 @@ void P_NavRunPlans(const level_t *map) {
                                  fixed3_xy(next->core.position),
                                  next->movement.goal, soft, &path);
         free(soft);
-        if (planned) adopt_route(next, &path);
-        else { P_ClearMove(next); next->movement.order_id = 0; }
+        if (planned) {
+            set_route(next, path.goal, &path);
+        } else {
+            P_ClearMove(next);
+            next->movement.order_id = 0;
+        }
     }
 }
 
@@ -321,8 +330,7 @@ static bool share_route(const level_t *map, const mobj_t *leader, mobj_t *unit, 
         else if (path.count < NAV_MAX_WAYPOINTS) path.points[path.count++] = slot;
         else return false;
     } else path.goal = unit->movement.goal;
-    adopt_route(unit, &path);
-    unit->movement.goal = slot;
+    set_route(unit, slot, &path);
     return true;
 }
 
