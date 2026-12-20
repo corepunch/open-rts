@@ -239,6 +239,8 @@ enum {
     DC_UI_REAPER_WEAPON_2   = 119,
     DC_UI_REAPER_ARMOR      = 120,
     DC_UI_REAPER_ARMOR_2    = 121,
+    DC_UI_BARRAGER_WEAPON   = 126,
+    DC_UI_BARRAGER_WEAPON_2 = 127,
     DC_UI_ZISP              = 134,
     DC_UI_MEDI_CRAFT        = 135,
     DC_UI_MIND_HIVE         = 205,

@@ -10857,3 +10857,33 @@ presentation reach the integrated body position. Both counts
 include effects, occlusion, selection and palette changes. These
 observations establish neither a full-screen pixel match nor an
 exact display timestamp for the desktop capture.
+
+### Rechecking the campaigns after the combat changes
+
+**Confirmed in open-rts.** The command routes won 15 HUMAN, 15
+ALIEN, 8 AERO, 8 COUN and both seven-part tutorials separately
+and again in six consecutive series with debrief handoff. Run
+`make test-dark-colony-campaign test-dark-colony-continuity` with
+the DC and CW installation under data/DCOLONY. The full routes
+inspect the scenario layout, use regular commands and check victory.
+The separate objective fixtures do not count as playthroughs.
+
+In ALIEN05 the commander frees the eastern squad and withdraws
+before crossing the ridge to wires 17 and 18. ALIEN09 crosses the
+first wire and draws the pursuit east while block 5 arms the exit.
+In ALIEN11 the western approach to the Exploiter at (23,6) has a
+long detour. The two Gorrem can siphon from the near side of the
+ridge while the aircraft cover the retreat. In COUN04 staggering
+three Gorrem through the batteries leaves enough strength to
+cross wire 6 and clear the prototypes. Both starts won at 10900
+engine ticks.
+
+In AERO08 block 11 opens (44,37). The player secures it with a
+second Exploiter and deployed Firestorms, upgrades the Barragers
+using DEPEND rows 75 and 76 and reserves five guns for block 12.
+The air route avoids the southern screen after the second hive
+falls. A fresh start won at 63000 engine ticks. After AERO07 the
+commander entered with rank 2 and nine kills. That route won at
+64350. These timings describe test orders and do not constrain
+the engine. No full command stream from these victories has been
+executed in ENGEXP.
