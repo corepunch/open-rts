@@ -488,6 +488,18 @@ static int test_campaign_roles(void) {
             REQUIRE(log.ai_purchase[o] == 0 && log.ai_wave[o] == 0 && log.ai_defense[o] == 0, "no AI events for passive teams");
         }
     }
+    if (DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO06.MAP")) {
+        config.map_path = "SCENARIO/AEROGEN/AERO06.MAP";
+        REQUIRE(rts_game_model_load(model, &config), "AERO06 loads");
+        for (int i = 0; i < 10; ++i) {
+            REQUIRE(rts_tick(model, NULL), "first group orders");
+        }
+        const dc_army_t *army  = DC_Army(&level, 2);
+        const mobj_t    *scyt  = DC_Occupant((ivec2_t){87, 123}, false, false);
+        REQUIRE(army && army->count == 26, "FETU, WATCH and the link count in the roster");
+        REQUIRE(scyt && scyt->native_type_id == DC_TYPE_SY_DEMON && scyt->special.slot == 207, "first moving Sy-Demon");
+        REQUIRE(ivec2_equal(fixed2_cell(scyt->movement.goal), (ivec2_t){77, 132}), "second platoon destination");
+    }
     rts_game_model_destroy(model);
     return 0;
 }

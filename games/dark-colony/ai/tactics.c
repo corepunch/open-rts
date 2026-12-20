@@ -93,13 +93,10 @@ static void     allocate(Turn *t, mobj_t *const *units, int count, bool first)  
     int        n = 0;
     for (int i = 0; i < count && n < DC_MAX_TROOPS; ++i) {
         mobj_t *u = units[i];
-        if (u->remove || u->hp <= 0 || u->owner != t->owner || u->waypoints.count || u->capturable || P_MobjIsHidden(u) || (u->traits & (MF_MISSILE | MF_NOBLOCKMAP))) {
-            continue;
-        }
-        // EXP ai_get_type 0x4771ef includes utility actors in class eight,
-        // even when a stationary member cannot follow the order.
-        bool utility = u->type_id == MT_ESCORT || u->type_id == MT_RSCHIV2 || u->type_id == MT_NODE2 || u->type_id == MT_NODE3 || u->type_id == MT_SAUCER || u->type_id == MT_MOBILE_TOWER || u->type_id == MT_XENO_TOWER || u->type_id == MT_DROP_LINK;
-        if (!utility && (!(u->traits & (MF_HARVESTER | MF_MOBILE)) || (!(u->traits & (MF_ATTACK | MF_HARVESTER)) && classify(u) == OTHER_SLOT))) {
+        // EXP 0x478a46 counts unassigned team objects from the troop
+        // pool. Stationary mission objects occupy class eight and
+        // break ties between otherwise equally weighted platoons.
+        if (u->team != t->owner || u->hp <= 0 || u->waypoints.count || u->capturable || P_MobjIsHidden(u) || !DC_DynamicSlot(u) || u->type_id == MT_VENT) {
             continue;
         }
         int pos = n++;
