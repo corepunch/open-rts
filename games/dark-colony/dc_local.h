@@ -28,6 +28,8 @@ typedef struct {
 
 bool    DC_LoadAnimations(level_t *map, const char *root);
 void    DC_FreeAnimations(level_t *map);
+void    DC_StartConstruction(mobj_t *unit);
+void    DC_TickConstruction(int64_t clock);
 void    DC_SetAnimation(mobj_t *unit, int sequence, int mode);
 int     DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH_POINTS]);
 bool    DC_TickCorpse(mobj_t *unit, bool start);
@@ -188,6 +190,8 @@ bool           DC_WithinRange(const mobj_t *unit, const mobj_t *target, fixed_t 
 void           DC_TickGuard(mobj_t *unit);
 void           DC_TickBlood(mobj_t *unit);
 void           DC_TickDropship(mobj_t *ship);
+void           DC_BuildShip(const mobj_t *unit, int slot, bool depart);
+int            DC_ModuleSlot(int actor_id);
 int            DC_SeatAI(const level_t *map, int owner);
 bool           DC_DynamicSlot(const mobj_t *unit);
 bool           DC_IsEffect(const mobj_t *unit);

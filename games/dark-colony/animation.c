@@ -21,7 +21,8 @@ typedef struct {
 } point_t;
 
 typedef struct {
-    unsigned cells;
+    int      cells;
+    int      rows;
     uint8_t *turns;
     point_t *points;
     unsigned count;
@@ -151,12 +152,18 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         int actor = type == DC_TYPE_PETRA7_VENT ? MT_VENT : DC_ScenarioActor(type, race);
         bank->types[type].sprite = actor ? states[mobjinfo[actor].spawnstate].sprite : -1;
     }
+    bool construction[NUM_COUNCIL_SPRITES] = {0};
+    for (int i = 0; i < gameinfo->state_count; ++i) {
+        if (states[i].group == DC_GROUP_BUILD && (unsigned)states[i].sprite < NUM_COUNCIL_SPRITES) {
+            construction[states[i].sprite] = true;
+        }
+    }
     for (int sprite = 0; sprite < gameinfo->sprite_count; ++sprite) {
         int type = 0;
         while (type < DC_TYPE_COUNCIL_COUNT && bank->types[type].sprite != sprite) {
             ++type;
         }
-        if (type == DC_TYPE_COUNCIL_COUNT) {
+        if (type == DC_TYPE_COUNCIL_COUNT && !construction[sprite]) {
             continue;
         }
         const char *stem = sprnames[sprite];
@@ -179,6 +186,7 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         }
         enum { LAUNCH_CHANNEL = 7 };
         int count    = SDL_SwapLE16(fin.header->frame_count);
+        sheet->rows  = count;
         sheet->turns = calloc(count ? count : 1, 1);
         bool ok = sheet->turns != NULL;
         for (int frame = 0; ok && frame < count; ++frame) {
@@ -278,10 +286,128 @@ int                   DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH
     return count;
 }
 
+// EXP do_building 0x421d10 holds the primary channel during approach.
+// only the world clock advances a purchased module. Other BUILD states
+// include the independent production channel and keep their own timers.
+void                  DC_StartConstruction(mobj_t *unit)                                  {
+    const state_t *state = &states[unit->core.state_id];
+    if (!level.animations || state->group != DC_GROUP_BUILD || (unsigned)state->sprite >= NUM_COUNCIL_SPRITES) {
+        return;
+    }
+    const sheet_t *sheet = &level.animations->sheets[state->sprite];
+    if (!sheet->turns || state->frame < sheet->cells || state->frame - sheet->cells + state->count > sheet->rows || state->count <= 0) {
+        return;
+    }
+    unit->core.tics           = -1;
+    unit->special.build_stage = DC_BUILD_WAITING;
+    unit->anim                = (dc_animation_t){.mode = DC_ANIM_OFF};
+    P_MobjSetHidden(unit, true);
+}
+
+static void           install(mobj_t *unit, int slot)                                     {
+    if (unit->anim.timer) {
+        --unit->anim.timer;
+        return;
+    }
+    const state_t *state = &states[unit->core.state_id];
+    const sheet_t *sheet = &level.animations->sheets[state->sprite];
+    int            frame = unit->core.state_frame + 1;
+    int            row   = state->frame - sheet->cells + frame;
+    if (frame < state->count && (unsigned)row < (unsigned)sheet->rows && sheet->turns) {
+        int turns = sheet->turns[row];
+        unit->core.state_frame = frame;
+        unit->core.frame       = state->frame + frame;
+        unit->anim.frame       = frame;
+        unit->anim.timer       = turns > 0 ? turns - 1 : 0;
+        return;
+    }
+    P_SetMobjState(unit, state->nextstate);
+    unit->anim = (dc_animation_t){0};
+    if (unit->special.build_stage == DC_BUILD_DIRECT) {
+        unit->special.build_stage = DC_BUILD_IDLE;
+    } else {
+        unit->special.build_stage = DC_BUILD_DEPART;
+        unit->special.build_turns = DC_SHIP_TURNS + 1;
+        DC_BuildShip(unit, slot, true);
+    }
+}
+
+// team +0x19ae reserves one transport. At departure the building is
+// ready for purchases, but only a later module slot can start a new
+// approach on the turn that frees the transport.
+void                  DC_TickConstruction(int64_t clock)                                  {
+    mobj_t  *city[DC_PLAYER_COUNT][DC_CITY_MODULE_COUNT] = {0};
+    bool     busy[DC_PLAYER_COUNT]                       = {0};
+    unsigned pending                                     = 0;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || !unit->special.build_stage) {
+            continue;
+        }
+        int slot = DC_ModuleSlot(unit->type_id);
+        if (slot >= 0) {
+            city[unit->team][slot] = unit;
+            busy[unit->team]       |= unit->special.build_stage != DC_BUILD_WAITING;
+            pending                |= 1u << unit->team;
+        }
+    }
+    for (int team = 0; pending; ++team, pending >>= 1) {
+        if (!(pending & 1)) {
+            continue;
+        }
+        for (int slot = 0; slot < DC_CITY_MODULE_COUNT; ++slot) {
+            mobj_t *unit = city[team][slot];
+            if (!unit) {
+                continue;
+            }
+            dc_special_t *state = &unit->special;
+            switch (state->build_stage) {
+            case DC_BUILD_WAITING:
+                if (busy[team]) {
+                    continue;
+                }
+                busy[team] = true;
+                if (clock >= 4) {
+                    state->build_stage = DC_BUILD_APPROACH;
+                    state->build_turns = DC_SHIP_TURNS + 1;
+                    DC_BuildShip(unit, slot, false);
+                    continue;
+                }
+                state->build_stage = DC_BUILD_DIRECT;
+                break;
+            case DC_BUILD_APPROACH:
+                if (--state->build_turns) {
+                    continue;
+                }
+                state->build_stage = DC_BUILD_INSTALL;
+                break;
+            case DC_BUILD_INSTALL:
+            case DC_BUILD_DIRECT:
+                install(unit, slot);
+                busy[team] = state->build_stage != DC_BUILD_IDLE;
+                continue;
+            case DC_BUILD_DEPART:
+                if (!--state->build_turns) {
+                    state->build_stage = states[unit->core.state_id].group == DC_GROUP_BUILD ? DC_BUILD_WAITING : DC_BUILD_IDLE;
+                    busy[team]         = false;
+                }
+                continue;
+            default:
+                continue;
+            }
+            P_MobjSetHidden(unit, false);
+            unit->anim.mode = DC_ANIM_ONCE;
+        }
+    }
+}
+
 // the unit loop (ENGEXP 0x41951c) updates the frame before executing orders.
 // a new action shows frame zero immediately with a zero countdown.
 void                  DC_AdvanceAnimation(mobj_t *unit)                                   {
     if (!level.animations || DC_IsEffect(unit)) {
+        return;
+    }
+    if (unit->special.build_stage && states[unit->core.state_id].group == DC_GROUP_BUILD && DC_ModuleSlot(unit->type_id) >= 0) {
         return;
     }
     dc_animation_t *anim = &unit->anim;

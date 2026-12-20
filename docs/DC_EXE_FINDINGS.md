@@ -10499,3 +10499,47 @@ from the six perv markers. Store the last seen type per viewer in the
 city slot whenever any part of its footprint is visible. Read the
 old cell codes as a fallback for existing ORTSDC1 saves.
 Interactive offers retain their immediate refresh. No packet changes.
+
+### Construction, dispatch and Krusty's spending
+
+**Confirmed in the same ENGEXP setup.** EXP start_building 0x42167c
+sets the pending byte at side +0xc14 + slot. The primary channel at
+actor +0x14 is off until installation. do_building 0x421d10 reserves
+one transport per side (+0x19ae), independent of the manifest slots.
+For orders processed before world turn 4 it skips the flight. Later
+orders call start_do_approach 0x4219f1. The dedicated ship occupies
+city slot 6. city_get_drop_offset 0x45f101 indexes 0x4a0560 by slot
+and multiplies the offsets by eight. Its native Y deltas for center,
+barracks, factory, science and research are 136, −256, 256, 176, 248.
+Height is 900 (human) or 1412 (Gray) plus 3t². Arrival displays
+t = 50 through 1 and retains the last height for one more turn.
+Departure displays t = 0 through 49. Neither flight draws random
+offsets from the normal landing stream.
+
+**Confirmed.** approach 0x421be4 starts the module's BUILD strip at
+frame zero with countdown zero. Subsequent frames use the same FIN
+delays as normal poses. The stand strip starts and the prerequisite
+becomes available on the turn that starts departure. The reservation
+ends 51 turns later. Processing by city slot number explains the
+one-turn difference between the two follow-up approaches below.
+
+| Map and module | Paid | Ship arrives on screen | First BUILD | First STAND |
+|---|---:|---:|---:|---:|
+| AERO02 Science Pod | 8 | 9 | 60 | 143 |
+| AERO03 War Fold | 4 | 5 | 56 | 167 |
+| AERO03 Breed Pod | 172 | 218 | 269 | 412 |
+| AERO05 Breed Pod | 4 | 5 | 56 | 199 |
+| AERO05 Gene Sac | 204 | 251 | 302 | 451 |
+| COUN02 Science Pod | 4 | 5 | 56 | 139 |
+| COUN02 Robot Factory | 168 | 191 | 242 | 325 |
+
+**Disproven.** Paying for a building does not complete the AI goal.
+is_building 0x47735a, done_building 0x477407 and satisfy_build_goals
+0x478f18 hold the current step while that slot is in progress. This
+eliminates the early debits on AERO03, AERO05 and COUN02. The old
+30 Hz timing also showed DROP row 115 instead of 94 on AERO02 turn 60.
+Use test_animation for that transition and both AERO05 installations.
+test_barracks_production and test_production_requirements exercise
+sequential purchases. The original upper bound of 300 engine ticks
+did not include departure and approach. The ALIEN10 foundation route
+waits for the initial 219 world turns before ordering a Brozaar.

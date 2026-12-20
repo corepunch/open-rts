@@ -284,7 +284,11 @@ static void    establish_hive(RtsGameModel *model) {
     assert(hive->core.position.x == 117 * FIXED_ONE && hive->core.position.y == 6 * FIXED_ONE + 15 * FIXED_ONE / 32);
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = DC_UI_MIND_HIVE});
     assert(level.player_resources[0][0] == 3500 && !level.purchases[0][DC_DEPEND_MIND_HIVE].selected);
-    tick(model, 12 * RTS_TICRATE);
+    // approach and BIOHIVBUILD0 complete after 219 native turns
+    for (int i = 0; i < 15 * RTS_TICRATE && hive->core.state_id == S_BIOHIV_BUILD1; ++i) {
+        tick(model, 1);
+    }
+    assert(hive->core.state_id == S_ALIEN_MINDHIVE_STND);
 }
 
 static void    found_city(RtsGameModel *model) {
