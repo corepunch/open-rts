@@ -238,7 +238,7 @@ const char *DC_PlayerName(int player) {
     return player == consoleplayer ? "PLAYER" : "AI PLAYER";
 }
 
-static void alliances(level_t *map) {
+void DC_ApplyAlliances(level_t *map) {
     for (int a = 0; a < DC_PLAYER_COUNT; ++a) {
         map->peace[a] = map->sight.allies[a] = DC_PLAYER_SIGHT >> a;
         for (int b = 0; b < DC_PLAYER_COUNT; ++b) {
@@ -265,16 +265,19 @@ void DC_InitAlliances(level_t *map) {
         }
         map->alliance_offers[1][a] = 1u << a;
     }
-    alliances(map);
+    DC_ApplyAlliances(map);
 }
 
-void DC_SetAlliance(int player, int other, int channel, bool offer) {
-    if (player < 0 || player >= DC_PLAYER_COUNT || other < 0 || other >= DC_PLAYER_COUNT || player == other ||
-        channel < 0 || channel > 1 || !DC_PlayerActive(other)) return;
-    if (offer) level.alliance_offers[channel][player] |= 1u << other;
-    else level.alliance_offers[channel][player] &= ~(1u << other);
-    alliances(&level);
-    P_UpdateSight();
+bool DC_SetAlliance(int player, int other, int channel, bool offer) {
+    if ((unsigned)player >= DC_PLAYER_COUNT || (unsigned)other >= DC_PLAYER_COUNT || player == other || (unsigned)channel > 1 || !DC_PlayerActive(other)) {
+        return false;
+    }
+    if (offer) {
+        level.alliance_offers[channel][player] |= 1u << other;
+    } else {
+        level.alliance_offers[channel][player] &= ~(1u << other);
+    }
+    return true;
 }
 
 static bool scenario_append_object(ScenarioFile *scenario,
@@ -929,9 +932,10 @@ static void spawn_object(InitialUnits *units, int type, int team, int race, ivec
         u->traits &= ~MF_MOBILE;
         P_SetMobjState(u, type == DC_TYPE_EXPLOITER_DEPLOYED ? S_EXPL_WORK1 : S_SLUG_WORK1);
     }
-    /* Sync_Building initializes city slots separately from mob_set_troop.
-     * EXP 0x426caf writes a presence bit into the tower's health slot. */
-    u->ability_charge = city_origin ? 0 : DC_INITIAL_CHARGE;
+    // city slots bypass mob_set_troop. EXP Tick 0x423238 primes registered
+    // commanders before computing the first limit. Later landings start at 64.
+    bool commander    = type >= DC_TYPE_HUMAN_COMMANDER && type <= DC_TYPE_GRAY_COMMANDER_MAX;
+    u->ability_charge = city_origin ? 0 : commander ? DC_COMMANDER_CHARGE : DC_INITIAL_CHARGE;
     if (!city_origin && u->native_type_id < GAMESTAT_UNIT_COUNT) {
         u->core.angle = (angle_t)dc_gamestat_units[u->native_type_id].values[DC_COLUMN_HEADING] << 24;
     }

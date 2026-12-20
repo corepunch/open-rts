@@ -10457,3 +10457,45 @@ On AERO01 a version 9 save at engine tick 200 resumed through tick 600
 at random index 198. Versions 10 and 11 reached index 185. On AERO08
 versions 10 and 11 both reached index 162. Format compatibility does
 not imply historical simulation replay.
+
+### Council Wars campaign openings, turns 3–750
+
+The reference is ENGEXP.EXE (SHA-256
+`2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92`).
+Addresses marked EXP refer to the matching symbols in EXP.EXE
+(`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`).
+The 16 retail captures load each MAP, SCN and TRO in the first slot of
+its own campaign with fresh progress and no player input. Compare with
+`dc-compare --retail ROOT SCENARIO/AEROGEN/AERO02.MAP 750 AERO02.trace`.
+The original traces start at world turn 3. Additional Wine samples of
+the same setup include the earlier turns and the internal order stack.
+The following checks also run in test_animation and test_fog.
+
+**Confirmed.** EXP Tick at 0x423238 (ENGEXP 0x4199b8) writes 0xe6
+to the charge of a registered commander before the initial strength
+limit is calculated at 0x4232f5. Five preplaced commanders across
+AERO02, AERO04 and COUN04 begin at 230 and reach 253 on turn 750.
+The initial charge of later arrivals remains 64. The infantry release
+adds the queue exit delta at EXP 0x425057 to the city cell and uses
+the center (0x41c868, 0x41c883). In AERO02 the Trooper appears at
+Y 1408 on turn 27. The two turn 31 exits in COUN03 and COUN06 use
+30848 and 1664. The earlier inference from the 79-pixel FIN point
+added 8 native units to the simulation coordinate. It places only art.
+
+**Confirmed.** vent_check (EXP 0x41b4ab) pushes object_venting
+(0x41b86f) onto the worker and returns. In AERO07 slot 208 precedes
+worker 217, allowing that worker to mine immediately. On turn 366
+the deposit at (52,18) falls to 11988 and side 4 has 417 credits.
+On 750 these are 11700 and 307. Always paying on deployment was
+disproved by COUN08. Workers 175 and 256 have already run when
+vents 267 and 277 deploy them on 64. Both deposits still hold 40000.
+
+**Confirmed.** The VISION instruction in AERO02 follows the sweep.
+The viewer mask on turn 16 is 0x40000000 and changes to 0x60000000
+on 17. Cell (61,8) holds 0x20000000 through 31 and 0xa0000000 on 32.
+Refreshing immediately explored 8027 extra cells on seven maps at 16.
+The city memory in draw_sprites (EXP 0x44ff01, side +0xc24) is separate
+from the six perv markers. Store the last seen type per viewer in the
+city slot whenever any part of its footprint is visible. Read the
+old cell codes as a fallback for existing ORTSDC1 saves.
+Interactive offers retain their immediate refresh. No packet changes.

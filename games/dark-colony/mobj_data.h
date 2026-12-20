@@ -40,6 +40,7 @@ typedef struct {
         struct {
             uint8_t spotted_by;
             uint8_t spotted_for;
+            uint8_t seen_city[DC_PLAYER_COUNT];
         };
     };
     union {

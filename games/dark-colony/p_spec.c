@@ -668,6 +668,14 @@ static void    dock_worker(mobj_t *actor, bool first)                           
         worker->harvest.timer_ms = (DC_ATTACH_TICKS - actor->special.dock_ticks) * WORLD_CLOCK_MS;
     }
     if (actor->special.dock_ticks == DC_ATTACH_TICKS && worker->native_type_id == worker->info->native_type_id) {
+        // vent_check 0x41b4ab pushes object_venting and returns one.
+        // only a worker later in the slot scan can run it this turn
+        if (worker->special.slot > actor->special.slot && worker->harvest.phase == HARVEST_PHASE_TURNING) {
+            worker->movement.turn_timer_ms = 0;
+            worker->harvest.base           = NULL;
+            worker->harvest.phase          = HARVEST_PHASE_MINING;
+            P_SetMobjState(worker, worker->info->harvest.state_id);
+        }
         worker->native_type_id = worker->type_id == MT_SLUG ? DC_TYPE_BROZAAR_DEPLOYED : DC_TYPE_EXPLOITER_DEPLOYED;
         actor->core.angle      = worker->core.angle;
         A_DC_Vent(actor);

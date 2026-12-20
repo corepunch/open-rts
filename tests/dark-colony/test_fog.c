@@ -374,6 +374,8 @@ static void check_memory(void) {
     DC_AssignTeam(factory, 2);
     P_UpdateSight();
     assert((sight(30, 30) & PLAYER) && !(sight(31, 30) & PLAYER) && P_VisibleToPlayer(factory));
+    assert(!(sight(31, 30) & gameinfo->sight_history));
+    assert(factory->special.seen_city[DC_TEAM_PLAYER] == MT_ROBOPOD);
     scout->core.position = fixed3_from_fixed2(FIXED2_LIT(3.5, 3.5), 0);
     P_UpdateSight();
     P_ApplyActorTypeDefaults(factory, actor_type_by_id(MT_ROBOPOD2));

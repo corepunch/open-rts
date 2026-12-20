@@ -394,8 +394,8 @@ bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
     return true;
 }
 
-// EXP 0x425057, indexed by GAMESTAT queue and gate. The barracks FIN
-// handoff retains its authored subcell position inside the release cell.
+// EXP 0x425057, indexed by GAMESTAT queue and gate. Both infantry
+// types appear at the cell center. FIN offsets place the release art.
 static fixed2_t release_point(const mobj_t *producer, int actor)                                                                                                                  {
     ivec2_t origin = fixed2_cell(fixed3_xy(producer->core.position));
     ivec2_t delta  = {0};
@@ -404,9 +404,8 @@ static fixed2_t release_point(const mobj_t *producer, int actor)                
         origin = ivec2_sub(fixed2_cell(fixed3_xy(base)), (ivec2_t){-2, 0});
     }
     switch (actor) {
-    case MT_TROOPER:
-        return fixed2_add(fixed3_xy(producer->core.position), (fixed2_t){16 * (FIXED_ONE / 32), L_ScreenDY(79) * (FIXED_ONE / 32)});
-    case MT_GREY:      case MT_SENTINEL:   case MT_SLOM:   delta = (ivec2_t){ 0, -3}; break;
+    case MT_TROOPER:   case MT_GREY:
+    case MT_SENTINEL:  case MT_SLOM:                       delta = (ivec2_t){ 0, -3}; break;
     case MT_EXPLOITER: case MT_SLUG:                       delta = (ivec2_t){-4,  0}; break;
     case MT_SCOUT:     case MT_ORTU:
     case MT_MEDI_CRAFT:case MT_ZISP:                       delta = (ivec2_t){-5, -1}; break;
