@@ -13,7 +13,10 @@ enum { FACINGS = 16 };
 typedef struct {
     uint16_t start;
     uint8_t  count;
+    uint8_t  sprite;
 } strip_t;
+
+_Static_assert(NUM_COUNCIL_SPRITES <= UINT8_MAX + 1, "FIN sheet index");
 
 typedef struct {
     uint16_t frame;
@@ -39,12 +42,12 @@ struct dc_animations_s {
 };
 
 // the EXP loader at 0x43451a converts hundredths to the 15 Hz clock.
-static int            frame_turns(uint16_t ticks)                                         {
+static int            frame_turns(uint16_t ticks)                                                {
     int delay = SDL_SwapLE16(ticks);
     return ((delay ? delay : 15) + 3) * 15 / 100;
 }
 
-static const char    *prefix(unsigned type)                                               {
+static const char    *prefix(unsigned type)                                                      {
     if (type < GAMESTAT_UNIT_COUNT) {
         return dc_gamestat_units[type].sprite;
     }
@@ -55,7 +58,7 @@ static const char    *prefix(unsigned type)                                     
     return actor ? actor->name : NULL;
 }
 
-static bool           collect(poses_t *poses, const dc_fin_t *fin, const char *stem)      {
+static bool           collect(poses_t *poses, const dc_fin_t *fin, const char *stem, int sprite) {
     static const char *const actions[DC_ANIM_COUNT] = {
         NULL, "STAND", "MOVE", "DEPLOY", "FIRE", "FIREA", "FIREB", "FIREC",
         "DIE", "DIEA", "DIEB", "DIEC", "BURN", "SCRCH", "FUNK"
@@ -83,7 +86,7 @@ static bool           collect(poses_t *poses, const dc_fin_t *fin, const char *s
         }
         *suffix = 0;
         for (int action = 1; action < DC_ANIM_COUNT; ++action) {
-            if (strcmp(name, actions[action])) {
+            if (strcmp(name, actions[action]) || (sprite != poses->sprite && action != DC_ANIM_BURN && action != DC_ANIM_SCORCH)) {
                 continue;
             }
             if (!poses->sets[action]) {
@@ -92,7 +95,7 @@ static bool           collect(poses_t *poses, const dc_fin_t *fin, const char *s
                     return false;
                 }
             }
-            poses->sets[action][facing] = (strip_t){start, end - start + 1};
+            poses->sets[action][facing] = (strip_t){start, end - start + 1, sprite};
             break;
         }
     }
@@ -123,7 +126,7 @@ static bool           collect(poses_t *poses, const dc_fin_t *fin, const char *s
     return true;
 }
 
-void                  DC_FreeAnimations(level_t *map)                                     {
+void                  DC_FreeAnimations(level_t *map)                                            {
     struct dc_animations_s *bank = map->animations;
     if (!bank) {
         return;
@@ -141,7 +144,7 @@ void                  DC_FreeAnimations(level_t *map)                           
     map->animations = NULL;
 }
 
-bool                  DC_LoadAnimations(level_t *map, const char *root)                   {
+bool                  DC_LoadAnimations(level_t *map, const char *root)                          {
     struct dc_animations_s *bank = calloc(1, sizeof(*bank));
     if (!bank) {
         return false;
@@ -162,6 +165,11 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         int type = 0;
         while (type < DC_TYPE_COUNCIL_COUNT && bank->types[type].sprite != sprite) {
             ++type;
+        }
+        // the damage labels can live on a different sheet from STAND.
+        bool damage = sprite == SPR_BURN || sprite == SPR_BURN2 || sprite == SPR_BLEED;
+        if (damage) {
+            type = 0;
         }
         if (type == DC_TYPE_COUNCIL_COUNT && !construction[sprite]) {
             continue;
@@ -206,8 +214,9 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         }
         for (; ok && type < DC_TYPE_COUNCIL_COUNT; ++type) {
             poses_t *poses = &bank->types[type];
-            if (poses->sprite == sprite) {
-                ok = collect(poses, &fin, prefix(type));
+            bool city = (type >= DC_TYPE_EXO_CENTER && type <= DC_TYPE_RESEARCH_BAY) || (type >= DC_TYPE_MIND_HIVE && type <= DC_TYPE_NEUR_HIVE);
+            if (poses->sprite == sprite || (damage && city)) {
+                ok = collect(poses, &fin, prefix(type), sprite);
             }
         }
         DC_FreeFIN(&fin);
@@ -218,12 +227,12 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
     return true;
 }
 
-static const strip_t *direction(const mobj_t *unit, const poses_t *poses)                 {
+static const strip_t *direction(const mobj_t *unit, const poses_t *poses)                        {
     int dir = (FACINGS - dc_angle_to_direction(unit->core.angle)) & (FACINGS - 1);
     return &poses->sets[unit->anim.sequence][dir];
 }
 
-static const poses_t *animation(const mobj_t *unit, unsigned sequence)                    {
+static const poses_t *animation(const mobj_t *unit, unsigned sequence)                           {
     unsigned type = unit->native_type_id;
     if (!level.animations || type >= DC_TYPE_COUNCIL_COUNT || !sequence || sequence >= DC_ANIM_COUNT || DC_IsEffect(unit)) {
         return NULL;
@@ -236,7 +245,7 @@ static const poses_t *animation(const mobj_t *unit, unsigned sequence)          
 }
 
 // the retail setter (ENGEXP 0x4262ac) keeps the cycle on a turn or a new leg.
-void                  DC_SetAnimation(mobj_t *unit, int sequence, int mode)               {
+void                  DC_SetAnimation(mobj_t *unit, int sequence, int mode)                      {
     if (unit->anim.sequence == sequence && unit->anim.mode == mode) {
         return;
     }
@@ -245,7 +254,7 @@ void                  DC_SetAnimation(mobj_t *unit, int sequence, int mode)     
     }
 }
 
-static int            variant(const mobj_t *unit, int base)                               {
+static int            variant(const mobj_t *unit, int base)                                      {
     int actions[3];
     int count = 0;
     for (int action = base + 1; action <= base + 3; ++action) {
@@ -258,15 +267,15 @@ static int            variant(const mobj_t *unit, int base)                     
 }
 
 // the lock (EXP 0x41abe2) draws even on the STAND fallback.
-int                   DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH_POINTS]) {
+int                   DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH_POINTS])        {
     DC_SetAnimation(unit, variant(unit, DC_ANIM_FIRE), DC_ANIM_ONCE);
     const poses_t *poses = animation(unit, unit->anim.sequence);
     int            count = 0;
     if (poses) {
         // EXP Probe_Animation 0x4355a3 reads channel seven of the
         // selected facing, including the delays preceding each point.
-        const sheet_t *sheet = &level.animations->sheets[poses->sprite];
         const strip_t *strip = direction(unit, poses);
+        const sheet_t *sheet = &level.animations->sheets[strip->sprite];
         int            frame = strip->start;
         int            delay = 0;
         for (unsigned i = 0; i < sheet->count && count < DC_LAUNCH_POINTS; ++i) {
@@ -289,7 +298,7 @@ int                   DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH
 // EXP do_building 0x421d10 holds the primary channel during approach.
 // only the world clock advances a purchased module. Other BUILD states
 // include the independent production channel and keep their own timers.
-void                  DC_StartConstruction(mobj_t *unit, const mobj_t *previous)          {
+void                  DC_StartConstruction(mobj_t *unit, const mobj_t *previous)                 {
     const state_t *state = &states[unit->core.state_id];
     if (!level.animations || state->group != DC_GROUP_BUILD || (unsigned)state->sprite >= NUM_COUNCIL_SPRITES) {
         return;
@@ -307,7 +316,7 @@ void                  DC_StartConstruction(mobj_t *unit, const mobj_t *previous)
     P_MobjSetHidden(unit, !previous);
 }
 
-static void           install(mobj_t *unit, int slot)                                     {
+static void           install(mobj_t *unit, int slot)                                            {
     if (unit->anim.timer) {
         --unit->anim.timer;
         return;
@@ -338,7 +347,7 @@ static void           install(mobj_t *unit, int slot)                           
 // team +0x19ae reserves one transport. At departure the building is
 // ready for purchases, but only a later module slot can start a new
 // approach on the turn that frees the transport.
-void                  DC_TickConstruction(int64_t clock)                                  {
+void                  DC_TickConstruction(int64_t clock)                                         {
     mobj_t  *city[DC_PLAYER_COUNT][DC_CITY_MODULE_COUNT] = {0};
     bool     busy[DC_PLAYER_COUNT]                       = {0};
     unsigned pending                                     = 0;
@@ -412,7 +421,7 @@ void                  DC_TickConstruction(int64_t clock)                        
 
 // the unit loop (ENGEXP 0x41951c) updates the frame before executing orders.
 // a new action shows frame zero immediately with a zero countdown.
-void                  DC_AdvanceAnimation(mobj_t *unit)                                   {
+void                  DC_AdvanceAnimation(mobj_t *unit)                                          {
     if (!level.animations || DC_IsEffect(unit)) {
         return;
     }
@@ -420,6 +429,17 @@ void                  DC_AdvanceAnimation(mobj_t *unit)                         
         return;
     }
     dc_animation_t *anim = &unit->anim;
+    if (unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE && states[unit->core.state_id].group == DC_GROUP_STAND && anim->mode != DC_ANIM_ONCE) {
+        int pose = DC_CityAnimation(unit);
+        // MNDHIV2 has neither damage strip. EXP uses STAND for both.
+        if (!animation(unit, pose)) {
+            pose = DC_ANIM_STAND;
+        }
+        if (anim->sequence != pose) {
+            DC_SetAnimation(unit, pose, DC_ANIM_LOOP);
+            return;
+        }
+    }
     // a deploy order reaches the object on the next world turn.
     // object_deploying 0x420c84 waits until the finite strip ends.
     bool deploying = DC_IsDeploying(unit);
@@ -463,35 +483,39 @@ void                  DC_AdvanceAnimation(mobj_t *unit)                         
         anim->timer = 0;
     }
     if (!anim->timer) {
-        anim->timer = level.animations->sheets[poses->sprite].turns[strip->start + anim->frame];
+        anim->timer = level.animations->sheets[strip->sprite].turns[strip->start + anim->frame];
     }
     --anim->timer;
-    if (anim->sequence == DC_ANIM_MOVE && unit->type_id != MT_DROPSHIP && !P_HasMoveOrder(unit) && !(unit->info && unit->info->attack.projectile_type)) {
+    // do_heal_stuff leaves the flight cycle running until a repair.
+    bool healer = unit->type_id == MT_MEDI_CRAFT || unit->type_id == MT_ZISP;
+    if (anim->sequence == DC_ANIM_MOVE && !healer && unit->type_id != MT_DROPSHIP && !P_HasMoveOrder(unit) && !(unit->info && unit->info->attack.projectile_type)) {
         DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
     }
 }
 
 // a resolved FIN row already includes its direction. Select the original
 // suffix-zero image in rows that also offer rotations to state actions.
-angle_t               DC_SpriteAngle(const mobj_t *unit)                                  {
+angle_t               DC_SpriteAngle(const mobj_t *unit)                                         {
     return animation(unit, unit->anim.sequence) ? ANG270 : unit->core.angle;
 }
 
-void                  DC_ShowAnimation(mobj_t *unit)                                      {
+void                  DC_ShowAnimation(mobj_t *unit)                                             {
     const poses_t *poses = animation(unit, unit->anim.sequence);
     if (!poses) {
         return;
     }
     int  group  = states[unit->core.state_id].group;
+    bool city   = group == DC_GROUP_STAND && unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE;
     bool worker = unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED;
-    if (unit->core.sprite_id != poses->sprite || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker && !DC_IsDeploying(unit))) {
+    if ((!city && unit->core.sprite_id != poses->sprite) || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker && !DC_IsDeploying(unit))) {
         unit->anim = (dc_animation_t){0};
         return;
     }
     const strip_t *strip = direction(unit, poses);
-    const sheet_t *sheet = &level.animations->sheets[poses->sprite];
-    // a pivot can shorten the strip after Update_Animation. EXP
-    // the Check_Animation routine at 0x43545f restores the full delay.
+    const sheet_t *sheet = &level.animations->sheets[strip->sprite];
+    unit->core.sprite_id = strip->sprite;
+    // a pivot can shorten the strip after Update_Animation.
+    // Check_Animation at 0x43545f restores the full delay.
     if (unit->anim.mode == DC_ANIM_LOOP && unit->anim.frame >= strip->count) {
         unit->anim.frame = 0;
         unit->anim.timer = sheet->turns[strip->start];
@@ -502,7 +526,7 @@ void                  DC_ShowAnimation(mobj_t *unit)                            
 
 // EXP start_rotting 0x41ef65 removes occupancy on impact. The slot's
 // next turn consumes pending blood before rot 0x41f11e chooses DIE.
-bool                  DC_TickCorpse(mobj_t *unit, bool start)                             {
+bool                  DC_TickCorpse(mobj_t *unit, bool start)                                    {
     if (!level.animations || !unit->info || unit->type_id >= NUMMOBJTYPES || !DC_DynamicSlot(unit) || unit->type_id == MT_VENT || unit->capturable || !mobjinfo[unit->type_id].deathstate || (!animation(unit, DC_ANIM_DIE) && !animation(unit, DC_ANIM_DIE_A))) {
         return false;
     }

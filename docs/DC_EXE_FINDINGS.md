@@ -10707,3 +10707,59 @@ transport entries without a unique pose match, and 2343 raw phases
 outside their directional label. These exclusions and the actual
 pixel output are separate from the comparison. No inference about
 unseen combat or player-controlled games follows from the checksums.
+
+### Full Council Wars opening sample through turn 3000
+
+The same ENGEXP image ran all sixteen maps in Wine. The COUN04
+opening slot worked with both of the user's disc trees available
+to the original loader. Repeat captures filled missed turns. For
+each map and turn the chosen capture supplied all fields. Overlaps
+agreed on the turn, random index, light timer and mission clock.
+Compare only world turns 3 through 3000 inclusive, with fresh careers
+and no player commands. Do not extrapolate to all possible battles.
+
+**Confirmed.** Across 47968 turns, all 4624338 living dynamic
+records agree on team, type, 8.8 coordinates, health and heading.
+So do the 383744 balances, 47968 random indices and 1001955584
+visibility cells masked with 0xff83fc00. The turn-by-turn
+comparison uses a multiset and counts unmatched entries on either
+side, including spawns and removals.
+
+**Correction to the exclusions above.** draw_sprites at 0x44ff01
+calls Check_Animation at 0x43545f before drawing. The comparison
+can resolve all 2343 raw phases beyond the shorter strip after
+turning on the shorter sample. Reset the frame and load the first
+delay without decrementing it. All 12824 unmatched transport
+entries are switched off in the original. This gives 1408193
+comparable visible or off-screen active poses through 750. The
+longer run yields 5539527 such poses with 7530 phase resets.
+There are 486459 paired entries with playback off and 63856
+off entries for absent transports. They contribute no layer
+matches. The comparison checks the primary channel against FIN,
+independent of final compositing, lighting and input overlays.
+
+**Confirmed.** guard_stuff calls do_heal_stuff at 0x41be6e.
+A healer without a patient retains MOVE after its last leg.
+See Zisp 294 at (99,54) on AERO08 turn 1367 and Medi-Craft 152
+at (60,134) on COUN08 turn 1508. The recovery saucer spawned
+on COUN08 turn 2402 shows SAUCSTAND0 row 475 immediately after
+the missile pass. Deferring the final sprite selection by one
+turn left SAUCMOVE0 on the first frame.
+
+**Confirmed.** Compare type pointers +0x80, +0x84 and +0x88 in
+the 0x118-byte ENGEXP table starting at 0x4fb7e8 with EXP
+do_building_code at 0x41c746. Above 11/16 HP use STAND, above
+5/16 use BURN, else SCRCH. A one-shot installation takes priority.
+In COUN08 city slot 3 falls from 1668 to 1640 on turn 2943 and
+switches to MINDHIVBURN0 in BLEED.FIN on 2944. The next frame is
+row 79 with timer 1. Damage and standing strips can belong to
+different sheets. All fourteen city rows have both damage pointers,
+but type 33 points to MNDHIV2STAND0 for all three. The similarly
+named MINDHIV2BURN0 is not the selected set.
+
+Use test_animation for these late frames. All 5539527 primary
+poses agree on FIN row, phase, timer, mode and ordered layers after
+these changes. ORTSDC1 version 13 adds BLEED to the base sprite
+catalog. Restore the previous expansion sprite offset for versions
+11 and 12 and retain the earlier mappings. Tested old saves and
+fresh round trips on AERO01, AERO08, COUN02 and COUN08.
