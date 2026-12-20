@@ -56,7 +56,23 @@ static void open_field(void) {
     level.speeds->terrain[1][0] = 100;
 }
 
-static int check_diagonal(void) {
+// reissuing a route at the same position must not count as progress
+static int check_reissued_goal(void) {
+    open_field();
+    fixed2_t goal = FIXED2_LIT(14.5, 4.5);
+    mobj_t  *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5, 4.5), 0), MT_FOOTMAN);
+    CHECK(unit && P_MoveUnitTo(&level, unit, goal));
+    CHECK(P_SteerProgress(&level, unit, true) && !unit->movement.stuck_tics);
+    CHECK(P_MoveUnitTo(&level, unit, goal));
+    CHECK(P_SteerProgress(&level, unit, true) && unit->movement.stuck_tics == 1);
+    P_ClearMove(unit);
+    CHECK(P_MoveUnitTo(&level, unit, goal));
+    CHECK(P_SteerProgress(&level, unit, true) && !unit->movement.stuck_tics);
+    P_FreeLevel(&level);
+    return 0;
+}
+
+static int check_diagonal(void)      {
     open_field();
     mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5, 4.5), 0), MT_FOOTMAN);
     CHECK(unit);
@@ -405,6 +421,7 @@ int        main(void) {
     }
     RTS_RUN(check_cycles());
     R_FreeSpriteCache(&cache);
+    RTS_RUN(check_reissued_goal());
     RTS_RUN(check_diagonal());
     RTS_RUN(check_oblique());
     RTS_RUN(blocked_turn());
