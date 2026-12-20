@@ -10543,3 +10543,28 @@ test_barracks_production and test_production_requirements exercise
 sequential purchases. The original upper bound of 300 engine ticks
 did not include departure and approach. The ALIEN10 foundation route
 waits for the initial 219 world turns before ordering a Brozaar.
+
+### Group allocation and simultaneous guard checks
+
+**Confirmed.** Compare EXP ai_allocate_found_resources 0x478a46,
+ai_get_type 0x4771ef and attack_choose_minor 0x47ad3b with the
+ENGEXP army lists on turn 4. The list head is at AI +0x1faa +
+task × 0x12fc + group × 300, followed by its tail and nine counts.
+The next link at actor +0xd2 uses −2 for unassigned and −1 for end.
+Class eight includes static mission units. Equal class scores favor
+the smaller group including those units. In AERO06 side 2 has 26
+members including eight FETU, six WATCH and one drop link. Sy-Demon
+207 joins group 1 and receives (77,132). COUN07 includes the dish,
+two SALA and the beacon for side 7. COUN08 side 3 includes four
+cameras and the transmitter. A whitelist of mobile combatants
+produced the right zones but assigned them to the wrong actors.
+Reproduce the AERO06 decision in test_ai_skirmish.
+
+**Confirmed.** At turn 35 in COUN03 the fresh Trooper in slot 250
+executes guard_stuff (EXP 0x41ce8f) after the older guards. The
+turns to headings 96, 103 and 33 belong to slots 204, 209 and 214.
+Calling the guard on the intervening engine tick handed each draw to
+the preceding actor, leaving the end-of-turn RNG index unchanged.
+Their first visible difference was on 52. test_animation checks
+both headings and the RNG cursor. The 748-turn retail comparison
+now agrees on the entire COUN03 opening including the sight grid.

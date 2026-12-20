@@ -624,6 +624,13 @@ void           G_UnitProduced(mobj_t *unit, const mobj_t *producer)             
         return;
     }
     unit->core.angle = (angle_t)dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_HEADING] << 24;
+    // a release animation can end between world turns. Leave that
+    // unit's first guard roll in slot order with the upcoming scan.
+    int64_t before = ((int64_t)leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    int64_t clock  = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    if (clock == before) {
+        return;
+    }
     DC_AdvanceAnimation(unit);
     DC_ShowAnimation(unit);
     idle_guard(unit);

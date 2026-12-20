@@ -317,6 +317,16 @@ int            main(void)                                                       
     assert(level.resource_vents[worker->harvest.target].amount == 40000 && level.player_resources[1][0] == 124);
     advance(model, 65);
     assert(worker->harvest.phase == HARVEST_PHASE_MINING);
+    // a Trooper appearing between turns must roll after the older guards
+    config.map_path = "SCENARIO/COUNCIL/COUN03.MAP";
+    assert(rts_game_model_load(model, &config));
+    advance(model, 52);
+    const mobj_t *north = DC_Occupant((ivec2_t){147, 109}, false, false);
+    const mobj_t *south = DC_Occupant((ivec2_t){141, 105}, false, false);
+    assert(north && south && north->core.angle == 0 && (south->core.angle >> 24) == 10);
+    assert(south->special.guard_facing == 96 && level.random_index == 240);
+    advance(model, 750);
+    assert(level.random_index == 176);
     // the replacement city tower sees over the ridge. A mobile
     // Xenowort waits at its exit until the unarmed guard check.
     config.map_path = "SCENARIO/AEROGEN/AERO08.MAP";
