@@ -46,33 +46,32 @@ static bool     city(unsigned type)                                             
 
 // EXP building_visible 0x45f278 tests each square, including the
 // tower's visual footprint. The tower itself does not block movement.
-static bool     city_in_sight(const mobj_t *unit)                                                               {
+static uint32_t city_sight(const mobj_t *unit)                                                                  {
     irect_t bounds = DC_OccupiedBounds(unit);
     if (!bounds.w) {
         ivec2_t at = DC_OccupiedPosition(unit);
         bounds     = (irect_t){at.x - 1, at.y - 2, 2, 2};
     }
+    uint32_t viewers = 0;
     for (int y = bounds.y; y < bounds.y + bounds.h; ++y) {
         for (int x = bounds.x; x < bounds.x + bounds.w; ++x) {
-            if (L_Contains(&level, x, y) && (level.sight.cells[L_Index(&level, x, y)] & level.sight.allies[consoleplayer])) {
-                return true;
+            if (L_Contains(&level, x, y)) {
+                viewers |= level.sight.cells[L_Index(&level, x, y)];
             }
         }
     }
-    return false;
+    return viewers;
 }
 
 static bool     visible(const mobj_t *unit, bool in_sight)                                                      {
     if (city(unit->type_id)) {
-        return city_in_sight(unit);
+        return (city_sight(unit) & level.sight.allies[consoleplayer]) != 0;
     }
     return in_sight && (unit->type_id != MT_RESEARCH_SITE || research_bay());
 }
 
 static unsigned picture(const mobj_t *unit)                                                                     {
     switch (unit->type_id) {
-    case MT_CITY_TOWER:    return DC_SEEN_HUMAN_TOWER;
-    case MT_PIMPTOWR:      return DC_SEEN_GRAY_TOWER;
     case MT_VENT: {
         int index = unit->resource_vent_index;
         return (unsigned)index < (unsigned)level.resource_vent_count && level.resource_vents[index].active ? DC_SEEN_VENT : 0;
@@ -82,13 +81,13 @@ static unsigned picture(const mobj_t *unit)                                     
     case MT_XENO_TOWER:    return DC_SEEN_XENO;
     case MT_EXPLOITER:     return unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED ? DC_SEEN_EXPL : 0;
     case MT_SLUG:          return unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED   ? DC_SEEN_SLUG : 0;
-    default:               return city(unit->type_id) ? DC_SEEN_CITY + unit->type_id - MT_EXCOPOD : 0;
+    default:               return 0;
     }
 }
 
 // EXP perv_set_ghost 0x475989 runs at the end of each visibility sweep.
-// Store a city slot's last visible type in the unused codes above six.
-// The cell belongs to this viewer and survives a save without actor IDs.
+// draw_sprites 0x44ff01 stores a city's last visible type separately
+// at team +0xc24. Keep it with the module through unseen upgrades.
 static void     observe(void)                                                                                   {
     // a lock reveals only the attacker's own cell (EXP do_object_vision,
     // slot +0x10). This is separate from sharing the attacker's sight.
@@ -104,14 +103,21 @@ static void     observe(void)                                                   
         }
     }
     for (thinker_t *p = thinkercap.next; p && p != &thinkercap; p = p->next) {
-        const mobj_t *unit = (const mobj_t *)p;
+        mobj_t *unit = (mobj_t *)p;
         if (p->function != P_MobjThinker || unit->remove || (unit->hp <= 0 && unit->type_id != MT_VENT)) {
             continue;
         }
+        if (city(unit->type_id)) {
+            uint32_t viewers = city_sight(unit);
+            for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
+                if (viewers & level.sight.allies[team]) {
+                    unit->special.seen_city[team] = unit->type_id;
+                }
+            }
+            continue;
+        }
         unsigned code = picture(unit);
-        // own city modules are always known. Retail keeps no perv
-        // marker under them. Preserve remembered enemy slots only.
-        if (!code || (code >= DC_SEEN_CITY && unit->team == consoleplayer)) {
+        if (!code) {
             continue;
         }
         ivec2_t at = DC_OccupiedPosition(unit);
@@ -119,7 +125,7 @@ static void     observe(void)                                                   
             continue;
         }
         uint32_t *cell = &level.sight.cells[L_Index(&level, at.x, at.y)];
-        if (code >= DC_SEEN_CITY ? !city_in_sight(unit) : !(*cell & level.sight.allies[consoleplayer])) {
+        if (!(*cell & level.sight.allies[consoleplayer])) {
             continue;
         }
         if (code == DC_SEEN_VENT && (*cell & DC_SEEN_BITS)) {
@@ -162,16 +168,22 @@ static int      recall(sightmemory_t *images, int capacity)                     
     }
     for (thinker_t *p = thinkercap.next; p && p != &thinkercap && count < capacity; p = p->next) {
         const mobj_t *unit = (const mobj_t *)p;
-        if (p->function != P_MobjThinker || unit->remove || !city(unit->type_id) || city_in_sight(unit)) {
+        if (p->function != P_MobjThinker || unit->remove || !city(unit->type_id) || (city_sight(unit) & level.sight.allies[consoleplayer])) {
             continue;
         }
+        unsigned type = unit->special.seen_city[consoleplayer];
+        if (city(type)) {
+            remember(&images[count++], type, unit->team, unit->core.position, unit->core.render_offset);
+            continue;
+        }
+        // older ORTSDC1 saves encoded the city in the viewer's cell
         ivec2_t at = DC_OccupiedPosition(unit);
         if (!L_Contains(&level, at.x, at.y)) {
             continue;
         }
         unsigned key  = (level.sight.cells[L_Index(&level, at.x, at.y)] & DC_SEEN_BITS) >> DC_SEEN_SHIFT;
         unsigned code = key / DC_PLAYER_COUNT;
-        unsigned type = code == DC_SEEN_HUMAN_TOWER ? MT_CITY_TOWER : code == DC_SEEN_GRAY_TOWER ? MT_PIMPTOWR : MT_EXCOPOD + code - DC_SEEN_CITY;
+        type = code == DC_SEEN_HUMAN_TOWER ? MT_CITY_TOWER : code == DC_SEEN_GRAY_TOWER ? MT_PIMPTOWR : MT_EXCOPOD + code - DC_SEEN_CITY;
         if (code >= DC_SEEN_CITY && code <= DC_SEEN_GRAY_TOWER && city(type) && (key & DC_SEEN_TEAM) == unit->team) {
             remember(&images[count++], type, unit->team, unit->core.position, unit->core.render_offset);
         }

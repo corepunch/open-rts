@@ -274,6 +274,7 @@ enum {
     DC_COMMANDER_RANKS   = 4,
     DC_MAX_CHARGE        = 255,
     DC_INITIAL_CHARGE    = 64,
+    DC_COMMANDER_CHARGE  = 230,
     DC_NATIVE_SCALE      = 256,
     DC_FLIGHT_HEIGHT     = 600,
     DC_MISSILE_STEPS     = 4,

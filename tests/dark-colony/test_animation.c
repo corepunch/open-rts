@@ -229,6 +229,26 @@ int            main(void)                                                       
     battle(model, cache);
     assert(rts_game_model_load(model, &config));
     skirmish(model, cache);
+    // VISION on turn 16 affects the mask on 17 and exploration on 32
+    config.map_path = "SCENARIO/AEROGEN/AERO02.MAP";
+    assert(rts_game_model_load(model, &config));
+    advance(model, 3);
+    const mobj_t *commander = DC_Occupant((ivec2_t){112, 93}, false, false);
+    assert(commander && commander->type_id == MT_HUMAN_COMMANDER && commander->ability_charge == 230);
+    advance(model, 16);
+    unsigned ally = DC_PLAYER_SIGHT >> 1;
+    int      cell = L_Index(&level, 61, 8);
+    assert(level.sight.allies[0] == DC_PLAYER_SIGHT && (level.sight.cells[cell] & ally));
+    advance(model, 17);
+    assert(level.sight.allies[0] == (DC_PLAYER_SIGHT | ally));
+    advance(model, 27);
+    const mobj_t *trooper = DC_Occupant((ivec2_t){63, 5}, false, false);
+    assert(trooper && trooper->type_id == MT_TROOPER && trooper->core.position.y == 1408 * DC_NATIVE_SCALE);
+    assert(!(level.sight.cells[cell] & SIGHT_EXPLORED));
+    advance(model, 32);
+    assert((level.sight.cells[cell] & SIGHT_EXPLORED) && !(level.sight.cells[cell] & gameinfo->sight_history));
+    advance(model, 750);
+    assert(commander->ability_charge == 253);
     // a terrain-adjusted block pops one turn later than a direct stop
     config.map_path = "SCENARIO/AEROGEN/AERO07.MAP";
     assert(rts_game_model_load(model, &config));
@@ -239,6 +259,28 @@ int            main(void)                                                       
     pose(cache, walker, SPR_SCYT, 1, 0, 0);
     advance(model, 360);
     assert(level.random_index == 240);
+    resourcevent_t *deposit = NULL;
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        if (ivec2_equal(level.resource_vents[i].cell, (ivec2_t){52, 18})) {
+            deposit = &level.resource_vents[i];
+        }
+    }
+    advance(model, 365);
+    assert(deposit && deposit->amount == 12000 && level.player_resources[4][0] == 388);
+    advance(model, 366);
+    assert(deposit->amount == 11988 && level.player_resources[4][0] == 417);
+    advance(model, 750);
+    assert(deposit->amount == 11700 && level.player_resources[4][0] == 307);
+    // a worker before its vent has already taken its turn at deployment
+    config.map_path = "SCENARIO/COUNCIL/COUN08.MAP";
+    assert(rts_game_model_load(model, &config));
+    advance(model, 64);
+    const mobj_t *worker = DC_Occupant((ivec2_t){95, 86}, false, false);
+    assert(worker && worker->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED);
+    assert((unsigned)worker->harvest.target < (unsigned)level.resource_vent_count);
+    assert(level.resource_vents[worker->harvest.target].amount == 40000 && level.player_resources[1][0] == 124);
+    advance(model, 65);
+    assert(worker->harvest.phase == HARVEST_PHASE_MINING);
     // the replacement city tower sees over the ridge. A mobile
     // Xenowort waits at its exit until the unarmed guard check.
     config.map_path = "SCENARIO/AEROGEN/AERO08.MAP";

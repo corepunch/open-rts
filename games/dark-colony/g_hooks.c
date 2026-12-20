@@ -158,7 +158,12 @@ bool G_GameCommand(int player, const ticcmd_t *cmd)                             
     switch (cmd->order) {
     case TC_ALLY:
     case TC_SHARE_SIGHT:
-        DC_SetAlliance(player, cmd->target, cmd->order == TC_SHARE_SIGHT, cmd->product != 0);
+        // keep the immediate refresh for an interactive offer. Script
+        // changes occur after the sweep and apply on its next turn.
+        if (DC_SetAlliance(player, cmd->target, cmd->order == TC_SHARE_SIGHT, cmd->product != 0)) {
+            DC_ApplyAlliances(&level);
+            P_UpdateSight();
+        }
         return true;
     case TC_GIVE:
         if (cmd->target < 8 && cmd->target != (unsigned)player &&
@@ -242,6 +247,11 @@ bool            DC_DynamicSlot(const mobj_t *unit)        {
 
 // EXP 0x4234d3 runs the wildlife orders before the mobile slot scan.
 void            G_ClockBegin(int64_t clock)               {
+    // Tick updates the accepted team masks before the sight sweep.
+    // A VISION command later in the turn is effective on the next one.
+    if (level.native_data && !netgame && !DC_LevelSkirmish(&level)) {
+        DC_ApplyAlliances(&level);
+    }
     if (!(clock % DC_SIGHT_PERIOD)) {
         P_UpdateSight();
     }

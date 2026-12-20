@@ -140,7 +140,7 @@ struct level_s;
 const dc_skirmish_t *DC_LevelSkirmish(const struct level_s *map);
 bool DC_PlayerActive(int player);
 const char *DC_PlayerName(int player);
-void DC_SetAlliance(int player, int other, int channel, bool offer);
+bool DC_SetAlliance(int player, int other, int channel, bool offer);
 void DC_InitAlliances(level_t *map);
 const void *DC_MissionArchive(size_t *size);
 bool DC_ValidateMissionArchive(const void *data, size_t size);
