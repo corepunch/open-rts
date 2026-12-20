@@ -10797,3 +10797,31 @@ remaining flight and direction. Missile mode 2 is the effect after
 impact, outside that flight count. For example, on turn 178 the
 first shell switches to mode 2 at (4191,912) with no flight left.
 The lifetime of that separate visual is not checked here.
+
+### Selection projection in a synchronized flyby
+
+**Confirmed.** EXP cl_draw_select at 0x44c0f4 reads the body X and
+sums Y and Z. It calls cl_world_to_screen 0x40c685 at 0x44c253.
+The signed distance to the viewport center is divided toward zero.
+Only then are the CLIENT marker offsets added. draw_engine_sprite
+0x44b55e instead quantizes absolute world positions. Reusing the
+rounded sprite anchor therefore displaced a badge by one pixel.
+
+For the AERO01 scout fixture above, read the ENGEXP turn before and
+after a Wine desktop framebuffer grab. Use only grabs that retain
+the same turn. This time the two recorded orders were accepted on
+220 and 284, at (4416,2584) and (904,992). The pointer was parked
+over the sidebar during the return. Select the Osprey and render
+with camera (−60,−3130), cell size 32 and detail 2. Compare RGB
+inside (4,6) through (515,453), without a nearest-turn search.
+
+On 172 the marker's bright row is Y 40. On 380 the marker begins
+one pixel to the right of the uncorrected result. On 405 the actor
+at (911,900) has height 600 and health 726. The dozen bright pixels
+begin at (50,231). All 229376 RGB samples on both 404 and 405
+agree with the original after the marker change. The earlier picture
+labeled 405 also had the pointer in the field and the pose and
+beacon from a neighboring turn. For that older capture, changing
+the simulation phase to fit the image would contradict the
+animation trace. Use test_selection_overlays for the marker.
+Impact sprites require a separate check on the outbound flight.
