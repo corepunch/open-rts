@@ -1,6 +1,6 @@
 # open-rts — agent context index
 
-Build commands and data layout are in [CLAUDE.md](../CLAUDE.md).
+See the [build and data guide](../docs/agents/build.md) for commands, smoke tests and asset paths.
 This directory adds architectural constraints, design decisions, and known gotchas.
 
 ## Files
