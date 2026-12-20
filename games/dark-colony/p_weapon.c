@@ -292,6 +292,11 @@ bool    DC_Pivot(mobj_t *unit, uint8_t goal, int speed)                         
 }
 
 void    DC_AimMissile(mobj_t *missile, fixed3_t destination)                             {
+    // a spawn installs the state without invoking its action. The
+    // muzzle offset can require a second aim on the same turn.
+    if (missile->core.tics >= 0 && states[missile->core.state_id].action == A_DC_ProjectileFrame) {
+        A_DC_ProjectileFrame(missile);
+    }
     // commander guns 5 and 62 use the infantry damage class at a different speed
     enum { COMMANDER_SPEED = 50 };
     fixed3_t delta     = fixed3_sub(destination, missile->core.position);

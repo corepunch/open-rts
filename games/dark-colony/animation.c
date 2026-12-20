@@ -155,10 +155,10 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         int actor = type == DC_TYPE_PETRA7_VENT ? MT_VENT : DC_ScenarioActor(type, race);
         bank->types[type].sprite = actor ? states[mobjinfo[actor].spawnstate].sprite : -1;
     }
-    bool construction[NUM_COUNCIL_SPRITES] = {0};
+    bool extra[NUM_COUNCIL_SPRITES] = {0};
     for (int i = 0; i < gameinfo->state_count; ++i) {
-        if (states[i].group == DC_GROUP_BUILD && (unsigned)states[i].sprite < NUM_COUNCIL_SPRITES) {
-            construction[states[i].sprite] = true;
+        if ((states[i].group == DC_GROUP_BUILD || states[i].action == A_DC_ProjectileFrame) && (unsigned)states[i].sprite < NUM_COUNCIL_SPRITES) {
+            extra[states[i].sprite] = true;
         }
     }
     for (int sprite = 0; sprite < gameinfo->sprite_count; ++sprite) {
@@ -171,7 +171,7 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         if (damage) {
             type = 0;
         }
-        if (type == DC_TYPE_COUNCIL_COUNT && !construction[sprite]) {
+        if (type == DC_TYPE_COUNCIL_COUNT && !extra[sprite]) {
             continue;
         }
         const char *stem = sprnames[sprite];
@@ -419,10 +419,49 @@ void                  DC_TickConstruction(int64_t clock)                        
     }
 }
 
+// Update_Missiles (EXP 0x45be0e) advances new shots and impacts on
+// their first turn, even while the muzzle delay is still counting down.
+void                  A_DC_ProjectileFrame(mobj_t *unit)                                         {
+    if (!level.animations || !DC_IsEffect(unit)) {
+        return;
+    }
+    const state_t *state = &states[unit->core.state_id];
+    const sheet_t *sheet = &level.animations->sheets[state->sprite];
+    int            row   = state->frame - sheet->cells;
+    if (!sheet->turns || row < 0 || state->count > sheet->rows - row) {
+        return;
+    }
+    if (unit->core.tics >= 0) {
+        unit->core.tics  = -1;
+        unit->anim.timer = 0;
+    }
+    if (unit->anim.timer) {
+        --unit->anim.timer;
+        return;
+    }
+    int frame = unit->core.state_frame + 1;
+    if (frame >= state->count) {
+        if (state->nextstate == S_NULL) {
+            P_RemoveMobj(unit);
+            return;
+        }
+        frame = 0;
+    }
+    unit->core.state_frame = frame;
+    unit->core.frame       = state->frame + frame;
+    unit->anim.timer       = sheet->turns[row + frame] - 1;
+}
+
 // the unit loop (ENGEXP 0x41951c) updates the frame before executing orders.
 // a new action shows frame zero immediately with a zero countdown.
 void                  DC_AdvanceAnimation(mobj_t *unit)                                          {
-    if (!level.animations || DC_IsEffect(unit)) {
+    if (!level.animations) {
+        return;
+    }
+    if (DC_IsEffect(unit)) {
+        if (unit->core.tics == -1 && states[unit->core.state_id].action == A_DC_ProjectileFrame) {
+            A_DC_ProjectileFrame(unit);
+        }
         return;
     }
     if (unit->special.build_stage && states[unit->core.state_id].group == DC_GROUP_BUILD && DC_ModuleSlot(unit->type_id) >= 0) {

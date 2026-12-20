@@ -102,6 +102,25 @@ static mobj_t *place(int type, int team, ivec2_t cell)                          
     return unit;
 }
 
+// the scout flyby shows the first Xeno impact on 269 and the
+// last frame on 290. The next missile pass retires the effect.
+static void    impact(RtsGameModel *model)                                                                     {
+    advance(model, 269);
+    mobj_t  *tower = place(DC_TYPE_XENOWORT_TOWER, ENEMY,          (ivec2_t){20, 11});
+    mobj_t  *scout = place(DC_TYPE_OSPREY,         DC_TEAM_PLAYER, (ivec2_t){17, 10});
+    mobj_t  *bolt  = P_SpawnMissile(tower, scout, MT_XENO_BOLT);
+    uint32_t id    = bolt ? bolt->id : 0;
+    assert(bolt && bolt->core.state_frame == 1 && bolt->anim.timer == 1);
+    P_ExplodeMissile(bolt);
+    assert(bolt->core.state_id == S_XENO_IMPACT && bolt->core.state_frame == 1 && bolt->anim.timer == 1);
+    advance(model, 280);
+    assert(P_MobjById(id) == bolt && bolt->core.state_frame == 6 && !bolt->anim.timer);
+    advance(model, 290);
+    assert(P_MobjById(id) == bolt && bolt->core.state_frame == 11 && !bolt->anim.timer);
+    advance(model, 291);
+    assert(!P_MobjById(id));
+}
+
 // the same Barrager received two target clicks in ENGEXP. A request
 // made during a step cannot release the occupied cell midway through it.
 static void    bombardment(RtsGameModel *model)                                                                {
@@ -316,6 +335,8 @@ int            main(void)                                                       
     opening(model, cache);
     assert(rts_game_model_load(model, &config));
     council(model, cache);
+    assert(rts_game_model_load(model, &config));
+    impact(model);
     assert(rts_game_model_load(model, &config));
     bombardment(model);
     assert(rts_game_model_load(model, &config));

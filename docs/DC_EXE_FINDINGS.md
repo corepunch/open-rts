@@ -10825,3 +10825,35 @@ beacon from a neighboring turn. For that older capture, changing
 the simulation phase to fit the image would contradict the
 animation trace. Use test_selection_overlays for the marker.
 Impact sprites require a separate check on the outbound flight.
+
+### Flight and impact frame clock
+
+**Confirmed.** In EXP Update_Missiles 0x45be0e four calls to
+tick_missiles 0x45b7cc precede an animation update for every
+projectile with a set pointer, including the ones created on the
+current turn. The linked list starts at world +0x4690a. Each
+0x28-byte entry at +0x32cc8 stores mode at +0x1c, the animation
+set at +0x20, phase at +0x24 and delay at +0x25. A mode 2 effect
+retires when the animation at +0x26 switches off. draw_missile_sprites
+0x450982 suppresses display during the launch delay.
+
+In the synchronized ENGEXP scout flight above, a Xenowort shot
+enters flight at 267 and impacts on 269 at (4480,2686,600).
+XENOEXPLODE0 in SPAK.FIN has twelve rows, each lasting two world
+turns. On 269 the phase and delay are already (1,1). They reach
+(6,0) on 280 and (11,0) on 290. The effect disappears on 291.
+The second impact starts at (1,1) on 286. The previous presentation
+timer still showed phase 5 on 280. Test this in test_animation and
+use test_drop_fin_states to check the individual authored frames.
+
+**Measured.** Of 229376 RGB samples on turn 280, the change to the
+effect clock reduces the mismatch count from 1716 to 62. The 176
+desktop captures use the same world turn on both sides and include
+the original cursor when it overlapped the field. Comparing against
+the first presentation frame per turn gives 113201 mismatches out
+of 40370176, down from 164740. Comparing against the last frame
+of that same turn gives 35733. This second check lets the smooth
+presentation reach the integrated body position. Both counts
+include effects, occlusion, selection and palette changes. These
+observations establish neither a full-screen pixel match nor an
+exact display timestamp for the desktop capture.
