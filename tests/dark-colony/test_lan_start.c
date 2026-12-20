@@ -220,6 +220,28 @@ static bool restore(const void *data, size_t size) {
 
 static const netresync_t handlers = {checkpoint, restore};
 
+static int  check_checkpoint_slots(void) {
+    const uint16_t saved       = level.slot_end;
+    const uint16_t invalid     = MAX_OBJECTS + 1;
+    const size_t   shared_size = G_SaveExtraSize();
+    REQUIRE(saved && !net_checkpoint, "live slot limit outside a rewind");
+    net_checkpoint = true;
+    const size_t size = G_SaveExtraSize();
+    uint8_t     *data = malloc(size);
+    REQUIRE(data && size == shared_size + sizeof(saved), "private slot limit follows the mission");
+    G_SaveExtra(data);
+    level.slot_end = 0;
+    REQUIRE(!G_LoadExtra(data, shared_size) && !level.slot_end, "reject a truncated checkpoint");
+    REQUIRE(G_LoadExtra(data, size) && level.slot_end == saved, "rewind restores the original slot limit");
+    memcpy(data + shared_size, &invalid, sizeof(invalid));
+    REQUIRE(!G_LoadExtra(data, size) && level.slot_end == saved, "reject a slot limit beyond the object table");
+    net_checkpoint = false;
+    memcpy(data + shared_size, &saved, sizeof(saved));
+    REQUIRE(!G_LoadExtra(data, size), "peer snapshots cannot include a private slot limit");
+    free(data);
+    return 0;
+}
+
 static void receive(int tic) {
     ticcmd_t cmd = {0};
     if (tic == 9) {
@@ -300,6 +322,7 @@ static int  replay(int speed, bool delayed, uint32_t *hash) {
     REQUIRE((level.alliance_offers[1][1] & 1) != 0, "late sight offer retained");
     REQUIRE(P_AiStats(&computer, 2)->purchases && P_AiStats(&computer, 3)->purchases, "both AI players buy independently");
     *hash = G_Consistency();
+    RTS_RUN(check_checkpoint_slots());
     D_QuitNetGame();
     rts_game_model_destroy(model);
     return 0;
