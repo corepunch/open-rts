@@ -36,6 +36,7 @@ int      DC_CityAnimation(const mobj_t *building);
 int      DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH_POINTS]);
 bool     DC_TickCorpse(mobj_t *unit, bool start);
 void     DC_AdvanceAnimation(mobj_t *unit);
+void     A_DC_ProjectileFrame(mobj_t *unit);
 void     DC_ShowAnimation(mobj_t *unit);
 angle_t  DC_SpriteAngle(const mobj_t *unit);
 fixed3_t DC_ViewPosition(const mobj_t *unit);
