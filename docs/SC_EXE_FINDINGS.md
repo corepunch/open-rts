@@ -679,6 +679,7 @@ SHA-256 fingerprints:
 | Local input | SHA-256 |
 | --- | --- |
 | `data/STARCRAFT/StarCraft.iso` | `4f7455c8ea55ca3b7d49209bc25cf9edb62f40a7e06015701159ae47cbd0033b` |
+| `disc/INSTALL.EXE` | `ba155a30ca11a57a2ea917cb4f25715f79bee7397ebb16db4816e7725395e58d` |
 | `install/files/stardat.mpq` | `4a503190f79289d827bb7ea99f06b8b9f18a120e360f8442e10933939eafb525` |
 | `install/files/starcraft.exe` | `16cd8f0d1098f8bcd0625d5e13964c2facf2df4874636acb01c2e0bfb062b2f5` |
 
@@ -699,6 +700,33 @@ build/sc_catalog data/STARCRAFT/native > /tmp/sc-units.inc
 cmp /tmp/sc-units.inc games/starcraft/units.inc
 make test-starcraft
 ```
+
+### Verified post-import layout (2026-12-13)
+
+The root `INSTALL.EXE` and `disc/INSTALL.EXE` were byte-identical
+(601,389,682 bytes each). Before cleanup, a read-only StormLib comparison
+using the importer's listfiles matched all 782 installer members against
+`install/` and all 2,897 game members against `native/`. Each of the 62 SCM
+archives contained a `staredit/scenario.chk` identical to its copy in
+`maps/`. The archives contain additional entries. For example,
+`(2)challenger.scm` has three entries and only the CHK is extracted.
+
+#### Paths to keep under `data/STARCRAFT/`
+
+- `native/` and `install/` supply the two search paths in `sc_asset_path`.
+  The latter includes campaigns, music and movies. The font loader opens
+  `install/files/font/` directly. Keep `install/files/starcraft.exe` for
+  executable research.
+- `install/multimaps/` supplies the source archives for `make starcraft-maps`,
+  also run by `make starcraft`, `make test-starcraft` and `make test`.
+  The runtime opens the extracted scenarios under `maps/`.
+- `demo1.ortsdemo` is the engine's attract demo.
+
+Neither installer copy, the staged `disc/` tree, `install/setupdat/` nor
+`install/files/stardat.mpq` is needed to play or test this layout. A fresh
+`make starcraft-unpack` requires the original ISO. To check a fresh import,
+run the commands above and compare the SHA-256 values before discarding
+the staging files.
 
 ## Confirmed: UI assets and layout are external
 
