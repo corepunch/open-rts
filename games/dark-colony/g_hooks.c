@@ -388,32 +388,54 @@ typedef struct {
     size_t mission_size;
 } dc_extra_t;
 
-size_t G_SaveExtraSize(void) {
+// a rewind must discard slots allocated during prediction. Only private
+// checkpoints append the limit, keeping the peer archive unchanged.
+size_t G_SaveExtraSize(void)                     {
     size_t mission = 0;
     DC_MissionArchive(&mission);
-    return sizeof(dc_extra_t) + mission;
+    return sizeof(dc_extra_t) + mission + (net_checkpoint ? sizeof(level.slot_end) : 0);
 }
 
-void G_SaveExtra(void *out) {
-    size_t mission = 0;
+void   G_SaveExtra(void *out)                    {
+    size_t      mission = 0;
     const void *archive = DC_MissionArchive(&mission);
-    dc_extra_t extra = {.mission_size = mission};
+    dc_extra_t  extra   = {.mission_size = mission};
+    uint8_t    *payload = (uint8_t *)out + sizeof(extra);
     memcpy(extra.offers, level.alliance_offers, sizeof(extra.offers));
     memcpy(extra.purchases, level.purchases, sizeof(extra.purchases));
     memcpy(extra.peace, level.peace, sizeof(extra.peace));
     memcpy(extra.exo_income, level.exo_income, sizeof(extra.exo_income));
     memcpy(out, &extra, sizeof(extra));
-    if (mission) memcpy((uint8_t *)out + sizeof(extra), archive, mission);
+    if (mission) {
+        memcpy(payload, archive, mission);
+    }
+    if (net_checkpoint) {
+        memcpy(payload + mission, &level.slot_end, sizeof(level.slot_end));
+    }
 }
 
-bool G_LoadExtra(const void *data, size_t size) {
+bool   G_LoadExtra(const void *data, size_t size) {
     dc_extra_t extra;
-    if (size < sizeof(extra)) return false;
+    uint16_t   slot_end = level.slot_end;
+    if (size < sizeof(extra)) {
+        return false;
+    }
+    if (net_checkpoint) {
+        if (size - sizeof(extra) < sizeof(slot_end)) {
+            return false;
+        }
+        size -= sizeof(slot_end);
+        memcpy(&slot_end, (const uint8_t *)data + size, sizeof(slot_end));
+        if (slot_end > MAX_OBJECTS) {
+            return false;
+        }
+    }
     memcpy(&extra, data, sizeof(extra));
     const uint8_t *mission = (const uint8_t *)data + sizeof(extra);
-    if (extra.mission_size != size - sizeof(extra) ||
-        !DC_ValidateMissionArchive(mission, extra.mission_size) ||
-        !DC_RestoreMission(mission, extra.mission_size)) return false;
+    if (extra.mission_size != size - sizeof(extra) || !DC_ValidateMissionArchive(mission, extra.mission_size) || !DC_RestoreMission(mission, extra.mission_size)) {
+        return false;
+    }
+    level.slot_end = slot_end;
     memcpy(level.alliance_offers, extra.offers, sizeof(extra.offers));
     memcpy(level.purchases, extra.purchases, sizeof(extra.purchases));
     memcpy(level.peace, extra.peace, sizeof(extra.peace));
