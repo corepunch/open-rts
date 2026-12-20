@@ -292,7 +292,13 @@ void           A_DC_Drop(mobj_t *ship)                                          
                 approach(ship, at);
                 return;
             }
-            P_RemoveMobj(unit);
+            if (unit->hp <= 0 && (unit->traits & MF_CORPSE_SIGHT)) {
+                // do_drop_ship sets the terminal rot counter. Cities
+                // still see this slot occupied until the troop pass.
+                unit->special.transition = DC_ROT_TURNS;
+            } else {
+                P_RemoveMobj(unit);
+            }
             break;
         }
         ++drop->payload_index;
