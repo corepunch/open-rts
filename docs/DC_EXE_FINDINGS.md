@@ -10887,3 +10887,28 @@ commander entered with rank 2 and nine kills. That route won at
 64350. These timings describe test orders and do not constrain
 the engine. No full command stream from these victories has been
 executed in ENGEXP.
+
+### Pickup ordering and late AI destinations
+
+**Confirmed.** Compare changed 8.8 orders at actor +0xa6 and +0xa8
+on active computer-controlled player slots, excluding wildlife.
+The order marker at +0xc6 excludes stale bytes on slot reuse. The
+first 748 turns reproduce all 1587 events in the shorter recordings.
+The 16 longer traces include 4582 destination checks. Use
+`dc-compare --retail ROOT SCENARIO/COUNCIL/COUN08.MAP 3000 COUN08.trace`
+to compare each by slot on the same turn.
+
+COUN08 revealed 14 incorrect slot associations even though all
+observed trajectories agreed. On turn 2469 a saucer reaches the
+fallen commander at slot 290. EXP do_drop_ship at 0x4223a8 writes
+150 to the rot timer. Only the later troop pass (rot at 0x41f1fc)
+releases the slot. Until then set_troop_at 0x425d55 must skip it.
+The Barrager released on the same turn thus takes 299. A later
+Reaper receives 290. Releasing immediately reversed the two slots,
+first visible in the order to (53,116) on turn 2476.
+
+test_animation now checks both the release and the order. The
+extended comparison matches all 4582 destinations and the same
+living troop multisets, balances, sight cells and random indices.
+All 60 individual runs and the six full series retained the same
+outcomes and completion ticks.

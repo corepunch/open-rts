@@ -506,6 +506,12 @@ int            main(void)                                                       
         }
     }
     pose(cache, pickup, SPR_SAWS, 475, 0, 0);
+    // a Barrager released on the pickup turn gets the next free slot
+    advance(model, 2469);
+    const mobj_t *barrager = DC_Occupant((ivec2_t){48, 132}, false, false);
+    assert(barrager && barrager->type_id == MT_THUNDERBOLT && barrager->special.slot == 299);
+    advance(model, 2476);
+    assert(ivec2_equal(fixed2_cell(barrager->movement.goal), (ivec2_t){53, 116}));
     // damage crosses the 11/16 boundary after the slot was visited
     advance(model, 2943);
     const mobj_t *burning = DC_Occupant((ivec2_t){15, 66}, false, false);

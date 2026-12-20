@@ -585,6 +585,10 @@ bool                  DC_TickCorpse(mobj_t *unit, bool start)                   
     if (before == clock) {
         return true;
     }
+    if (state->transition == DC_ROT_TURNS) {
+        P_RemoveMobj(unit);
+        return true;
+    }
     DC_TickBlood(unit);
     bool commander = unit->type_id == MT_HUMAN_COMMANDER || unit->type_id == MT_GRAY_COMMANDER;
     if (!state->transition) {
