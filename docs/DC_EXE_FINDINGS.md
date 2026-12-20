@@ -10763,3 +10763,37 @@ these changes. ORTSDC1 version 13 adds BLEED to the base sprite
 catalog. Restore the previous expansion sprite offset for versions
 11 and 12 and retain the earlier mappings. Tested old saves and
 fresh round trips on AERO01, AERO08, COUN02 and COUN08.
+
+### Barrager point orders and movement reservations
+
+**Confirmed.** Use the ENGEXP image above with AERO01 in the
+opening slot. Remove the first message and reinforcement at (9,9)
+from a private copy and append `4 10 3 0 -1 0` to its SCN.
+Select the Barrager, choose the crosshair button and click the
+ground. Use the first changed target at actor +0xa6 and +0xa8 to
+date the click. In EXP, do_sattack 0x42802e sets +0x36 and request
+0x12. start_second_attack 0x421194 tests squared 8.8 distance against
+the gun range squared times 65536. The route checks it between legs
+in move_many_squares mode 4 (0x41e070). do_second_attack 0x42133e
+then calls Lock_And_Fire 0x41aa8d. The pivot, FIN launch and reload
+pop are the same as for an acquired target.
+
+| Click turn | Target cell | Last body position in 8.8 | Heading | First shot | Second shot |
+|---|---|---|---|---|---|
+| 61 | (16,3) | (2151,2928) | 224 | 165 | 242 |
+| 61 | (11,7) | (1152,2688) | 239 | 70 | 147 |
+| 59 then 78 | (16,3) then (8,7) | (1407,2688) | 224 | 89 | 166 |
+
+For the first run the old implementation fired on 104 at
+(1537,2818). Treating point range like an occupied target released
+the next square while still integrating that step. In the third
+recording the request on 78 stays pending through 82. The pivot
+toward (8,7) starts on 83. test_animation issues those orders.
+
+The three samples contain 917 recorded turns. The cursor, shooter
+position, heading, FIN phase, timer and mode all agree. For all 83
+flight observations also compare XYZ, velocity, age, launch delay,
+remaining flight and direction. Missile mode 2 is the effect after
+impact, outside that flight count. For example, on turn 178 the
+first shell switches to mode 2 at (4191,912) with no flight left.
+The lifetime of that separate visual is not checked here.

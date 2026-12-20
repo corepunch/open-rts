@@ -145,9 +145,6 @@ static bool mobj_armed(const mobj_t *unit) {
 }
 
 static int weapon_cooldown_ms(const mobj_t *unit, const weapondef_t *weapon) {
-#ifdef RTS_MODULE_DARK_COLONY
-    if (unit && unit->type_id == MT_ATRIL && DC_WeaponLevel(unit)) return 150 * 66;
-#endif
     return weapon->cooldown_ms > 0 ? G_WeaponCooldown(unit, weapon, weapon->cooldown_ms) : weapon->cooldown_ms;
 }
 

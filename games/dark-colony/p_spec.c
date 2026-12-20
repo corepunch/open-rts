@@ -329,13 +329,19 @@ bool        DC_UseAbility(mobj_t *unit) {
 }
 
 static void bombard(mobj_t *unit)  {
-    if (unit->attack.cooldown_left_ms > 0) {
+    bool artillery = unit->special.bombard == DC_BOMBARD_GROUND;
+    if (artillery && unit->special.guard_checks) {
+        unit->special.guard_checks = 0;
+        unit->special.guard_wait   = 0;
+    }
+    if (unit->attack.cooldown_left_ms > 0 || (artillery && (unit->special.guard_wait || unit->special.remaining))) {
         return;
     }
-    mobj_t point = {.hp = 1, .core.position = fixed3_from_fixed2(unit->special.ground, 0)};
-    int gun = unit->special.bombard;
+    mobj_t                  point     = {.hp = 1, .core.position = fixed3_from_fixed2(unit->special.ground, 0)};
+    int                     gun       = unit->special.bombard;
+    const weapondef_t      *weapon    = &unit->info->attack;
     const DcGamestatWeapon *secondary = NULL;
-    if (gun > 1) {
+    if (!artillery) {
         for (int i = 0; i < GAMESTAT_WEAPON_COUNT; ++i) {
             if (dc_gamestat_weapons[i].id == gun) {
                 secondary = &dc_gamestat_weapons[i];
@@ -347,7 +353,10 @@ static void bombard(mobj_t *unit)  {
             return;
         }
     }
-    if (secondary ? fixed2_distance_squared64(fixed3_xy(unit->core.position), unit->special.ground) > fixed_sq64(FIXED_FROM_INT(secondary->range)) : !P_InAttackRange(unit, &point)) {
+    // start_second_attack and move_many_squares mode four compare
+    // squared 8.8 distances at cell boundaries, before aiming.
+    fixed_t range = secondary ? FIXED_FROM_INT(secondary->range) : weapon->range + DC_RangeBonus(unit, weapon);
+    if (fixed2_distance_squared64(fixed3_xy(unit->core.position), unit->special.ground) > fixed_sq64(range)) {
         if (!P_HasMoveOrder(unit)) {
             P_MoveUnitTo(&level, unit, unit->special.ground);
         }
@@ -355,8 +364,14 @@ static void bombard(mobj_t *unit)  {
     }
     P_ClearMove(unit);
     fixed2_t delta = fixed2_sub(unit->special.ground, fixed3_xy(unit->core.position));
-    unit->core.angle = angle_from_screen_vector_fixed(delta.x, -delta.y);
+    if (artillery) {
+        uint8_t heading = DC_Heading(delta.x / DC_NATIVE_SCALE, delta.y / DC_NATIVE_SCALE);
+        if (!DC_Pivot(unit, heading, DC_TurnSpeed(unit->native_type_id))) {
+            return;
+        }
+    }
     if (secondary) {
+        unit->core.angle = angle_from_screen_vector_fixed(delta.x, -delta.y);
         mobj_t *shot = P_SpawnMissile(unit, &point, MT_CANNONBALL);
         if (shot) {
             shot->special.bombard = (uint8_t)gun;
@@ -369,9 +384,9 @@ static void bombard(mobj_t *unit)  {
         }
         return;
     }
-    const weapondef_t *weapon = &unit->info->attack;
     if (DC_FireMissiles(unit, &point, weapon->projectile_type)) {
-        unit->attack.cooldown_left_ms = unit->type_id == MT_ATRIL && DC_WeaponLevel(unit) ? 150 * WORLD_CLOCK_MS : weapon->cooldown_ms;
+        unit->attack.cooldown_left_ms = G_WeaponCooldown(unit, weapon, weapon->cooldown_ms);
+        unit->special.guard_wait      = unit->attack.cooldown_left_ms / WORLD_CLOCK_MS + 2;
         S_ActorSound(unit, SE_ATTACK);
     }
 }
@@ -648,6 +663,10 @@ void           DC_TickGuard(mobj_t *unit)                                       
             return;
         }
         if (unit->special.slot) {
+            if (unit->special.bombard == DC_BOMBARD_GROUND && (unit->traits & MF_ATTACK)) {
+                bombard(unit);
+                return;
+            }
             idle_guard(unit);
             if (unit->type_id == MT_MEDI_CRAFT || unit->type_id == MT_ZISP) {
                 recharge(unit, level.daylight.duration ? level.daylight.tics : clock);
@@ -808,7 +827,7 @@ void           DC_TickSupport(int64_t clock)                                    
         if (!actor->special.slot || !healer) {
             recharge(actor, phase);
         }
-        if (actor->special.bombard && (actor->traits & MF_ATTACK) && !(actor->traits & MF_MISSILE)) {
+        if (actor->special.bombard && (!actor->special.slot || actor->special.bombard != DC_BOMBARD_GROUND) && (actor->traits & MF_ATTACK) && !(actor->traits & MF_MISSILE)) {
             bombard(actor);
         }
         /* EXP guard_stuff 0x41ce8f runs independently of the art loop.
