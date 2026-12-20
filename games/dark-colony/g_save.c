@@ -8,7 +8,7 @@
  * tables, then link individually allocated mobjs. IDs preserve RTS references.
  * These versioned engine saves are deliberately distinct from retail saves. */
 
-enum { SAVE_VERSION = 12 };
+enum { SAVE_VERSION = 13 };
 
 typedef struct {
     char          magic[8];
@@ -90,7 +90,7 @@ bool G_SavedObjectValid(const mobj_t *unit) {
 
 // the expansion images immediately followed the base set in each archive
 static int  sprite_boundary(uint32_t version)                                       {
-    return version == 1 ? SPR_ARTF : version < 7 ? SPR_SAWS : version < 8 ? NUM_DC_V7_SPRITES : NUM_DC_V10_SPRITES;
+    return version == 1 ? SPR_ARTF : version < 7 ? SPR_SAWS : version < 8 ? NUM_DC_V7_SPRITES : version < 11 ? NUM_DC_V10_SPRITES : NUM_DC_V12_SPRITES;
 }
 
 static bool save_signature(const char *path, uint32_t version, uint32_t *signature) {
@@ -145,7 +145,7 @@ static bool save_signature(const char *path, uint32_t version, uint32_t *signatu
                 fields[2] = 35;
             }
         }
-        if (version < 11 && fields[1] >= SPR_VATO) {
+        if (version < 13 && fields[1] >= SPR_VATO) {
             fields[1] -= NUMSPRITES - sprite_boundary(version);
         }
         hash = (hash ^ checksum(fields, sizeof(fields))) * UINT32_C(16777619);
@@ -354,12 +354,12 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
             unit->trip_cell  = 0;
             unit->capturable = DC_CAPTURE_NONE;
         }
-        if (save.version < 11) {
+        if (save.version < 13) {
             int boundary = sprite_boundary(save.version);
             if (unit->core.sprite_id >= boundary) {
                 unit->core.sprite_id += NUMSPRITES - boundary;
             }
-            if (unit->core.state_id == S_ALIEN_RSCHIVE_STND) {
+            if (save.version < 11 && unit->core.state_id == S_ALIEN_RSCHIVE_STND) {
                 const state_t *state = &states[S_ALIEN_RSCHIVE_STND];
                 unit->core.sprite_id = state->sprite;
                 unit->core.frame     = state->frame;

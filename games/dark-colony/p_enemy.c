@@ -40,16 +40,23 @@ void            A_DC_Vent(mobj_t *actor)                                        
     if (actor->core.state_id != state) P_SetMobjState(actor, state);
 }
 
-/* DC.EXE 0x41368a–0x4136e6: idle city animation follows remaining HP.
- * Main-channel construction finishes before this selection resumes. */
+// do_building_code at 0x41c746 selects a damage strip before production.
+int             DC_CityAnimation(const mobj_t *building)                           {
+    enum { BURN = 11, SCORCH = 5, SCALE = 16 };
+    if (building->hp > building->max_hp * BURN / SCALE) {
+        return DC_ANIM_STAND;
+    }
+    return building->hp > building->max_hp * SCORCH / SCALE ? DC_ANIM_BURN : DC_ANIM_SCORCH;
+}
+
 void            A_DC_BuildingStand(mobj_t *building)                               {
     if (building->hp <= 0 || building->type_id < MT_EXCOPOD ||
         building->type_id > MT_RSCHPOD || states[building->core.state_id].group != 1)
         return;
     enum { SCRCH, BURN };
     const dc_building_sequence_t *sequences = dc_building_sequences[building->type_id - MT_EXCOPOD];
-    int band = building->hp > (building->max_hp * 11 >> 4) ? -1 :
-               building->hp > (building->max_hp * 5 >> 4) ? BURN : SCRCH;
+    int pose  = DC_CityAnimation(building);
+    int band  = pose == DC_ANIM_STAND ? -1 : pose == DC_ANIM_BURN ? BURN : SCRCH;
     int first = mobjinfo[building->type_id].spawnstate;
     if (band >= 0) {
         first = sequences[band].state;

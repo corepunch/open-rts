@@ -32,6 +32,7 @@ void    DC_StartConstruction(mobj_t *unit, const mobj_t *previous);
 void    DC_TickConstruction(int64_t clock);
 void    DC_ReleaseUnits(void);
 void    DC_SetAnimation(mobj_t *unit, int sequence, int mode);
+int     DC_CityAnimation(const mobj_t *building);
 int     DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH_POINTS]);
 bool    DC_TickCorpse(mobj_t *unit, bool start);
 void    DC_AdvanceAnimation(mobj_t *unit);

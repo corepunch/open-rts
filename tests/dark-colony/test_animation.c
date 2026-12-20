@@ -435,6 +435,36 @@ int            main(void)                                                       
     advance(model, 712);
     assert(carrier->native_type_id == DC_TYPE_XENOWORT_TOWER);
     pose(cache, carrier, SPR_XENO, 174, 0, 0);
+    advance(model, 1367);
+    const mobj_t *zisp = DC_Occupant((ivec2_t){99, 54}, true, false);
+    pose(cache, zisp, SPR_ZISP, 66, 2, 1);
+    assert(!P_HasMoveOrder(zisp));
+    // a Medi-Craft keeps MOVE while waiting for the next patient
+    config.map_path = "SCENARIO/COUNCIL/COUN08.MAP";
+    assert(rts_game_model_load(model, &config));
+    advance(model, 1508);
+    const mobj_t *medic = DC_Occupant((ivec2_t){60, 134}, true, false);
+    pose(cache, medic, SPR_BEON, 123, 3, 1);
+    assert(!P_HasMoveOrder(medic));
+    // the commander pickup starts in STAND after the missile pass
+    advance(model, 2402);
+    const mobj_t *pickup = NULL;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (p->function == P_MobjThinker && !unit->remove && unit->type_id == MT_DROPSHIP && unit->drop.stage == DC_SHIP_LAUNCH) {
+            pickup = unit;
+        }
+    }
+    pose(cache, pickup, SPR_SAWS, 475, 0, 0);
+    // damage crosses the 11/16 boundary after the slot was visited
+    advance(model, 2943);
+    const mobj_t *burning = DC_Occupant((ivec2_t){15, 66}, false, false);
+    pose(cache, burning, SPR_ALBU, 3, 0, 2);
+    assert(burning->hp == 1640 && burning->max_hp == 2400);
+    advance(model, 2944);
+    pose(cache, burning, SPR_BLEED, 78, 0, 0);
+    advance(model, 2945);
+    pose(cache, burning, SPR_BLEED, 79, 1, 1);
     // a casualty counts for the allocation pass, then leaves the scout list
     config.map_path = "SCENARIO/COUNCIL/COUN06.MAP";
     assert(rts_game_model_load(model, &config));

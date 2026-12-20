@@ -29,7 +29,7 @@ const char *const sprnames[NUM_COUNCIL_SPRITES] = {
     "VENT2", "WATC", "WEATH", "WINA", "WINB", "WINC", "WIND", "WINE", "WINF",
     "XENO", "YABA", "ZISP", "BURN", "BURN2", "PART2", "PART4", "ROBO", "SAUC2", "SAUC4",
     "ARTF", "N1", "HAZE", "SAWS",
-    "LIGHT1F", "LIGHT2F", "BLEED2",
+    "LIGHT1F", "LIGHT2F", "BLEED2", "BLEED",
     "VATO", "URUR", "PIMP", "SCID", "HORN", "CARR", "CARB", "SNAK", "PIMPTOWR",
 };
 
