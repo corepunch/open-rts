@@ -460,9 +460,10 @@ static int test_blocked_worker(void) {
     for (int tick = 0; tick < 16; ++tick) {
         REQUIRE(rts_game_model_tick(model, RTS_TICK_MS), "initial worker assignment");
     }
-    // advance the decision clock in isolation to keep the worker stationary
+    // capture_handle counts the registration turn as the first check
     mobjlist_t units = P_ListMobjs();
-    for (int check = 1; check <= 12; ++check) {
+    REQUIRE(P_AiStats(ai, 3)->harvest_orders == 1, "first order at registration");
+    for (int check = 2; check <= 12; ++check) {
         DC_KrustyTurn(ai, &level, 3, units.items, units.count);
         REQUIRE(P_AiStats(ai, 3)->harvest_orders == (check < 11 ? 1 : 2), "reconsider a blocked vent after eleven stationary checks");
     }
@@ -555,10 +556,19 @@ static int test_map_sweep(void) {
             if (!level.resource_vent_count) {
                 REQUIRE(!strcmp(map, "SCENARIO/MPLAYER/A2PLAY01.MAP"), "only the crypt has no deposits");
                 const AiStats *stats = P_AiStats(rts_game_model_ai(model), 1);
-                // on the crypt, Gray scouts can wound several defenders
-                // before the next wave kills the first one.
+                // a patrol alone need not kill a stationary defender.
+                // send the surviving infantry to the guarded east entrance.
                 REQUIRE(stats->scouts && log.attack_started[0] && log.attack_started[1] && log.died[1], "the starting troops exchange fire within five minutes");
-                REQUIRE(fast_forward(model, 60, &log), "follow the next crypt patrol");
+                ticcmd_t cmd = {.order = TC_ORDER, .position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){75, 20}), 0)};
+                for (thinker_t *p = thinkercap.next; p != &thinkercap && cmd.count < MAXCOMMANDUNITS; p = p->next) {
+                    const mobj_t *unit = (const mobj_t *)p;
+                    if (p->function == P_MobjThinker && !unit->remove && !unit->owner && unit->hp > 0 && unit->type_id == MT_TROOPER) {
+                        cmd.units[cmd.count++] = unit->id;
+                    }
+                }
+                REQUIRE(cmd.count, "troopers available for the counterattack");
+                G_RunTiccmd(0, &cmd);
+                REQUIRE(fast_forward(model, 3 * 60, &log), "follow the counterattack to the eastern guard group");
                 REQUIRE(log.died[0] && log.died[1], "both starting armies inflict casualties");
                 REQUIRE(!log.ai_harvest[1] && !log.ai_purchase[1] && !c.credits && !level.player_resources[1][0], "the crypt has no income or purchases");
             } else if (log.ai_purchase[1] < 3 || log.built[1] < 1 || c.units + log.died[1] < 3) {

@@ -11,6 +11,9 @@
 uint32_t G_ConsistencyExtra(uint32_t hash) {
 #define HASH(v) hash = G_HashValue(hash, (uint32_t)(v))
     HASH(level.resource_digest);
+    if (level.slot_end) {
+        HASH(level.slot_end);
+    }
     if (netgame && netready) {
         for (int p = 1; p < doomcom->numplayers; ++p) {
             if (!D_PlayerIsHuman(p)) {
@@ -121,6 +124,15 @@ bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent)      {
             unit->harvest.phase    = HARVEST_PHASE_NONE;
             unit->harvest.target   = -1;
             unit->harvest.timer_ms = 0;
+        } else if (!ivec2_equal(DC_OccupiedPosition(unit), vent->cell)) {
+            // a detour may have ended one cell short of the vent.
+            // only its actual occupant receives deployment ticks.
+            unit->harvest.phase          = HARVEST_PHASE_TO_MINE;
+            unit->harvest.timer_ms       = 0;
+            unit->movement.turn_timer_ms = 0;
+            if (!DC_Occupant(vent->cell, false, false)) {
+                P_MoveUnitTo(map, unit, vent->attachment);
+            }
         } else if (!unit->harvest.timer_ms) {
             unit->harvest.timer_ms = DC_ATTACH_TICKS * WORLD_CLOCK_MS;
             if (unit->native_type_id == DC_TYPE_EXPLOITER) {
@@ -263,10 +275,11 @@ void            G_ClockBegin(int64_t clock)               {
         return;
     }
     DC_TickConstruction(clock);
+    DC_ReleaseUnits();
     // set_troop_at 0x425d55 reuses the last vacant mobile slot. Keep
     // external IDs unchanged for command references and saved targets.
     bool       used[MAX_OBJECTS] = {0};
-    int        end               = DYNAMIC_OBJECT_FIRST;
+    int        end               = SDL_max(DYNAMIC_OBJECT_FIRST, level.slot_end);
     thinker_t *pending           = NULL;
     for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
         mobj_t *unit = (mobj_t *)p;
@@ -277,7 +290,9 @@ void            G_ClockBegin(int64_t clock)               {
                 unit->info           = actor_type_by_id(MT_PIMPTOWR);
                 P_SetMobjState(unit, S_PIMPTOWR_STAND);
             }
-            DC_AdvanceAnimation(unit);
+            if (unit->type_id != MT_DROPSHIP) {
+                DC_AdvanceAnimation(unit);
+            }
         }
         if (!DC_DynamicSlot(unit)) {
             continue;
@@ -328,6 +343,9 @@ void            G_ClockBegin(int64_t clock)               {
             unit->special.slot = (uint16_t)end++;
         }
     }
+    // world +0x7d40 never shrinks when the highest slot is freed.
+    // reuse that hole first, even if an earlier slot is also vacant.
+    level.slot_end = (uint16_t)end;
 }
 
 void            G_ClockEnd(int64_t before, int64_t clock) {

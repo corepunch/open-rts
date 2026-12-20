@@ -10568,3 +10568,142 @@ the preceding actor, leaving the end-of-turn RNG index unchanged.
 Their first visible difference was on 52. test_animation checks
 both headings and the RNG cursor. The 748-turn retail comparison
 now agrees on the entire COUN03 opening including the sight grid.
+
+### Target selection, pushes and projectiles
+
+The addresses here use the EXP image identified above. Reproduce the
+observations with the same ENGEXP setup. In addition to the 750-turn
+traces, read world +0x94c for the turn and +0x7d48 + slot × 0xdc for
+each actor. Use the same slot number only within one lifetime.
+
+**Confirmed.** Acquire_Target_Range (0x44a817) tests the occupant and
+the observer mask at the reserved cell. The 797 positions at 0x4491ba
+cover the circle through radius 16. The same 3256 bytes occur at file
+offset 0x33490 in the UK DC executable, 296378 in EXP and 209744 in
+ENGEXP. Equal squared distances have a fixed irregular order. Four
+bits per cell hold the rank within its distance. Keep ground, air and
+buried candidates separate. A WATCH, light, fuel marker, beacon or
+drop link can occupy a cell without being a valid weapon target.
+For AERO03 slot 230 at turn 269, team 2 sees (58,64) and cannot see
+the victim's current (57,63). Gray fires GRAYFIREB4 at heading 151.
+At turn 733 the patrol in 299 keeps its lock on 200 across a waypoint
+because the occupied cells are adjacent.
+
+**Confirmed.** The scoring branch at 0x44ae43 gives direct shots equal
+priority. Area weapons start at 50, add 100 for an armed target and
+200 for type +0x60. That flag also covers city modules. For each
+occupied ground square in a 3 × 3 neighborhood add 10, or subtract
+15 if the candidate is allied. The team test refers to the candidate
+even for a neighboring square. On COUN07 turn 641 Osprey 220 selects
+the War Hive at (56,128) via (55,126) over the Atril at (44,119).
+
+**Confirmed.** Lock_And_Fire 0x41aa8d draws the scatter byte before
+Fire_Missile 0x45a878 draws the phase. Inspiration still consumes
+scatter. AERO05 Barrager 158 fires at 170 on turn 592 toward
+(18816,23624), heading 153, velocity (−49,−34), duration 41. It
+hits on 604. The mine guard wakes on 605–606. Guns 5 and 62 use the
+infantry damage class at speed 50 and consume an extra impact draw
+like gun 38. See AERO08 commander 289 on 599. detonate_missile
+0x45ae41 visits X then Y. Even a rounded zero sets the hit flag at
++0xc7 in missile_do_damage 0x45ab18 (AERO03 slot 240 on 126).
+The damaged Xenowort tower in AERO02 receives a hit on 526 before
+the following turn advances its overlay.
+
+**Confirmed.** Handle_Block 0x41dc42 sends the last junction probe
+to +0x35. A yielding guard with a target tests offsets 0, +1, −1,
++2, −2 (attack_find_a_clear_spot 0x41a716). For an unarmed yield,
+get_a_clear_spot 0x41a493 shuffles candidates after the ordered
+search fails. See COUN02 slot 210 on turn 2. At 0x41e0b3 the
+eleventh attempt sleeps seven turns plus one pop, compared with
+four ticks for a normal obstruction. Slot 195 sleeps through 10.
+object_asleep 0x419ddc wakes on damage. Replanning retains mode 2
+for pursuit, so 184 stops on contact at 18 and pursues (37,72)
+at 52. Repeated obstructions at a friendly vent must allow a retry
+once the other unit leaves (J2PLAY03 at (30,7)).
+
+**Confirmed.** A completed 32-step route pops before a new guard
+check (AERO02 slot 171 on 447). path_fly 0x45ea77 advances diagonally
+then straight. Muddle_To 0x41d8c4 can detour on the air layer as
+well. In AERO08 Ortu 287 bypasses a blocker near (100,55) on 2282.
+In COUN08 slot 161 cannot use its own occupied cell as a free
+junction on 2473.
+
+**Confirmed in COUN06.** general_run 0x478fa0 allocates before the
+task handlers unregister casualties. On turn 1196 the dead scout in
+214 still counts in the side 2 comparison at 0x478c1f. Reinforcement
+182 joins attack group zero and goes to (36,90). Sending it to scout
+at (80,110) consumed four extra draws. Later, move_one_square at
+0x41a1e7 clears the previous push when a step pops. Slot 227 supplies
+a fresh direction 7 on 2103. On 2104 move_many_squares 0x41e070
+returns to guard upon contact with 181. We_Got_Pushed 0x41a8f8 now
+reserves (47,87) before lock. At 2108 the heading is 17 and
+GRAYMOVE12 shows row 38. These observations run in test_animation.
+
+### Campaign tactics, releases and recovery
+
+**Confirmed.** The conflict query at EXP 0x47abbe uses the platoon
+index, independent of the destination (AERO02 turn 492 and COUN05
+turn 684). find_good_station 0x479fbe measures from the candidate
+toward the platoon. On AERO04 turn 2168 zones 97 and 185 are both
+13 from 191 in that direction and 14 and 13 in reverse. The lower
+zone wins a tie. army_handle_minor 0x4867cd includes registration in
+the stopped counter at +0xcf. After 60 checks the others can advance.
+A failed tower deployment also starts the wait again. Inspect AERO06
+on 2220, 2568, 2604 and 2677.
+
+**Confirmed.** capture_handle 0x47bc32 assigns using the body cell.
+AERO02 worker 206 receives its job on 684, one decision after 652.
+In COUN07 the earlier waiting worker 239 takes priority over 279 on
+1952. ai_compute_zones 0x477bd9 forgets a former enemy once a visible
+friendly occupies the same slot (COUN08 slot 153 on 1780).
+The allocator at 0x425d55 retains the end of the troop pool even
+after the last slot empties. At 1635 in COUN07 slot 291 is empty
+and the end is 292. Reusing the wrong slot changes the order of
+shots at 2309. ORTSDC1 version 12 stores this limit in two bytes
+formerly padding after the random index. Older saves rebuild it
+from the live slots. Their previous direct-flight byte is cleared
+before an aircraft resumes on the new route planner.
+
+**Confirmed.** do_building_code 0x41c6ce visits the city and its
+transports before mobile slots. AERO03 side 3 pays on 176, waits for
+a departure on 218 and starts on 219. The unit arrives on 256.
+COUN05 releases commander 219 and Sy-Demon 220 on the same turn.
+On COUN08 the Osprey reusing 176 rolls heading 197 on 2182.
+Sync_Building 0x45f677 starts an upgrade immediately. Inspect
+MNDHIV2 on AERO06 turns 172–214 and the upgraded Science Pod on
+COUN07 turns 244–316.
+
+**Confirmed.** A tower order issued on 688 for Xeno 284 leaves the
+current pose for that turn. XENODEPLOY0 starts on 689 and the
+type becomes 42 on 712. The guard keeps MOVE through a pivot
+until a shot or a failed acquisition. Check_Animation 0x43545f
+bounds the pose when selecting a shorter strip. The light transition
+precedes the sight check (AERO02 turn 752). Repair at 0x41be6e runs
+in slot order. On COUN08 healer 155 precedes 293 on 2682, then heals
+from neighboring occupancy on 2683. Charging precedes healing on
+AERO08 turn 2326 and COUN08 turn 2784. In COUN08 commander 290
+falls on 2402. The pickup after the projectile pass respects NOPICKUP
+at side +0xbb4 and the FUNK hold in start_rotting 0x41ef65 and rot
+0x41f11e. Recovery uses ship slot 7 on 2469.
+
+**Verification and limits.** Run test_animation with the combined
+DC and CW data. The per-map checksums are from the ENGEXP traces.
+They cover all 11968 world turns from 3 through 750, 95744 balances,
+1164608 living troop records including charge, and 249987584 masked
+sight cells. The independent full-record comparison also covers
+1587 AI destination changes, 12705 commander charge observations
+and 138380 deposit samples. No difference remains in these checks.
+The inactive goal bytes of two reused slots retain older values in
+ENGEXP (AERO03 slot 253 for 43 observations, COUN02 slot 328 for
+297). Their new occupants have no such order. Keep new objects
+initialized rather than inheriting a stale destination.
+
+For animation use `dc-compare --frames ROOT MAP 750`. Pair by type,
+side, position and heading, then resolve the primary FIN label and
+phase independently using the original data. The 1405850 resolved
+pairs agree in row, phase, timer and ordered layer commands. The
+count excludes 118898 paired entries with playback off, 12824
+transport entries without a unique pose match, and 2343 raw phases
+outside their directional label. These exclusions and the actual
+pixel output are separate from the comparison. No inference about
+unseen combat or player-controlled games follows from the checksums.

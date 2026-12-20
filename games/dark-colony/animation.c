@@ -58,7 +58,7 @@ static const char    *prefix(unsigned type)                                     
 static bool           collect(poses_t *poses, const dc_fin_t *fin, const char *stem)      {
     static const char *const actions[DC_ANIM_COUNT] = {
         NULL, "STAND", "MOVE", "DEPLOY", "FIRE", "FIREA", "FIREB", "FIREC",
-        "DIE", "DIEA", "DIEB", "DIEC", "BURN", "SCRCH"
+        "DIE", "DIEA", "DIEB", "DIEC", "BURN", "SCRCH", "FUNK"
     };
     if (!stem) {
         return false;
@@ -289,7 +289,7 @@ int                   DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH
 // EXP do_building 0x421d10 holds the primary channel during approach.
 // only the world clock advances a purchased module. Other BUILD states
 // include the independent production channel and keep their own timers.
-void                  DC_StartConstruction(mobj_t *unit)                                  {
+void                  DC_StartConstruction(mobj_t *unit, const mobj_t *previous)          {
     const state_t *state = &states[unit->core.state_id];
     if (!level.animations || state->group != DC_GROUP_BUILD || (unsigned)state->sprite >= NUM_COUNCIL_SPRITES) {
         return;
@@ -298,10 +298,13 @@ void                  DC_StartConstruction(mobj_t *unit)                        
     if (!sheet->turns || state->frame < sheet->cells || state->frame - sheet->cells + state->count > sheet->rows || state->count <= 0) {
         return;
     }
-    unit->core.tics           = -1;
-    unit->special.build_stage = DC_BUILD_WAITING;
-    unit->anim                = (dc_animation_t){.mode = DC_ANIM_OFF};
-    P_MobjSetHidden(unit, true);
+    // in Sync_Building 0x45f677 an upgrade starts directly, keeping
+    // the queue and skipping the foundation's transport reservation.
+    unit->core.tics            = -1;
+    unit->special.build_stage  = previous ? DC_BUILD_UPGRADE : DC_BUILD_WAITING;
+    unit->special.build_turns  = previous ? previous->special.build_turns : 0;
+    unit->anim                 = (dc_animation_t){.mode = previous ? DC_ANIM_ONCE : DC_ANIM_OFF};
+    P_MobjSetHidden(unit, !previous);
 }
 
 static void           install(mobj_t *unit, int slot)                                     {
@@ -323,8 +326,8 @@ static void           install(mobj_t *unit, int slot)                           
     }
     P_SetMobjState(unit, state->nextstate);
     unit->anim = (dc_animation_t){0};
-    if (unit->special.build_stage == DC_BUILD_DIRECT) {
-        unit->special.build_stage = DC_BUILD_IDLE;
+    if (unit->special.build_stage == DC_BUILD_DIRECT || unit->special.build_stage == DC_BUILD_UPGRADE) {
+        unit->special.build_stage = unit->special.build_turns ? DC_BUILD_DEPART : DC_BUILD_IDLE;
     } else {
         unit->special.build_stage = DC_BUILD_DEPART;
         unit->special.build_turns = DC_SHIP_TURNS + 1;
@@ -347,7 +350,7 @@ void                  DC_TickConstruction(int64_t clock)                        
         int slot = DC_ModuleSlot(unit->type_id);
         if (slot >= 0) {
             city[unit->team][slot] = unit;
-            busy[unit->team]       |= unit->special.build_stage != DC_BUILD_WAITING;
+            busy[unit->team]       |= unit->special.build_stage != DC_BUILD_WAITING && (unit->special.build_stage != DC_BUILD_UPGRADE || unit->special.build_turns);
             pending                |= 1u << unit->team;
         }
     }
@@ -386,9 +389,15 @@ void                  DC_TickConstruction(int64_t clock)                        
                 install(unit, slot);
                 busy[team] = state->build_stage != DC_BUILD_IDLE;
                 continue;
+            case DC_BUILD_UPGRADE:
+                if (state->build_turns && !--state->build_turns) {
+                    busy[team] = false;
+                }
+                install(unit, slot);
+                continue;
             case DC_BUILD_DEPART:
                 if (!--state->build_turns) {
-                    state->build_stage = states[unit->core.state_id].group == DC_GROUP_BUILD ? DC_BUILD_WAITING : DC_BUILD_IDLE;
+                    state->build_stage = DC_BUILD_IDLE;
                     busy[team]         = false;
                 }
                 continue;
@@ -411,6 +420,14 @@ void                  DC_AdvanceAnimation(mobj_t *unit)                         
         return;
     }
     dc_animation_t *anim = &unit->anim;
+    // a deploy order reaches the object on the next world turn.
+    // object_deploying 0x420c84 waits until the finite strip ends.
+    bool deploying = DC_IsDeploying(unit);
+    if (deploying && anim->sequence != DC_ANIM_DEPLOY && animation(unit, DC_ANIM_DEPLOY)) {
+        DC_SetAnimation(unit, DC_ANIM_DEPLOY, DC_ANIM_ONCE);
+        unit->core.tics = -1;
+        return;
+    }
     if (!anim->sequence) {
         DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
         if ((unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE) || unit->type_id == MT_CITY_TOWER) {
@@ -429,6 +446,9 @@ void                  DC_AdvanceAnimation(mobj_t *unit)                         
         anim->frame = 0;
         if (anim->mode == DC_ANIM_ONCE) {
             anim->mode = DC_ANIM_OFF;
+            if (deploying) {
+                return;
+            }
             if (unit->hp > 0) {
                 DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
             } else {
@@ -446,7 +466,7 @@ void                  DC_AdvanceAnimation(mobj_t *unit)                         
         anim->timer = level.animations->sheets[poses->sprite].turns[strip->start + anim->frame];
     }
     --anim->timer;
-    if (anim->sequence == DC_ANIM_MOVE && unit->type_id != MT_DROPSHIP && !P_HasMoveOrder(unit)) {
+    if (anim->sequence == DC_ANIM_MOVE && unit->type_id != MT_DROPSHIP && !P_HasMoveOrder(unit) && !(unit->info && unit->info->attack.projectile_type)) {
         DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
     }
 }
@@ -464,13 +484,20 @@ void                  DC_ShowAnimation(mobj_t *unit)                            
     }
     int  group  = states[unit->core.state_id].group;
     bool worker = unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED;
-    if (unit->core.sprite_id != poses->sprite || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker)) {
+    if (unit->core.sprite_id != poses->sprite || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker && !DC_IsDeploying(unit))) {
         unit->anim = (dc_animation_t){0};
         return;
     }
     const strip_t *strip = direction(unit, poses);
-    unsigned       frame = unit->anim.frame < strip->count ? unit->anim.frame : 0;
-    unit->core.frame = level.animations->sheets[poses->sprite].cells + strip->start + frame;
+    const sheet_t *sheet = &level.animations->sheets[poses->sprite];
+    // a pivot can shorten the strip after Update_Animation. EXP
+    // the Check_Animation routine at 0x43545f restores the full delay.
+    if (unit->anim.mode == DC_ANIM_LOOP && unit->anim.frame >= strip->count) {
+        unit->anim.frame = 0;
+        unit->anim.timer = sheet->turns[strip->start];
+    }
+    unsigned frame = unit->anim.frame < strip->count ? unit->anim.frame : 0;
+    unit->core.frame = sheet->cells + strip->start + frame;
 }
 
 // EXP start_rotting 0x41ef65 removes occupancy on impact. The slot's
@@ -496,13 +523,22 @@ bool                  DC_TickCorpse(mobj_t *unit, bool start)                   
         return true;
     }
     DC_TickBlood(unit);
+    bool commander = unit->type_id == MT_HUMAN_COMMANDER || unit->type_id == MT_GRAY_COMMANDER;
     if (!state->transition) {
         P_SetMobjState(unit, mobjinfo[unit->type_id].deathstate);
-        DC_SetAnimation(unit, variant(unit, DC_ANIM_DIE), DC_ANIM_ONCE);
+        int death = variant(unit, DC_ANIM_DIE);
+        if (commander && animation(unit, DC_ANIM_FUNK)) {
+            DC_SetAnimation(unit, DC_ANIM_FUNK, DC_ANIM_HOLD);
+        } else {
+            DC_SetAnimation(unit, death, DC_ANIM_ONCE);
+        }
     } else {
         DC_AdvanceAnimation(unit);
     }
-    if (++state->transition >= DC_ROT_TURNS) {
+    // rot 0x41f11e leaves a commander on the last frame for pickup
+    if (commander) {
+        state->transition = 1;
+    } else if (++state->transition >= DC_ROT_TURNS) {
         P_RemoveMobj(unit);
     }
     return true;

@@ -43,17 +43,17 @@ static const ivec2_t neighbors[9] = {
 /* Preserve insertion order and LIFO ties from 0x43fcbf..0x440841. */
 static const uint8_t expansion[8] = {5,8,2,3,0,6,7,1};
 
-static int      direction(ivec2_t delta)                                                             {
+static int  direction(ivec2_t delta)                                                                                            {
     return 4 + (delta.x > 0) - (delta.x < 0) + 3 * ((delta.y > 0) - (delta.y < 0));
 }
 
-static bool     free_step(const mobj_t *unit, ivec2_t cell)                                          {
+static bool free_step(const mobj_t *unit, ivec2_t cell)                                                                         {
     bool    air = (unit->traits & MF_FLY) != 0;
     mobj_t *at  = DC_Occupant(cell, air, false);
-    return (!at || at == unit) && !DC_ExitReserved(cell, air);
+    return !at && !DC_ExitReserved(cell, air);
 }
 
-static bool     terrain(const level_t *map, const dc_zones_t *zones, ivec2_t cell)                     {
+static bool terrain(const level_t *map, const dc_zones_t *zones, ivec2_t cell)                                                  {
     if (!L_Contains(map, cell.x, cell.y)) {
         return false;
     }
@@ -64,37 +64,66 @@ static bool     terrain(const level_t *map, const dc_zones_t *zones, ivec2_t cel
     return family && family != OUTSIDE;
 }
 
-// EXP 0x41a2b1, tables 0x49ec70..0x49ed08. Try the two sides first.
-// A moving unit or one with a work order keeps its own destination.
-bool            DC_Yield(mobj_t *unit, int incoming)                                                {
+// a request at slot +0x35 survives a guard sleep and its pending turn.
+// the original stores -1 for no request. Zero leaves old saves idle.
+void        DC_RequestPush(mobj_t *unit, int direction)                                                                         {
+    if ((unit->traits & MF_MOBILE) && !unit->special.push && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE && !unit->capturable) {
+        unit->special.push = direction + 1;
+    }
+}
+
+// try the two sides first (EXP 0x41a2b1, tables 0x49ec70..0x49ed1c).
+bool        DC_Yield(mobj_t *unit, bool armed)                                                                                  {
     static const uint8_t polar[]  = {0, 1, 2, 7, 3, 6, 5, 4};
     static const uint8_t raster[] = {0, 1, 2, 5, 8, 7, 6, 3};
     static const int8_t  prefer[] = {2, -2, 1, -1, 3, -3, 0};
-    if ((unsigned)incoming >= sizeof(polar) / sizeof(*polar) || !(unit->traits & MF_MOBILE) || P_HasMoveOrder(unit) || unit->waypoints.count || unit->harvest.phase != HARVEST_PHASE_NONE || unit->capturable || unit->attack.target) {
-        return false;
-    }
-    // a blocked exit requests a push each turn. The guard handles
-    // it after object_asleep pops, without interrupting the sleep.
-    if (unit->special.guard_wait || unit->special.turning) {
+    static const int8_t  combat[] = {0, 1, -1, 2, -2};
+    int incoming = unit->special.push - 1;
+    unit->special.push = 0;
+    if ((unsigned)incoming >= sizeof(polar) / sizeof(*polar) || P_HasMoveOrder(unit) || unit->waypoints.count || unit->harvest.phase != HARVEST_PHASE_NONE) {
         return false;
     }
     const dc_zones_t *zones = DC_Zones(&level);
     ivec2_t           at    = DC_OccupiedPosition(unit);
-    for (size_t i = 0; i < sizeof(prefer) / sizeof(*prefer); ++i) {
-        ivec2_t delta = neighbors[raster[(polar[incoming] + prefer[i]) & 7]];
+    // attack_find_a_clear_spot 0x41a716 tries forward and two
+    // pairs of adjacent headings even if the guard was aiming.
+    int8_t        shuffled[sizeof(prefer)];
+    const int8_t *order = armed ? combat : prefer;
+    size_t        count = armed ? sizeof(combat) : sizeof(prefer);
+    memcpy(shuffled, prefer, sizeof(prefer));
+    for (size_t i = 0; i < (armed ? count : 2 * count); ++i) {
+        int offset;
+        if (i < count) {
+            offset = order[i];
+        } else {
+            // get_a_clear_spot 0x41a493 shuffles the remaining choices
+            // and allows a second push when all seven exits are occupied.
+            size_t index = i - count;
+            size_t next  = index + P_DC_Random() % (count - index);
+            offset          = shuffled[next];
+            shuffled[next]  = shuffled[index];
+            shuffled[index] = offset;
+        }
+        ivec2_t delta = neighbors[raster[(polar[incoming] + offset) & 7]];
         ivec2_t cell  = ivec2_add(at, delta);
-        if (!terrain(&level, zones, cell) || !free_step(unit, cell)) {
+        if (!terrain(&level, zones, cell) || (i < count && !free_step(unit, cell))) {
             continue;
         }
         if (delta.x && delta.y && !terrain(&level, zones, (ivec2_t){cell.x, at.y}) && !terrain(&level, zones, (ivec2_t){at.x, cell.y})) {
             continue;
         }
-        return P_MoveUnitTo(&level, unit, fixed2_cell_center(cell));
+        if (!P_MoveUnitTo(&level, unit, fixed2_cell_center(cell))) {
+            return false;
+        }
+        unit->attack.target       = NULL;
+        unit->move_only           = true;
+        unit->special.guard_order = DC_GUARD_YIELD;
+        return true;
     }
     return false;
 }
 
-static bool     search(const level_t *map, const dc_zones_t *zones, const mobj_t *unit, ivec2_t goal, bool local, navpath_t *route) {
+static bool search(const level_t *map, const dc_zones_t *zones, const mobj_t *unit, ivec2_t goal, bool local, navpath_t *route) {
     ivec2_t start = fixed2_cell(fixed3_xy(unit->core.position));
     if (!L_Contains(map, start.x, start.y) || !L_Contains(map, goal.x, goal.y)) {
         return false;
@@ -107,15 +136,17 @@ static bool     search(const level_t *map, const dc_zones_t *zones, const mobj_t
         route->complete  = true;
         return true;
     }
+    bool           flight          = (unit->traits & MF_FLY) != 0;
     const uint8_t *family          = zones->file.bytes + DC_ROUTE_BYTES;
     uint8_t        from            = family[source];
     uint8_t        to              = family[target];
     bool           allow[DC_ZONES] = {0};
-    if (!from || from == OUTSIDE) {
+    if ((!flight && !from) || from == OUTSIDE) {
         return false;
     }
     if (local || !to) {
         memset(allow + 1, 1, sizeof(allow) - 2);
+        allow[0] = flight;
     } else {
         while (from && from != OUTSIDE && !allow[from]) {
             allow[from] = true;
@@ -145,11 +176,11 @@ static bool     search(const level_t *map, const dc_zones_t *zones, const mobj_t
             if (other->production && other->production->release_active) {
                 const mobjtype_t *type = actor_type_by_id(other->production->actor_id);
                 ivec2_t           exit = other->production->cell;
-                if (type && !(type->traits & MF_FLY) && L_Contains(map, exit.x, exit.y)) {
+                if (type && !!(type->traits & MF_FLY) == flight && L_Contains(map, exit.x, exit.y)) {
                     nodes[L_Index(map, exit.x, exit.y)] = (node_t){.stamp = work->stamp, .cost = -1};
                 }
             }
-            if (other->traits & (MF_NOBLOCKMAP | MF_FLY | MF_MISSILE | MF_LANDMINE)) {
+            if ((other->traits & (MF_NOBLOCKMAP | MF_MISSILE | MF_LANDMINE)) || !!(other->traits & MF_FLY) != flight) {
                 continue;
             }
             irect_t bounds = DC_OccupiedBounds(other);
@@ -244,7 +275,7 @@ static bool     search(const level_t *map, const dc_zones_t *zones, const mobj_t
     return true;
 }
 
-bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)                         {
+bool        DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)                                                       {
     const dc_zones_t *zones  = DC_Zones(map);
     ivec2_t           wanted = fixed2_cell(goal);
     bool              air    = (unit->traits & MF_FLY) != 0;
@@ -259,7 +290,7 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
             path->complete = true;
         }
         unit->special.rejoin = 0;
-        if (unit->native_type_id != DC_TYPE_HYYK && unit->special.guard_order == DC_GUARD_APPROACH) {
+        if (unit->native_type_id != DC_TYPE_HYYK && (unit->special.guard_order == DC_GUARD_APPROACH || unit->special.guard_order == DC_GUARD_YIELD)) {
             unit->special.guard_order = DC_GUARD_IDLE;
         }
         unit->movement.goal  = goal;
@@ -269,8 +300,16 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
     wanted.y = SDL_clamp(wanted.y, 0, map->height - (air && map->height >= 3 ? 3 : 1));
     ivec2_t chosen = wanted;
     if (air) {
-        // aircraft use a direct order and ignore all ground families
-        route.complete = true;
+        // path_fly 0x45ea77 traces back from the target. Store the
+        // diagonal prefix and straight tail in traversal order, so
+        // the local search can reconnect after passing another aircraft.
+        ivec2_t at = fixed2_cell(fixed3_xy(unit->core.position));
+        while (!ivec2_equal(at, chosen) && route.count < DC_ROUTE_STEPS) {
+            at.x += (chosen.x > at.x) - (chosen.x < at.x);
+            at.y += (chosen.y > at.y) - (chosen.y < at.y);
+            route.points[route.count++] = fixed2_cell_center(at);
+        }
+        route.complete = ivec2_equal(at, chosen);
     } else if (zones) {
         bool found = terrain(map, zones, chosen);
         for (int r = 1; !found && r < DC_ZONES; ++r) {
@@ -303,7 +342,7 @@ bool            DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)   
 
 // keep the tail after a local bypass. EXP 0x41d8c4 remembers the
 // junction to see if a shorter route there opens on the following step.
-static bool     rejoin(mobj_t *unit, const dc_zones_t *zones, int resume)                            {
+static bool rejoin(mobj_t *unit, const dc_zones_t *zones, int resume)                                                           {
     navpath_t *route = &unit->movement.path;
     navpath_t  local = {.goal = route->goal};
     if (!zones || !search(&level, zones, unit, fixed2_cell(route->points[resume]), true, &local)) {
@@ -322,16 +361,29 @@ static bool     rejoin(mobj_t *unit, const dc_zones_t *zones, int resume)       
     return true;
 }
 
-bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                                             {
+// a blocked step restarts the path without changing the enclosing
+// order. In mode two a new firing opportunity still ends the pursuit.
+static bool reroute(mobj_t *unit, fixed2_t goal)                                                                                {
+    uint8_t mode = unit->special.guard_order;
+    bool    ok   = DC_PlanRoute(&level, unit, goal);
+    unit->special.guard_order = mode;
+    return ok;
+}
+
+bool        DC_NextStep(mobj_t *unit, ivec2_t *cell)                                                                            {
     const dc_zones_t *zones = DC_Zones(&level);
     navpath_t        *route = &unit->movement.path;
     ivec2_t           start = fixed2_cell(fixed3_xy(unit->core.position));
     if (unit->movement.stuck_tics > 0) {
-        --unit->movement.stuck_tics;
-        return false;
+        // object_asleep 0x419ddc wakes immediately when hit
+        if (unit->special.guard_hp == unit->hp) {
+            --unit->movement.stuck_tics;
+            return false;
+        }
+        unit->movement.stuck_tics = 0;
     }
     if (route->current >= route->count) {
-        if (!DC_PlanRoute(&level, unit, unit->movement.goal)) {
+        if (!reroute(unit, unit->movement.goal)) {
             P_ClearMove(unit);
         }
         return false;
@@ -345,13 +397,13 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
         }
     }
     // move_many_squares continues the state loop on a successful bypass
-    enum { MAX_PROBES = 10 };
+    enum { MAX_PROBES = 10, RETRY_WAIT = 8 };
     for (int attempt = 0; attempt < MAX_PROBES; ++attempt) {
         *cell = fixed2_cell(route->points[route->current]);
         ivec2_t delta = ivec2_sub(*cell, start);
         if (abs(delta.x) > 1 || abs(delta.y) > 1) {
             // an older save can contain a long leg from the shared planner
-            if (!DC_PlanRoute(&level, unit, unit->movement.goal)) {
+            if (!reroute(unit, unit->movement.goal)) {
                 P_ClearMove(unit);
                 return false;
             }
@@ -365,9 +417,6 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
             ++resume;
         }
         if (resume == route->count) {
-            if (unit->harvest.phase != HARVEST_PHASE_NONE) {
-                return false;
-            }
             if (ivec2_equal(start, fixed2_cell(route->points[resume - 1]))) {
                 P_ClearMove(unit);
                 return false;
@@ -375,7 +424,7 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
             int     dx     = (int)(P_DC_Random() % 3) - 1;
             ivec2_t offset = {dx, (int)(P_DC_Random() % 3) - 1};
             ivec2_t goal   = ivec2_add(fixed2_cell(unit->movement.goal), offset);
-            if (!DC_PlanRoute(&level, unit, fixed2_cell_center(goal))) {
+            if (!reroute(unit, fixed2_cell_center(goal))) {
                 P_ClearMove(unit);
                 return false;
             }
@@ -396,14 +445,21 @@ bool            DC_NextStep(mobj_t *unit, ivec2_t *cell)                        
         if (rejoin(unit, zones, resume)) {
             continue;
         }
-        mobj_t *blocker = DC_Occupant(*cell, false, false);
+        mobj_t *blocker = DC_Occupant(*cell, (unit->traits & MF_FLY) != 0, false);
         if (blocker && P_IsAlly(unit, blocker)) {
-            int d = direction(ivec2_sub(*cell, start));
-            DC_Yield(blocker, d > 4 ? d - 1 : d);
+            // the block handler at 0x41dc42 leaves the direction of the last
+            // probe in the push field, ending at the free junction.
+            int d = direction(ivec2_sub(fixed2_cell(route->points[resume]), fixed2_cell(route->points[resume - 1])));
+            DC_RequestPush(blocker, d > 4 ? d - 1 : d);
         }
-        break;
+        unit->movement.stuck_tics = PUSH_WAIT;
+        unit->special.guard_hp    = unit->hp;
+        DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
+        return false;
     }
-    unit->movement.stuck_tics = PUSH_WAIT;
-    DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
+    // at 0x41e0b3 the eleventh probe starts a seven-turn sleep
+    // with an additional pop, before the next retry
+    unit->movement.stuck_tics = RETRY_WAIT;
+    unit->special.guard_hp    = unit->hp;
     return false;
 }

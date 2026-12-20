@@ -536,6 +536,25 @@ bool G_PlaceProduct(mobj_t *producer, const StaticProductDefinition *product, iv
     return true;
 }
 
+// complete a paid release on the game's object clock, preserving
+// the same retry, event and queue semantics as the default ticker
+bool G_ReleaseProduct(mobj_t *producer)  {
+    production_t *production = producer ? producer->production : NULL;
+    if (!production || !production->release_active || !production->queue_count || producer->remove || producer->hp <= 0) {
+        return false;
+    }
+    const StaticProductDefinition *product = G_ModelProductByClassType(active_model, production->product_class, production->product_type);
+    if (!product || !spawn_finished_product(product, producer)) {
+        if (!production->blocked) {
+            model_emit_event(active_model, RTS_GAME_EVENT_BUILD_BLOCKED, producer, NULL, production->product_class, production->product_type);
+        }
+        production->blocked = true;
+        return false;
+    }
+    G_RemoveProductionAt(producer, 0);
+    return true;
+}
+
 bool G_ProductionTicker(int elapsed_ms) {
     if (elapsed_ms <= 0) return false;
     G_ProductionBegin(elapsed_ms);
@@ -556,19 +575,9 @@ bool G_ProductionTicker(int elapsed_ms) {
             continue;
         }
         if (production->release_active) {
-            if (!production->release_ready) continue;
-            const StaticProductDefinition *product = G_ModelProductByClassType(
-                active_model, production->product_class, production->product_type);
-            if (!product || !spawn_finished_product(product, producer)) {
-                if (!production->blocked)
-                    model_emit_event(active_model, RTS_GAME_EVENT_BUILD_BLOCKED, producer, NULL,
-                                     production->product_class,
-                                     production->product_type);
-                production->blocked = true;
-                continue;
+            if (production->release_ready && G_ReleaseProduct(producer)) {
+                spawned = true;
             }
-            spawned = true;
-            G_RemoveProductionAt(producer,0);
             continue;
         }
         const StaticProductDefinition *pending = G_ModelProductByClassType(active_model,

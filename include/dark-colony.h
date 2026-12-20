@@ -224,6 +224,7 @@ void DC_TickIncome(int64_t clock);
 
 void DC_AimMissile(mobj_t *missile, fixed3_t destination);
 void DC_ScatterMissile(mobj_t *missile, fixed3_t destination);
+void DC_BlastHit(mobj_t *victim, const mobj_t *shot, int damage);
 int DC_WeaponLevel(const mobj_t *actor);
 int DC_DefendedDamage(const mobj_t *victim, int damage);
 int  DC_DaylightDamage(const mobj_t *shooter, int damage);

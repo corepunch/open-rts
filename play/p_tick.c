@@ -111,6 +111,20 @@ void P_Ticker(void) {
     /* run world-turn orders before visiting individual thinkers */
     int64_t before = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
     int64_t clock  = ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    // world-turn sight checks use the new lighting weight
+    daylight_t *day = &level.daylight;
+    if (clock != before && day->duration > 0) {
+        if (++day->tics > day->duration) {
+            day->tics  = 0;
+            day->phase = !day->phase;
+        }
+        if (day->transition > 0 && day->tics <= day->transition) {
+            int weight = (int)((int64_t)day->tics * 256 / day->transition);
+            day->weight = day->phase ? weight : 256 - weight;
+        } else {
+            day->weight = day->phase ? 256 : 0;
+        }
+    }
     if (clock != before) {
         G_ClockBegin(clock);
     }
@@ -121,19 +135,6 @@ void P_Ticker(void) {
     W2_TickOrders();
     W2_UpdateBases();
 #endif
-    daylight_t *day = &level.daylight;
-    if (clock != before && day->duration > 0) {
-        if (++day->tics > day->duration) {
-            day->tics = 0;
-            day->phase = !day->phase;
-        }
-        if (day->transition > 0 && day->tics <= day->transition) {
-            int weight = (int)((int64_t)day->tics * 256 / day->transition);
-            day->weight = day->phase ? weight : 256 - weight;
-        } else {
-            day->weight = day->phase ? 256 : 0;
-        }
-    }
     G_ClockEnd(before, clock);
     if (clock != before && gameinfo && gameinfo->missile_steps) {
         P_RunMissiles(gameinfo->missile_steps);

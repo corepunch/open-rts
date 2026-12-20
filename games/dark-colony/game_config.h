@@ -11,6 +11,7 @@
 #define RTS_MAX_PRODUCTION_QUEUE 50
 #define LEVEL_GAME_FIELDS \
     uint8_t                               alliance_offers[2][DC_PLAYER_COUNT]; \
+    uint16_t                              slot_end; \
     uint32_t                              resource_digest; \
     uint32_t                              peace[DC_PLAYER_COUNT]; \
     struct dc_animations_s               *animations; \

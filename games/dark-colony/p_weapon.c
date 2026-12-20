@@ -62,14 +62,14 @@ mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type) {
         if (shot->missile.wait) {
             shot->traits &= ~MF_RENDERABLE;
         }
-        // Fire_Missile 0x45a878 consumes the phase even without weave.
-        if (!shot->info->missile.weave) {
-            (void)P_DC_Random();
-        }
         if (shot->info->blast.size) {
             DC_ScatterMissile(shot, target->core.position);
         } else if (offset.x || offset.y) {
             DC_AimMissile(shot, target->core.position);
+        }
+        // the launch at 0x45a878 draws the phase after lock scatter.
+        if (!shot->info->missile.weave) {
+            (void)P_DC_Random();
         }
     }
     return first;
@@ -148,9 +148,13 @@ void    DC_TickField(mobj_t *field)                                    {
     }
 }
 
-bool    DC_SecondaryImpact(mobj_t *shot)                               {
+static bool commander_shot(const mobj_t *shot) {
+    return shot->type_id == MT_INFANTRY_ROUND && shot->target && (shot->target->type_id == MT_HUMAN_COMMANDER || shot->target->type_id == MT_GRAY_COMMANDER);
+}
+
+bool        DC_SecondaryImpact(mobj_t *shot)   {
     // tick_missiles consumes a draw even for one impact animation
-    if (shot->type_id == MT_XENO_BOLT || shot->type_id == MT_TOWER_ROCKET || shot->type_id == MT_SCOUT_BOMB || shot->type_id == MT_GORREM_ROUND) {
+    if (commander_shot(shot) || shot->type_id == MT_MINE_BLAST || shot->type_id == MT_XENO_BOLT || shot->type_id == MT_TOWER_ROCKET || shot->type_id == MT_SCOUT_BOMB || shot->type_id == MT_GORREM_ROUND) {
         (void)P_DC_Random();
         shot->traits |= MF_RENDERABLE;
     }
@@ -208,20 +212,20 @@ bool    DC_SecondaryImpact(mobj_t *shot)                               {
     return true;
 }
 
-int     DC_WeaponLevel(const mobj_t *actor)                      {
+int     DC_WeaponLevel(const mobj_t *actor)                         {
     if (!actor || actor->native_type_id >= GAMESTAT_UNIT_COUNT || actor->owner >= DC_PLAYER_COUNT) return 0;
     int upgrade = level.upgrades[actor->native_type_id][actor->owner].weapon;
     return upgrade <= 2 ? upgrade : 0;
 }
 
-int     DC_ImpactDamage(const mobj_t *actor, int damage)         {
+int     DC_ImpactDamage(const mobj_t *actor, int damage)            {
     if (actor && actor->type_id != MT_DROPSHIP && actor->special.inspired) {
         return (int)(((int64_t)damage * actor->special.factor) >> 8);
     }
     return damage;
 }
 
-int     DC_DefendedDamage(const mobj_t *victim, int damage)      {
+int     DC_DefendedDamage(const mobj_t *victim, int damage)         {
     if (!victim->info || victim->native_type_id >= GAMESTAT_UNIT_COUNT || victim->owner >= DC_PLAYER_COUNT) return damage;
     int upgrade = level.upgrades[victim->native_type_id][victim->owner].armor;
     int factor = upgrade <= 2 ? victim->info->defense[upgrade] : 0;
@@ -232,7 +236,7 @@ int     DC_DefendedDamage(const mobj_t *victim, int damage)      {
  * GAMESTAT race (type +0x04) is human at night or alien by day; 0x43df64
  * then applies (damage*3)>>2 after defense. The test reads phase +0x53c, not
  * the blended weight. Area blasts pass zero (0x43e678) and stay unchanged. */
-int     DC_DaylightDamage(const mobj_t *shooter, int damage)     {
+int     DC_DaylightDamage(const mobj_t *shooter, int damage)        {
     if (!shooter || shooter->native_type_id >= GAMESTAT_UNIT_COUNT) {
         return damage;
     }
@@ -244,7 +248,7 @@ int     DC_DaylightDamage(const mobj_t *shooter, int damage)     {
     return damage;
 }
 
-ivec2_t DC_Direction(uint8_t heading)                            {
+ivec2_t DC_Direction(uint8_t heading)                               {
     int quarter = heading / 64, index = heading % 64;
     int sine = dc_sine[index], cosine = dc_sine[64 - index];
     ivec2_t direction;
@@ -258,7 +262,7 @@ ivec2_t DC_Direction(uint8_t heading)                            {
 }
 
 // EXP atanfunc 0x45a3c4 handles equal magnitudes as exactly one eighth of a turn.
-uint8_t DC_Heading(int x, int y)                                 {
+uint8_t DC_Heading(int x, int y)                                    {
     int ax = abs(x), ay = abs(y), angle = 0;
     if (ax || ay) {
         angle = ax >= ay ? dc_atan[ay * 256 / ax] : 2048 - dc_atan[ax * 256 / ay];
@@ -268,7 +272,7 @@ uint8_t DC_Heading(int x, int y)                                 {
     return (uint8_t)(angle / 32);
 }
 
-bool    DC_Pivot(mobj_t *unit, uint8_t goal, int speed)          {
+bool    DC_Pivot(mobj_t *unit, uint8_t goal, int speed)             {
     int current = unit->core.angle >> 24;
     int delta   = goal - current;
     if (delta > 128) {
@@ -281,30 +285,31 @@ bool    DC_Pivot(mobj_t *unit, uint8_t goal, int speed)          {
     return step == delta;
 }
 
-void    DC_AimMissile(mobj_t *missile, fixed3_t destination)     {
-    fixed3_t delta   = fixed3_sub(destination, missile->core.position);
-    int      x       = delta.x / 256;
-    int      y       = delta.y / 256;
-    uint8_t  heading = DC_Heading(x, y);
-    ivec2_t direction = DC_Direction((uint8_t)heading);
-    int speed = missile->info->missile.step / 256;
-    ivec2_t velocity = {direction.x * speed / 2048, direction.y * speed / 2048};
-    int duration = abs(velocity.x) > abs(velocity.y) ? x / velocity.x :
-                   velocity.y ? y / velocity.y : 0;
+void    DC_AimMissile(mobj_t *missile, fixed3_t destination)        {
+    // commander guns 5 and 62 use the infantry damage class at a different speed
+    enum { COMMANDER_SPEED = 50 };
+    fixed3_t delta     = fixed3_sub(destination, missile->core.position);
+    int      x         = delta.x / DC_NATIVE_SCALE;
+    int      y         = delta.y / DC_NATIVE_SCALE;
+    uint8_t  heading   = DC_Heading(x, y);
+    ivec2_t  direction = DC_Direction(heading);
+    int      speed     = commander_shot(missile) ? COMMANDER_SPEED : missile->info->missile.step / DC_NATIVE_SCALE;
+    ivec2_t  velocity  = {direction.x * speed / 2048, direction.y * speed / 2048};
+    int      duration  = abs(velocity.x) > abs(velocity.y) ? x / velocity.x : velocity.y ? y / velocity.y : 0;
+    int      dz        = duration ? delta.z / DC_NATIVE_SCALE / duration : 0;
     missile->missile.duration = duration;
-    missile->core.momentum = (fixed3_t){velocity.x * 256, velocity.y * 256,
-        duration ? (delta.z / 256 / duration) * 256 : 0};
-    missile->core.angle = (angle_t)heading << 24;
+    missile->core.momentum    = (fixed3_t){velocity.x * DC_NATIVE_SCALE, velocity.y * DC_NATIVE_SCALE, dz * DC_NATIVE_SCALE};
+    missile->core.angle       = (angle_t)heading << 24;
 }
 
-void    DC_ScatterMissile(mobj_t *missile, fixed3_t destination) {
+void    DC_ScatterMissile(mobj_t *missile, fixed3_t destination)    {
     if (!missile->info->blast.size) return;
+    // the lock at 0x41ace3 draws even when inspiration forces center.
+    unsigned value = P_DC_Random() & 255;
     if (missile->target && missile->target->type_id != MT_DROPSHIP && missile->target->special.inspired) {
         DC_AimMissile(missile, destination);
         return;
     }
-    /* Fire consumes a random byte even for center-only BOOMSTAT rows. */
-    unsigned value = P_DC_Random() & 255;
     if (missile->type_id == MT_CANNONBALL || missile->type_id == MT_PUS_BOMB) {
         static const uint8_t weights[] = {3,10,3,10,48,10,3,10,3};
         int index = 0;
@@ -321,7 +326,18 @@ void    DC_ScatterMissile(mobj_t *missile, fixed3_t destination) {
     DC_AimMissile(missile, destination);
 }
 
-void    A_DC_ArtilleryExplode(mobj_t *actor) {
+// detonate_missile 0x45ae41 calls missile_do_damage on each occupied
+// square. Even a rounded zero sets the pending hit byte at +0xc7.
+void    DC_BlastHit(mobj_t *victim, const mobj_t *shot, int damage) {
+    damage = DC_DefendedDamage(victim, damage);
+    if (level.native_data && !damage) {
+        A_DC_Damage(victim);
+        return;
+    }
+    P_DamageMobj(victim, shot->target, damage);
+}
+
+void    A_DC_ArtilleryExplode(mobj_t *actor)                        {
     /* 0x43e501..0x43e521 selects one BOOMSTAT animation, not both. */
     int state = P_DC_Random() % 2 ? S_GASY1 : S_NUKE1;
     A_Explode(actor);
@@ -359,7 +375,7 @@ static const int16_t hit_bounds[DC_TYPE_COUNCIL_COUNT][4] = {
 
 // EXP Check_For_Hit 0x44a146 samples the shot after each flight step.
 // Rank matching occupants in X, Y, air, ground, buried order.
-mobj_t *DC_MissileHit(const mobj_t *shot) {
+mobj_t *DC_MissileHit(const mobj_t *shot)                           {
     const blastdef_t *blast = &shot->info->blast;
     bool              air   = blast->damage_factors && blast->armor_classes > DC_ARMOR_AIR && blast->damage_factors[DC_ARMOR_AIR];
     ivec2_t           cell  = fixed2_cell(fixed3_xy(shot->core.position));
@@ -372,7 +388,7 @@ mobj_t *DC_MissileHit(const mobj_t *shot) {
             continue;
         }
         bool flying = (unit->traits & MF_FLY) != 0;
-        if ((flying && !air) || P_IsAlly(shot, unit)) {
+        if ((flying && !air) || P_IsAlly(shot, unit) || !DC_CanTarget(shot, unit)) {
             continue;
         }
         if ((unit->traits & MF_CLOAKED) && (shot->team >= DC_PLAYER_COUNT || !(P_Detectors(unit) & (DC_PLAYER_SIGHT >> shot->team)))) {

@@ -122,10 +122,6 @@ static fixed_t mobj_attack_range(const mobj_t *unit, const mobj_t *target) {
     (void)target;
     return W2_AttackRange(unit);
 #endif
-#ifdef RTS_MODULE_DARK_COLONY
-    if (unit && (unit->type_id == MT_THUNDERBOLT || unit->type_id == MT_ATRIL))
-        return unit->info->attack.range + DC_WeaponLevel(unit) * 2 * FIXED_ONE;
-#endif
     if (!unit || !unit->info) return 0;
     const weapondef_t *air = &unit->info->air_attack,
         *weapon = target ? P_MobjWeapon(unit, target) :
@@ -690,6 +686,10 @@ bool P_InAttackRange(const mobj_t *attacker, const mobj_t *target) {
     return within_attack_range(attacker, target, mobj_attack_range(attacker, target));
 }
 
+static bool target_visible(const mobj_t *unit, const mobj_t *target) {
+    return gameinfo && gameinfo->target_visible ? gameinfo->target_visible(unit, target) : P_VisibleTo(unit, target);
+}
+
 /* The attacker's target if it is in reach, else the nearest enemy that
  * is. A mobile attacker whose target only got out of reach keeps it, to
  * chase, rather than turning on whatever else comes into reach on the
@@ -721,7 +721,7 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool re
         return NULL;
     mobj_t *target = attacker->attack.target;
     if (target && !target->remove && target->hp > 0 &&
-        P_VisibleTo(attacker, target) &&
+        target_visible(attacker, target) &&
         !(target->traits & (MF_NOBLOCKMAP | MF_MISSILE)) &&
 #ifdef RTS_MODULE_WARCRAFT_2
         W2_AttackGoal(attacker, target)) {
@@ -764,7 +764,7 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool re
             (candidate->traits & (MF_NOBLOCKMAP | MF_MISSILE)) ||
             candidate->allegiance == ALLEGIANCE_NEUTRAL ||
             !P_CanTarget(attacker, candidate) ||
-            !P_VisibleTo(attacker, candidate) ||
+            !target_visible(attacker, candidate) ||
             !within_attack_range(attacker, candidate, mobj_attack_range(attacker, candidate))) continue;
         int64_t dist2 = fixed2_distance_squared64(
             fixed3_xy(candidate->core.position),
@@ -964,16 +964,18 @@ void A_Explode(mobj_t *actor) {
     if (!blast->weights || blast->size <= 0) return;
     ivec2_t center = fixed2_cell(fixed3_xy(actor->core.position));
 #ifdef RTS_MODULE_DARK_COLONY
-    for (int y = 0; y < blast->size; ++y) {
-        for (int x = 0; x < blast->size; ++x) {
+    for (int x = 0; x < blast->size; ++x) {
+        for (int y = 0; y < blast->size; ++y) {
             ivec2_t cell = ivec2_add(center, (ivec2_t){x - blast->size/2, y - blast->size/2});
             mobj_t *victim = DC_Occupant(cell, false, false);
             if (!victim) victim = DC_Occupant(cell, false, true);
             if (!victim) continue;
             int weight = blast->weights[y * blast->size + x] * 256 / 100;
-            if (victim->owner == actor->owner) weight /= 4;
+            if (victim->team == actor->team) {
+                weight /= 4;
+            }
             int damage = missile_damage(actor, victim) * weight >> 8;
-            P_DamageMobj(victim, actor->target, DC_DefendedDamage(victim, damage));
+            DC_BlastHit(victim, actor, damage);
         }
     }
 #else

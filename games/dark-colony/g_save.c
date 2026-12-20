@@ -2,31 +2,36 @@
 #include "dc_local.h"
 #include "i_platform.h"
 #include "info.h"
+#include <stddef.h>
 
 /* Doom p_saveg.c: archive thinkers, reconstruct their functions and info from
  * tables, then link individually allocated mobjs. IDs preserve RTS references.
  * These versioned engine saves are deliberately distinct from retail saves. */
 
-enum { SAVE_VERSION = 11 };
+enum { SAVE_VERSION = 12 };
 
 typedef struct {
-    char magic[8];
-    uint32_t version, header_size, object_size, body_size, checksum, signature;
+    char          magic[8];
+    uint32_t      version, header_size, object_size, body_size, checksum, signature;
     dc_saveinfo_t info;
-    int width, height, time, speed, vents, objects;
-    bool paused;
-    fvec2_t camera;
-    daylight_t daylight;
-    int resources[8][RTS_MAX_RESOURCES];
-    uint8_t offers[2][8], random;
-    uint32_t peace[8], vision[8], next_id, next_order;
-    uint16_t income_scale[8];
-    int exo_income[8];
-    uint8_t upgrades[sizeof(level.upgrades)], purchases[sizeof(level.purchases)];
-    size_t mission_size;
-    AiContext ai;
-    hudtext_t hud;
+    int           width, height, time, speed, vents, objects;
+    bool          paused;
+    fvec2_t       camera;
+    daylight_t    daylight;
+    int           resources[8][RTS_MAX_RESOURCES];
+    uint8_t       offers[2][8], random;
+    uint16_t      slot_end;
+    uint32_t      peace[8], vision[8], next_id, next_order;
+    uint16_t      income_scale[8];
+    int           exo_income[8];
+    uint8_t       upgrades[sizeof(level.upgrades)], purchases[sizeof(level.purchases)];
+    size_t        mission_size;
+    AiContext     ai;
+    hudtext_t     hud;
 } save_t;
+
+// version 12 fills two padding bytes in the original ORTSDC1 header.
+_Static_assert(offsetof(save_t, peace) == offsetof(save_t, random) + 4, "legacy save header layout");
 
 typedef struct {
     mobj_t object;
@@ -63,7 +68,7 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     if (DC_ModuleSlot(unit->type_id) >= 0 && unit->special.build_stage) {
         int stage = unit->special.build_stage;
         int turns = unit->special.build_turns;
-        if (stage > DC_BUILD_DIRECT || turns > DC_SHIP_TURNS + 1 || (turns != 0) != (stage == DC_BUILD_APPROACH || stage == DC_BUILD_DEPART) || (unsigned)unit->core.state_id >= NUM_DC_STATES) {
+        if (stage > DC_BUILD_UPGRADE || turns > DC_SHIP_TURNS + 1 || (stage != DC_BUILD_UPGRADE && (turns != 0) != (stage == DC_BUILD_APPROACH || stage == DC_BUILD_DEPART)) || (unsigned)unit->core.state_id >= NUM_DC_STATES) {
             return false;
         }
         const state_t *state = &states[unit->core.state_id];
@@ -80,7 +85,7 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     if (unit->special.spotted_for > DC_MAX_EXPOSURE || (unit->special.spotted_for && unit->special.spotted_by >= DC_PLAYER_COUNT)) {
         return false;
     }
-    return unit->native_type_id == DC_TYPE_HYYK || unit->special.guard_order <= DC_GUARD_ORDERED;
+    return unit->native_type_id == DC_TYPE_HYYK || unit->special.guard_order <= DC_GUARD_ARRIVING;
 }
 
 // the expansion images immediately followed the base set in each archive
@@ -155,7 +160,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > SAVE_VERSION) ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > SAVE_VERSION) || (save->version >= 12 && save->slot_end > MAX_OBJECTS) ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -253,7 +258,7 @@ bool DC_SaveGame(const char *path, const char *name, const app_t *app,
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
-        .random = level.random_index, .next_id = level.next_mobj_id,
+        .random = level.random_index, .slot_end = level.slot_end, .next_id = level.next_mobj_id,
         .next_order = level.next_move_order_id, .ai = *ai, .hud = *hud};
     save.ai.game = NULL;
     snprintf(save.info.name, sizeof(save.info.name), "%s", name);
@@ -341,6 +346,10 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
         if (!objects[i]) goto done;
         *objects[i] = record.object;
         mobj_t *unit = objects[i];
+        if (save.version < 12 && unit->type_id != MT_DROPSHIP && (unit->traits & MF_FLY)) {
+            // the old direct-flight counter occupied the rejoin byte
+            unit->special.rejoin = 0;
+        }
         if (save.version == 1) {
             unit->trip_cell  = 0;
             unit->capturable = DC_CAPTURE_NONE;
@@ -461,6 +470,7 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
     app->cam = save.camera;
     level.daylight = save.daylight;
     level.random_index = save.random;
+    level.slot_end     = save.version >= 12 ? save.slot_end : 0;
     level.next_mobj_id = save.next_id;
     level.next_move_order_id = save.next_order;
     P_NavFree(&level);

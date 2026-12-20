@@ -12,7 +12,7 @@ enum {
     DC_ANIM_NONE, DC_ANIM_STAND, DC_ANIM_MOVE, DC_ANIM_DEPLOY,
     DC_ANIM_FIRE, DC_ANIM_FIRE_A, DC_ANIM_FIRE_B, DC_ANIM_FIRE_C,
     DC_ANIM_DIE, DC_ANIM_DIE_A, DC_ANIM_DIE_B, DC_ANIM_DIE_C,
-    DC_ANIM_BURN, DC_ANIM_SCORCH, DC_ANIM_COUNT
+    DC_ANIM_BURN, DC_ANIM_SCORCH, DC_ANIM_FUNK, DC_ANIM_COUNT
 };
 
 enum { DC_ANIM_LOOP, DC_ANIM_ONCE, DC_ANIM_OFF, DC_ANIM_HOLD };
@@ -28,8 +28,9 @@ typedef struct {
 
 bool    DC_LoadAnimations(level_t *map, const char *root);
 void    DC_FreeAnimations(level_t *map);
-void    DC_StartConstruction(mobj_t *unit);
+void    DC_StartConstruction(mobj_t *unit, const mobj_t *previous);
 void    DC_TickConstruction(int64_t clock);
+void    DC_ReleaseUnits(void);
 void    DC_SetAnimation(mobj_t *unit, int sequence, int mode);
 int     DC_FireAnimation(mobj_t *unit, dc_launch_t shots[DC_LAUNCH_POINTS]);
 bool    DC_TickCorpse(mobj_t *unit, bool start);
@@ -164,11 +165,13 @@ irect_t        DC_OccupiedBounds(const mobj_t *unit);
 bool           DC_InitPaths(dc_zones_t *zones, size_t count);
 bool           DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal);
 bool           DC_NextStep(mobj_t *unit, ivec2_t *cell);
-bool           DC_Yield(mobj_t *unit, int direction);
+void           DC_RequestPush(mobj_t *unit, int direction);
+bool           DC_Yield(mobj_t *unit, bool armed);
 int            DC_TurnSpeed(unsigned type);
 int            DC_Exposure(unsigned type);
 bool           DC_CanIdleTurn(unsigned type);
 fixed2_t       DC_ActiveGoal(const mobj_t *unit);
+void           DC_TakeGoal(mobj_t *unit, fixed2_t goal);
 bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel);
 bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out);
 bool           DC_ExitReserved(ivec2_t cell, bool airborne);
@@ -185,8 +188,16 @@ static inline bool DC_IsSiphon(const mobj_t *unit) {
     return unit->native_type_id == DC_TYPE_SARGE_SIPHON || unit->native_type_id == DC_TYPE_GORREM_SIPHON;
 }
 
+static inline bool DC_IsDeploying(const mobj_t *unit) {
+    return unit->info && unit->info->deploy.type && unit->core.state_id == unit->info->deploy.state;
+}
+
 bool           DC_CanLook(const mobj_t *unit);
+bool           DC_TargetVisible(const mobj_t *unit, const mobj_t *target);
+fixed_t        DC_RangeBonus(const mobj_t *unit, const weapondef_t *weapon);
 bool           DC_WithinRange(const mobj_t *unit, const mobj_t *target, fixed_t range);
+mobj_t        *DC_Acquire(const mobj_t *unit, int radius);
+bool           DC_CanTarget(const mobj_t *unit, const mobj_t *target);
 void           DC_TickGuard(mobj_t *unit);
 void           DC_TickBlood(mobj_t *unit);
 void           DC_TickDropship(mobj_t *ship);

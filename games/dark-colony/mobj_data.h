@@ -2,8 +2,8 @@
 #define OPEN_RTS_GAMES_DARK_COLONY_MOBJ_DATA_H
 
 enum { DROPSHIP_MAX_PAYLOAD_TYPES = 5 };
-enum { DC_SHIP_LEGACY, DC_SHIP_DESCEND, DC_SHIP_TURN, DC_SHIP_MOVE, DC_SHIP_ALIGN, DC_SHIP_UNLOAD, DC_SHIP_ASCEND, DC_SHIP_BUILD_IN, DC_SHIP_BUILD_OUT };
-enum { DC_BUILD_IDLE, DC_BUILD_WAITING, DC_BUILD_APPROACH, DC_BUILD_INSTALL, DC_BUILD_DEPART, DC_BUILD_DIRECT };
+enum { DC_SHIP_LEGACY, DC_SHIP_DESCEND, DC_SHIP_TURN, DC_SHIP_MOVE, DC_SHIP_ALIGN, DC_SHIP_UNLOAD, DC_SHIP_ASCEND, DC_SHIP_LAUNCH, DC_SHIP_BUILD_IN, DC_SHIP_BUILD_OUT };
+enum { DC_BUILD_IDLE, DC_BUILD_WAITING, DC_BUILD_APPROACH, DC_BUILD_INSTALL, DC_BUILD_DEPART, DC_BUILD_DIRECT, DC_BUILD_UPGRADE };
 typedef struct { int type; int count; } DropshipPayload;
 
 typedef struct {
@@ -42,12 +42,10 @@ typedef struct {
             uint8_t spotted_by;
             uint8_t spotted_for;
             uint8_t seen_city[DC_PLAYER_COUNT];
+            uint8_t push;
         };
     };
-    union {
-        uint8_t rejoin;
-        uint8_t flight_steps;
-    };
+    uint8_t  rejoin;
     uint16_t slot;
     // the field coverage mask and ordinary actor state are mutually exclusive
     union {
@@ -118,7 +116,7 @@ typedef struct {
     if (!DC_DROP_FLIGHT(actor)) { \
         (actor)->special.rejoin    = 0; \
         (actor)->special.remaining = 0; \
-        if ((actor)->native_type_id != DC_TYPE_HYYK && (actor)->special.guard_order == DC_GUARD_APPROACH) { \
+        if ((actor)->native_type_id != DC_TYPE_HYYK && ((actor)->special.guard_order == DC_GUARD_APPROACH || (actor)->special.guard_order == DC_GUARD_YIELD)) { \
             (actor)->special.guard_order = DC_GUARD_IDLE; \
         } \
     } \
@@ -127,6 +125,9 @@ typedef struct {
 #define MOBJ_GAME_CHECKSUM(HASH, actor) do { \
     if (!DC_DROP_FLIGHT(actor) && (actor)->special.slot) { \
         HASH((actor)->special.slot); \
+    } \
+    if (!DC_DROP_FLIGHT(actor) && (actor)->native_type_id != DC_TYPE_RESEARCH_SITE && (actor)->special.push) { \
+        HASH((actor)->special.push); \
     } \
     if ((actor)->native_type_id == DC_TYPE_PETRA7_VENT) { \
         HASH((actor)->special.dock_ticks); \
@@ -140,9 +141,6 @@ typedef struct {
     } \
     if (!DC_DROP_FLIGHT(actor) && (actor)->native_type_id != DC_TYPE_HYYK && (actor)->special.guard_order) { \
         HASH((actor)->special.guard_order); \
-    } \
-    if (!DC_DROP_FLIGHT(actor) && ((actor)->traits & MF_FLY) && (actor)->special.flight_steps) { \
-        HASH((actor)->special.flight_steps); \
     } \
     if ((actor)->movement.path.count) { \
         const navpath_t *route_ = &(actor)->movement.path; \

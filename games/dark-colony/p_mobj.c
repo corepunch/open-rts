@@ -7,14 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-ivec2_t DC_OccupiedPosition(const mobj_t *unit)                            {
+ivec2_t        DC_OccupiedPosition(const mobj_t *unit)                            {
     if (unit->type_id != MT_DROPSHIP && unit->special.remaining && unit->special.remaining != DC_LOCAL_DETOUR && P_HasMoveOrder(unit)) {
         return (ivec2_t){unit->special.cell_x, unit->special.cell_y};
     }
     return fixed2_cell(fixed3_xy(unit->core.position));
 }
 
-irect_t DC_OccupiedBounds(const mobj_t *unit)                             {
+irect_t        DC_OccupiedBounds(const mobj_t *unit)                              {
     ivec2_t at = DC_OccupiedPosition(unit);
     // EXP Sync_Building 0x45f90d uses four cells per module. Slot 5 owns no cells.
     if (unit->type_id == MT_CITY_TOWER || unit->type_id == MT_PIMPTOWR) {
@@ -27,7 +27,7 @@ irect_t DC_OccupiedBounds(const mobj_t *unit)                             {
     return (irect_t){at.x, at.y, 1, 1};
 }
 
-mobj_t *DC_Occupant(ivec2_t cell, bool airborne, bool buried)              {
+mobj_t        *DC_Occupant(ivec2_t cell, bool airborne, bool buried)              {
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *unit = (mobj_t *)th;
         if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 || (unit->traits & (MF_NOBLOCKMAP | MF_MISSILE)) || !!(unit->traits & MF_FLY) != airborne || !!(unit->traits & MF_LANDMINE) != buried) {
@@ -41,7 +41,7 @@ mobj_t *DC_Occupant(ivec2_t cell, bool airborne, bool buried)              {
 }
 
 // EXP find_clear_spot 0x4259de expands a square in X, Y order on the requested layer.
-bool    DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out)      {
+bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out)      {
     int limit = level.width > level.height ? level.width : level.height;
     for (int r = 0; r < limit; ++r) {
         for (int x = origin.x - r; x <= origin.x + r; ++x) {
@@ -60,7 +60,7 @@ bool    DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out)      {
     return false;
 }
 
-mobj_t *DC_StoreArtifact(ivec2_t cell, int type)                           {
+mobj_t        *DC_StoreArtifact(ivec2_t cell, int type)                           {
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *site = (mobj_t *)th;
         if (th->function != P_MobjThinker || site->remove || site->type_id != MT_RESEARCH_SITE || !ivec2_equal(DC_OccupiedPosition(site), cell)) {
@@ -75,7 +75,7 @@ mobj_t *DC_StoreArtifact(ivec2_t cell, int type)                           {
     return NULL;
 }
 
-mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
+static mobj_t *spawn_troop(int team, int gx, int gy, int type)                    {
     if (team == DC_TEAM_RESEARCH && type >= DC_TYPE_LENS && type <= DC_TYPE_TOXX) {
         return DC_StoreArtifact((ivec2_t){gx, gy}, type);
     }
@@ -115,20 +115,27 @@ mobj_t *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
         unit->core.angle = (angle_t)dc_gamestat_units[unit->native_type_id].values[DC_COLUMN_HEADING] << 24;
     }
     unit->ability_charge = DC_INITIAL_CHARGE;
-    DC_AdvanceAnimation(unit);
+    return unit;
+}
+
+mobj_t        *DC_SpawnReinforcement(int team, int gx, int gy, int type)          {
+    mobj_t *unit = spawn_troop(team, gx, gy, type);
+    if (unit && team != DC_TEAM_RESEARCH) {
+        DC_AdvanceAnimation(unit);
+    }
     return unit;
 }
 
 // EXP keeps incoming orders (+0xa6/+0xa8) separate from the
 // destination currently being followed (+0x2e/+0x30).
-fixed2_t    DC_ActiveGoal(const mobj_t *unit)                                  {
+fixed2_t       DC_ActiveGoal(const mobj_t *unit)                                  {
     if (!level.native_data || !DC_Zones(&level) || unit->type_id == MT_DROPSHIP || unit->native_type_id == DC_TYPE_FIELD) {
         return unit->movement.goal;
     }
     return (fixed2_t){unit->special.active_x * DC_NATIVE_SCALE, unit->special.active_y * DC_NATIVE_SCALE};
 }
 
-static void take_goal(mobj_t *unit, fixed2_t goal)                             {
+void           DC_TakeGoal(mobj_t *unit, fixed2_t goal)                           {
     fixed2_t center = fixed2_cell_center(fixed2_cell(goal));
     unit->special.active_x = (uint16_t)(center.x / DC_NATIVE_SCALE);
     unit->special.active_y = (uint16_t)(center.y / DC_NATIVE_SCALE);
@@ -136,7 +143,7 @@ static void take_goal(mobj_t *unit, fixed2_t goal)                             {
 
 // EXP 0x419f11 reserves the next cell before rotation. Keep the 8.8
 // velocity for the whole leg. The remainder carries into the next leg.
-bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
+bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
     if (!level.native_data || !unit->info || !(unit->traits & MF_MOBILE) || unit->type_id == MT_DROPSHIP || !DC_Zones(&level)) {
         return false;
     }
@@ -146,7 +153,6 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
     int           speed  = (unit->speed + DC_SPEED(1) / 2) / DC_SPEED(1);
     int           turn   = DC_TurnSpeed(unit->native_type_id);
     dc_special_t *state  = &unit->special;
-    bool          flight = (unit->traits & MF_FLY) != 0;
     if (speed <= 0 || !turn) {
         return false;
     }
@@ -160,7 +166,7 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
     if (!state->remaining && !state->guard_checks && state->guard_wait && !DC_CanLook(unit)) {
         return true;
     }
-    if (!state->remaining && !unit->move_only && target && !target->remove && target->hp > 0 && !DC_CanLook(unit) && P_VisibleTo(unit, target) && P_InAttackRange(unit, target)) {
+    if (!state->remaining && !unit->move_only && target && !target->remove && target->hp > 0 && !DC_CanLook(unit) && DC_TargetVisible(unit, target) && P_InAttackRange(unit, target)) {
         return true;
     }
     // an interrupted guard sleep pops before its pending rotation
@@ -170,7 +176,7 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
             return true;
         }
     }
-    if (!flight && !state->remaining && !fixed2_equal(unit->movement.path.goal, goal)) {
+    if (!state->remaining && !fixed2_equal(unit->movement.path.goal, goal)) {
         if (!DC_PlanRoute(&level, unit, goal)) {
             P_ClearMove(unit);
             return true;
@@ -179,20 +185,18 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
     }
     fixed2_t at = fixed3_xy(unit->core.position);
     if (state->remaining == 1) {
+        // move_one_square 0x41a1e7 clears requests for the previous leg.
+        state->push      = 0;
         state->remaining = 0;
         // EXP 0x41a185 pops only the step. The route itself is popped
         // on the next turn, before the unit can check for guard targets.
-        if (!flight) {
-            ++unit->movement.path.current;
-        } else if (fixed2_equal(DC_ActiveGoal(unit), fixed2_cell_center(fixed2_cell(goal)))) {
-            ++state->flight_steps;
-        }
+        ++unit->movement.path.current;
         *travel = true;
         DC_SetAnimation(unit, DC_ANIM_MOVE, DC_ANIM_LOOP);
         return true;
     }
     if (!state->remaining) {
-        take_goal(unit, goal);
+        DC_TakeGoal(unit, goal);
         ivec2_t cell = fixed2_cell(at);
         ivec2_t dest = fixed2_cell(DC_ActiveGoal(unit));
         ivec2_t next;
@@ -200,39 +204,17 @@ bool        DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel) {
             // flight also stops at the last integrated 8.8 position
             P_ClearMove(unit);
             unit->movement.order_arrived = true;
+            if (unit->native_type_id != DC_TYPE_HYYK && state->guard_order != DC_GUARD_ORDERED) {
+                state->guard_order = DC_GUARD_ARRIVING;
+            }
             return true;
         }
-        if (!flight) {
-            bool ready = DC_NextStep(unit, &next);
-            if (!fixed2_equal(goal, unit->movement.goal)) {
-                take_goal(unit, unit->movement.goal);
-            }
-            if (!ready) {
-                return true;
-            }
-        } else {
-            // start_moving_many_squares caps trace_path at 32 entries.
-            // consume the route pop before integrating the next leg.
-            if (state->flight_steps >= DC_ROUTE_STEPS) {
-                state->flight_steps = 0;
-                return true;
-            }
-            // EXP path_fly 0x45ea77 writes parents backwards, straight then diagonal
-            ivec2_t d = ivec2_sub(dest, cell);
-            next = ivec2_add(cell, (ivec2_t){(d.x > 0) - (d.x < 0), (d.y > 0) - (d.y < 0)});
-            mobj_t *blocker = DC_Occupant(next, true, false);
-            if (blocker || DC_ExitReserved(next, true)) {
-                if (!DC_FindClearSpot(next, true, &next)) {
-                    return true;
-                }
-                if (!(unit->traits & MF_ATTACK) && abs(d.x) <= 1 && abs(d.y) <= 1 && blocker && blocker->owner == unit->owner && !P_HasMoveOrder(blocker) && !unit->attack.target) {
-                    unit->movement.goal = fixed2_cell_center(next);
-                    take_goal(unit, unit->movement.goal);
-                }
-                if (ivec2_equal(next, cell)) {
-                    return true;
-                }
-            }
+        bool ready = DC_NextStep(unit, &next);
+        if (!fixed2_equal(goal, unit->movement.goal)) {
+            DC_TakeGoal(unit, unit->movement.goal);
+        }
+        if (!ready) {
+            return true;
         }
         if ((unsigned)next.x > UINT8_MAX || (unsigned)next.y > UINT8_MAX || !L_Contains(&level, next.x, next.y)) {
             P_ClearMove(unit);
@@ -297,8 +279,13 @@ void           A_DC_Drop(mobj_t *ship)                                          
     fixed2_t         position = fixed3_xy(ship->core.position);
     bool             pickup   = payload->type == DC_PICKUP;
     if (pickup) {
-        mobj_t *unit = P_MobjById((uint32_t)payload->count);
-        if (unit && unit != ship && !unit->remove && unit->hp > 0) {
+        // the standard ID lookup only finds live objects. Recovery
+        // also accepts a fallen commander until the slot is freed.
+        for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+            mobj_t *unit = (mobj_t *)p;
+            if (p->function != P_MobjThinker || unit->remove || unit == ship || unit->id != (uint32_t)payload->count || (unit->hp <= 0 && unit->type_id != MT_HUMAN_COMMANDER && unit->type_id != MT_GRAY_COMMANDER)) {
+                continue;
+            }
             fixed2_t at    = fixed3_xy(unit->core.position);
             fixed2_t delta = fixed2_sub(at, position);
             if (abs(delta.x) + abs(delta.y) > FIXED_ONE) {
@@ -306,12 +293,13 @@ void           A_DC_Drop(mobj_t *ship)                                          
                 return;
             }
             P_RemoveMobj(unit);
+            break;
         }
         ++drop->payload_index;
     } else {
         ivec2_t cell = fixed2_cell(position);
         if (!DC_Occupant(cell, false, false) && !DC_ExitReserved(cell, false)) {
-            if (!DC_SpawnReinforcement(ship->owner, cell.x, cell.y, payload->type)) {
+            if (!spawn_troop(ship->owner, cell.x, cell.y, payload->type)) {
                 return;
             }
             if (!--payload->count) {
@@ -342,6 +330,10 @@ void           A_DC_Arrive(mobj_t *ship)                                        
 void           DC_TickDropship(mobj_t *ship)                                                                 {
     dc_drop_t *drop = &ship->drop;
     if (drop->stage == DC_SHIP_LEGACY) {
+        return;
+    }
+    if (drop->stage == DC_SHIP_LAUNCH) {
+        drop->stage = DC_SHIP_DESCEND;
         return;
     }
     if (drop->stage == DC_SHIP_BUILD_IN || drop->stage == DC_SHIP_BUILD_OUT) {
@@ -448,7 +440,7 @@ mobj_t        *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload 
     int active = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *other = (const mobj_t *)th;
-        if (th->function == P_MobjThinker && !other->remove && other->type_id == MT_DROPSHIP && other->owner == team && other->drop.stage <= DC_SHIP_ASCEND && ++active >= DC_SHIP_LIMIT) {
+        if (th->function == P_MobjThinker && !other->remove && other->type_id == MT_DROPSHIP && other->owner == team && other->drop.stage < DC_SHIP_BUILD_IN && ++active >= DC_SHIP_LIMIT) {
             return NULL;
         }
     }

@@ -67,7 +67,7 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
     { .id = MT_BEACON, .native_type_id = DC_TYPE_BEACON,
       .sight = { 8, 5, false },
       .name = "Beacon", .sprite_name = "SPRITES/BEAC.SPR", .max_hp = 800,
-      .traits = MF_RENDERABLE | MF_NOBLOCKMAP },
+      .traits = MF_RENDERABLE },
     { .id = MT_VENT, .native_type_id = OBJECT_TYPE_PETRA7_VENT,
       .name = "Petra-7 vent", .sprite_name = "SPRITES/VENT.SPR",
       .traits = MF_RENDERABLE | MF_NOBLOCKMAP },
@@ -557,6 +557,7 @@ static mobjtype_t DARK_COLONY_ACTOR_TYPES[] = {
       .deploy = { S_TURR_DEPLOY1, MT_MOBILE_TOWER } },
     { .id = MT_XENO_TOWER, .native_type_id = DC_TYPE_XENOWORT_TOWER, .name = "Deployed Xenowort",
       .defense = {256,204,170},
+      .damage_action = A_DC_Damage,
       .sprite_name = "SPRITES/XENO.SPR", .sight = {5,9,false},
       .traits = MF_SELECTABLE | MF_RENDERABLE | MF_ATTACK | MF_TURRET,
       .turn_step = (uint64_t)5 * (1u << 24) * 1000 / (66 * RTS_TICRATE),
@@ -762,6 +763,8 @@ void DC_ConfigureWeapon(mobjtype_t *actor, int id) {
         switch (actor->id) {
             case MT_TROOPER:
             case MT_GREY:
+            case MT_HUMAN_COMMANDER:
+            case MT_GRAY_COMMANDER:
                 actor->attack.projectile_type = MT_INFANTRY_ROUND;
                 break;
             case MT_REAPER:
@@ -826,7 +829,7 @@ void G_InitGame(void) {
         actor->speed         = DC_SPEED(row[GAMESTAT_UNIT_SPEED]);
         actor->sight.day     = row[GAMESTAT_UNIT_OBS_DAY];
         actor->sight.night   = row[GAMESTAT_UNIT_OBS_NIGHT];
-        actor->traits        = MF_RENDERABLE | (actor->id == MT_BEEK || actor->id == MT_RESEARCH_SITE ? MF_NOBLOCKMAP : MF_SELECTABLE);
+        actor->traits        = MF_RENDERABLE | (actor->id == MT_BEEK ? 0 : actor->id == MT_RESEARCH_SITE ? MF_NOBLOCKMAP : MF_SELECTABLE);
         if (actor->speed) {
             actor->traits |= MF_MOBILE;
         }
@@ -836,19 +839,22 @@ void G_InitGame(void) {
         DC_ConfigureWeapon(actor, gun);
     }
     memcpy(runtime_states, states, sizeof(runtime_states));
-    runtime_info               = game_info;
-    runtime_info.states        = runtime_states;
-    runtime_info.sound         = &dc_soundinfo;
-    runtime_info.draw_fog      = dc_draw_fog;
-    runtime_info.mobj_ticker   = DC_TickGuard;
-    runtime_info.corpse_ticker = DC_TickCorpse;
-    runtime_info.active_goal   = DC_ActiveGoal;
-    runtime_info.move_step     = DC_MoveStep;
-    runtime_info.can_retaliate = can_retaliate;
-    runtime_info.within_range  = DC_WithinRange;
-    runtime_info.draw_position = draw_position;
-    runtime_info.draw_angle    = DC_SpriteAngle;
-    runtime_info.player_left   = handoff;
+    runtime_info                = game_info;
+    runtime_info.states         = runtime_states;
+    runtime_info.sound          = &dc_soundinfo;
+    runtime_info.draw_fog       = dc_draw_fog;
+    runtime_info.mobj_ticker    = DC_TickGuard;
+    runtime_info.corpse_ticker  = DC_TickCorpse;
+    runtime_info.active_goal    = DC_ActiveGoal;
+    runtime_info.move_step      = DC_MoveStep;
+    runtime_info.can_retaliate  = can_retaliate;
+    runtime_info.can_target     = DC_CanTarget;
+    runtime_info.target_visible = DC_TargetVisible;
+    runtime_info.range_bonus    = DC_RangeBonus;
+    runtime_info.within_range   = DC_WithinRange;
+    runtime_info.draw_position  = draw_position;
+    runtime_info.draw_angle     = DC_SpriteAngle;
+    runtime_info.player_left    = handoff;
     DC_InitSight(&runtime_info);
     initialized = true;
 }
@@ -876,7 +882,7 @@ bool G_DoLoadLevel(const char *path, level_t *out) {
         P_FreeLevel(out);
         return false;
     }
-    runtime_info.cell_route = DC_Zones(out) ? DC_PlanRoute : NULL;
+    runtime_info.cell_route     = DC_Zones(out) ? DC_PlanRoute : NULL;
     DC_InitAlliances(out);
     char root[1024];
     snprintf(root, sizeof(root), "%s", path);

@@ -216,11 +216,15 @@ static void economy(RtsGameModel *model)        {
     mobj_t *worker = NULL;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *unit = (mobj_t *)th;
-        if (unit->type_id == MT_EXPLOITER && !unit->owner && P_HasMoveOrder(unit)) {
+        if (unit->type_id == MT_EXPLOITER && !unit->owner && unit->special.push) {
             worker = unit;
         }
     }
-    assert(worker);
+    assert(worker && !P_HasMoveOrder(worker));
+    for (int i = 0; i < 2 && !P_HasMoveOrder(worker); ++i) {
+        P_Ticker();
+    }
+    assert(P_HasMoveOrder(worker));
     worker->core.position = fixed3_from_fixed2(worker->movement.goal, 0);
     P_ClearMove(worker);
     G_ProductionTicker(5000);
@@ -246,6 +250,12 @@ static void mixed_queue(RtsGameModel *model) {
     }
     const mobj_t *factory = G_FindProducer(0, G_ModelProductByUIId(NULL, DC_UI_FIRESTORM));
     assert(factory && factory->type_id == MT_ROBOPOD2);
+    // a paid queue waits while the construction ship departs.
+    // verify both earlier orders survived, then inspect the remaining FIFO.
+    assert(G_CountPlannedActors(0, MT_REAPER) == 4 && G_CountPlannedActors(0, MT_TURRET_CARRIER) == 1);
+    for (int i = 0; i < 10 * RTS_TICRATE && factory->production && factory->production->queue_count > 3; ++i) {
+        assert(rts_game_model_tick(model, RTS_TICK_MS));
+    }
     assert(factory->production && factory->production->queue_count == 3);
     assert(P_ProductionItem(factory->production, 0).actor_id == MT_REAPER);
     assert(P_ProductionItem(factory->production, 1).actor_id == MT_TURRET_CARRIER);
