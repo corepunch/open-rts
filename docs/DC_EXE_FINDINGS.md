@@ -11029,3 +11029,26 @@ preserving NOPICKUP and the existing network rule. This is a requested
 local behavior. Equivalence of the retail mode flag in every lobby
 configuration is unverified. Run test_skirmish to exercise both pickups
 and elimination with the city ornament still standing.
+
+### Inspecting deployed units and their deposits (2026-12-21)
+
+**Confirmed.** GAMESTAT prefixes T, XDEPLOY, EDPLY and SDPL refer to
+STAND labels in TURR, XENO, EXPL and SLUG respectively. Looking them
+up as file names discarded the marker entirely. EXPL and SLUG have
+deployed facings 2 and 14. They have no deployed STAND0. Cache the
+attachment or union of the standing extents by native type.
+
+EXP.EXE 0x44d18c tests for a vent (40). The status path at 0x44d257
+checks its rate, then uses the deposit at +0x0c and the rate at +0x32
+in the numeric message at 0x44d29c. The port displays the selected
+drill's remaining deposit next to its current and maximum HP. Exact
+HP and the inspection behavior are user interface choices. Inspection
+does not transfer selection or change the outgoing attack order.
+
+**Confirmed palette issue.** JUNGLE.RMP row 0x48 turns already painted
+index 138 (cyan) into 98 (red). The matching cyan row 0x4f produces
+203 (dark cyan). Only the six indices in this team ramp change.
+Terrain indices still use the original row. In the Russian MFONTO7
+digits, inactive segments use shade 142 beside 143. Using the darkest
+shade 143 for both improves contrast without dimming the lit segments.
+Check test_hud, test_selection_overlays and test_sprite_shadows.

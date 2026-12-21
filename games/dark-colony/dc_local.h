@@ -40,6 +40,9 @@ void     A_DC_ProjectileFrame(mobj_t *unit);
 void     DC_ShowAnimation(mobj_t *unit);
 angle_t  DC_SpriteAngle(const mobj_t *unit);
 fixed3_t DC_ViewPosition(const mobj_t *unit);
+void     DC_Inspect(const mobj_t *unit);
+void     DC_PointAt(const app_t *app, mobj_t *const *units, int count, const spritecache_t *cache);
+bool     DC_Highlighted(const mobj_t *unit);
 
 enum { DC_HISTORY_SIZE = 16, DC_READ = 255, DC_BLINK = 1 };
 

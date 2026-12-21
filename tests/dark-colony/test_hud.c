@@ -102,6 +102,52 @@ static int text_fields(const spritecache_t *sprites) {
     int money = cyan_in(pixels, (irect_t){524, 456, 72, 17}, &left, &right);
     if (!money || right < 590 || left < 596 - 4 * 12)
         return rts_fail("hud", "money is four right-aligned 12-pixel digits ending at x=596");
+    // point at both deployed forms and an enemy base, then click an enemy soldier
+    const int types[] = {MT_MOBILE_TOWER, MT_XENO_TOWER, MT_EXPLOITER, MT_SLUG, MT_ALIEN_MINDHIVE, MT_TROOPER};
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); ++i) {
+        mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 67.5), 0), types[i]);
+        assert(unit);
+        unit->hp = 321;
+        if (unit->traits & MF_HARVESTER) {
+            unit->native_type_id = types[i] == MT_SLUG ? DC_TYPE_BROZAAR_DEPLOYED : DC_TYPE_EXPLOITER_DEPLOYED;
+            unit->harvest.phase  = HARVEST_PHASE_MINING;
+            unit->harvest.target = 0;
+            level.resource_vents[0].amount = 12345;
+            P_SetMobjState(unit, unit->info->harvest.state_id);
+        }
+        if (i >= 4) {
+            DC_AssignTeam(unit, 1);
+        }
+        if (level.sight.cells) {
+            for (int j = 0; j < level.width * level.height; ++j) {
+                level.sight.cells[j] = UINT32_MAX;
+            }
+        }
+        app.cam = (fvec2_t){0};
+        fvec2_t anchor;
+        R_MapPositionToScreen(&app, &level, unit->core.position, &anchor.x, &anchor.y);
+        app.cam   = fvec2_sub((fvec2_t){245, 225}, anchor);
+        app.mouse = (ivec2_t){types[i] == MT_ALIEN_MINDHIVE ? 185 : 245, 212};
+        if (types[i] == MT_TROOPER) {
+            SDL_Event e = {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT, .x = app.mouse.x, .y = app.mouse.y}};
+            G_Responder(&app, &level, &unit, 1, NULL, sprites, gameinfo, &e);
+            e.type = SDL_MOUSEBUTTONUP;
+            G_Responder(&app, &level, &unit, 1, NULL, sprites, gameinfo, &e);
+            app.mouse = (ivec2_t){0};
+        }
+        DC_PointAt(&app, &unit, 1, sprites);
+        assert(DC_Highlighted(unit) && !P_MobjIsSelected(unit));
+        t_hud_draw(ui, &app, &unit, 1, sprites, NULL);
+        bool found = false;
+        for (int j = 0; j < ui->numitems; ++j) {
+            const char *text = ui->items[j].text;
+            if (strstr(text, "321/") && (!(unit->traits & MF_HARVESTER) || strstr(text, "12345"))) {
+                found = true;
+            }
+        }
+        assert(found);
+        P_RemoveMobj(unit);
+    }
     P_FreeMobjList(&objects);
     G_ShutdownHUD();
     SDL_FreeSurface(surface);

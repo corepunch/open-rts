@@ -37,22 +37,51 @@ typedef struct {
 typedef StaticProductDefinition ProductButton;
 
 typedef struct {
-    menuitem_t items[NUMITEMS];
-    menu_t menu;
-    char labels[NUMCONTROLS][40]; /* textmsg: shown while the pointer is on the control */
-    hudfield_t fields[NUMFIELDS];
-    bitmapfont_t font;
-    spritesheet_t background;
-    int tab;
-    bool allies;
-    uint8_t recipients;
+    menuitem_t     items[NUMITEMS];
+    menu_t         menu;
+    char           labels[NUMCONTROLS][40]; /* textmsg: shown while the pointer is on the control */
+    hudfield_t     fields[NUMFIELDS];
+    bitmapfont_t   font;
+    spritesheet_t  background;
+    int            tab;
+    bool           allies;
+    uint8_t        recipients;
     waypoints_t    waypoints;
     controlgroup_t patrol;
     const mobj_t  *selected;
     bool           product_mode;
+    uint32_t       inspected;
+    uint32_t       pointed;
 } dc_hud_t;
 
 static dc_hud_t *hud;
+
+static bool deployed(const mobj_t *unit)                                                              {
+    return (unit->traits & MF_TURRET) || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED;
+}
+
+void        DC_Inspect(const mobj_t *unit)                                                            {
+    if (hud) {
+        hud->inspected = unit && unit->owner != consoleplayer ? unit->id : 0;
+    }
+}
+
+void        DC_PointAt(const app_t *app, mobj_t *const *units, int count, const spritecache_t *cache) {
+    if (!hud || hud->menu.app != app) {
+        return;
+    }
+    hud->pointed = 0;
+    if (!app->dragging_select && irect_contains(G_WorldViewport(app), app->mouse)) {
+        int pick = R_PickUnit(app, &level, units, count, NULL, cache, gameinfo, app->mouse.x, app->mouse.y, -1);
+        if (pick >= 0 && (deployed(units[pick]) || (units[pick]->owner != consoleplayer && DC_ModuleSlot(units[pick]->type_id) >= 0))) {
+            hud->pointed = units[pick]->id;
+        }
+    }
+}
+
+bool        DC_Highlighted(const mobj_t *unit)                                                        {
+    return hud && unit->id && unit->id == (hud->pointed ? hud->pointed : hud->inspected);
+}
 
 static menuitem_t *control(dc_hud_t *h, int id) {
     return &h->items[FIRST_CONTROL + id];
@@ -541,6 +570,25 @@ static void refresh(menu_t *menu) {
     const char       *notice   = last && last->ttl_ms >= 0 ? last->text : DC_Message(I_GetTicks(), 0, &palette);
     if (menu->target == control(h, 36)) {
         notice = DC_Caption("Patrol - Enter or right click to finish, Esc to cancel", "ПАТРУЛЬ - ENTER ИЛИ ПКМ ДЛЯ ЗАВЕРШЕНИЯ, ESC ДЛЯ ОТМЕНЫ");
+    } else {
+        const mobj_t *inspect = h->inspected ? P_MobjById(h->inspected) : NULL;
+        if (!inspect || inspect->hp <= 0 || !P_VisibleToPlayer(inspect)) {
+            h->inspected = 0;
+            inspect      = NULL;
+        }
+        const mobj_t *unit = h->pointed ? P_MobjById(h->pointed) : inspect;
+        if (!unit && h->selected && deployed(h->selected) && !notice) {
+            unit = h->selected;
+        }
+        if (unit && unit->hp > 0 && unit->max_hp > 0 && P_VisibleToPlayer(unit)) {
+            int vent = unit->harvest.target;
+            if (unit->harvest.phase == HARVEST_PHASE_MINING && (unsigned)vent < (unsigned)level.resource_vent_count) {
+                notice = M_va("%s %d/%d   %s %d", DC_Caption("HP", "ЗДОРОВЬЕ"), unit->hp, unit->max_hp, DC_Caption("P7", "П7"), level.resource_vents[vent].amount);
+            } else {
+                notice = M_va("%s %d/%d", DC_Caption("HP", "ЗДОРОВЬЕ"), unit->hp, unit->max_hp);
+            }
+            palette = h->fields[FIELD_MESSAGE].palette;
+        }
     }
     snprintf(strip->text, 62, "%.61s", notice ? notice : last ? last->text : "");
     for (int state = 0; state < MS_STATES; ++state) {
@@ -570,6 +618,21 @@ static bool load_font(dc_hud_t *h, const char *data_root) {
     h->font.sprite.palette_maps = maps;
     h->font.sprite.palette_map_count = 256;
     h->font.own_palette = true;
+    // inactive segments in the localized MFONTO7 digits use the cyan ramp
+    enum { SEGMENT_OFF = 142, SEGMENT_DIM = 143 };
+    for (int digit = '0'; digit <= '9'; ++digit) {
+        int frame = h->font.glyph_index[digit];
+        if (frame < 0) {
+            continue;
+        }
+        irect_t  r      = h->font.sprite.cells[frame].rect;
+        uint8_t *pixels = h->font.sprite.lumps[frame].indices;
+        for (int i = 0; i < r.w * r.h; ++i) {
+            if (pixels[i] == SEGMENT_OFF) {
+                pixels[i] = SEGMENT_DIM;
+            }
+        }
+    }
     return true;
 }
 

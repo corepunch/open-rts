@@ -266,9 +266,11 @@ bool load_render_tables(const char *data_root, const char *tileset_name) {
     memcpy(render_tables.teams, rmp.bytes + (2 * 256 + 16 * 8) * 256, sizeof(render_tables.teams));
     memcpy(render_tables.selector5, rmp.bytes + 256 * 256,
            sizeof(render_tables.selector5));
-    /* DC.EXE 0x45bb0b selects AH=0x48 in the first RMP bank. */
-    memcpy(render_tables.shadowmap, rmp.bytes + 0x4800,
-           sizeof(render_tables.shadowmap));
+    // DC.EXE 0x45bb0b selects light row 0x48. The destination can already
+    // contain cyan player pixels, which row zero would recolor as team red.
+    enum { SHADOW = 0x48, CYAN = 7, FIRST = 138, SHADES = 6 };
+    memcpy(render_tables.shadowmap, rmp.bytes + SHADOW * 256, sizeof(render_tables.shadowmap));
+    memcpy(render_tables.shadowmap + FIRST, rmp.bytes + (SHADOW + CYAN) * 256 + FIRST, SHADES);
     W_FreeFile(&rmp);
     render_tables.valid = true;
     return true;

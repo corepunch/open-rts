@@ -119,7 +119,11 @@ int main(void) {
         assert(load_dark_colony_sprite("data/DCOLONY/SPRITES/TRSC.SPR", &sprite, NULL));
         blob_t rmp;
         assert(W_ReadFile(M_va("data/DCOLONY/%s.RMP", terrains[i]), &rmp));
-        assert(sprite.shadowmap && !memcmp(sprite.shadowmap, rmp.bytes + 0x4800, 256));
+        assert(sprite.shadowmap);
+        for (int color = 0; color < 256; ++color) {
+            int row = color >= 138 && color <= 143 ? 0x4f : 0x48;
+            assert(sprite.shadowmap[color] == rmp.bytes[row * 256 + color]);
+        }
         if (i == 0) {
             dc_fin_t fin;
             assert(DC_LoadFIN("data/DCOLONY/ANIMATE/TRSC.FIN", &fin));
