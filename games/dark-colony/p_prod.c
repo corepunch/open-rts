@@ -431,16 +431,29 @@ bool            DC_ExitReserved(ivec2_t cell, bool airborne)                    
     return false;
 }
 
-// Only ask a stationary friendly occupant of the gate to yield. Nearby
-// units keep their orders. Hostile occupants can pin a production queue.
-static bool     clear_gate(const mobj_t *producer, ivec2_t cell, bool air)                                                                                                        {
+// keep explicit orders intact. A hostile occupant can still pin the queue.
+static bool     clear_gate(int owner, ivec2_t cell, bool air, uint16_t *crowd)                                                                                                    {
     mobj_t *unit = DC_Occupant(cell, air, false);
     if (!unit) {
         return L_Contains(&level, cell.x, cell.y) && (air || L_IsWalkable(&level, cell.x, cell.y));
     }
-    if (unit->owner == producer->owner && (unit->traits & MF_MOBILE) && !P_HasMoveOrder(unit) && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE) {
-        // EXP 0x41cc26 sends direction zero to the occupant
-        DC_RequestPush(unit, 0);
+    if (unit->owner == owner && (unit->traits & MF_MOBILE) && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE) {
+        // EXP 0x41cc26 sends direction zero. A failed automatic sidestep
+        // can keep the occupant waiting on a route through its own neighbors.
+        if (crowd && unit->special.guard_order == DC_GUARD_YIELD && !unit->special.remaining && unit->movement.stuck_tics > 0) {
+            ivec2_t delta = ivec2_sub(fixed2_cell(unit->movement.goal), cell);
+            if (abs(delta.x) > 1 || abs(delta.y) > 1) {
+                *crowd = 1;
+                P_ClearMove(unit);
+                unit->special.push = 0;
+            }
+        }
+        if (!P_HasMoveOrder(unit)) {
+            if (crowd && air) {
+                *crowd = 1;
+            }
+            DC_RequestPush(unit, crowd && *crowd ? DC_PUSH_GATE : 0);
+        }
     }
     return false;
 }
@@ -507,6 +520,9 @@ void            G_ProductionBegin(int elapsed_ms)                               
         if (!q->queue_count || q->product_class != RTS_PRODUCT_UNIT) {
             continue;
         }
+        if (q->queue_count == 1 && q->release_active) {
+            maker->special.crowded_gate = 0;
+        }
         // do_building owns this slot until its ship clears the exit.
         // orders are paid as soon as the prerequisite becomes available.
         if (release_blocked(maker)) {
@@ -516,9 +532,12 @@ void            G_ProductionBegin(int elapsed_ms)                               
             continue;
         }
         if (!q->release_active) {
-            const mobjtype_t *type = actor_type_by_id(q->actor_id);
+            // a batch larger than the eight neighbors cannot fit around the exit.
+            // once a chain is needed, keep it through the last release.
+            const mobjtype_t *type  = actor_type_by_id(q->actor_id);
+            uint16_t         *crowd = q->queue_count > 8 || maker->special.crowded_gate ? &maker->special.crowded_gate : NULL;
             q->cell = fixed2_cell(release_point(maker, q->actor_id));
-            if (!type || !clear_gate(maker, q->cell, (type->traits & MF_FLY) != 0)) {
+            if (!type || !clear_gate(maker->owner, q->cell, (type->traits & MF_FLY) != 0, crowd)) {
                 q->blocked      = true;
                 q->time_left_ms = q->time_ms + elapsed_ms;
                 continue;
@@ -553,7 +572,7 @@ bool            G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const
         return false;
     }
     *out = release_point(producer, new_unit->type_id);
-    return clear_gate(producer, fixed2_cell(*out), (new_unit->traits & MF_FLY) != 0);
+    return clear_gate(producer->owner, fixed2_cell(*out), (new_unit->traits & MF_FLY) != 0, NULL);
 }
 
 static void append_ui_script(char *dst, size_t dst_size, const char *fmt, ...) {
@@ -730,14 +749,15 @@ bool        G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefini
         production->queue_count++;
         return true;
     }
-    production->actor_id       = actor_id;
-    production->product_class  = RTS_PRODUCT_UNIT;
-    production->product_type   = product->product_type;
-    production->queue_count    = 1;
-    production->time_ms        = G_ModelProductTrainingTimeMs(product);
-    production->time_left_ms   = production->time_ms;
-    production->release_active = false;
-    production->release_ready  = false;
+    producer->special.crowded_gate = 0;
+    production->actor_id           = actor_id;
+    production->product_class      = RTS_PRODUCT_UNIT;
+    production->product_type       = product->product_type;
+    production->queue_count        = 1;
+    production->time_ms            = G_ModelProductTrainingTimeMs(product);
+    production->time_left_ms       = production->time_ms;
+    production->release_active     = false;
+    production->release_ready      = false;
     return true;
 }
 

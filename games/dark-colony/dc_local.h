@@ -169,6 +169,7 @@ irect_t        DC_OccupiedBounds(const mobj_t *unit);
 bool           DC_InitPaths(dc_zones_t *zones, size_t count);
 bool           DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal);
 bool           DC_NextStep(mobj_t *unit, ivec2_t *cell);
+enum { DC_PUSH_GATE = 8 };
 void           DC_RequestPush(mobj_t *unit, int direction);
 bool           DC_Yield(mobj_t *unit, bool armed);
 int            DC_TurnSpeed(unsigned type);

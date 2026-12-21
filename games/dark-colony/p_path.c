@@ -78,7 +78,10 @@ bool        DC_Yield(mobj_t *unit, bool armed)                                  
     static const uint8_t raster[] = {0, 1, 2, 5, 8, 7, 6, 3};
     static const int8_t  prefer[] = {2, -2, 1, -1, 3, -3, 0};
     static const int8_t  combat[] = {0, 1, -1, 2, -2};
-    int incoming = unit->special.push - 1;
+    int  incoming = unit->special.push - 1;
+    bool gate     = (incoming & DC_PUSH_GATE) != 0;
+    bool air      = gate && (unit->traits & MF_FLY);
+    incoming &= ~DC_PUSH_GATE;
     unit->special.push = 0;
     if ((unsigned)incoming >= sizeof(polar) / sizeof(*polar) || P_HasMoveOrder(unit) || unit->waypoints.count || unit->harvest.phase != HARVEST_PHASE_NONE) {
         return false;
@@ -106,10 +109,24 @@ bool        DC_Yield(mobj_t *unit, bool armed)                                  
         }
         ivec2_t delta = neighbors[raster[(polar[incoming] + offset) & 7]];
         ivec2_t cell  = ivec2_add(at, delta);
-        if (!terrain(&level, zones, cell) || (i < count && !free_step(unit, cell))) {
+        if (air ? !L_Contains(&level, cell.x, cell.y) : !terrain(&level, zones, cell)) {
             continue;
         }
-        if (delta.x && delta.y && !terrain(&level, zones, (ivec2_t){cell.x, at.y}) && !terrain(&level, zones, (ivec2_t){at.x, cell.y})) {
+        if (!air && delta.x && delta.y && !terrain(&level, zones, (ivec2_t){cell.x, at.y}) && !terrain(&level, zones, (ivec2_t){at.x, cell.y})) {
+            continue;
+        }
+        if ((i < count || gate) && !free_step(unit, cell)) {
+            if (i >= count) {
+                // let the next idle neighbor make room before routing the first unit
+                mobj_t *next = DC_Occupant(cell, air, false);
+                if (next && next->owner == unit->owner && !P_HasMoveOrder(next) && !next->attack.target && !next->special.push) {
+                    int d = direction(delta);
+                    DC_RequestPush(next, DC_PUSH_GATE | (d > 4 ? d - 1 : d));
+                    if (next->special.push) {
+                        return false;
+                    }
+                }
+            }
             continue;
         }
         if (!P_MoveUnitTo(&level, unit, fixed2_cell_center(cell))) {

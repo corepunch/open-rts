@@ -31,6 +31,7 @@ typedef struct {
     union {
         uint16_t research_ticks;
         uint16_t dock_ticks;
+        uint16_t crowded_gate;
         uint16_t guard_hp;
     };
     union {

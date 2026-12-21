@@ -1,14 +1,67 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "t_local.h"
 #include <assert.h>
+
+// J2PLAY07 has water south of the barracks. Fill each gate without giving
+// a single move order, then count the living units, including the last one.
+static void crowded_gate(int button) {
+    RtsGameModel       *model  = rts_game_model_create();
+    RtsGameModelConfig  config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/MPLAYER/J2PLAY07.MAP"};
+    assert(model && rts_game_model_load(model, &config));
+    mobj_t *center = NULL;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (p->function == P_MobjThinker && !unit->owner && unit->type_id == MT_EXCOPOD) {
+            center = unit;
+        }
+    }
+    assert(center);
+    const int buildings[] = {MT_BRRKPOD, MT_ROBOPOD2, MT_SCNCPOD2, MT_RSCHPOD};
+    for (size_t i = 0; i < sizeof(buildings) / sizeof(*buildings); ++i) {
+        assert(P_SpawnMobj(center->core.position, buildings[i]));
+    }
+    const StaticProductDefinition *product = G_ModelProductByUIId(model, button);
+    assert(product);
+    enum { BATCH = 50 };
+    int start = G_CountPlannedActors(0, G_ModelActorIdForProduct(product));
+    level.player_resources[0][0] = product->cost * BATCH;
+    for (int i = 0; i < BATCH; ++i) {
+        G_RunTiccmd(0, &(ticcmd_t){.order = TC_PURCHASE, .product = button});
+    }
+    assert(level.purchases[0][product->row_id].selected == BATCH);
+    G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
+    int count = 0;
+    for (int tic = 0; tic < 15000 && count < start + BATCH; ++tic) {
+        P_Ticker();
+        mobjlist_t objects = P_ListMobjs();
+        int        n       = objects.count;
+        G_UpdateProduction(&level, objects.items, &n, RTS_TICK_MS);
+        count = 0;
+        for (int i = 0; i < objects.count; ++i) {
+            const mobj_t *unit = objects.items[i];
+            if (!unit->owner && !unit->remove && unit->hp > 0 && unit->native_type_id == product->product_type) {
+                ++count;
+            }
+        }
+        P_FreeMobjList(&objects);
+    }
+    assert(count == start + BATCH);
+    rts_game_model_destroy(model);
+}
 
 /* The second player's Gene-Sac finishes its only Sy-Demon. Spawning the last
  * unit frees the producer's queue, which the production loop must not read
  * again (an ASan build caught the use after free). The HUD then refreshes
  * and a right click deselects the new unit. */
 int main(void) {
+    crowded_gate(DC_UI_TROOPER);
+    crowded_gate(DC_UI_EXPLOITER);
+    crowded_gate(DC_UI_REAPER);
+    crowded_gate(DC_UI_BARRAGER);
+    crowded_gate(DC_UI_MEDI_CRAFT);
     netgame = true;
     doomcom->numplayers = 2;
     consoleplayer = 1;

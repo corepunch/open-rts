@@ -10982,3 +10982,32 @@ HUMAN02 at (69,48) went from silence to peak 3072 for the Exploiter and
 transfer and fuel collection by a Trooper on HUMAN01 and AERO01 both
 gave peak 6935 at full volume. Direct playback gave the same peaks.
 These are port measurements. No retail waveform comparison was made.
+
+### A congested factory gate on J2PLAY07 (2026-12-21)
+
+**Confirmed port failure.** In a copy of a running 96 by 84 skirmish at
+tic 43513, issue 50 purchases of one type with enough funds and submit.
+At the barracks gate (11,68), 22 Troopers stayed queued after 1100 tics
+with no progress. The occupant was yielding to an occupied destination
+and kept a movement order. A new push could no longer move it. The same
+probe stalled with 2 Exploiters, 22 Medi-craft and 19 Barragers left.
+All 50 Reapers made it out in this setup.
+
+The second pass of get_a_clear_spot (EXP 0x41a493, fingerprint above)
+permits another push. Propagating the request to a stationary neighbor
+instead of routing into it cleared all five queues. This is a tested
+port recovery rule. Exact retail tie choices in a dense crowd remain
+unverified. Reproduce without a saved game using test_production_queue_end.
+The original path failed its Trooper check on both sets of game data.
+
+**Scope correction.** Applying the extra push to every movement request
+changed the scripted playthroughs. Even a single purchase can wait for
+an ordinary guard check. Keep the unmodified second pass for walking
+orders and short queues. A production run exceeding the eight adjacent
+cells can spill into another ring. Enable the extra push on that run
+when a stalled automatic sidestep drifts beyond its adjacent destination.
+Flying units use their own occupancy layer. Leave explicit orders, patrols
+and working extractors alone. Keep the flag through the final release.
+Limiting it to a queue with more than one outstanding order stranded
+the final Trooper and Reaper in separate runs. With the correction all
+60 campaign and training maps completed in six consecutive series.
