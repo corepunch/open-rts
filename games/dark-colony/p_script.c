@@ -235,7 +235,7 @@ void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
     ++progress->lost[victim->team];
     // start_rotting 0x41ef65 requests extraction at the actual death
     // cell. The NOPICKUP command at team +0xbb4 suppresses this flight.
-    if (!netgame && !DC_LevelSkirmish(&level) && !(progress->no_pickup & (1u << victim->team)) && victim->native_type_id >= DC_TYPE_HUMAN_COMMANDER && victim->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
+    if (!netgame && !(progress->no_pickup & (1u << victim->team)) && victim->native_type_id >= DC_TYPE_HUMAN_COMMANDER && victim->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
         DropshipPayload pickup = {DC_PICKUP, (int)victim->id};
         mobj_t         *ship   = DC_StartDropship(victim->team, fixed2_cell(fixed3_xy(victim->core.position)), &pickup, 1);
         if (ship) {

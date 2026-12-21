@@ -125,6 +125,54 @@ static void scenario_types(RtsGameModel *model) {
     }
 }
 
+static void recovery(RtsGameModel *model)       {
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/MPLAYER/J2PLAY07.MAP"};
+    dc_skirmish_t      setup  = {.quantity = 4, .flow = 4};
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+        setup.players[i] = (dc_skirmish_player_t){.type = i < 2 ? DC_PLAYER_HUMAN : DC_PLAYER_NONE, .race = i & 1, .color = i, .team = i};
+    }
+    DC_RequestSkirmish(config.map_path, &setup);
+    assert(rts_game_model_load(model, &config));
+    uint32_t ids[2] = {0};
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (unit->type_id == MT_HUMAN_COMMANDER || unit->type_id == MT_GRAY_COMMANDER) {
+            assert(unit->owner < 2);
+            ids[unit->owner] = unit->id;
+            P_DamageMobj(unit, NULL, unit->hp);
+        }
+    }
+    assert(ids[0] && ids[1]);
+    unsigned ships = 0;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *ship = (mobj_t *)p;
+        if (ship->type_id == MT_DROPSHIP && ship->drop.payload[0].type == DC_PICKUP) {
+            assert(ship->owner < 2 && ship->drop.payload[0].count == (int)ids[ship->owner]);
+            ships |= 1u << ship->owner;
+        }
+    }
+    assert(ships == 3);
+    for (int i = 0; i < 2 * DC_ROT_TURNS; ++i) {
+        P_Ticker();
+    }
+    G_CheckElimination(ELIMINATE_ALL);
+    assert(!G_LevelOutcome());
+    bool tower = false;
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        assert(unit->id != ids[0] && unit->id != ids[1]);
+        if (unit->owner == 1 && unit->type_id == MT_CITY_TOWER) {
+            tower = true;
+            assert(!G_UnitHoldsSide(unit));
+        } else if (unit->owner == 1 && G_UnitHoldsSide(unit)) {
+            P_RemoveMobj(unit);
+        }
+    }
+    assert(tower);
+    G_CheckElimination(ELIMINATE_ALL);
+    assert(G_LevelOutcome() == OUTCOME_VICTORY);
+}
+
 static void economy(RtsGameModel *model)        {
     const char        *map    = "SCENARIO/MPLAYER/D2PLAY01.MAP";
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = map};
@@ -341,6 +389,7 @@ int main(void) {
     capture_stores(model);
     mixed_queue(model);
     economy(model);
+    recovery(model);
     rts_game_model_destroy(model);
     puts("PASS: skirmish ownership, races, colors, alliances, commander rank, resources and campaign isolation");
     return 0;
