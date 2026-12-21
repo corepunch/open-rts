@@ -169,6 +169,29 @@ int main(void) {
         P_MobjThinker(exco);
     }
     screenshot(&app, surface, &tiles, cache, "/private/tmp/building-explosion.bmp");
+    // the seven alien modules draw their death frames from BLEED and BLEED2
+    for (int type = MT_ALIEN_MINDHIVE; type <= MT_ALIEN_RSCHIVE; ++type) {
+        mobj_t *module = P_SpawnMobj(exco->core.position, type);
+        assert(module);
+        DC_AssignTeam(module, 1);
+        P_DamageMobj(module, NULL, module->hp);
+        assert(!module->remove && module->hp == 0 && !(module->traits & MF_SELECTABLE));
+        DC_ShowAnimation(module);
+        int first = module->core.frame;
+        int sheet = module->core.sprite_id;
+        assert(sheet == SPR_BLEED || sheet == SPR_BLEED2);
+        for (int tic = 0; tic < 20 && !module->remove; ++tic) {
+            P_MobjThinker(module);
+            DC_ShowAnimation(module);
+            ++leveltime;
+        }
+        assert(!module->remove && module->core.frame > first);
+        for (int tic = 0; tic < 400 && !module->remove; ++tic) {
+            P_MobjThinker(module);
+            ++leveltime;
+        }
+        assert(module->remove);
+    }
     R_FreeSpriteCache(cache);
     free(cache);
     R_FreeSprite(&fallback);

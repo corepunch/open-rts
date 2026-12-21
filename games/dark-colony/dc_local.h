@@ -43,6 +43,8 @@ fixed3_t DC_ViewPosition(const mobj_t *unit);
 void     DC_Inspect(const mobj_t *unit);
 void     DC_PointAt(const app_t *app, mobj_t *const *units, int count, const spritecache_t *cache);
 bool     DC_Highlighted(const mobj_t *unit);
+void     DC_HealEffect(const mobj_t *target, unsigned healer);
+bool     DC_OverlayFrame(const mobj_t *unit, int *sprite, int *frame);
 
 enum { DC_HISTORY_SIZE = 16, DC_READ = 255, DC_BLINK = 1 };
 
@@ -164,7 +166,8 @@ int            DC_CommanderType(int team, int type);
 const uint8_t *DC_ArmyWeights(const level_t *map, int owner);
 int            DC_CouncilWeapon(unsigned type);
 int            DC_CouncilGunSound(unsigned type);
-void           DC_PlayCapture(void);
+enum { DC_XTR_ERUPT = 1, DC_XTR_CAPTURE = 3, DC_XTR_REWARD = 4 };
+void           DC_PlayExtra(int row);
 bool           DC_InitialDependency(int team, int row);
 bool           DC_BasePosition(int team, fixed3_t *out);
 mobj_t        *DC_MissileHit(const mobj_t *shot);
@@ -187,6 +190,7 @@ bool           DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell);
 void           DC_TickField(mobj_t *field);
 void           DC_TickWildlife(bool first);
 bool           DC_StartArtifact(mobj_t *unit);
+bool           DC_ArmingArtifact(const mobj_t *unit);
 void           A_DC_Artifact(mobj_t *unit);
 void           DC_TickArtifact(mobj_t *unit);
 ivec2_t        DC_Direction(uint8_t heading);

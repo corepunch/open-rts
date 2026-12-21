@@ -3,9 +3,21 @@
 #include "info.h"
 #include <stdlib.h>
 
-/* EXP 0x41f551, 0x420c84. A deploy is one order. Its effect only starts
- * after the animation finishes, including a descent for the Maktor. */
-bool        DC_StartArtifact(mobj_t *unit) {
+bool        DC_ArmingArtifact(const mobj_t *unit)  {
+    int state = unit->core.state_id;
+    return state >= S_LENS_ARM && state <= S_TEKT_ARM && state != S_MAKT_LOWER;
+}
+
+static void arm(mobj_t *unit)                      {
+    DC_SetAnimation(unit, DC_ANIM_DEPLOY, DC_ANIM_ONCE);
+    if (unit->anim.sequence == DC_ANIM_DEPLOY) {
+        unit->core.tics = -1;
+        DC_ShowAnimation(unit);
+    }
+}
+
+// EXP 0x41f551 and 0x420c84 start the effect after the last deployment frame
+bool        DC_StartArtifact(mobj_t *unit)         {
     static const int deploy[] = {S_LENS_ARM, S_MAKT_LOWER, S_LUNA_ARM, S_HYYK_ARM, S_TEKT_ARM};
     if (!(unit->traits & MF_MOBILE) || unit->capturable || unit->team >= DC_PLAYER_COUNT || !DC_CanDeploy(unit)) {
         return false;
@@ -15,7 +27,13 @@ bool        DC_StartArtifact(mobj_t *unit) {
     unit->waypoints     = (waypoints_t){0};
     unit->traits       &= ~(MF_MOBILE | MF_SELECTABLE | MF_SELECTED);
     S_ActorSound(unit, SE_DEPLOY);
-    return P_SetMobjState(unit, deploy[unit->native_type_id - DC_TYPE_LENS]);
+    if (!P_SetMobjState(unit, deploy[unit->native_type_id - DC_TYPE_LENS])) {
+        return false;
+    }
+    if (DC_ArmingArtifact(unit)) {
+        arm(unit);
+    }
+    return true;
 }
 
 /* EXP 0x41f819 records direction and the L1 distance in native 8.8 units */
@@ -85,6 +103,8 @@ static void recruit(const mobj_t *source) {
 }
 
 void        A_DC_Artifact(mobj_t *source) {
+    // a finished deployment must not overwrite the burst with an idle pose
+    source->anim = (dc_animation_t){0};
     ivec2_t center = DC_OccupiedPosition(source);
     source->traits = MF_RENDERABLE | MF_NOBLOCKMAP;
     if (source->type_id == MT_LENS) {
@@ -105,6 +125,7 @@ void        A_DC_Artifact(mobj_t *source) {
             DC_AssignTeam(ball, source->team);
             ball->traits = MF_RENDERABLE | MF_NOBLOCKMAP;
             P_SetMobjState(ball, S_HYYK_BOUNCE);
+            DC_SetAnimation(ball, DC_ANIM_FIRE, DC_ANIM_LOOP);
         }
         return;
     }
@@ -201,6 +222,7 @@ void        DC_TickArtifact(mobj_t *unit) {
         unit->core.position.z = z > 0 ? z : 0;
     } else if (unit->core.state_id == S_MAKT_LOWER) {
         P_SetMobjState(unit, S_MAKT_ARM);
+        arm(unit);
     } else {
         bounce(unit);
     }

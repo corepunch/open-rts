@@ -1023,7 +1023,8 @@ static void            activate(Context *ctx, bool messages, Opcode op, const in
     case NEWRATE2: {
         resourcevent_t *vent = op == NEWRATE ? vent_at(map, b, c) : vent_at(map, a, b);
         if (vent) {
-            const dc_skirmish_t *setup = DC_LevelSkirmish(map);
+            bool                 active = vent->active;
+            const dc_skirmish_t *setup  = DC_LevelSkirmish(map);
             if (op == SETMONEY) {
                 vent->amount   = (int)((uint16_t)c * (setup ? setup->quantity : 4) / 4);
                 vent->depleted = false;
@@ -1031,6 +1032,9 @@ static void            activate(Context *ctx, bool messages, Opcode op, const in
                 vent->rate = (op == NEWRATE ? a : c) * (setup ? setup->flow : 4) / 4;
             }
             vent->active = vent->amount > 0 && vent->rate > 0;
+            if (!active && vent->active) {
+                DC_PlayExtra(DC_XTR_ERUPT);
+            }
         }
         break;
     }

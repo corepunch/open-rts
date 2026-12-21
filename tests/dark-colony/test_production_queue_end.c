@@ -34,6 +34,8 @@ static void crowded_gate(int button) {
     assert(level.purchases[0][product->row_id].selected == BATCH);
     G_RunTiccmd(0, &(ticcmd_t){.order = TC_SUBMIT});
     int count = 0;
+    int first = -1;
+    int last  = -1;
     for (int tic = 0; tic < 15000 && count < start + BATCH; ++tic) {
         P_Ticker();
         mobjlist_t objects = P_ListMobjs();
@@ -42,6 +44,15 @@ static void crowded_gate(int button) {
         count = 0;
         for (int i = 0; i < objects.count; ++i) {
             const mobj_t *unit = objects.items[i];
+            if (unit->production && unit->production->product_type == product->product_type && !start && !count) {
+                int sprite, frame;
+                if (DC_OverlayFrame(unit, &sprite, &frame)) {
+                    if (first < 0) {
+                        first = frame;
+                    }
+                    last = frame;
+                }
+            }
             if (!unit->owner && !unit->remove && unit->hp > 0 && unit->native_type_id == product->product_type) {
                 ++count;
             }
@@ -49,6 +60,9 @@ static void crowded_gate(int button) {
         P_FreeMobjList(&objects);
     }
     assert(count == start + BATCH);
+    if (button != DC_UI_TROOPER) {
+        assert(first >= 0 && last > first);
+    }
     rts_game_model_destroy(model);
 }
 

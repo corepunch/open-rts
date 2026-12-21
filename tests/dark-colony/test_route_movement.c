@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 
 #include <stdio.h>
 
@@ -153,7 +154,50 @@ static int artifact_flight(void)                                {
     return 0;
 }
 
+static int artifact_activation(void)                            {
+    // compare full deploy strips on the 66 ms FIN clock, then follow each effect
+    const int frames[] = {7,  13, 24, 11, 17};
+    const int turns[]  = {13, 25, 24, 21, 17};
+    const int bursts[] = {37, 22, 35,  8, 27};
+    RtsGameModel       *model  = rts_game_model_create();
+    RtsGameModelConfig  config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/MPLAYER/J2PLAY07.MAP"};
+    for (int type = DC_TYPE_LENS; type <= DC_TYPE_TEKTARA; ++type) {
+        RTS_CHECK(model && rts_game_model_load(model, &config), "artifact", "load empty target area");
+        mobj_t *unit = DC_SpawnReinforcement(0, 40, 44, type);
+        RTS_CHECK(unit && P_Deploy(unit), "artifact", "start deployment");
+        int i = type - DC_TYPE_LENS;
+        for (int tick = 0; tick < RTS_TICRATE && unit->core.state_id == S_MAKT_LOWER; ++tick) {
+            P_Ticker();
+        }
+        int start = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        int first = unit->core.frame;
+        int seen  = 0;
+        while (DC_ArmingArtifact(unit) && leveltime < 5 * RTS_TICRATE) {
+            if (unit->core.frame == first + seen) {
+                ++seen;
+            }
+            P_Ticker();
+        }
+        int end = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        RTS_CHECK(seen == frames[i] && end - start == turns[i], "artifact", "all deployment frames in native time");
+        first = unit->core.frame;
+        seen  = 0;
+        for (int tick = 0; tick < 10 * RTS_TICRATE && seen < bursts[i]; ++tick) {
+            if (unit->core.frame == first + seen) {
+                ++seen;
+            }
+            if (seen < bursts[i]) {
+                P_Ticker();
+            }
+        }
+        RTS_CHECK(seen == bursts[i], "artifact", "the idle pose cannot cover the release sequence");
+    }
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 int main(void) {
+    RTS_RUN(artifact_activation());
     RTS_RUN(artifact_flight());
     RTS_RUN(routes_move_units());
     RTS_RUN(unit_turns_before_moving(MT_EXPLOITER, "EXPL"));

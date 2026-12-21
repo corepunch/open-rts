@@ -34,11 +34,19 @@ typedef struct {
 typedef struct {
     int      sprite;
     strip_t *sets[DC_ANIM_COUNT];
+    strip_t  release;
 } poses_t;
 
+typedef struct {
+    uint32_t id;
+    int      start;
+    strip_t  strip;
+} effect_t;
+
 struct dc_animations_s {
-    sheet_t sheets[NUM_COUNCIL_SPRITES];
-    poses_t types[DC_TYPE_COUNCIL_COUNT];
+    sheet_t  sheets[NUM_COUNCIL_SPRITES];
+    poses_t  types[DC_TYPE_COUNCIL_COUNT];
+    effect_t healing[MAX_OBJECTS];
 };
 
 // the EXP loader at 0x43451a converts hundredths to the 15 Hz clock.
@@ -86,7 +94,7 @@ static bool           collect(poses_t *poses, const dc_fin_t *fin, const char *s
         }
         *suffix = 0;
         for (int action = 1; action < DC_ANIM_COUNT; ++action) {
-            if (strcmp(name, actions[action]) || (sprite != poses->sprite && action != DC_ANIM_BURN && action != DC_ANIM_SCORCH)) {
+            if (strcmp(name, actions[action]) || (sprite != poses->sprite && action != DC_ANIM_BURN && action != DC_ANIM_SCORCH && action != DC_ANIM_DIE && action != DC_ANIM_FUNK && action != DC_ANIM_FIRE_A)) {
                 continue;
             }
             if (!poses->sets[action]) {
@@ -155,7 +163,7 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         int actor = type == DC_TYPE_PETRA7_VENT ? MT_VENT : DC_ScenarioActor(type, race);
         bank->types[type].sprite = actor ? states[mobjinfo[actor].spawnstate].sprite : -1;
     }
-    bool extra[NUM_COUNCIL_SPRITES] = {0};
+    bool extra[NUM_COUNCIL_SPRITES] = {[SPR_GLOT] = true, [SPR_BLEED2] = true};
     for (int i = 0; i < gameinfo->state_count; ++i) {
         if ((states[i].group == DC_GROUP_BUILD || states[i].action == A_DC_ProjectileFrame) && (unsigned)states[i].sprite < NUM_COUNCIL_SPRITES) {
             extra[states[i].sprite] = true;
@@ -167,8 +175,8 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
             ++type;
         }
         // the damage labels can live on a different sheet from STAND.
-        bool damage = sprite == SPR_BURN || sprite == SPR_BURN2 || sprite == SPR_BLEED;
-        if (damage) {
+        bool damage = sprite == SPR_BURN || sprite == SPR_BURN2 || sprite == SPR_BLEED || sprite == SPR_BLEED2;
+        if (damage || sprite == SPR_EXPL || sprite == SPR_GLOT) {
             type = 0;
         }
         if (type == DC_TYPE_COUNCIL_COUNT && !extra[sprite]) {
@@ -212,10 +220,33 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
             }
             sheet->points[sheet->count++] = (point_t){frame, (int16_t)SDL_SwapLE16(point->x), (int16_t)SDL_SwapLE16(point->y)};
         }
+        // the unit's build strip belongs to the city artwork and shares its origin
+        for (int i = 0; i < SDL_SwapLE16(fin.header->label_count); ++i) {
+            const dc_fin_label_t *label                         = &fin.labels[i];
+            char                  name[sizeof(label->name) + 1] = {0};
+            memcpy(name, label->name, sizeof(label->name));
+            char *build = strstr(name, "BUILD");
+            if (!build || (strcmp(build, "BUILD0") && strcmp(build, "BUILDSTAND0"))) {
+                continue;
+            }
+            *build = 0;
+            int start = SDL_SwapLE16(label->start);
+            int end   = SDL_SwapLE16(label->end);
+            if (start > end || end >= count || end - start >= UINT8_MAX) {
+                continue;
+            }
+            for (int row = 0; row < GAMESTAT_UNIT_COUNT; ++row) {
+                if (!strcmp(dc_gamestat_units[row].sprite, name)) {
+                    bank->types[row].release = (strip_t){start, end - start + 1, sprite};
+                }
+            }
+        }
         for (; ok && type < DC_TYPE_COUNCIL_COUNT; ++type) {
-            poses_t *poses = &bank->types[type];
-            bool city = (type >= DC_TYPE_EXO_CENTER && type <= DC_TYPE_RESEARCH_BAY) || (type >= DC_TYPE_MIND_HIVE && type <= DC_TYPE_NEUR_HIVE);
-            if (poses->sprite == sprite || (damage && city)) {
+            poses_t *poses   = &bank->types[type];
+            bool     city    = (type >= DC_TYPE_EXO_CENTER && type <= DC_TYPE_RESEARCH_BAY) || (type >= DC_TYPE_MIND_HIVE && type <= DC_TYPE_NEUR_HIVE);
+            bool     healing = sprite == SPR_GLOT && (type == DC_TYPE_MEDI_CRAFT || type == DC_TYPE_ZISP);
+            bool     digging = sprite == SPR_EXPL && type == DC_TYPE_BROZAAR;
+            if (poses->sprite == sprite || (damage && city) || healing || digging) {
                 ok = collect(poses, &fin, prefix(type), sprite);
             }
         }
@@ -225,6 +256,56 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
         }
     }
     return true;
+}
+
+// a reset shows the first image for one turn, then uses the authored FIN delays
+static int            effect_frame(strip_t strip, int elapsed)                                   {
+    if (!strip.count || elapsed < 0) {
+        return -1;
+    }
+    const sheet_t *sheet = &level.animations->sheets[strip.sprite];
+    for (int i = 0; i < strip.count; ++i) {
+        elapsed -= i ? sheet->turns[strip.start + i] : 1;
+        if (elapsed < 0) {
+            return strip.start + i;
+        }
+    }
+    return -1;
+}
+
+void                  DC_HealEffect(const mobj_t *target, unsigned healer)                       {
+    if (!level.animations || target->special.slot >= MAX_OBJECTS || healer >= DC_TYPE_COUNCIL_COUNT) {
+        return;
+    }
+    const strip_t *strip = level.animations->types[healer].sets[DC_ANIM_FIRE_A];
+    effect_t      *fx    = &level.animations->healing[target->special.slot];
+    int            turn  = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    if (strip && (fx->id != target->id || effect_frame(fx->strip, turn - fx->start) < 0)) {
+        *fx = (effect_t){target->id, turn, strip[0]};
+    }
+}
+
+bool                  DC_OverlayFrame(const mobj_t *unit, int *sprite, int *frame)               {
+    if (!level.animations || unit->hp <= 0) {
+        return false;
+    }
+    const production_t *q = unit->production;
+    if (q && q->product_class == RTS_PRODUCT_UNIT && q->release_active && q->actor_id != MT_TROOPER && (unsigned)q->product_type < GAMESTAT_UNIT_COUNT) {
+        strip_t strip = level.animations->types[q->product_type].release;
+        *sprite = strip.sprite;
+        *frame  = effect_frame(strip, (q->time_ms - q->time_left_ms) / WORLD_CLOCK_MS);
+        return *frame >= 0;
+    }
+    if (unit->special.slot < MAX_OBJECTS) {
+        const effect_t *fx = &level.animations->healing[unit->special.slot];
+        if (fx->id == unit->id && fx->strip.count) {
+            int turn = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+            *sprite = fx->strip.sprite;
+            *frame  = effect_frame(fx->strip, turn - fx->start);
+            return *frame >= 0;
+        }
+    }
+    return false;
 }
 
 static const strip_t *direction(const mobj_t *unit, const poses_t *poses)                        {
@@ -481,7 +562,7 @@ void                  DC_AdvanceAnimation(mobj_t *unit)                         
     }
     // a deploy order reaches the object on the next world turn.
     // object_deploying 0x420c84 waits until the finite strip ends.
-    bool deploying = DC_IsDeploying(unit);
+    bool deploying = DC_IsDeploying(unit) || DC_ArmingArtifact(unit);
     if (deploying && anim->sequence != DC_ANIM_DEPLOY && animation(unit, DC_ANIM_DEPLOY)) {
         DC_SetAnimation(unit, DC_ANIM_DEPLOY, DC_ANIM_ONCE);
         unit->core.tics = -1;
@@ -546,10 +627,11 @@ void                  DC_ShowAnimation(mobj_t *unit)                            
     if (!poses) {
         return;
     }
-    int  group  = states[unit->core.state_id].group;
-    bool city   = group == DC_GROUP_STAND && unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE;
-    bool worker = unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED;
-    if ((!city && unit->core.sprite_id != poses->sprite) || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker && !DC_IsDeploying(unit))) {
+    int  group    = states[unit->core.state_id].group;
+    bool city     = group == DC_GROUP_STAND && unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE;
+    bool worker   = (unit->traits & MF_HARVESTER) && unit->hp > 0;
+    bool artifact = DC_ArmingArtifact(unit) || unit->core.state_id == S_HYYK_BOUNCE;
+    if ((!city && !worker && unit->core.sprite_id != poses->sprite) || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker && !DC_IsDeploying(unit) && !artifact)) {
         unit->anim = (dc_animation_t){0};
         return;
     }
@@ -569,6 +651,24 @@ void                  DC_ShowAnimation(mobj_t *unit)                            
 // EXP start_rotting 0x41ef65 removes occupancy on impact. The slot's
 // next turn consumes pending blood before rot 0x41f11e chooses DIE.
 bool                  DC_TickCorpse(mobj_t *unit, bool start)                                    {
+    bool alien    = unit->type_id >= MT_ALIEN_MINDHIVE && unit->type_id <= MT_ALIEN_RSCHIVE;
+    bool consumed = !start && unit->native_type_id >= DC_TYPE_LENS && unit->native_type_id <= DC_TYPE_TEKTARA && !(unit->traits & MF_CORPSE_SIGHT);
+    if ((alien || consumed) && animation(unit, DC_ANIM_DIE)) {
+        if (start && alien) {
+            unit->special.build_stage = DC_BUILD_IDLE;
+            unit->traits             |= MF_NOBLOCKMAP;
+            P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
+        }
+        if (start || unit->anim.sequence != DC_ANIM_DIE) {
+            DC_SetAnimation(unit, DC_ANIM_DIE, DC_ANIM_ONCE);
+        } else if ((int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) != ((int64_t)leveltime + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE)) {
+            DC_AdvanceAnimation(unit);
+            if (unit->anim.mode == DC_ANIM_OFF) {
+                P_RemoveMobj(unit);
+            }
+        }
+        return true;
+    }
     if (!level.animations || !unit->info || unit->type_id >= NUMMOBJTYPES || !DC_DynamicSlot(unit) || unit->type_id == MT_VENT || unit->capturable || !mobjinfo[unit->type_id].deathstate || (!animation(unit, DC_ANIM_DIE) && !animation(unit, DC_ANIM_DIE_A))) {
         return false;
     }

@@ -207,7 +207,8 @@ static void economy(RtsGameModel *model)        {
     assert(site->special.artifact_count == 5 && site->special.artifacts[0] == 63);
     DC_UpdateScript(mission->script, &level, NULL, &count, NULL, 300 * 16 * WORLD_CLOCK_MS);
     assert(vent->active && vent->amount == 30000 && vent->rate == 15);
-    assert(P_SpawnMobj(site->core.position, MT_EXPLOITER));
+    mobj_t *excavator = P_SpawnMobj(site->core.position, MT_EXPLOITER);
+    assert(excavator);
     DC_TickSupport(1);
     assert(site->special.research_ticks == 0);
     assert(P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(64, 76), 0), MT_RSCHPOD));
@@ -215,6 +216,7 @@ static void economy(RtsGameModel *model)        {
         DC_TickSupport(t + 2);
     }
     assert(site->special.artifact_count == 5 && site->special.research_ticks == 449);
+    assert(excavator->anim.sequence == DC_ANIM_FUNK && excavator->anim.mode == DC_ANIM_LOOP);
     DC_TickSupport(451);
     assert(site->special.artifact_count == 4 && site->special.artifacts[0] == 64);
     assert(((mobj_t *)thinkercap.prev)->type_id == MT_LENS);
@@ -224,6 +226,17 @@ static void economy(RtsGameModel *model)        {
         DC_TickSupport(452 + tick);
     }
     assert(site->remove && site->special.artifact_count == 0);
+    assert(excavator->anim.sequence == DC_ANIM_STAND);
+    // the target keeps its own pose underneath the eighteen-frame healing effect
+    for (int i = 0; i < 2; ++i) {
+        int sprite, frame;
+        DC_HealEffect(excavator, i ? DC_TYPE_ZISP : DC_TYPE_MEDI_CRAFT);
+        assert(DC_OverlayFrame(excavator, &sprite, &frame) && sprite == SPR_GLOT && frame == 18 * i);
+        leveltime += 20;
+        assert(DC_OverlayFrame(excavator, &sprite, &frame) && frame > 18 * i);
+        leveltime += 60;
+        assert(!DC_OverlayFrame(excavator, &sprite, &frame));
+    }
     for (int i = 0; i < 4; ++i) {
         ivec2_t cell = ivec2_add(origin, (ivec2_t){i / 3 - 1, i % 3 - 1});
         mobj_t *item = DC_Occupant(cell, true, false);

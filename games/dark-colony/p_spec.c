@@ -119,6 +119,10 @@ static void repair(mobj_t *healer)                {
         healer->ability_charge  = 0;
         healer->repair_wait     = RECOVERY;
         DC_SetAnimation(healer, DC_ANIM_DEPLOY, DC_ANIM_ONCE);
+        DC_HealEffect(target, healer->native_type_id);
+        if (S_PositionVisible(&level, fixed3_xy(healer->core.position))) {
+            S_ActorSound(healer, SE_DEPLOY);
+        }
     }
 }
 
@@ -417,7 +421,7 @@ static void capture(mobj_t *actor) {
                     actor->traits             = MF_RENDERABLE | MF_NOBLOCKMAP;
                     actor->special.transition = 0;
                 }
-                DC_PlayCapture();
+                DC_PlayExtra(DC_XTR_CAPTURE);
                 return;
             }
         }
@@ -434,17 +438,23 @@ static void research(mobj_t *site) {
     ivec2_t cell   = DC_OccupiedPosition(site);
     mobj_t *worker = DC_Occupant(cell, false, false);
     if (!worker || (worker->native_type_id != DC_TYPE_EXPLOITER && worker->native_type_id != DC_TYPE_BROZAAR) || worker->team >= DC_PLAYER_COUNT || P_HasMoveOrder(worker) || !DC_PrerequisiteMet(worker->owner, DC_PlayerRace(worker->owner) ? DC_DEPEND_NEUR_HIVE : DC_DEPEND_RESEARCH)) {
+        if (worker && worker->anim.sequence == DC_ANIM_FUNK && (worker->traits & MF_HARVESTER)) {
+            DC_SetAnimation(worker, DC_ANIM_STAND, DC_ANIM_LOOP);
+        }
         state->research_ticks = 0;
         return;
     }
+    DC_SetAnimation(worker, DC_ANIM_FUNK, DC_ANIM_LOOP);
     if (++state->research_ticks < DC_RESEARCH_TICKS) {
         return;
     }
     state->research_ticks = 0;
     // research_get reports an exhausted site on the next completed interval.
     if (!state->artifact_count) {
+        DC_SetAnimation(worker, DC_ANIM_STAND, DC_ANIM_LOOP);
         P_RemoveMobj(site);
     } else if (DC_SpawnReinforcement(worker->team, cell.x, cell.y, state->artifacts[0])) {
+        DC_PlayExtra(DC_XTR_REWARD);
         --state->artifact_count;
         memmove(state->artifacts, state->artifacts + 1, state->artifact_count);
     }
@@ -653,6 +663,12 @@ void           DC_TickGuard(mobj_t *unit)                                       
     if (clock != before && unit->type_id != MT_DROPSHIP) {
         if (unit->native_type_id != DC_TYPE_FIELD && (unit->special.blood_wait || unit->special.blood_pending)) {
             DC_TickBlood(unit);
+        }
+        if (DC_ArmingArtifact(unit)) {
+            if (unit->anim.sequence == DC_ANIM_DEPLOY && unit->anim.mode == DC_ANIM_OFF) {
+                P_SetMobjState(unit, S_ARTIFACT_RELEASE);
+            }
+            return;
         }
         if (DC_IsDeploying(unit)) {
             if (unit->anim.sequence == DC_ANIM_DEPLOY && unit->anim.mode == DC_ANIM_OFF) {
