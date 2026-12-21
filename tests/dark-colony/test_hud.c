@@ -160,6 +160,24 @@ int main(void) {
     assert(ui);
     mobj_t *barracks = find(MT_BRRKPOD), *center = find(MT_EXCOPOD);
     assert(barracks && center);
+    // Cyrillic editions reuse the lowercase ASCII slots on the HUD sheet
+    char probe[8], expected[40];
+    G_EncodeText(probe, sizeof(probe), "a");
+    bool russian = !strcmp(probe, "A");
+    G_EncodeText(expected, sizeof(expected), russian ? "ИГРА СОХРАНЕНА" : "Game saved");
+    assert(!strcmp(DC_Caption("Game saved", "ИГРА СОХРАНЕНА"), expected));
+    G_EncodeText(expected, sizeof(expected), russian ? "ЭКЗО-ЦЕНТР" : "Exo-Ctr");
+    P_MobjSetSelected(center, true);
+    SDL_Event motion = {.motion = {.type = SDL_MOUSEMOTION, .x = 100, .y = 100}};
+    t_hud_event(ui, &app, &center, 1, &motion);
+    bool found = false;
+    for (int i = 0; i < ui->numitems; ++i) {
+        if (ui->items[i].visible && !strcmp(ui->items[i].text, expected)) {
+            found = true;
+        }
+    }
+    assert(found);
+    P_MobjSetSelected(center, false);
     for (int t = 0; t < 300; ++t) P_Ticker();
     level.player_resources[0][0] = 100000;
     click(ui,&app,0,SDL_BUTTON_LEFT);

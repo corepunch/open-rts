@@ -194,7 +194,7 @@ void               G_EncodeText(char *out, size_t size, const char *utf8) {
     }
 }
 
-static const char *caption(const char *english, const char *translation)  {
+const char        *DC_Caption(const char *english, const char *translation)  {
     if (!russian) {
         return english;
     }
@@ -371,10 +371,10 @@ static bool scan_skirmish_maps(const char *folder, bool variants) {
                 strcpy(map.title + end, russian ? " (ALT)" : " [ALT]");
             }
         }
-        const char *description = !strcasecmp(terrain, "desert") ? caption("Desert Map", "ПУСТЫНЯ") :
-                                  !strcasecmp(terrain, "jungle") ? caption("Jungle Map", "ДЖУНГЛИ") :
-                                  !strcasecmp(terrain, "atlantis") ? caption("Underground", "ПОДЗЕМЕЛЬЕ") : M_Upper(terrain);
-        snprintf(map.label, sizeof(map.label), "%-43.43s (%d %s %s)", map.title, map.players, caption("Player", "ИГР."), description);
+        const char *description = !strcasecmp(terrain, "desert") ? DC_Caption("Desert Map", "ПУСТЫНЯ") :
+                                  !strcasecmp(terrain, "jungle") ? DC_Caption("Jungle Map", "ДЖУНГЛИ") :
+                                  !strcasecmp(terrain, "atlantis") ? DC_Caption("Underground", "ПОДЗЕМЕЛЬЕ") : M_Upper(terrain);
+        snprintf(map.label, sizeof(map.label), "%-43.43s (%d %s %s)", map.title, map.players, DC_Caption("Player", "ИГР."), description);
         int length = snprintf(map.path, sizeof(map.path), "%s/%.*s.MAP", folder,
                               (int)(extension - entry->d_name), entry->d_name);
         if (length < 0 || (size_t)length >= sizeof(map.path)) continue;
@@ -483,7 +483,7 @@ static bool        pull_lobby(void)          {
         if (i < joined) {
             const char *name = I_NetPlayerName(i);
             if (!name[0]) {
-                name = i ? M_va("%s %d", caption("Player", "ИГРОК"), i + 1) : caption("Host", "ХОСТ");
+                name = i ? M_va("%s %d", DC_Caption("Player", "ИГРОК"), i + 1) : DC_Caption("Host", "ХОСТ");
             }
             snprintf(shared.players[i].name, sizeof(shared.players[i].name), "%s", name);
         }
@@ -562,7 +562,7 @@ static void        refresh_skirmish(void)    {
         int joined = waiting ? I_NetPlayerCount() : 1;
         for (int i = 0; i < 8; ++i) {
             if (i >= joined && i < seats) {
-                strcpy(items[i].text, caption("Open", "СВОБОДНО"));
+                strcpy(items[i].text, DC_Caption("Open", "СВОБОДНО"));
                 items[72 + i].text[0] = '\0';
             }
             items[16 + i].visible  = waiting && i < joined;
@@ -574,18 +574,18 @@ static void        refresh_skirmish(void)    {
             items[32 + i].visible  = items[40 + i].visible  = active;
             items[150 + i].visible = items[158 + i].visible = active;
         }
-        strcpy(items[72 + me].text, caption("You", "ВЫ"));
+        strcpy(items[72 + me].text, DC_Caption("You", "ВЫ"));
         items[137].visible = items[139].visible = items[140].visible = items[141].visible = false;
-        strcpy(items[133].text, !waiting ? caption("CREATE", "СОЗДАТЬ") : lobby_ready[me] ? caption("UNREADY", "НЕ ГОТОВ") : caption("READY", "ГОТОВ"));
+        strcpy(items[133].text, !waiting ? DC_Caption("CREATE", "СОЗДАТЬ") : lobby_ready[me] ? DC_Caption("UNREADY", "НЕ ГОТОВ") : DC_Caption("READY", "ГОТОВ"));
         /* Chat window 24 shows the log above the lobby status; 25 is the
          * input line (DC.EXE sends "<name>: <text>" as message 'e'). */
         const char *status = network_notice;
         if (!status[0] && !waiting) {
-            status = caption("Choose a map and 2-8 players.\nClick slots 3-8 to add humans or AI.", "ВЫБЕРИТЕ КАРТУ НА 2-8 ИГРОКОВ.\nНАЖМИТЕ НА ТИП ИГРОКА В СТРОКАХ 3-8\nДЛЯ ВЫБОРА ЧЕЛОВЕКА ИЛИ КОМПЬЮТЕРА.");
+            status = DC_Caption("Choose a map and 2-8 players.\nClick slots 3-8 to add humans or AI.", "ВЫБЕРИТЕ КАРТУ НА 2-8 ИГРОКОВ.\nНАЖМИТЕ НА ТИП ИГРОКА В СТРОКАХ 3-8\nДЛЯ ВЫБОРА ЧЕЛОВЕКА ИЛИ КОМПЬЮТЕРА.");
         } else if (!status[0]) {
-            const char *state = client ? caption("Connected", "ПОДКЛЮЧЕНО") : caption("Server online", "СЕРВЕР СОЗДАН");
-            const char *hint  = joined < seats ? caption("Waiting for players.", "ОЖИДАНИЕ ИГРОКОВ.") : caption("Everyone must press READY to start.", "ДЛЯ СТАРТА ВСЕ НАЖИМАЮТ ГОТОВ.");
-            status = M_va("%s. %s %d/%d\n%s", state, caption("Players", "ИГРОКОВ"), joined, seats, hint);
+            const char *state = client ? DC_Caption("Connected", "ПОДКЛЮЧЕНО") : DC_Caption("Server online", "СЕРВЕР СОЗДАН");
+            const char *hint  = joined < seats ? DC_Caption("Waiting for players.", "ОЖИДАНИЕ ИГРОКОВ.") : DC_Caption("Everyone must press READY to start.", "ДЛЯ СТАРТА ВСЕ НАЖИМАЮТ ГОТОВ.");
+            status = M_va("%s. %s %d/%d\n%s", state, DC_Caption("Players", "ИГРОКОВ"), joined, seats, hint);
         }
         const char *log = waiting ? M_NetLog() : "";
         size_t used = (size_t)snprintf(lobby_log, sizeof(lobby_log), "%s", log);
@@ -940,9 +940,9 @@ static bool open_article(int section, int index) {
     for (int i = 0; i < MS_STATES; ++i) {
         items[GLOBE].look[i].cell = -1;
     }
-    snprintf(items[12].text, sizeof(items[12].text), "%s", caption("Earth", "ЗЕМЛЯ"));
-    snprintf(items[13].text, sizeof(items[13].text), "%s", caption("Mars", "МАРС"));
-    snprintf(items[16].text, sizeof(items[16].text), "%s", section == 0 ? caption("Gray Forces", "ВОЙСКА СЕРЫХ") : section == 1 ? caption("Human Forces", "ВОЙСКА ЛЮДЕЙ") : caption("Artifacts", "АРТЕФАКТЫ"));
+    snprintf(items[12].text, sizeof(items[12].text), "%s", DC_Caption("Earth", "ЗЕМЛЯ"));
+    snprintf(items[13].text, sizeof(items[13].text), "%s", DC_Caption("Mars", "МАРС"));
+    snprintf(items[16].text, sizeof(items[16].text), "%s", section == 0 ? DC_Caption("Gray Forces", "ВОЙСКА СЕРЫХ") : section == 1 ? DC_Caption("Human Forces", "ВОЙСКА ЛЮДЕЙ") : DC_Caption("Artifacts", "АРТЕФАКТЫ"));
     size_t n = strlen(title);
     while (n && isspace((unsigned char)title[n - 1])) {
         title[--n] = 0;
@@ -1298,8 +1298,8 @@ static bool load_screen(int next) {
     if (page == SKIRMISH) {
         selectedmap = -1;
         if (!load_skirmish_maps()) ok = false;
-        strcpy(items[120].text, caption(messages[5], "ЗАПАС РЕСУРСОВ"));
-        strcpy(items[124].text, caption(messages[4], "СКОРОСТЬ ДОБЫЧИ"));
+        strcpy(items[120].text, DC_Caption(messages[5], "ЗАПАС РЕСУРСОВ"));
+        strcpy(items[124].text, DC_Caption(messages[4], "СКОРОСТЬ ДОБЫЧИ"));
         items[0].kind = MI_TEXTFIELD;
         items[27].row = map_row;
         /* The four option rows are each one choice. 133 is a native check
@@ -1323,7 +1323,7 @@ static bool load_screen(int next) {
         items[2].maxchars = NET_NAME_SIZE - 1;
         items[3].visible  = items[10].visible = false;
         strcpy(items[0].text, "LAN / UDP");
-        strcpy(items[1].text, caption("Player name", "ИМЯ ИГРОКА"));
+        strcpy(items[1].text, DC_Caption("Player name", "ИМЯ ИГРОКА"));
         strcpy(items[2].text, lan_name);
     }
     if (page == CONNECT) {
@@ -1335,13 +1335,13 @@ static bool load_screen(int next) {
     if (page == BROWSE) {
         items[0].row = session_row;
         selected_server[0] = '\0';
-        strcpy(items[6].text, caption("Select LAN Session", "СЕТЕВЫЕ ИГРЫ"));
-        strcpy(items[5].text, caption("JOIN", "ВХОД"));
-        snprintf(items[0].text, sizeof(items[0].text), "%s", caption("Searching for LAN games...\nChoose a map and press CREATE on the host.\nUse ADDRESS to connect directly.", "ПОИСК ИГР В СЕТИ...\nНА СЕРВЕРЕ ВЫБЕРИТЕ КАРТУ И НАЖМИТЕ СОЗДАТЬ.\nДЛЯ ВХОДА ПО IP НАЖМИТЕ АДРЕС."));
+        strcpy(items[6].text, DC_Caption("Select LAN Session", "СЕТЕВЫЕ ИГРЫ"));
+        strcpy(items[5].text, DC_Caption("JOIN", "ВХОД"));
+        snprintf(items[0].text, sizeof(items[0].text), "%s", DC_Caption("Searching for LAN games...\nChoose a map and press CREATE on the host.\nUse ADDRESS to connect directly.", "ПОИСК ИГР В СЕТИ...\nНА СЕРВЕРЕ ВЫБЕРИТЕ КАРТУ И НАЖМИТЕ СОЗДАТЬ.\nДЛЯ ВХОДА ПО IP НАЖМИТЕ АДРЕС."));
         /* Use the native button row's unused interval for direct connection. */
         items[18] = items[4];
         items[18].rect.x = items[17].rect.x + items[17].rect.w;
-        strcpy(items[18].text, caption("ADDRESS", "АДРЕС"));
+        strcpy(items[18].text, DC_Caption("ADDRESS", "АДРЕС"));
     }
     if (page == OPTIONS) {
         editing = gamesettings;
@@ -1357,7 +1357,7 @@ static bool load_screen(int next) {
         size_t prefix = strlen(root);
         if (!strncmp(briefing, root, prefix) && briefing[prefix] == '/') relative += prefix + 1;
         if (!dot || !read_text(relative)) {
-            const char *goal = DC_LevelSkirmish(&level) ? caption("Destroy the opposing colonies and protect your colony.", "УНИЧТОЖЬТЕ КОЛОНИИ ПРОТИВНИКА И ЗАЩИТИТЕ СВОЮ.") : caption("No mission briefing is available.", "НЕТ ОПИСАНИЯ МИССИИ.");
+            const char *goal = DC_LevelSkirmish(&level) ? DC_Caption("Destroy the opposing colonies and protect your colony.", "УНИЧТОЖЬТЕ КОЛОНИИ ПРОТИВНИКА И ЗАЩИТИТЕ СВОЮ.") : DC_Caption("No mission briefing is available.", "НЕТ ОПИСАНИЯ МИССИИ.");
             prose = malloc(strlen(goal) + 1);
             if (prose) strcpy(prose, goal);
             else ok = false;
@@ -1375,7 +1375,7 @@ static bool load_screen(int next) {
         list->row = save_row;
         list->value = -1;
         M_MenuSetRows(list, numsaves);
-        strcpy(list->text, caption("No saved games", "НЕТ СОХРАНЕННЫХ ИГР"));
+        strcpy(list->text, DC_Caption("No saved games", "НЕТ СОХРАНЕННЫХ ИГР"));
         list->prose = list->text;
         if (page == SAVE) { items[54].kind = MI_TEXTFIELD; menu.itemOn = 54; }
         else for (int i = 17; i <= 23; ++i) items[i].visible = false;
@@ -1605,19 +1605,19 @@ static const char *side_name(int owner, char factions[8][32]) {
     /* keep the original team label on the debrief after its last unit dies */
     int team = G_SideStats(owner)->team - 1;
     if (team >= 0 && team < 8 && factions[team][0]) return factions[team];
-    return M_va("%s%d", caption("Player", "ИГРОК"), owner); /* 0x410091 */
+    return M_va("%s%d", DC_Caption("Player", "ИГРОК"), owner); /* 0x410091 */
 }
 
 static void result_values(void) {
     bool won = outcome == OUTCOME_VICTORY;
     /* 0x404758: MULTIWNE's title; WINGAMEE has its own textmsg 20/21. */
-    snprintf(items[8].text, sizeof(items[8].text), "%s", page == DEBRIEF ? messages[won ? 20 : 21] : won ? caption("Victory", "ПОБЕДА") : caption("Defeat", "ПОРАЖЕНИЕ"));
+    snprintf(items[8].text, sizeof(items[8].text), "%s", page == DEBRIEF ? messages[won ? 20 : 21] : won ? DC_Caption("Victory", "ПОБЕДА") : DC_Caption("Defeat", "ПОРАЖЕНИЕ"));
     char factions[8][32] = {{0}};
     if (scene >= 0) read_scene(race, campaign, -1, level.map_path, factions);
     for (int owner = 0, row = 0; owner < 8 && row < 8; ++owner) {
         const sidestats_t *stats = G_SideStats(owner);
         if (!(level.sides & (1u << owner)) && !stats->kills && !stats->losses) continue;
-        snprintf(items[row++].text, sizeof(items[0].text), "%.16s %s%6.6d       %s%4.4d       %s%4.4d", side_name(owner, factions), caption("Money:", "ДЕНЬГИ "), level.player_resources[owner][0], caption("Kills:", "УБИТО "), stats->kills, caption("Losses:", "ПОТЕРИ "), stats->losses);
+        snprintf(items[row++].text, sizeof(items[0].text), "%.16s %s%6.6d       %s%4.4d       %s%4.4d", side_name(owner, factions), DC_Caption("Money:", "ДЕНЬГИ "), level.player_resources[owner][0], DC_Caption("Kills:", "УБИТО "), stats->kills, DC_Caption("Losses:", "ПОТЕРИ "), stats->losses);
     }
     if (page != DEBRIEF) return;
     dc_career_t display = career;
@@ -1770,7 +1770,7 @@ static void activate(app_t *app, int id) {
                     .type = i ? (i == 1 ? DC_PLAYER_AI : DC_PLAYER_NONE) : DC_PLAYER_HUMAN,
                     .color = i == 1 ? 1 : 0, .team = i};
             const char *name = G_PlayerName();
-            strcpy(skirmish.players[0].name, name[0] ? name : caption("Player0", "ИГРОК"));
+            strcpy(skirmish.players[0].name, name[0] ? name : DC_Caption("Player0", "ИГРОК"));
             ok = load_screen(SKIRMISH);
         } else notice = menuinlevel ? "Escape resumes the current game" : "This menu is not implemented yet";
     } else if (page == SETUP) {
@@ -1803,7 +1803,7 @@ static void activate(app_t *app, int id) {
             for (int i = 0; i < 8; ++i)
                 skirmish.players[i] = (dc_skirmish_player_t){.race = i & 1, .color = i, .team = i,
                     .type = i < 2 ? DC_PLAYER_HUMAN : DC_PLAYER_NONE};
-            strcpy(skirmish.players[0].name, lan_name[0] ? lan_name : caption("Host", "ХОСТ"));
+            strcpy(skirmish.players[0].name, lan_name[0] ? lan_name : DC_Caption("Host", "ХОСТ"));
             network_notice[0] = '\0';
             ok = load_screen(SKIRMISH);
         } else if (id == 5) {
@@ -2119,7 +2119,7 @@ static void menu_ticker(menu_t *screen) {
             uint8_t opt[16];
             if (M_NetOptions(opt, sizeof(opt)) != sizeof(opt)) {
                 /* A command-line host has no lobby setup; its joiners just wait. */
-                strcpy(items[3].text, caption("Joined. Waiting for the host", "ОЖИДАНИЕ СЕРВЕРА"));
+                strcpy(items[3].text, DC_Caption("Joined. Waiting for the host", "ОЖИДАНИЕ СЕРВЕРА"));
             } else {
                 /* Joined: enter the host's lobby (0x405670 -> 0x401210 -> 0x40fb20). */
                 lan = client = true;
@@ -2149,7 +2149,7 @@ static void menu_ticker(menu_t *screen) {
             }
             refresh_skirmish();
         } else if (page == CONNECT) {
-            strcpy(items[3].text, caption("Connecting... Escape cancels", "ПОДКЛЮЧЕНИЕ... ESC - ОТМЕНА"));
+            strcpy(items[3].text, DC_Caption("Connecting... Escape cancels", "ПОДКЛЮЧЕНИЕ... ESC - ОТМЕНА"));
         }
     }
     if (page == BROWSE) {
