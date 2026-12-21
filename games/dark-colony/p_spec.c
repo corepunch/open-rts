@@ -417,6 +417,7 @@ static void capture(mobj_t *actor) {
                     actor->traits             = MF_RENDERABLE | MF_NOBLOCKMAP;
                     actor->special.transition = 0;
                 }
+                DC_PlayCapture();
                 return;
             }
         }
@@ -752,6 +753,10 @@ static void    dock_worker(mobj_t *actor, bool first)                           
             worker->harvest.base           = NULL;
             worker->harvest.phase          = HARVEST_PHASE_MINING;
             P_SetMobjState(worker, worker->info->harvest.state_id);
+        }
+        // vent_check uses the mobile DPY row before converting 6/14 to 47/48
+        if (worker->owner == consoleplayer && S_PositionVisible(&level, fixed3_xy(worker->core.position))) {
+            S_ActorSound(worker, SE_DEPLOY);
         }
         worker->native_type_id = worker->type_id == MT_SLUG ? DC_TYPE_BROZAAR_DEPLOYED : DC_TYPE_EXPLOITER_DEPLOYED;
         actor->core.angle      = worker->core.angle;

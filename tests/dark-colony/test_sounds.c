@@ -3,6 +3,7 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "t_local.h"
 
 #define REQUIRE(cond, msg) RTS_CHECK(cond, "sounds", msg)
@@ -98,6 +99,53 @@ static int test_construction(void) {
     return 0;
 }
 
+static int test_deploy_capture(void) {
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN02.MAP"};
+    RtsGameModel      *model  = rts_game_model_create();
+    REQUIRE(model, "create sound test level");
+    const int workers[] = {MT_EXPLOITER, MT_SLUG, MT_EXPLOITER};
+    const int sounds[]  = {104,          98,      104};
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(rts_game_model_load(model, &config), "load HUMAN02");
+        S_Start(&level, config.data_root);
+        const fixed2_t at = fixed2_cell_center((ivec2_t){69, 48});
+        mobj_t        *mo = P_SpawnMobj(fixed3_from_fixed2(at, 0), workers[i]);
+        REQUIRE(mo, "spawn extractor over a yielding vent");
+        DC_AssignTeam(mo, i == 2);
+        REQUIRE(P_HarvestUnitTo(&level, mo, at), "order extractor");
+        for (int tick = 0; tick < 120 && mo->native_type_id == mo->info->native_type_id; ++tick) {
+            P_Ticker();
+        }
+        REQUIRE(mo->native_type_id != mo->info->native_type_id, "extractor deployed");
+        int sfx = DC_SFX(sounds[i]);
+        REQUIRE(S_Sfx(sfx) && S_Sfx(sfx)->data, "deployment sample loaded");
+        // the offline mixer retains each voice until its samples are read
+        for (int voice = 1; voice < S_Sfx(sfx)->instances; ++voice) {
+            REQUIRE(S_StartLocalSound(sfx), "deployment played at most once");
+        }
+        REQUIRE(!!S_StartLocalSound(sfx) == (mo->owner != consoleplayer), "only local deployment uses one buffer");
+    }
+
+    config.map_path = "SCENARIO/HUMAN/HUMAN01.MAP";
+    for (int mode = DC_CAPTURE_UNIT; mode <= DC_CAPTURE_CREDIT; ++mode) {
+        REQUIRE(rts_game_model_load(model, &config), "load HUMAN01");
+        S_Start(&level, config.data_root);
+        mobj_t *trooper = DC_SpawnReinforcement(0, 22, 3, DC_TYPE_TROOPER);
+        mobj_t *item    = DC_SpawnReinforcement(1, 23, 3, mode == DC_CAPTURE_UNIT ? DC_TYPE_LENS : DC_TYPE_FUEL);
+        REQUIRE(trooper && item, "spawn trooper and pickup");
+        item->capturable = mode;
+        item->traits    &= ~(MF_ATTACK | MF_SELECTABLE);
+        for (int tick = 0; tick < 12 && item->capturable == mode; ++tick) {
+            P_Ticker();
+        }
+        REQUIRE(item->capturable != mode && !S_StartLocalSound(DC_SFX(5)), "both pickup paths play CAPTURE");
+        S_StopAllSounds();
+        REQUIRE(S_StartLocalSound(DC_SFX(5)), "capture buffer is available after stopping");
+    }
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 static int test_expansion(void) {
     const char *path = "SCENARIO/AEROGEN/AERO01.MAP";
     if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
@@ -136,6 +184,9 @@ int        main(void) {
     RTS_RUN(test_ambience());
     RTS_RUN(test_construction());
     RTS_RUN(test_expansion());
+    S_Shutdown();
+    REQUIRE(S_InitCapture("data/DCOLONY"), "start offline mixer");
+    RTS_RUN(test_deploy_capture());
     S_Shutdown();
     puts("PASS: Dark Colony native sound tables, priorities, attenuation and ambience");
     return 0;

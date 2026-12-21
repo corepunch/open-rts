@@ -10954,3 +10954,31 @@ With the folding delay, the previous fresh COUN05 test squad lost at
 tick 100500. The test player now uses the same home defense radius
 as its returning commander, 25 cells. Victory still requires the
 mission's own trigger and is checked using ordinary commands.
+
+### Extractor deployment and capture sounds (2026-12-21)
+
+**Confirmed** in DC.EXE (SHA-256
+`1d626eb67245aafe4f3bdb76f5ae806715db780472b97a3e6458b7a340810161`)
+and EXP.EXE (SHA-256
+`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`).
+In vent_check, DC 0x412add and EXP 0x41b7c5 compare owner +7 with the
+local player. The calls at 0x412b08 and 0x41b806 pass category 5 (DPY)
+and the worker's current type to the sight-gated positional player.
+Only afterwards do the types change from 6/14 to 47/48. Both editions'
+SLIST.DAT map 6 to EXPLDPLY (104) and 14 to SLUGDPY (98). The deployed
+rows have no DPY entries. Docking bypasses the common deploy command.
+
+In do_capturable, DC 0x413543 and 0x4135b7 and EXP 0x41c62b and
+0x41c694 use non-positional XTR row 3 for both a transfer and a credit.
+The worker's separate excavation loop uses ARTDIG (95) at DC 0x4127e0
+and EXP 0x41b37c. A research reward uses XTR row 4 at DC 0x4128b5
+and EXP 0x41b495. Rows 3 and 4 both resolve to CAPTURE (5). The loop
+and research reward are separate from collecting a loose artifact.
+
+Run tests/dark-colony/test_sounds on either edition. The offline mixer
+retains a voice for each successful event. In a separate 4096-frame probe,
+HUMAN02 at (69,48) went from silence to peak 3072 for the Exploiter and
+16661 for the Brozaar. A visible opposing extractor stayed silent. Lens
+transfer and fuel collection by a Trooper on HUMAN01 and AERO01 both
+gave peak 6935 at full volume. Direct playback gave the same peaks.
+These are port measurements. No retail waveform comparison was made.
