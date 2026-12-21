@@ -62,6 +62,7 @@ static int briefing_sfx;
 static int ambience[DC_NUMBLOCKTYPES][2]; /* Preallocated groups, refilled per level. */
 static uint8_t blocktypes[DC_NUMTILES];
 static uint32_t ambient_a, ambient_b, alert_unit, alert_base;
+static int      construction[DC_PLAYER_COUNT];
 
 static char *next_line(char **cursor) {
     char *line = *cursor;
@@ -297,6 +298,7 @@ static void dc_sound_level_start(const level_t *map, const char *root) {
         }
     G_StopMusic();
     ambient_a = ambient_b = alert_unit = alert_base = 0;
+    memset(construction, 0, sizeof(construction));
     bank = &standard;
     if (!map) return;
     if (DC_CouncilMap(map->map_path)) {
@@ -387,8 +389,9 @@ static int dc_actor_sound(const mobj_t *actor, soundevent_t event) {
         return DC_SFX(base ? SND_BASE : SND_UNIT);
     }
     case SE_ACTIVE:
-        if (actor->type_id == MT_DROPSHIP)
+        if (actor->type_id == MT_DROPSHIP || DC_ModuleSlot(actor->type_id) >= 0) {
             return DC_SFX(DC_PlayerRace(actor->owner) ? SND_DROPLPG : SND_DROPLP);
+        }
         return 0;
     default:
         return 0;
@@ -421,8 +424,36 @@ static int view_blocktype(const app_t *app, const level_t *map) {
     return best;
 }
 
+// the approach and departure use separate ships. The city owns one
+// transport throughout installation, including after loading a save.
+static void construction_audio(void) {
+    unsigned active = 0;
+    for (thinker_t *p = thinkercap.next; p && p != &thinkercap; p = p->next) {
+        const mobj_t *unit = (const mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || !unit->special.build_stage || DC_ModuleSlot(unit->type_id) < 0) {
+            continue;
+        }
+        int stage = unit->special.build_stage;
+        if (stage != DC_BUILD_APPROACH && stage != DC_BUILD_INSTALL && stage != DC_BUILD_DEPART && !(stage == DC_BUILD_UPGRADE && unit->special.build_turns)) {
+            continue;
+        }
+        int *handle = &construction[unit->team];
+        active |= 1u << unit->team;
+        if (!S_IsPlaying(*handle)) {
+            *handle = S_ActorSound(unit, SE_ACTIVE);
+        }
+    }
+    for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+        if (construction[i] && !(active & (1u << i))) {
+            S_StopChannel(construction[i]);
+            construction[i] = 0;
+        }
+    }
+}
+
 static void dc_sound_ticker(const app_t *app, const level_t *map) {
     if (!map) return;
+    construction_audio();
     uint32_t now = app->ticks_ms;
     if (!ambient_a) ambient_a = ambient_b = now;
     if (now - ambient_a > DC_AMBIENT_A_MS) ambient_a = now;

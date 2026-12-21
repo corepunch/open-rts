@@ -427,9 +427,6 @@ void           DC_BuildShip(const mobj_t *unit, int slot, bool depart)          
     mobj_t *ship = launch_ship(unit->team, start);
     if (ship) {
         ship->drop.stage = depart ? DC_SHIP_BUILD_OUT : DC_SHIP_BUILD_IN;
-        if (!depart) {
-            S_ActorSound(ship, SE_ACTIVE);
-        }
     }
 }
 

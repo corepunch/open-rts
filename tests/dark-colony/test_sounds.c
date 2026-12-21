@@ -70,6 +70,34 @@ static int test_ambience(void) {
     return 0;
 }
 
+static int test_construction(void) {
+    P_InitThinkers();
+    mobj_t *building = P_SpawnMobj(fixed3_zero(), MT_BRRKPOD);
+    mobj_t *soldier  = P_SpawnMobj(fixed3_zero(), MT_TROOPER);
+    REQUIRE(building && soldier, "construction actors");
+    P_MobjSetSelected(soldier, true);
+    app_t app = {.win = {640, 480}, .cell = {32, 32}};
+    int   sfx = dc_soundinfo.actor_sound(building, SE_ACTIVE);
+    REQUIRE(sfx && S_Sfx(sfx)->loop, "construction uses the transport loop");
+    for (int i = 1; i < S_Sfx(sfx)->instances; ++i) {
+        REQUIRE(S_StartLocalSound(sfx), "reserve other transport buffers");
+    }
+    // a selection bark must leave the last transport buffer in use
+    const int stages[] = {DC_BUILD_APPROACH, DC_BUILD_INSTALL, DC_BUILD_DEPART};
+    for (size_t i = 0; i < sizeof(stages) / sizeof(*stages); ++i) {
+        building->special.build_stage = stages[i];
+        S_UpdateSounds(&app, &level);
+        S_Bark(&soldier, 1, SE_SELECT, true);
+        REQUIRE(!S_StartLocalSound(sfx), "transport remains audible through all stages");
+    }
+    building->special.build_stage = DC_BUILD_IDLE;
+    S_UpdateSounds(&app, &level);
+    REQUIRE(S_StartLocalSound(sfx), "departure releases the transport buffer");
+    S_StopAllSounds();
+    P_FreeThinkers();
+    return 0;
+}
+
 static int test_expansion(void) {
     const char *path = "SCENARIO/AEROGEN/AERO01.MAP";
     if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
@@ -106,6 +134,7 @@ int        main(void) {
     REQUIRE(S_Init("data/DCOLONY"), "sound starts on the dummy audio driver");
     RTS_RUN(test_tables());
     RTS_RUN(test_ambience());
+    RTS_RUN(test_construction());
     RTS_RUN(test_expansion());
     S_Shutdown();
     puts("PASS: Dark Colony native sound tables, priorities, attenuation and ambience");
