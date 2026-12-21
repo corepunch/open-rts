@@ -1,5 +1,8 @@
 #include "engine.h"
 #include "i_platform.h"
+#ifdef RTS_MODULE_DARK_COLONY
+#include "dark-colony.h"
+#endif
 #include <limits.h>
 
 #ifdef RTS_ROLLBACK
@@ -218,6 +221,12 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
                 actor->waypoints = cmd->path;
                 actor->waypoints.current = 0;
                 actor->waypoints.backwards = false;
+#ifdef RTS_MODULE_DARK_COLONY
+                DC_PreparePatrol(actor);
+                if (!actor->waypoints.count) {
+                    continue;
+                }
+#endif
             } else {
                 if (!cmd->target) actor->waypoints = (waypoints_t){.mode = WP_LOOP};
                 if (actor->waypoints.count < MAXWAYPOINTS)

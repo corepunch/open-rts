@@ -538,6 +538,13 @@ static int hud_targets(void) {
     SDL_Event escape_key = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_ESCAPE}};
     CHECK(M_MenuResponder(&menu, &app, &escape_key) && cancelled == 2 && !menu.target);
     items[CHECK_BOX].hotkey = 0;
+    int prior = secondary;
+    items[BUTTON].confirm_target = true;
+    M_MenuTarget(&menu, &items[BUTTON]);
+    CHECK(M_MenuResponder(&menu, &app, &event) && secondary == prior + 1 && !menu.target);
+    M_MenuTarget(&menu, &items[BUTTON]);
+    CHECK(M_MenuResponder(&menu, &app, &escape_key) && cancelled == 3 && !menu.target);
+    items[BUTTON].confirm_target = false;
     CHECK(!M_MenuResponder(&menu, &app, &escape_key));
     /* An edited field takes every key and text; Enter activates it and
      * Escape gives the keyboard back. */
@@ -552,7 +559,7 @@ static int hud_targets(void) {
     key(SDLK_RETURN);
     CHECK(activated[FIELD] == 1 && menu.editing == &items[FIELD]);
     CHECK(M_MenuResponder(&menu, &app, &event)); /* the world gets no clicks */
-    CHECK(M_MenuResponder(&menu, &app, &escape_key) && cancelled == 3);
+    CHECK(M_MenuResponder(&menu, &app, &escape_key) && cancelled == 4);
     CHECK(!menu.editing && !SDL_IsTextInputActive());
     CHECK(!M_MenuResponder(&menu, &app, &b_key) || activated[BUTTON] == 2);
     menu.refresh = NULL;

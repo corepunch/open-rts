@@ -1850,10 +1850,23 @@ void G_CameraMove(app_t *app, float dt) {
     w2_camera_move(app, dt, keys);
 #else
     float speed = 600.0f * dt;
-    if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) app->cam.x += speed;
-    if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) app->cam.x -= speed;
-    if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) app->cam.y += speed;
-    if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) app->cam.y -= speed;
+#ifdef RTS_MODULE_DARK_COLONY
+    const bool letters = !(I_GetModState() & (KMOD_SHIFT | KMOD_CTRL | KMOD_ALT | KMOD_GUI));
+#else
+    const bool letters = true;
+#endif
+    if (keys[SDL_SCANCODE_LEFT] || (letters && keys[SDL_SCANCODE_A])) {
+        app->cam.x += speed;
+    }
+    if (keys[SDL_SCANCODE_RIGHT] || (letters && keys[SDL_SCANCODE_D])) {
+        app->cam.x -= speed;
+    }
+    if (keys[SDL_SCANCODE_UP] || (letters && keys[SDL_SCANCODE_W])) {
+        app->cam.y += speed;
+    }
+    if (keys[SDL_SCANCODE_DOWN] || (letters && keys[SDL_SCANCODE_S])) {
+        app->cam.y -= speed;
+    }
 #endif
 }
 

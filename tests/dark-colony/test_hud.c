@@ -231,6 +231,38 @@ int main(void) {
     assert(trooper->waypoints.count == 2);
     click(ui,&app,150,SDL_BUTTON_LEFT);
     assert(!trooper->waypoints.count && !P_HasMoveOrder(trooper));
+    // unmodified letters belong to the camera, including a hidden patrol button
+    SDL_Event shortcut = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_w}};
+    SDL_Event escape   = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_ESCAPE}};
+    SDL_Event lost     = {.window = {.type = SDL_WINDOWEVENT, .event = SDL_WINDOWEVENT_FOCUS_LOST}};
+    assert(!t_hud_event(ui, &app, &trooper, 1, &shortcut) && !ui->target);
+    shortcut.key.keysym.mod = KMOD_LSHIFT;
+    P_MobjSetSelected(trooper, false);
+    t_hud_event(ui, &app, &trooper, 1, &shortcut);
+    assert(!ui->target);
+    P_MobjSetSelected(trooper, true);
+    point.button.button = SDL_BUTTON_LEFT;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    assert(t_hud_event(ui, &app, &trooper, 1, &point));
+    assert(t_hud_event(ui, &app, &trooper, 1, &escape) && !ui->target && !trooper->waypoints.count);
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    t_hud_event(ui, &app, &trooper, 1, &lost);
+    assert(!ui->target);
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    P_MobjSetSelected(trooper, false);
+    assert(!t_hud_event(ui, &app, &trooper, 1, &point) && !ui->target);
+    P_MobjSetSelected(trooper, true);
+    shortcut.key.keysym.sym = SDLK_m;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && trooper->move_only);
+    shortcut.key.keysym.sym = SDLK_a;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && !trooper->move_only);
+    shortcut.key.keysym.sym = SDLK_w;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    assert(t_hud_event(ui, &app, &trooper, 1, &point));
+    assert(t_hud_event(ui, &app, &trooper, 1, &point) && !ui->target);
+    assert(trooper->waypoints.count == 1 && trooper->waypoints.mode == WP_ONCE);
+    shortcut.key.keysym.sym = SDLK_s;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && !trooper->waypoints.count);
     /* Taller screens keep the sidebar column at the top-right corner and
      * cover the world under it; only the message strip follows the bottom. */
     G_ShutdownHUD();

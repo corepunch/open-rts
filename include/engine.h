@@ -3349,6 +3349,8 @@ struct menuitem_s {
     irect_t hitbox; /* Optional input area relative to rect; artwork keeps rect. */
     int anchor;
     bool visible, enabled;
+    bool shift_hotkey;    /* require Shift for this shortcut, not for mouse clicks */
+    bool confirm_target;  /* deliver MA_SECONDARY on right click while targeting */
     SDL_Keycode hotkey; /* activates the item while it is enabled */
     bool quiet;   /* activates without the click sound */
     bool release; /* a button: pressed shows on the way down, activates when the

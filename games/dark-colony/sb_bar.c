@@ -46,9 +46,10 @@ typedef struct {
     int tab;
     bool allies;
     uint8_t recipients;
-    waypoints_t waypoints;
-    const mobj_t *selected;
-    bool product_mode;
+    waypoints_t    waypoints;
+    controlgroup_t patrol;
+    const mobj_t  *selected;
+    bool           product_mode;
 } dc_hud_t;
 
 static dc_hud_t *hud;
@@ -171,14 +172,38 @@ static int dc_commands(mobj_t *const *units, int count, int ids[6]) {
 
 /* ── routines ───────────────────────────────────────────────────────────── */
 
-/* Returns whether the route still waits for points: a refused order keeps
- * them for another try. */
-static bool finish_waypoints(dc_hud_t *h) {
-    h->waypoints.mode = WP_LOOP;
-    if (h->waypoints.count && !G_PathOrder(hudview.units, hudview.unit_count, &h->waypoints))
-        return true;
-    h->waypoints = (waypoints_t){0};
-    return false;
+// keep the recipients stable while the player is marking points
+static bool patrol_selection(dc_hud_t *h, bool begin) {
+    int count = 0;
+    for (int i = 0; i < hudview.unit_count; ++i) {
+        const mobj_t *unit = hudview.units[i];
+        if (!P_MobjIsSelected(unit) || unit->owner != consoleplayer || unit->remove || unit->hp <= 0 || !(unit->traits & MF_MOBILE) || !G_UnitCommandable(unit)) {
+            continue;
+        }
+        if (count == MAXCOMMANDUNITS) {
+            return false;
+        }
+        if (begin) {
+            h->patrol.ids[count] = unit->id;
+        } else if (count >= h->patrol.count || h->patrol.ids[count] != unit->id) {
+            return false;
+        }
+        ++count;
+    }
+    if (begin) {
+        h->patrol.count = count;
+    }
+    return count && count == h->patrol.count;
+}
+
+static void finish_waypoints(dc_hud_t *h, bool submit) {
+    if (submit && h->waypoints.count && patrol_selection(h, false)) {
+        h->waypoints.mode = WP_LOOP;
+        G_PathOrder(hudview.units, hudview.unit_count, &h->waypoints);
+    }
+    h->waypoints    = (waypoints_t){0};
+    h->patrol.count = 0;
+    M_MenuTarget(&h->menu, NULL);
 }
 
 static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
@@ -194,20 +219,28 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
             }
         } else if (id == 36) {
             cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
-            int count = h->waypoints.count;
-            if (count == 7 || (count && (ivec2_equal(cell, h->waypoints.points[0]) ||
-                                         ivec2_equal(cell, h->waypoints.points[count - 1])))) {
-                if (!finish_waypoints(h)) return;
-            } else h->waypoints.points[h->waypoints.count++] = cell;
+            int    count = h->waypoints.count;
+            if (!L_Contains(&level, cell.x, cell.y)) {
+                finish_waypoints(h, false);
+                return;
+            }
+            if (count == 7 || (count && (ivec2_equal(cell, h->waypoints.points[0]) || ivec2_equal(cell, h->waypoints.points[count - 1])))) {
+                finish_waypoints(h, true);
+                return;
+            }
+            h->waypoints.points[h->waypoints.count++] = cell;
         }
         M_MenuTarget(menu, item);
         return;
     }
-    if (action == MA_CANCEL) {
-        if (id == 36 && finish_waypoints(h)) M_MenuTarget(menu, item);
+    if (id == 36 && (action == MA_CANCEL || action == MA_SECONDARY)) {
+        finish_waypoints(h, action == MA_SECONDARY);
         return;
     }
     if (action != MA_ACTIVATE) return;
+    if (menu->target == control(h, 36)) {
+        finish_waypoints(h, false);
+    }
     if (id == 204) {
         ticcmd_t chat = {.order = TC_CHAT, .target = h->recipients | (1u << consoleplayer)};
         snprintf(chat.text, sizeof(chat.text), "%s", item->text);
@@ -221,6 +254,11 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
         M_MenuTarget(menu, NULL);
         break;
     case 19: G_QueueTiccmd(&(ticcmd_t){.order = TC_SUBMIT}); break;
+    case 36:
+        if (patrol_selection(h, true)) {
+            M_MenuTarget(menu, item);
+        }
+        break;
     case 62: DC_OpenQuitDialog(menu->app); break;
     case 64: DC_OpenOptionsDialog(menu->app); break;
     case 63: DC_OpenSave(menu->app); break;
@@ -265,13 +303,15 @@ static void enter(menu_t *menu, menuitem_t *item, menuaction_t action) {
     dc_hud_t *h = menu->owner;
     if (action != MA_ACTIVATE) return;
     menuitem_t *chat = control(h, 204);
-    if (h->allies || (menu->keymod & KMOD_SHIFT)) {
+    if (menu->target == control(h, 36)) {
+        finish_waypoints(h, true);
+    } else if (h->allies || (menu->keymod & KMOD_SHIFT)) {
         chat->visible = chat->enabled = true;
         chat->text[0] = '\0';
         M_MenuEdit(menu, chat);
-    } else if (menu->target == control(h, 36)) {
-        if (!finish_waypoints(h)) M_MenuTarget(menu, NULL);
-    } else G_SelectedTiccmd(TC_DEPLOY, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
+    } else {
+        G_SelectedTiccmd(TC_DEPLOY, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
+    }
 }
 
 /* A left click reserves one of the product; a right click gives one back.
@@ -403,6 +443,10 @@ static void refresh(menu_t *menu) {
     const ProductButton *products[16] = {0};
     int product_count = dc_available_products(units, unit_count, h->tab, products);
     h->selected = dc_first_selected_unit(units, unit_count);
+    if (menu->target == control(h, 36) && !patrol_selection(h, false)) {
+        finish_waypoints(h, false);
+        menu->lifted = false;
+    }
     h->product_mode = h->tab == 1 || (h->tab == 0 &&
         (!h->selected || dc_selected_unit_is_player_building(h->selected)));
     for (int id = 3; id < NUMCONTROLS; ++id) control(h, id)->visible = false;
@@ -476,7 +520,9 @@ static void refresh(menu_t *menu) {
     char *label = h->items[LABEL].text;
     const menuitem_t *hover = menu->itemOn >= 0 ? &menu->items[menu->itemOn] : NULL;
     label[0] = '\0';
-    if (hover && hover->tooltip && *hover->tooltip) {
+    if (menu->target == control(h, 36)) {
+        snprintf(label, 40, "SHIFT+W  %d/7", h->waypoints.count);
+    } else if (hover && hover->tooltip && *hover->tooltip) {
         snprintf(label, 40, "%s", hover->tooltip);
     } else if (h->product_mode) {
         const production_t *making = h->selected ? h->selected->production : NULL;
@@ -674,8 +720,13 @@ menu_t *G_InitHUD(app_t *app, const char *data_root) {
         {150, SDLK_s}, {33, SDLK_m}, {35, SDLK_a}, {36, SDLK_w}, {19, SDLK_SPACE}, {196, SDLK_t},
         {62, SDLK_q}, {63, SDLK_F11}, {64, SDLK_o}, {202, SDLK_j},
     };
-    for (size_t i = 0; i < sizeof(hotkeys) / sizeof(*hotkeys); ++i)
-        control(h, hotkeys[i].id)->hotkey = hotkeys[i].key;
+    for (size_t i = 0; i < sizeof(hotkeys) / sizeof(*hotkeys); ++i) {
+        int         id   = hotkeys[i].id;
+        menuitem_t *item = control(h, id);
+        item->hotkey         = hotkeys[i].key;
+        item->shift_hotkey   = id == 150 || id == 33 || id == 35 || id == 36;
+        item->confirm_target = id == 36;
+    }
     /* Move Only and Move & Attack are one choice; units start in the second. */
     control(h, 33)->group = control(h, 35)->group = 1;
     control(h, 35)->value = 1;
