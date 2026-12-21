@@ -275,6 +275,62 @@ static bool search(const level_t *map, const dc_zones_t *zones, const mobj_t *un
     return true;
 }
 
+// use the same static terrain correction for a click and every leg of a patrol
+static bool destination(const level_t *map, const dc_zones_t *zones, bool air, ivec2_t wanted, ivec2_t *chosen)                 {
+    wanted.x = SDL_clamp(wanted.x, 0, map->width - 1);
+    wanted.y = SDL_clamp(wanted.y, 0, map->height - (air && map->height >= 3 ? 3 : 1));
+    if (air || terrain(map, zones, wanted)) {
+        *chosen = wanted;
+        return true;
+    }
+    for (int r = 1; r < DC_ZONES; ++r) {
+        for (int x = wanted.x - r; x <= wanted.x + r; ++x) {
+            for (int y = wanted.y - r; y <= wanted.y + r; ++y) {
+                if ((abs(x - wanted.x) == r || abs(y - wanted.y) == r) && terrain(map, zones, (ivec2_t){x, y})) {
+                    *chosen = (ivec2_t){x, y};
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+void        DC_PreparePatrol(mobj_t *unit)                                                                                    {
+    waypoints_t      *path  = &unit->waypoints;
+    const dc_zones_t *zones = DC_Zones(&level);
+    if (!zones || !path->count || path->mode != WP_LOOP) {
+        return;
+    }
+    bool air     = (unit->traits & MF_FLY) != 0;
+    int  origin  = DC_ZoneAt(zones, &level, fixed2_cell(fixed3_xy(unit->core.position)));
+    int  current = 0;
+    int  count   = 0;
+    for (int i = 0; i < path->count; ++i) {
+        ivec2_t cell;
+        if (!destination(&level, zones, air, path->points[i], &cell)) {
+            continue;
+        }
+        if (!air && origin && DC_ZoneDistance(zones, DC_ZoneAt(zones, &level, cell), origin) == UINT8_MAX) {
+            continue;
+        }
+        if (!count || !ivec2_equal(cell, path->points[count - 1])) {
+            path->points[count++] = cell;
+        }
+        if (i == path->current) {
+            current = count - 1;
+        }
+    }
+    if (count > 1 && ivec2_equal(path->points[0], path->points[count - 1])) {
+        --count;
+    }
+    path->count   = count;
+    path->current = current < count ? current : 0;
+    if (count == 1) {
+        path->mode = WP_ONCE;
+    }
+}
+
 bool        DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)                                                       {
     const dc_zones_t *zones  = DC_Zones(map);
     ivec2_t           wanted = fixed2_cell(goal);
@@ -296,9 +352,10 @@ bool        DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)       
         unit->movement.goal  = goal;
         return true;
     }
-    wanted.x = SDL_clamp(wanted.x, 0, map->width - 1);
-    wanted.y = SDL_clamp(wanted.y, 0, map->height - (air && map->height >= 3 ? 3 : 1));
-    ivec2_t chosen = wanted;
+    ivec2_t chosen;
+    if (!destination(map, zones, air, wanted, &chosen)) {
+        return false;
+    }
     if (air) {
         // path_fly 0x45ea77 traces back from the target. Store the
         // diagonal prefix and straight tail in traversal order, so
@@ -310,23 +367,7 @@ bool        DC_PlanRoute(const level_t *map, mobj_t *unit, fixed2_t goal)       
             route.points[route.count++] = fixed2_cell_center(at);
         }
         route.complete = ivec2_equal(at, chosen);
-    } else if (zones) {
-        bool found = terrain(map, zones, chosen);
-        for (int r = 1; !found && r < DC_ZONES; ++r) {
-            for (int x = wanted.x - r; !found && x <= wanted.x + r; ++x) {
-                for (int y = wanted.y - r; y <= wanted.y + r; ++y) {
-                    if ((abs(x - wanted.x) == r || abs(y - wanted.y) == r) && terrain(map, zones, (ivec2_t){x, y})) {
-                        chosen = (ivec2_t){x, y};
-                        found  = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!found || !search(map, zones, unit, chosen, false, &route)) {
-            return false;
-        }
-    } else {
+    } else if (!zones || !search(map, zones, unit, chosen, false, &route)) {
         return false;
     }
     P_ClearMove(unit);

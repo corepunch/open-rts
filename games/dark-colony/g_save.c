@@ -433,6 +433,9 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
         if (unit->type_id == MT_EXPLOITER && unit->speed == FIXED_LIT(3.5)) {
             unit->speed = unit->info->speed;
         }
+        if (save.info.skirmish && unit->waypoints.count) {
+            DC_PreparePatrol(unit);
+        }
         objects[i]->thinker.function = record.removed ? NULL : P_MobjThinker;
         if (record.production) {
             objects[i]->production = malloc(sizeof(record.queue));

@@ -330,6 +330,9 @@ static bool hotkey(menu_t *menu, const SDL_Event *event) {
     for (int i = 0; i < menu->numitems; ++i) {
         menuitem_t *item = &menu->items[i];
         if (!item->enabled || !item->hotkey || item->hotkey != event->key.keysym.sym) continue;
+        if (item->shift_hotkey && !(event->key.keysym.mod & KMOD_SHIFT)) {
+            continue;
+        }
         press_key(menu, item, event->key.keysym.sym);
         return true;
     }
@@ -468,7 +471,13 @@ static bool mouse(menu_t *menu, const app_t *app, const SDL_Event *event) {
     bool left = event->button.button == SDL_BUTTON_LEFT;
     if (!menu->modal && menu->target && down && event->button.button == SDL_BUTTON_RIGHT) {
         menu->held = NULL;
-        cancel(menu);
+        if (menu->target->confirm_target) {
+            menuitem_t *target = menu->target;
+            M_MenuTarget(menu, NULL);
+            call_routine(menu, target, MA_SECONDARY);
+        } else {
+            cancel(menu);
+        }
         return true;
     }
 #ifdef RTS_MODULE_WARCRAFT_2
@@ -564,6 +573,12 @@ static bool wheel(menu_t *menu, int delta) {
 bool M_MenuResponder(menu_t *menu, app_t *app, const SDL_Event *event) {
     menu->app = app;
     if (menu->refresh) menu->refresh(menu);
+    if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_FOCUS_LOST && menu->target && menu->target->confirm_target) {
+        menu->held    = NULL;
+        menu->keyheld = NULL;
+        menu->lifted  = false;
+        cancel(menu);
+    }
     if (menu->modal && message[0]) {
         menu->held = NULL;
         if ((event->type == SDL_KEYDOWN && !event->key.repeat &&

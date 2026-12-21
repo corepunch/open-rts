@@ -355,6 +355,11 @@ controls, configuration, library notices and tested disc layouts.
 
 ### Dark Colony
 
+Pan with WASD or the arrow keys. Use Shift+M for Move Only, Shift+A
+for Move & Attack, Shift+S to stop and Shift+W to start marking a patrol.
+Confirm with Enter, right-click or another click on the first or last
+point. Escape cancels the draft. A single destination is a one-way order.
+
 An optional [combined installation with The Council Wars](docs/DC_COUNCIL_WARS.md)
 adds the Human and Gray expansion campaigns. With both games installed,
 `make test-dark-colony-campaign TEST_JOBS=8` exercises all 30 base
