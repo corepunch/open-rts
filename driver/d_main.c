@@ -1,6 +1,12 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "i_platform.h"
+#ifdef RTS_MODULE_DARK_COLONY
+#include "dark-colony.h"
+#define HUD_CAPTION(en, ru) DC_Caption(en, ru)
+#else
+#define HUD_CAPTION(en, ru) (en)
+#endif
 
 #include <ctype.h>
 #include <math.h>
@@ -447,7 +453,7 @@ load_level:
         menumap = NULL;
         if (!G_OpenDemo(&playback, requested)) {
             M_StartControlPanel(&app);
-            M_StartMessage("Cannot read the selected replay.");
+            M_StartMessage(HUD_CAPTION("Cannot read the selected replay.", "НЕ УДАЛОСЬ ОТКРЫТЬ ПОВТОР"));
             goto main_menu;
         }
         menu_replay  = true;
@@ -568,7 +574,7 @@ load_level:
     hudtext_t hud_text = { 0 };
     if (g_loadfile[0]) {
         if (!G_GameLoad(g_loadfile, &app, &ai, &hud_text)) {
-            HU_PushMessage(&hud_text, "Could not restore saved game", 5000);
+            HU_PushMessage(&hud_text, HUD_CAPTION("Could not restore saved game", "НЕ УДАЛОСЬ ЗАГРУЗИТЬ ИГРУ"), 5000);
         }
         g_loadfile[0] = '\0';
         P_FreeMobjList(&objects);
@@ -737,7 +743,7 @@ load_level:
                 }
                 if (netgame || recording.file) continue;
                 level.player_resources[consoleplayer][0] += 100;
-                HU_PushMessage(&hud_text, "CHEAT: +100 RESOURCES", 2000);
+                HU_PushMessage(&hud_text, HUD_CAPTION("CHEAT: +100 RESOURCES", "+100 РЕСУРСОВ"), 2000);
                 continue;
             }
 #ifndef RTS_ORDER_MODIFIERS
@@ -783,7 +789,7 @@ load_level:
         if (menumap || menuleave || !app.running || demo_done) break;
         if (g_savefile[0]) {
             bool saved = G_GameSave(g_savefile, g_savename, &app, &ai, &hud_text);
-            HU_PushMessage(&hud_text, saved ? "Game saved" : "Could not save game", 5000);
+            HU_PushMessage(&hud_text, saved ? HUD_CAPTION("Game saved", "ИГРА СОХРАНЕНА") : HUD_CAPTION("Could not save game", "НЕ УДАЛОСЬ СОХРАНИТЬ ИГРУ"), 5000);
             g_savefile[0] = '\0';
         }
 #ifdef RTS_MODULE_WARCRAFT_2
@@ -1037,7 +1043,7 @@ replay_return:
         M_ClearMenus();
         M_StartControlPanel(&app);
         if (exit_code) {
-            M_StartMessage("Replay data or game rules do not match.");
+        M_StartMessage(HUD_CAPTION("Replay data or game rules do not match.", "ДАННЫЕ ПОВТОРА ИЛИ ПРАВИЛА ИГРЫ НЕ СОВПАДАЮТ"));
         }
         goto main_menu;
     }

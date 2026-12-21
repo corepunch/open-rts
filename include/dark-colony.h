@@ -14,6 +14,7 @@ void DC_OpenQuitDialog(struct app_s *app);
 void DC_OpenOptionsDialog(struct app_s *app);
 void DC_OpenObjectives(struct app_s *app);
 void DC_OpenSave(struct app_s *app);
+const char *DC_Caption(const char *english, const char *translation);
 /* The mission's end: the WINGAMEE debrief after a campaign mission, the
  * MULTIWNE result after a skirmish, network or custom map (menu/m_menu.c). */
 void DC_ShowResult(outcome_t outcome);

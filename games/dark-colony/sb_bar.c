@@ -122,20 +122,20 @@ static int dc_available_products(mobj_t *const *units, int unit_count, int tab,
 static const char *dc_selected_building_label(const mobj_t *selected) {
     if (!selected) return "";
     switch (selected->type_id) {
-    case MT_EXCOPOD: return "Exo-Ctr";
-    case MT_BRRKPOD: return "Barracks";
-    case MT_ROBOPOD: return "Robo-Ftr";
-    case MT_ROBOPOD2: return "Robo-Ftr+";
-    case MT_SCNCPOD: return "Sci-Pod";
-    case MT_SCNCPOD2: return "Sci-Pod+";
-    case MT_RSCHPOD: return "Rsch-Bay";
-    case MT_ALIEN_MINDHIVE: return "Mind-Hive";
-    case MT_ALIEN_WARHIVE: return "War. Fold";
-    case MT_ALIEN_BRDRHIVE: return "Gene-Sac";
-    case MT_ALIEN_BRDRHIVE2: return "Gene-Upgrd";
-    case MT_ALIEN_MINDHIVE2: return "Breed-Pod";
-    case MT_ALIEN_MINDHIVE3: return "Pod-Upgrd";
-    case MT_ALIEN_RSCHIVE: return "Neur-Hive";
+    case MT_EXCOPOD:         return DC_Caption("Exo-Ctr",    "ЭКЗО-ЦЕНТР");
+    case MT_BRRKPOD:         return DC_Caption("Barracks",   "КАЗАРМА");
+    case MT_ROBOPOD:         return DC_Caption("Robo-Ftr",   "РОБОЗАВОД");
+    case MT_ROBOPOD2:        return DC_Caption("Robo-Ftr+",  "РОБОЗАВОД+");
+    case MT_SCNCPOD:         return DC_Caption("Sci-Pod",    "ЛАБОРАТОРИЯ");
+    case MT_SCNCPOD2:        return DC_Caption("Sci-Pod+",   "ЛАБОРАТОРИЯ+");
+    case MT_RSCHPOD:         return DC_Caption("Rsch-Bay",   "ИССЛЕДОВАНИЯ");
+    case MT_ALIEN_MINDHIVE:  return DC_Caption("Mind-Hive",  "УЛЕЙ РАЗУМА");
+    case MT_ALIEN_WARHIVE:   return DC_Caption("War. Fold",  "БОЕВОЙ УЛЕЙ");
+    case MT_ALIEN_BRDRHIVE:  return DC_Caption("Gene-Sac",   "ГЕННЫЙ МЕШОК");
+    case MT_ALIEN_BRDRHIVE2: return DC_Caption("Gene-Upgrd", "ГЕННЫЙ МЕШОК+");
+    case MT_ALIEN_MINDHIVE2: return DC_Caption("Breed-Pod",  "ИНКУБАТОР");
+    case MT_ALIEN_MINDHIVE3: return DC_Caption("Pod-Upgrd",  "ИНКУБАТОР+");
+    case MT_ALIEN_RSCHIVE:   return DC_Caption("Neur-Hive",  "НЕЙРОУЛЕЙ");
     default: return "";
     }
 }
@@ -528,8 +528,7 @@ static void refresh(menu_t *menu) {
         const production_t *making = h->selected ? h->selected->production : NULL;
         if (making && making->queue_count > 0 && making->time_ms > 0) {
             int percent = (making->time_ms - making->time_left_ms) * 100 / making->time_ms;
-            snprintf(label, 40, "Training x%d %d%%", making->queue_count,
-                     percent < 0 ? 0 : percent > 100 ? 100 : percent);
+            snprintf(label, 40, "%s%d %d%%", DC_Caption("Training x", "СБОРКА X"), making->queue_count, SDL_clamp(percent, 0, 100));
         } else {
             snprintf(label, 40, "%s", dc_selected_building_label(h->selected));
         }
@@ -540,6 +539,9 @@ static void refresh(menu_t *menu) {
     menuitem_t       *strip    = &h->items[MESSAGE];
     int               palette  = h->fields[FIELD_MESSAGE].palette;
     const char       *notice   = last && last->ttl_ms >= 0 ? last->text : DC_Message(I_GetTicks(), 0, &palette);
+    if (menu->target == control(h, 36)) {
+        notice = DC_Caption("Patrol - Enter or right click to finish, Esc to cancel", "ПАТРУЛЬ - ENTER ИЛИ ПКМ ДЛЯ ЗАВЕРШЕНИЯ, ESC ДЛЯ ОТМЕНЫ");
+    }
     snprintf(strip->text, 62, "%.61s", notice ? notice : last ? last->text : "");
     for (int state = 0; state < MS_STATES; ++state) {
         strip->look[state].palette = palette;
