@@ -11052,3 +11052,54 @@ Terrain indices still use the original row. In the Russian MFONTO7
 digits, inactive segments use shade 142 beside 143. Using the darkest
 shade 143 for both improves contrast without dimming the lit segments.
 Check test_hud, test_selection_overlays and test_sprite_shadows.
+
+### Production, repair, research and activation frames (2026-12-21)
+
+**Confirmed from the two binaries identified in the extractor sound
+section and their FINs.** The original factory delay already matched the
+BUILD or BUILDSTAND strip. The port rendered that channel only for
+Troopers. The production overlay uses the existing remaining time,
+the producer's common city origin and the authored layers. Examples
+include BURN frames 252–256 for EXPL, 269–284 for BEON, HUBU 382–401
+for BARR and 402–407 for REAP. The target unit enters the world once,
+at the end. See test_production_release_times and test_production_queue_end.
+
+EXP do_heal_stuff reads the healer's type at 0x41bed8 and starts its
++0xa0 animation on the recipient at +0x24 via 0x41c262 or 0x41c308.
+The FIREA lookup at 0x452d0c supplies BEONFIREA0 and ZISPFIREA0 in
+GLOT.FIN, frames 0–17 and 18–35. Each lasts 35 turns. The healer also
+plays DPY at 0x41c42b. The effect follows the patient independently of
+its movement. Rendering confirmed green lights on a Reaper for both.
+
+EXP 0x41b339 reads the type's +0x9c FUNK strip for excavation. Both
+EXPLFUNK and SLUGFUNK live in EXPL.FIN. Each has two eight-frame
+directions, covering 200–215 and 216–231. The looping ARTDIG object
+has two voices. Stop a site's voice on interruption or removal. XTR
+row 4 plays on discovery. EXP 0x455c89 and 0x455e0e play XTR row 1
+(ERUPT, 183) on reactivation. With renewable vents enabled, a J2PLAY07
+probe at (20,72) went from 16000 to 0 at elapsed tic 25275 and back
+to 20000 at 30554. See test_skirmish and test_sounds.
+
+The alien city rows lacked the death states used by human buildings.
+Their own DIE0 strips in BLEED and BLEED2 contain 26 to 32 frames.
+The death sequence now finishes after losing occupancy. Run
+test_building_damage for all seven modules and the human damage bands.
+
+**Activation comparison.** Following the finite activation in EXP
+object_deploying (0x420c84), count the initial frame once and apply the
+FIN delays from the second frame. Use test_route_movement to compare
+all five deployments. Maktor descends before opening. The last column
+counts the effect after release, using one bounce cycle for Hyyk.
+
+| Type | Deploy frames | World turns | Effect frames |
+| --- | ---: | ---: | ---: |
+| Lens | 7 | 13 | 37 |
+| Maktor | 13 | 25 | 22 |
+| LunaTek | 24 | 24 | 35 |
+| Hyyk | 11 | 21 | 8 |
+| Tektara | 17 | 17 | 27 |
+
+In the previous J2PLAY07 probe the idle animation overwrote Maktor and
+LunaTek with a single pose. Reset that channel before dispatching the
+effect. The comparisons verify frame ranges and timing. Exact retail
+framebuffer equivalence has not been measured.

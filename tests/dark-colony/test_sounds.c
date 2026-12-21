@@ -22,7 +22,7 @@ static bool group_is(int id, const int *objects, int count) {
     return true;
 }
 
-static int test_tables(void) {
+static int test_tables(void)         {
     const sfxinfo_t *button = S_Sfx(DC_SFX(97));
     REQUIRE(button && !strcmp(button->name, "SOUND/BUTTON.WAV") && button->data,
             "SOUND2.DAT object 97 is the loaded BUTTON.WAV");
@@ -58,7 +58,7 @@ static int find_group(const int *objects, int count) {
     return 0;
 }
 
-static int test_ambience(void) {
+static int test_ambience(void)       {
     /* JUNGLE.AMB: "%day water sounds" 0 3 26 25 23 61 61 61 -1. */
     static const int day_water[] = {26, 25, 23, 61, 61, 61};
     level_t map = {0};
@@ -71,7 +71,7 @@ static int test_ambience(void) {
     return 0;
 }
 
-static int test_construction(void) {
+static int test_construction(void)   {
     P_InitThinkers();
     mobj_t *building = P_SpawnMobj(fixed3_zero(), MT_BRRKPOD);
     mobj_t *soldier  = P_SpawnMobj(fixed3_zero(), MT_TROOPER);
@@ -94,6 +94,16 @@ static int test_construction(void) {
     building->special.build_stage = DC_BUILD_IDLE;
     S_UpdateSounds(&app, &level);
     REQUIRE(S_StartLocalSound(sfx), "departure releases the transport buffer");
+    S_StopAllSounds();
+    mobj_t *site = P_SpawnMobj(fixed3_zero(), MT_RESEARCH_SITE);
+    REQUIRE(site && S_Sfx(DC_SFX(95))->loop, "ARTDIG loops at the research site");
+    site->special.research_ticks = 200;
+    S_UpdateSounds(&app, &level);
+    S_UpdateSounds(&app, &level);
+    REQUIRE(S_StartLocalSound(DC_SFX(95)) && !S_StartLocalSound(DC_SFX(95)), "a running drill keeps just one of the two voices");
+    site->special.research_ticks = 0;
+    S_UpdateSounds(&app, &level);
+    REQUIRE(S_StartLocalSound(DC_SFX(95)), "leaving the site releases its voice");
     S_StopAllSounds();
     P_FreeThinkers();
     return 0;
@@ -146,7 +156,7 @@ static int test_deploy_capture(void) {
     return 0;
 }
 
-static int test_expansion(void) {
+static int test_expansion(void)      {
     const char *path = "SCENARIO/AEROGEN/AERO01.MAP";
     if (!DC_CouncilMap("data/DCOLONY/SCENARIO/AEROGEN/AERO01.MAP")) {
         return 0;
@@ -186,6 +196,9 @@ int        main(void) {
     RTS_RUN(test_expansion());
     S_Shutdown();
     REQUIRE(S_InitCapture("data/DCOLONY"), "start offline mixer");
+    DC_PlayExtra(DC_XTR_ERUPT);
+    REQUIRE(S_Sfx(DC_SFX(183))->data && !S_StartLocalSound(DC_SFX(183)), "XTR 1 plays the vent eruption");
+    S_StopAllSounds();
     RTS_RUN(test_deploy_capture());
     S_Shutdown();
     puts("PASS: Dark Colony native sound tables, priorities, attenuation and ambience");

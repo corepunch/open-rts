@@ -44,6 +44,7 @@ enum {
     SND_UNIT = 0,     /* UNIT.WAV: a unit is under attack. */
     SND_DROPLP = 45,
     SND_DROPLPG = 82,
+    SND_ARTDIG = 95,
     SND_BUTTON = 97,
     SND_BASE = 118,   /* BASE.WAV: the base is under attack. */
     SND_HUM = 134,
@@ -63,6 +64,11 @@ static int ambience[DC_NUMBLOCKTYPES][2]; /* Preallocated groups, refilled per l
 static uint8_t blocktypes[DC_NUMTILES];
 static uint32_t ambient_a, ambient_b, alert_unit, alert_base;
 static int      construction[DC_PLAYER_COUNT];
+// SOUND2 reserves two looping voices for ARTDIG. Handles belong to audio only.
+static struct {
+    uint32_t site;
+    int      voice;
+} digging[2];
 
 static char *next_line(char **cursor) {
     char *line = *cursor;
@@ -299,6 +305,7 @@ static void dc_sound_level_start(const level_t *map, const char *root) {
     G_StopMusic();
     ambient_a = ambient_b = alert_unit = alert_base = 0;
     memset(construction, 0, sizeof(construction));
+    memset(digging, 0, sizeof(digging));
     bank = &standard;
     if (!map) return;
     if (DC_CouncilMap(map->map_path)) {
@@ -366,10 +373,8 @@ static int category_sound(int id, category_t category)             {
     return id >= 0 && id < DC_NUMSLISTIDS ? bank->slist[id][category] : 0;
 }
 
-void       DC_PlayCapture(void)                                    {
-    // both branches of do_capturable use the non-positional XTR row
-    enum { XTR_CAPTURE = 3 };
-    S_StartLocalSound(category_sound(XTR_CAPTURE, CAT_XTR));
+void       DC_PlayExtra(int row)                                   {
+    S_StartLocalSound(category_sound(row, CAT_XTR));
 }
 
 static int dc_actor_sound(const mobj_t *actor, soundevent_t event) {
@@ -395,6 +400,9 @@ static int dc_actor_sound(const mobj_t *actor, soundevent_t event) {
         return DC_SFX(base ? SND_BASE : SND_UNIT);
     }
     case SE_ACTIVE:
+        if (actor->type_id == MT_RESEARCH_SITE) {
+            return bank->samples[SND_ARTDIG];
+        }
         if (actor->type_id == MT_DROPSHIP || DC_ModuleSlot(actor->type_id) >= 0) {
             return DC_SFX(DC_PlayerRace(actor->owner) ? SND_DROPLPG : SND_DROPLP);
         }
@@ -430,13 +438,37 @@ static int view_blocktype(const app_t *app, const level_t *map) {
     return best;
 }
 
-// the approach and departure use separate ships. The city owns one
-// transport throughout installation, including after loading a save.
-static void construction_audio(void) {
+static void site_audio(const mobj_t *site)                            {
+    int free_slot = -1;
+    for (int i = 0; i < (int)(sizeof(digging) / sizeof(*digging)); ++i) {
+        if (!S_IsPlaying(digging[i].voice)) {
+            free_slot = i;
+        } else if (digging[i].site == site->id) {
+            if (!site->special.research_ticks || !S_PositionVisible(&level, fixed3_xy(site->core.position))) {
+                S_StopChannel(digging[i].voice);
+            }
+            return;
+        }
+    }
+    if (free_slot >= 0 && site->special.research_ticks && S_PositionVisible(&level, fixed3_xy(site->core.position))) {
+        digging[free_slot].site  = site->id;
+        digging[free_slot].voice = S_ActorSound(site, SE_ACTIVE);
+    }
+}
+
+// restore active loops from world state, including after loading a save
+static void world_audio(void)                                         {
     unsigned active = 0;
     for (thinker_t *p = thinkercap.next; p && p != &thinkercap; p = p->next) {
         const mobj_t *unit = (const mobj_t *)p;
-        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->team >= DC_PLAYER_COUNT || !unit->special.build_stage || DC_ModuleSlot(unit->type_id) < 0) {
+        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0) {
+            continue;
+        }
+        if (unit->type_id == MT_RESEARCH_SITE) {
+            site_audio(unit);
+            continue;
+        }
+        if (unit->team >= DC_PLAYER_COUNT || !unit->special.build_stage || DC_ModuleSlot(unit->type_id) < 0) {
             continue;
         }
         int stage = unit->special.build_stage;
@@ -457,9 +489,9 @@ static void construction_audio(void) {
     }
 }
 
-static void dc_sound_ticker(const app_t *app, const level_t *map) {
+static void dc_sound_ticker(const app_t *app, const level_t *map)     {
     if (!map) return;
-    construction_audio();
+    world_audio();
     uint32_t now = app->ticks_ms;
     if (!ambient_a) ambient_a = ambient_b = now;
     if (now - ambient_a > DC_AMBIENT_A_MS) ambient_a = now;
