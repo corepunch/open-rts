@@ -182,6 +182,11 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
         if (!G_UnitCommandable(unit)) continue;
         for (unsigned i = 0; i < cmd->count; ++i) {
             if (unit->id != cmd->units[i]) continue;
+#ifdef RTS_MODULE_DARK_COLONY
+            if (DC_ExtractorOrder(unit, cmd)) {
+                break;
+            }
+#endif
             units[count++] = unit;
             break;
         }

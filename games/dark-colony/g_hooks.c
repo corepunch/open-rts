@@ -114,7 +114,45 @@ bool     G_NonPlayerSight(const mobj_t *observer, const mobj_t *target)      {
     return fixed2_distance_squared64(fixed3_xy(observer->core.position), fixed3_xy(target->core.position)) <= fixed_sq64(FIXED_FROM_INT(range));
 }
 
-bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent)      {
+// ENGEXP manual release and depletion both play the deployed STAND set once.
+static void fold_extractor(mobj_t *unit) {
+    P_ClearMove(unit);
+    unit->waypoints              = (waypoints_t){0};
+    unit->movement.order_id      = 0;
+    unit->movement.order_arrived = true;
+    unit->core.momentum          = fixed3_zero();
+    unit->harvest.phase          = HARVEST_PHASE_RETRACTING;
+    unit->harvest.timer_ms       = 0;
+    DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_ONCE);
+}
+
+bool        DC_ExtractorOrder(mobj_t *unit, const ticcmd_t *cmd) {
+    if (!(unit->traits & MF_HARVESTER)) {
+        return false;
+    }
+    if (unit->harvest.phase == HARVEST_PHASE_RETRACTING) {
+        if (cmd->order == TC_STOP) {
+            unit->movement.order_arrived = true;
+        } else if (cmd->order == TC_ORDER || cmd->order == TC_MOVE || cmd->order == TC_HARVEST) {
+            fixed2_t goal = fixed3_xy(cmd->position);
+            ivec2_t  cell = fixed2_cell(goal);
+            if (L_Contains(&level, cell.x, cell.y)) {
+                unit->movement.goal          = goal;
+                unit->movement.order_arrived = false;
+            }
+        }
+        return true;
+    }
+    if (unit->harvest.phase != HARVEST_PHASE_MINING && unit->native_type_id != DC_TYPE_EXPLOITER_DEPLOYED && unit->native_type_id != DC_TYPE_BROZAAR_DEPLOYED) {
+        return false;
+    }
+    if (cmd->order == TC_DEPLOY && DC_CanUndeploy()) {
+        fold_extractor(unit);
+    }
+    return true;
+}
+
+bool        G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
     if (!map->native_data) {
         return false;
     }
@@ -143,15 +181,11 @@ bool     G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent)      {
     }
     /* EXP 0x41b86f exhausts the vent before the next full extraction */
     if (unit->harvest.phase == HARVEST_PHASE_MINING && vent->active && vent->rate > 0 && vent->amount <= vent->rate) {
-        vent->amount           = 0;
-        vent->active           = false;
-        unit->harvest.target   = -1;
-        unit->harvest.phase    = HARVEST_PHASE_NONE;
-        unit->harvest.timer_ms = 0;
-        unit->native_type_id   = unit->info->native_type_id;
+        vent->amount = 0;
+        vent->active = false;
         P_DamageMobj(unit, NULL, DC_VENT_DAMAGE);
         if (!unit->remove && unit->hp > 0) {
-            P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
+            fold_extractor(unit);
         }
     }
     /* DC_TickIncome credits all active extractors on a shared native clock */
@@ -236,9 +270,6 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
         mobj_t *unit = units[i];
         if (unit->type_id != MT_DROPSHIP && unit->native_type_id != DC_TYPE_HYYK && (unit->traits & MF_ATTACK)) {
             unit->special.guard_order = cmd->order == TC_ATTACK ? DC_GUARD_ORDERED : DC_GUARD_IDLE;
-        }
-        if ((unit->traits & MF_HARVESTER) && unit->harvest.phase == HARVEST_PHASE_MINING && (cmd->order == TC_MOVE || cmd->order == TC_ORDER || cmd->order == TC_HARVEST || cmd->order == TC_STOP || cmd->order == TC_WAYPOINT || cmd->order == TC_PATH)) {
-            unit->native_type_id = unit->info->native_type_id;
         }
         if (cmd->order == TC_STOP && unit->type_id != MT_DROPSHIP && unit->native_type_id != DC_TYPE_FIELD) {
             unit->special.active_x = (uint16_t)(unit->core.position.x / DC_NATIVE_SCALE);

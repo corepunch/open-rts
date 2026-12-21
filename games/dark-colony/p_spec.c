@@ -715,6 +715,10 @@ static void    dock_worker(mobj_t *actor, bool first)                           
         actor->special.dock_ticks = 0;
         return;
     }
+    if (worker->harvest.phase == HARVEST_PHASE_RETRACTING) {
+        actor->special.dock_ticks = 0;
+        return;
+    }
     if (worker->harvest.phase == HARVEST_PHASE_NONE && (!P_HasMoveOrder(worker) || ivec2_equal(fixed2_cell(worker->movement.goal), vent->cell)) && worker->waypoints.count <= 1) {
         worker->harvest.target        = index;
         worker->harvest.resource_type = vent->resource_type;
@@ -759,11 +763,46 @@ static void    dock_worker(mobj_t *actor, bool first)                           
     }
 }
 
+static void    release_extractor(mobj_t *unit)                                         {
+    int      index = unit->harvest.target;
+    fixed2_t goal  = unit->movement.goal;
+    bool     move  = !unit->movement.order_arrived;
+    unit->harvest.target = -1;
+    unit->harvest.phase  = HARVEST_PHASE_NONE;
+    unit->native_type_id = unit->info->native_type_id;
+    unit->traits        |= MF_MOBILE;
+    P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
+    DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_LOOP);
+    if ((unsigned)index < (unsigned)level.resource_vent_count) {
+        resourcevent_t *vent = &level.resource_vents[index];
+        if (vent->occupant == unit->id) {
+            vent->occupant = 0;
+        }
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *site = (mobj_t *)th;
+            if (th->function == P_MobjThinker && !site->remove && site->type_id == MT_VENT && site->resource_vent_index == index) {
+                site->special.dock_ticks = 0;
+                A_DC_Vent(site);
+                break;
+            }
+        }
+    }
+    if (move && !P_HarvestUnitTo(&level, unit, goal)) {
+        P_MoveUnitTo(&level, unit, goal);
+    }
+}
+
 void           DC_TickSupport(int64_t clock)                                           {
     int64_t phase = level.daylight.duration ? level.daylight.tics : clock;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *actor = (mobj_t *)th;
         if (th->function != P_MobjThinker || actor->remove || (actor->hp <= 0 && actor->type_id != MT_VENT)) {
+            continue;
+        }
+        if (actor->harvest.phase == HARVEST_PHASE_RETRACTING) {
+            if (actor->anim.mode != DC_ANIM_ONCE || !level.animations) {
+                release_extractor(actor);
+            }
             continue;
         }
         if (actor->type_id == MT_DROPSHIP) {

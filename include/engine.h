@@ -3194,6 +3194,7 @@ enum {
     HARVEST_PHASE_TURNING = 4,
     HARVEST_PHASE_UNLOAD_TURNING = 5,
     HARVEST_PHASE_UNLOADING = 6,
+    HARVEST_PHASE_RETRACTING = 7,
 };
 
 bool P_HarvesterDocked(const mobj_t *unit);

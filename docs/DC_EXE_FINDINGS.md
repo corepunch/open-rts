@@ -10912,3 +10912,33 @@ extended comparison matches all 4582 destinations and the same
 living troop multisets, balances, sight cells and random indices.
 All 60 individual runs and the six full series retained the same
 outcomes and completion ticks.
+
+### Detaching a Petra-7 extractor (2026-12-21)
+
+**Confirmed.** English ENGEXP.EXE, SHA-256
+`2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92`.
+The corresponding named EXP.EXE functions are do_deploy at 0x427ee0,
+object_venting at 0x41b86f and start_deploying at 0x41f551. Use the
+separate fingerprints above. Observe the 0xdc-byte records at world
++0x7d48 on successive 66 ms turns. Read type +6, HP +12, the main
+channel +0x14, frame +0x18, timer +0x19, mode +0x1a and command +0x37.
+
+In a temporary AERO01.SCN append rows `6 11 6 0 -1 0` and
+`6 11 40 15 50000`. Select the deployed worker and click open ground.
+Command 7 leaves the worker attached. Stop also leaves it attached.
+Enter or the exclamation button sends command 13. For the Human worker
+the EDPLYSTAND2 set runs once, changing 47 to 6 after three turns
+(1059 to 1062). A new move issued on 1061 starts turning on 1063.
+The earlier click alone never moved the unit. Without a fresh order
+a stationary worker reattached after 50 turns (766 to 816).
+For a Gray seat, using type 14, SDPLSTAND2 runs once and 48 becomes
+14 after seven turns (290 to 297). Both keep 800 HP. The existence
+of SLUGRETRACT14 does not establish that it plays on this path.
+
+With a separate worker and vent at (15,6), rate 15 and amount 150,
+both workers went from 800 to 530 HP at turn 135. They returned to
+their mobile types on 138 and 142. EXP object_venting checks whether
+the next extraction exhausts the vent and subtracts 0x10e or takes
+the fatal branch at 270 HP or below. No evidence of damage from manual
+release was observed. Run tests/dark-colony/test_vent_states for the
+two release timings, queued move, site release and depletion damage.
