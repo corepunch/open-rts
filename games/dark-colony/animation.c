@@ -504,6 +504,9 @@ void                  DC_AdvanceAnimation(mobj_t *unit)                         
     if (anim->frame >= strip->count) {
         anim->frame = 0;
         if (anim->mode == DC_ANIM_ONCE) {
+            if (DC_ExtractorFolding(unit) && unit->harvest.phase != HARVEST_PHASE_RETRACTING && unit->hp > 0) {
+                unit->native_type_id = unit->info->native_type_id;
+            }
             anim->mode = DC_ANIM_OFF;
             if (deploying) {
                 return;

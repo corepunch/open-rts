@@ -1083,7 +1083,8 @@ static const Offensive offensives[] = {
     {COUNCIL,  1, "71",     50, 2700, 0,  0,    0, ASSAULT,                                                     10,  0,  0,  0},
     {COUNCIL,  2, "1",     880, 4400, 3, 10,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | FOCUS | INTERCEPT,  10,  0, 34, 75},
     {COUNCIL,  3, "712",   300, 4100, 3,  4,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN | INTERCEPT,          10, 15,  0, 60},
-    {COUNCIL,  5, "52",    620, 3500, 4,  7,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN | FOCUS,                30, 30,  0,  0},
+    // keep the home squad within the veteran route's 25-cell defense radius
+    {COUNCIL,  5, "52",    620, 3500, 4,  7,    0, RESEARCH | INSPIRE | MIXED | SUSTAIN | FOCUS,                30, 25,  0,  0},
     {COUNCIL,  6, "124",   250, 4100, 3,  6,    0, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                      15, 25,  0,  0},
     {COUNCIL,  7, "745",   420, 4100, 4,  4,    0, RESEARCH | INSPIRE | EXPAND | WALKERS | SUSTAIN | INTERCEPT, 20, 20, 28, 65},
     {COUNCIL,  8, "31472", 510, 4400, 3,  8,  450, RESEARCH | INSPIRE | WALKERS | SUSTAIN,                      25, 25, 28, 65},
