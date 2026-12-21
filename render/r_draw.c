@@ -2,6 +2,9 @@
 #include "i_platform.h"
 #define _DEFAULT_SOURCE
 #include "info.h"
+#ifdef RTS_MODULE_DARK_COLONY
+#include "dc_local.h"
+#endif
 #ifdef RTS_MODULE_WARCRAFT_2
 #include "w2_local.h"
 #endif
@@ -1399,6 +1402,11 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
                          game_info ? game_info->draw_shadow : NULL);
     unitoverlaydrawf_t overlays = game_info ?
         (app->cinematic_view ? game_info->draw_world_overlays : game_info->draw_overlays) : NULL;
+#ifdef RTS_MODULE_DARK_COLONY
+    if (!app->cinematic_view) {
+        DC_PointAt(app, units, unit_count, cache);
+    }
+#endif
     if (!app->cinematic_view)
         render_unit_overlays(app, map, units, unit_count, cache, game_info,
                              game_info ? game_info->draw_underlays : NULL);
@@ -1707,6 +1715,9 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                 app->dragging_select = true;
                 app->selection_rect = (irect_t){ app->mouse_down.x, app->mouse_down.y, 0, 0 };
             } else if (e->button.button == SDL_BUTTON_RIGHT) {
+#ifdef RTS_MODULE_DARK_COLONY
+                DC_Inspect(NULL);
+#endif
 #ifdef RTS_MODULE_WARCRAFT_2
                 if (!classic) {
 #else
@@ -1748,6 +1759,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                 app->selection_rect = (irect_t){0};
                 int picked = box ? -1 : R_PickUnit(app, map, units, unit_count,
                     fallback_sprite, cache, game_info, bx, by, consoleplayer);
+#ifdef RTS_MODULE_DARK_COLONY
+                // inspection must not replace the attackers or consume their order
+                int inspect = !box && !additive && picked < 0 ? R_PickUnit(app, map, units, unit_count, fallback_sprite, cache, game_info, bx, by, -1) : -1;
+                DC_Inspect(inspect >= 0 ? units[inspect] : NULL);
+#endif
                 if (!box && !additive && picked < 0 && R_Policy()->select == SELECT_ANY) {
                     bool own = false;
                     for (int i = 0; i < unit_count; ++i)
