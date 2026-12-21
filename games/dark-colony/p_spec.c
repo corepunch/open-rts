@@ -50,7 +50,7 @@ bool G_UnitHoldsSide(const mobj_t *unit) {
         return false;
     }
     switch (unit->type_id) {
-    case MT_PIMPTOWR: case MT_RESEARCH_SITE: case MT_NULL: case MT_VISION_SIGHT:
+    case MT_CITY_TOWER: case MT_PIMPTOWR: case MT_RESEARCH_SITE: case MT_NULL: case MT_VISION_SIGHT:
     case MT_DROPSHIP: case MT_VENT: case MT_BEACON: case MT_COMMS_DISH:
     case MT_HUMAN_MINE: case MT_ALIEN_MINE:
         return false;

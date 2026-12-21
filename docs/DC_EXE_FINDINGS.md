@@ -11011,3 +11011,21 @@ and working extractors alone. Keep the flag through the final release.
 Limiting it to a queue with more than one outstanding order stranded
 the final Trooper and Reaper in separate runs. With the correction all
 60 campaign and training maps completed in six consecutive series.
+
+### Skirmish victory and commander recovery (2026-12-21)
+
+**Confirmed port failure.** A J2PLAY07 save at tic 61187 had only three
+records for the enemy. Type 81 had 1600 HP and only MF_RENDERABLE.
+Type 73 had zero HP and type 90 was a collectible in capture mode 2.
+Only the inaccessible city tower kept the side alive. Treat it like
+the existing Pimp Tower. Loading the same state now returns victory on
+the first outcome check, without attacking another target.
+
+EXP.EXE 0x41f075 checks the commander field, 0x41f081 checks the world
+mode and 0x41f09c checks the per-side pickup veto. The request at
+0x41f0e8 uses the victim's cell. The port had disabled this flight for
+every skirmish. Enable recovery for both sides in local skirmishes,
+preserving NOPICKUP and the existing network rule. This is a requested
+local behavior. Equivalence of the retail mode flag in every lobby
+configuration is unverified. Run test_skirmish to exercise both pickups
+and elimination with the city ornament still standing.
