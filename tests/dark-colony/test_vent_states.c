@@ -75,6 +75,34 @@ static void check_harvester_attachment(uint16_t type, int harvest_state, int wor
     }
     assert(unit->core.state_id == work_state && unit->core.state_frame == 0);
     assert(vent->core.state_id == S_VENT_ATTACHED && P_MobjIsHidden(vent));
+    // a click cannot pull the extractor off the vent. A click during the
+    // one-shot deployed strip waits for the final frame.
+    const fixed3_t start_at = unit->core.position;
+    const int      health   = unit->hp;
+    const int      deployed = unit->native_type_id;
+    ticcmd_t       cmd      = {.order = TC_ORDER, .count = 1, .units = {unit->id}, .position = start_at};
+    cmd.position.x += 3 * FIXED_ONE;
+    G_RunTiccmd(unit->owner, &cmd);
+    tick(10);
+    assert(unit->harvest.phase == HARVEST_PHASE_MINING && !P_HasMoveOrder(unit));
+    G_RunTiccmd(unit->owner, &(ticcmd_t){.order = TC_DEPLOY, .count = 1, .units = {unit->id}});
+    assert(unit->harvest.phase == HARVEST_PHASE_RETRACTING && unit->anim.mode == DC_ANIM_ONCE);
+    int amount = resource->amount;
+    int turns  = type == MT_EXPLOITER ? 3 : 7;
+    turn = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    G_RunTiccmd(unit->owner, &cmd);
+    for (int step = 1; step <= turns; ++step) {
+        tick(((turn + step) * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000 - leveltime);
+        assert(unit->hp == health && amount == resource->amount);
+        assert(fixed2_equal(fixed3_xy(unit->core.position), fixed3_xy(start_at)));
+        if (step < turns) {
+            assert(unit->native_type_id == deployed && unit->harvest.phase == HARVEST_PHASE_RETRACTING);
+        }
+    }
+    assert(unit->harvest.phase == HARVEST_PHASE_NONE && unit->native_type_id == unit->info->native_type_id);
+    assert(P_HasMoveOrder(unit) && !resource->occupant);
+    tick(60);
+    assert(!fixed2_equal(fixed3_xy(unit->core.position), fixed3_xy(start_at)));
     P_RemoveMobj(unit);
     tick(2);
     assert(active(vent) && !P_MobjIsHidden(vent));
@@ -225,7 +253,9 @@ int main(void) {
     exploiter->harvest.phase = HARVEST_PHASE_MINING;
     exploiter->harvest.timer_ms = 999;
     resource->amount = resource->rate;
+    int initial_hp = exploiter->hp;
     tick(8);
+    assert(exploiter->hp == initial_hp - DC_VENT_DAMAGE);
     assert(resource->amount == 0 && !resource->active);
     assert(vent->core.state_id == S_VENT_EXHAUSTED && P_MobjIsHidden(vent));
     draw(&app, surface, &tiles, cache, vent);

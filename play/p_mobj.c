@@ -1762,6 +1762,12 @@ static void tick_actor(mobj_t *u) {
     W2_TickGroundAttack(u);
 #endif
     if (u->hp > 0 && P_TickTransport(u)) return;
+#ifdef RTS_MODULE_DARK_COLONY
+    // the FIN clock releases the extractor at the end of its folding strip
+    if (u->hp > 0 && u->harvest.phase == HARVEST_PHASE_RETRACTING) {
+        return;
+    }
+#endif
     if (u->core.state_id <= 0) P_InitMobj(game_info, u);
 #ifdef RTS_MODULE_WARCRAFT_2
     bool next_frame = u->core.tics == 1;

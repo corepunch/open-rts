@@ -192,6 +192,7 @@ void         DC_RecordIncome(level_t *map, int owner, int amount);
 bool         DC_CanUndeploy(void);
 bool         DC_CanDeploy(const mobj_t *actor);
 bool         DC_UseAbility(mobj_t *unit);
+bool         DC_ExtractorOrder(mobj_t *unit, const ticcmd_t *cmd);
 void         DC_PreparePatrol(mobj_t *unit);
 bool         DC_SecondaryImpact(mobj_t *shot);
 bool         DC_DependencyAllowed(int team, int row);
