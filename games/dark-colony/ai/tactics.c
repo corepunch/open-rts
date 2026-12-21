@@ -36,7 +36,7 @@ static int      classify(const mobj_t *unit)                                    
     if (type == DC_TYPE_FIRESTORM_TOWER || type == DC_TYPE_XENOWORT_TOWER) {
         return DC_TYPE_FIRESTORM;
     }
-    if (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED) {
+    if (!DC_ExtractorFolding(unit) && (type == DC_TYPE_EXPLOITER_DEPLOYED || type == DC_TYPE_BROZAAR_DEPLOYED)) {
         return OTHER_SLOT;
     }
     if ((unit->traits & (MF_HARVESTER | MF_MOBILE)) == (MF_HARVESTER | MF_MOBILE)) {
@@ -227,6 +227,9 @@ static void     capture(Turn *t)                                                
             continue;
         }
         mobj_t *unit = t->units[i];
+        if (unit->harvest.phase == HARVEST_PHASE_RETRACTING) {
+            continue;
+        }
         // EXP 0x47ba43 releases the zone on the eleventh stationary check.
         // An attached extractor is already a different native type.
         if (unit->harvest.phase == HARVEST_PHASE_TO_MINE && m->stopped >= CAPTURE_LIMIT) {

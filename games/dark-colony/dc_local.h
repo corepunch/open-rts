@@ -191,6 +191,10 @@ static inline bool DC_IsSiphon(const mobj_t *unit) {
     return unit->native_type_id == DC_TYPE_SARGE_SIPHON || unit->native_type_id == DC_TYPE_GORREM_SIPHON;
 }
 
+static inline bool DC_ExtractorFolding(const mobj_t *unit) {
+    return (unit->traits & MF_HARVESTER) && unit->anim.sequence == DC_ANIM_STAND && unit->anim.mode == DC_ANIM_ONCE;
+}
+
 static inline bool DC_IsDeploying(const mobj_t *unit) {
     return unit->info && unit->info->deploy.type && unit->core.state_id == unit->info->deploy.state;
 }

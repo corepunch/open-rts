@@ -143,6 +143,11 @@ bool        DC_ExtractorOrder(mobj_t *unit, const ticcmd_t *cmd) {
         }
         return true;
     }
+    // a spent vent has already released its reservation. Allow planning
+    // the next task while DC_MoveStep keeps the worker on the current cell.
+    if (DC_ExtractorFolding(unit)) {
+        return false;
+    }
     if (unit->harvest.phase != HARVEST_PHASE_MINING && unit->native_type_id != DC_TYPE_EXPLOITER_DEPLOYED && unit->native_type_id != DC_TYPE_BROZAAR_DEPLOYED) {
         return false;
     }
@@ -181,11 +186,19 @@ bool        G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
     }
     /* EXP 0x41b86f exhausts the vent before the next full extraction */
     if (unit->harvest.phase == HARVEST_PHASE_MINING && vent->active && vent->rate > 0 && vent->amount <= vent->rate) {
-        vent->amount = 0;
-        vent->active = false;
+        vent->amount           = 0;
+        vent->active           = false;
+        unit->harvest.target   = -1;
+        unit->harvest.phase    = HARVEST_PHASE_NONE;
+        unit->harvest.timer_ms = 0;
         P_DamageMobj(unit, NULL, DC_VENT_DAMAGE);
         if (!unit->remove && unit->hp > 0) {
-            fold_extractor(unit);
+            P_SetMobjState(unit, mobjinfo[unit->type_id].spawnstate);
+            unit->traits |= MF_MOBILE;
+            DC_SetAnimation(unit, DC_ANIM_STAND, DC_ANIM_ONCE);
+            // depletion is detected between FIN turns. The first turn
+            // displays frame zero before Update_Animation increments it.
+            unit->anim.timer = 1;
         }
     }
     /* DC_TickIncome credits all active extractors on a shared native clock */

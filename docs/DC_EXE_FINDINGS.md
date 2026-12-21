@@ -10942,3 +10942,15 @@ the next extraction exhausts the vent and subtracts 0x10e or takes
 the fatal branch at 270 HP or below. No evidence of damage from manual
 release was observed. Run tests/dark-colony/test_vent_states for the
 two release timings, queued move, site release and depletion damage.
+
+The port releases an exhausted site for task assignment immediately,
+but retains the deployed pose and blocks physical movement until the
+last FIN frame. In the 150-unit probes, turns 135–137 and 135–141
+respectively use the original deployed rows. Pausing all thinker
+processing instead changed late campaign behavior on ALIEN02, HUMAN10,
+ALIEN12 and AERO08. Compare both workers with dc-compare --frames.
+
+With the folding delay, the previous fresh COUN05 test squad lost at
+tick 100500. The test player now uses the same home defense radius
+as its returning commander, 25 cells. Victory still requires the
+mission's own trigger and is checked using ordinary commands.

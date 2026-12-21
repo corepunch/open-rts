@@ -147,6 +147,9 @@ bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel
     if (!level.native_data || !unit->info || !(unit->traits & MF_MOBILE) || unit->type_id == MT_DROPSHIP || !DC_Zones(&level)) {
         return false;
     }
+    if (DC_ExtractorFolding(unit)) {
+        return true;
+    }
     if (DC_IsSiphon(unit)) {
         return true;
     }
