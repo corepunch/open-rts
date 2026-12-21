@@ -161,6 +161,7 @@ int            DC_CommanderType(int team, int type);
 const uint8_t *DC_ArmyWeights(const level_t *map, int owner);
 int            DC_CouncilWeapon(unsigned type);
 int            DC_CouncilGunSound(unsigned type);
+void           DC_PlayCapture(void);
 bool           DC_InitialDependency(int team, int row);
 bool           DC_BasePosition(int team, fixed3_t *out);
 mobj_t        *DC_MissileHit(const mobj_t *shot);

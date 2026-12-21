@@ -362,8 +362,14 @@ static int weapon_sound(const mobj_t *actor) {
     return -1;
 }
 
-static int category_sound(int id, category_t category) {
+static int category_sound(int id, category_t category)             {
     return id >= 0 && id < DC_NUMSLISTIDS ? bank->slist[id][category] : 0;
+}
+
+void       DC_PlayCapture(void)                                    {
+    // both branches of do_capturable use the non-positional XTR row
+    enum { XTR_CAPTURE = 3 };
+    S_StartLocalSound(category_sound(XTR_CAPTURE, CAT_XTR));
 }
 
 static int dc_actor_sound(const mobj_t *actor, soundevent_t event) {
