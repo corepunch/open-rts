@@ -41,14 +41,14 @@ static void click(menu_t *ui, app_t *app, int id, int button) {
  * (in_text 148) carries only messages, the day count is centred in in_text
  * 234's three characters, and money is scount 75's right-aligned digit
  * pictures. All use their intens 31 remaps, which are cyan like retail's. */
-static bool cyan(uint8_t index) {
+static bool cyan(uint8_t index)                                                   {
     uint32_t c = vpalette[index];
     int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
     return b > 120 && g > 120 && r < b - 60;
 }
 
 /* Cyan pixels in a 640x480 frame: count and horizontal extent. */
-static int cyan_in(const uint8_t *pixels, irect_t r, int *left, int *right) {
+static int  cyan_in(const uint8_t *pixels, irect_t r, int *left, int *right)      {
     int n = 0;
     *left = r.x + r.w; *right = r.x - 1;
     for (int y = r.y; y < r.y + r.h; ++y)
@@ -61,7 +61,21 @@ static int cyan_in(const uint8_t *pixels, irect_t r, int *left, int *right) {
     return n;
 }
 
-static int text_fields(const spritecache_t *sprites) {
+static void check_digits(const spritesheet_t *sheet, int first)                   {
+    assert(sheet && first >= 0 && first + 10 <= sheet->numlumps);
+    for (int digit = first; digit < first + 10; ++digit) {
+        irect_t r   = sheet->cells[digit].rect;
+        int     lit = 0;
+        for (int i = 0; i < r.w * r.h; ++i) {
+            int index = sheet->lumps[digit].indices[i];
+            assert(index != 142 && index != 143);
+            lit += index >= 138 && index <= 141;
+        }
+        assert(lit);
+    }
+}
+
+static int  text_fields(const spritecache_t *sprites)                             {
     V_AllocScreen(640, 480);
     SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, 640, 480, 32, SDL_PIXELFORMAT_ARGB8888);
     app_t app = {.win = {640, 480}, .cell = {32, 32}, .running = true};
@@ -75,6 +89,16 @@ static int text_fields(const spritecache_t *sprites) {
     int left, right;
 
     t_hud_draw(ui, &app, objects.items, objects.count, sprites, &log);
+    const bitmapfont_t *digits = NULL;
+    for (int i = 0; i < ui->numitems; ++i) {
+        if (ui->items[i].id == DC_UI_EXPLOITER) {
+            digits = ui->items[i].font;
+        }
+    }
+    assert(digits);
+    check_digits(&digits->sprite, digits->glyph_index['0']);
+    // the large digits start at MAINBUT cell 104 in MAINE scount 75
+    check_digits(R_CacheLookup(sprites->ui, "INTRFACE/MAINBUT.SPR"), 104);
     if (cyan_in(pixels, (irect_t){0, 456, 516, 24}, &left, &right))
         return rts_fail("hud", "the strip is empty without messages");
     int idle = cyan_in(pixels, (irect_t){516, 400, 124, 18}, &left, &right);
@@ -156,7 +180,7 @@ static int text_fields(const spritecache_t *sprites) {
 
 /* block 2 pushes the scan countdown in reverse file order. The
  * twelve messages must keep independent expiry times and navigation. */
-static void message_history(RtsGameModel *model) {
+static void message_history(RtsGameModel *model)                                  {
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/ALIEN/ALIEN09.MAP"};
     assert(rts_game_model_load(model, &config));
     hudtext_t messages = {0};

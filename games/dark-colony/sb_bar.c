@@ -425,8 +425,28 @@ static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r) 
                        (irect_t){r.x + 3, r.y, r.w - 4, r.h - 4});
 }
 
+// the two darkest cyan shades mark unlit segments in MFONTO7 and MAINBUT
+static void clear_unlit_segments(spritesheet_t *sheet, int first)                                                  {
+    enum { SEGMENT_OFF = 142, SEGMENT_DIM = 143, DIGITS = 10 };
+    if (!sheet->lumps || !sheet->cells || first < 0 || first > sheet->numlumps - DIGITS) {
+        return;
+    }
+    for (int digit = first; digit < first + DIGITS; ++digit) {
+        irect_t  r      = sheet->cells[digit].rect;
+        uint8_t *pixels = sheet->lumps[digit].indices;
+        if (!pixels) {
+            continue;
+        }
+        for (size_t i = 0; i < (size_t)r.w * r.h; ++i) {
+            if (pixels[i] == SEGMENT_OFF || pixels[i] == SEGMENT_DIM) {
+                pixels[i] = 0;
+            }
+        }
+    }
+}
+
 /* The money (scount 75: right-aligned digit pictures) and the day dial. */
-static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect) {
+static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect)                                  {
     (void)item; (void)rect;
     const dc_hud_t *h = menu->owner;
     const spritecache_t *images = hudview.sprites ? hudview.sprites->ui : NULL;
@@ -464,7 +484,7 @@ static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect
 
 /* Show the controls of the open tab and of the selection, and the text of
  * the label, message and day fields. */
-static void refresh(menu_t *menu) {
+static void refresh(menu_t *menu)                                                                                  {
     static const int options[] = {62, 63, 64, 151, 196, 202};
     dc_hud_t *h = menu->owner;
     mobj_t *const *units = hudview.units;
@@ -538,11 +558,15 @@ static void refresh(menu_t *menu) {
         menuitem_t *item = control(h, id);
         item->enabled = item->kind != MI_STATIC && (item->visible || item->hotkey);
     }
-    /* The level's image cache owns the button sheet. */
-    const spritesheet_t *buttons = hudview.sprites ?
-        R_CacheLookup(hudview.sprites->ui, "INTRFACE/MAINBUT.SPR") : NULL;
-    if (buttons)
-        for (int id = 0; id < NUMCONTROLS; ++id) control(h, id)->sheet = buttons;
+    // prepare the ten scount pictures once when binding the level's button sheet
+    spritecache_t  *images  = hudview.sprites ? hudview.sprites->ui : NULL;
+    cachedsprite_t *buttons = images ? R_CacheFind(images, "INTRFACE/MAINBUT.SPR") : NULL;
+    if (buttons && control(h, 0)->sheet != &buttons->sprite) {
+        clear_unlit_segments(&buttons->sprite, h->fields[FIELD_MONEY].picture);
+        for (int id = 0; id < NUMCONTROLS; ++id) {
+            control(h, id)->sheet = &buttons->sprite;
+        }
+    }
 
     /* in_text 79, above Build: the control last under the pointer, until
      * the pointer moves, else what the selected building is doing. */
@@ -603,7 +627,7 @@ static void refresh(menu_t *menu) {
 
 /* The font draws through PALETTE.RMP's (intensity*8+remap) maps, like
  * MAINBUT, and its colours are matched into the level's palette. */
-static bool load_font(dc_hud_t *h, const char *data_root) {
+static bool load_font(dc_hud_t *h, const char *data_root)                                                          {
     blob_t rmp;
     if (!HU_LoadFont(data_root, &h->font) ||
         !W_ReadFile(M_va("%s/PALETTE.RMP", data_root), &rmp)) return false;
@@ -615,29 +639,16 @@ static bool load_font(dc_hud_t *h, const char *data_root) {
     W_FreeFile(&rmp);
     if (!maps) return false;
     free(h->font.sprite.palette_maps);
-    h->font.sprite.palette_maps = maps;
+    h->font.sprite.palette_maps      = maps;
     h->font.sprite.palette_map_count = 256;
-    h->font.own_palette = true;
-    // inactive segments in the localized MFONTO7 digits use the cyan ramp
-    enum { SEGMENT_OFF = 142, SEGMENT_DIM = 143 };
-    for (int digit = '0'; digit <= '9'; ++digit) {
-        int frame = h->font.glyph_index[digit];
-        if (frame < 0) {
-            continue;
-        }
-        irect_t  r      = h->font.sprite.cells[frame].rect;
-        uint8_t *pixels = h->font.sprite.lumps[frame].indices;
-        for (int i = 0; i < r.w * r.h; ++i) {
-            if (pixels[i] == SEGMENT_OFF) {
-                pixels[i] = SEGMENT_DIM;
-            }
-        }
-    }
+    h->font.own_palette              = true;
+    clear_unlit_segments(&h->font.sprite, h->font.glyph_index['0']);
     return true;
 }
 
-static bool load_script(dc_hud_t *h, const char *data_root) {
+static bool load_script(dc_hud_t *h, const char *data_root)                                                        {
     char path[1024], line[512];
+    h->fields[FIELD_MONEY].picture = -1;
     M_PathJoin(path, sizeof(path), data_root, "INTRFACE/MAINE");
     FILE *file = fopen(DC_AssetPath(path), "r");
     if (!file) return false;
@@ -707,13 +718,13 @@ static bool load_script(dc_hud_t *h, const char *data_root) {
         }
         menuitem_t *item = control(h, id);
         *item = (menuitem_t){
-            .kind = picture || text ? MI_STATIC : check ? MI_CHECK : MI_BUTTON,
-            .id = id,
-            .rect = rect,
-            .anchor = anchor_at(rect),
+            .kind    = picture || text ? MI_STATIC : check ? MI_CHECK : MI_BUTTON,
+            .id      = id,
+            .rect    = rect,
+            .anchor  = anchor_at(rect),
             .routine = count ? purchase : command,
-            .font = &h->font,
-            .ink = text ? 0 : 0xffe7c25eu,
+            .font    = &h->font,
+            .ink     = text ? 0 : count ? 0xffffffffu : 0xffe7c25eu,
             .tooltip = description >= 0 && description < NUMCONTROLS ? h->labels[description] : NULL,
         };
         frames[id].normal = text ? -1 : normal;

@@ -11121,3 +11121,13 @@ occluding the rear releases. The other three units' images matched the
 previous render byte for byte. Run test_production_queue_end for the
 gate order, test_skirmish for the independent healing layer and
 test_production_release_times for the native durations.
+
+### Unlit HUD segments (2026-12-22)
+
+**Confirmed on RU and EN.** The previous 142 to 143 substitution left
+a faint outline in MFONTO7. Both shades also produce the checkerboard
+behind the large MAINBUT resource digits. Clear only these two indices
+in the ten small glyphs and the ten pictures beginning at the scount
+75 base (104 in both MAINE files). Keep shades 138 through 141 and
+the real zero glyph. Use the full font color for purchase quantities.
+This is a contrast preference. Run test_hud to check both digit sets.
