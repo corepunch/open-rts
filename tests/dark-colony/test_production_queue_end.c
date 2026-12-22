@@ -46,7 +46,10 @@ static void crowded_gate(int button) {
             const mobj_t *unit = objects.items[i];
             if (unit->production && unit->production->product_type == product->product_type && !start && !count) {
                 int sprite, frame;
-                if (DC_OverlayFrame(unit, &sprite, &frame)) {
+                int order = DC_OverlayFrame(unit, &sprite, &frame);
+                if (order != DC_OVERLAY_NONE) {
+                    bool rear = button == DC_UI_REAPER || button == DC_UI_BARRAGER;
+                    assert(order == (rear ? DC_OVERLAY_REAR : DC_OVERLAY_FRONT));
                     if (first < 0) {
                         first = frame;
                     }

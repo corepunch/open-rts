@@ -285,16 +285,20 @@ void                  DC_HealEffect(const mobj_t *target, unsigned healer)      
     }
 }
 
-bool                  DC_OverlayFrame(const mobj_t *unit, int *sprite, int *frame)               {
+int                   DC_OverlayFrame(const mobj_t *unit, int *sprite, int *frame)               {
     if (!level.animations || unit->hp <= 0) {
-        return false;
+        return DC_OVERLAY_NONE;
     }
     const production_t *q = unit->production;
     if (q && q->product_class == RTS_PRODUCT_UNIT && q->release_active && q->actor_id != MT_TROOPER && (unsigned)q->product_type < GAMESTAT_UNIT_COUNT) {
         strip_t strip = level.animations->types[q->product_type].release;
         *sprite = strip.sprite;
         *frame  = effect_frame(strip, (q->time_ms - q->time_left_ms) / WORLD_CLOCK_MS);
-        return *frame >= 0;
+        if (*frame < 0) {
+            return DC_OVERLAY_NONE;
+        }
+        // map Y increases toward the back. Use the same gate as the spawned unit.
+        return q->cell.y > fixed_floor_int(unit->core.position.y) ? DC_OVERLAY_REAR : DC_OVERLAY_FRONT;
     }
     if (unit->special.slot < MAX_OBJECTS) {
         const effect_t *fx = &level.animations->healing[unit->special.slot];
@@ -302,10 +306,10 @@ bool                  DC_OverlayFrame(const mobj_t *unit, int *sprite, int *fram
             int turn = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
             *sprite = fx->strip.sprite;
             *frame  = effect_frame(fx->strip, turn - fx->start);
-            return *frame >= 0;
+            return *frame >= 0 ? DC_OVERLAY_FRONT : DC_OVERLAY_NONE;
         }
     }
-    return false;
+    return DC_OVERLAY_NONE;
 }
 
 static const strip_t *direction(const mobj_t *unit, const poses_t *poses)                        {

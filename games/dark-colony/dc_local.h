@@ -19,6 +19,8 @@ enum { DC_ANIM_LOOP, DC_ANIM_ONCE, DC_ANIM_OFF, DC_ANIM_HOLD };
 
 enum { DC_GROUP_EFFECT, DC_GROUP_STAND, DC_GROUP_MOVE, DC_GROUP_ATTACK, DC_GROUP_DEATH, DC_GROUP_DEPLOY, DC_GROUP_BUILD };
 
+enum { DC_OVERLAY_NONE, DC_OVERLAY_REAR, DC_OVERLAY_FRONT };
+
 enum { DC_LAUNCH_POINTS = 8 };
 
 typedef struct {
@@ -44,7 +46,7 @@ void     DC_Inspect(const mobj_t *unit);
 void     DC_PointAt(const app_t *app, mobj_t *const *units, int count, const spritecache_t *cache);
 bool     DC_Highlighted(const mobj_t *unit);
 void     DC_HealEffect(const mobj_t *target, unsigned healer);
-bool     DC_OverlayFrame(const mobj_t *unit, int *sprite, int *frame);
+int      DC_OverlayFrame(const mobj_t *unit, int *sprite, int *frame);
 
 enum { DC_HISTORY_SIZE = 16, DC_READ = 255, DC_BLINK = 1 };
 
