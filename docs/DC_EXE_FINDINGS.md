@@ -11103,3 +11103,21 @@ In the previous J2PLAY07 probe the idle animation overwrote Maktor and
 LunaTek with a single pose. Reset that channel before dispatching the
 effect. The comparisons verify frame ranges and timing. Exact retail
 framebuffer equivalence has not been measured.
+
+### Production depth at the rear gate (2026-12-22)
+
+**Confirmed port behavior.** With the J2PLAY07 city at (11,71) and the
+upgraded factory at (12,73), the Reaper, Barrager and Firestorm use
+(13,74). Their first frames covered the factory wall. The Osprey and
+Medi-craft leave from (6,70). The Exploiter leaves at (7,71) beside
+the center at (9,71). The map's larger Y coordinates project farther
+back. Use the reserved cell to composite the rear release before the
+producer. Keep the FIN origin and its existing frame clock.
+
+The original command submission order at 0x43678e alone does not
+establish final pixel order. This change follows the reported visual
+behavior. Four sampled poses per unit and language showed the factory
+occluding the rear releases. The other three units' images matched the
+previous render byte for byte. Run test_production_queue_end for the
+gate order, test_skirmish for the independent healing layer and
+test_production_release_times for the native durations.

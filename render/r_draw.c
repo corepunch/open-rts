@@ -1188,35 +1188,38 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
         irect_t shadow_dst = { dst.x, dst.y, shadow_rect.w, shadow_rect.h };
         R_DrawSprite(shadow, shadow_frame, -1, NULL, &shadow_dst, 0, 16);
     }
-    int logical_frame = game_info && game_info->states && game_info->state_count > 0 ?
-        u->core.frame : 0;
-    angle_t angle    = game_info && game_info->draw_angle ? game_info->draw_angle(u) : u->core.angle;
-    int     rotation = sprite_rotation_for_frame(sprite, logical_frame, angle);
-    const spriteframe_t *spriteframe = rotation >= 0 ?
-        &sprite->spritedef.spriteframes[logical_frame] : NULL;
-    const spritelayer_t *parts = spriteframe ?
-        spriteframe->directions[rotation].layers : NULL;
+    int                  logical_frame = game_info && game_info->states && game_info->state_count > 0 ? u->core.frame : 0;
+    angle_t              angle         = game_info && game_info->draw_angle ? game_info->draw_angle(u) : u->core.angle;
+    int                  rotation      = sprite_rotation_for_frame(sprite, logical_frame, angle);
+    const spriteframe_t *spriteframe   = rotation >= 0 ? &sprite->spritedef.spriteframes[logical_frame] : NULL;
+    const spritelayer_t *parts         = spriteframe ? spriteframe->directions[rotation].layers : NULL;
+    ivec2_t              ground        = {(int)floorf(sx + 0.5f) + u->core.render_offset.x, (int)floorf(sy + 0.5f) + L_ScreenDY(u->core.render_offset.y)};
+#ifdef RTS_MODULE_DARK_COLONY
+    int                  sheet, row;
+    int                  order = DC_OverlayFrame(u, &sheet, &row);
+    const spritesheet_t *fx    = order != DC_OVERLAY_NONE ? R_StateSprite(cache, game_info, sheet, NULL) : NULL;
+    const spritelayer_t *extra = NULL;
+    if (fx && row < fx->spritedef.numframes - fx->numlumps) {
+        const spriteframe_t *overlay = &fx->spritedef.spriteframes[fx->numlumps + row];
+        if (overlay->directions) {
+            extra = overlay->directions[0].layers;
+        }
+    }
+    if (extra && order == DC_OVERLAY_REAR) {
+        draw_sprite_layers(app, u, fx, extra, ground, cache, game_info);
+    }
+#endif
     if (parts) {
-        ivec2_t ground = {(int)floorf(sx + 0.5f) + u->core.render_offset.x,
-                          (int)floorf(sy + 0.5f) + L_ScreenDY(u->core.render_offset.y)};
         draw_sprite_layers(app, u, sprite, parts, layer_origin(game_info, dst, ground), cache, game_info);
     } else {
         uint32_t flip = (render_flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
-        if (!R_RenderIndexedBlend(app, sprite, frame, dst, render_flags, 0))
-            R_DrawSprite(sprite, frame, mobj_remap(u, game_info), NULL, &dst,
-                         flip, u->core.render_intensity);
+        if (!R_RenderIndexedBlend(app, sprite, frame, dst, render_flags, 0)) {
+            R_DrawSprite(sprite, frame, mobj_remap(u, game_info), NULL, &dst, flip, u->core.render_intensity);
+        }
     }
 #ifdef RTS_MODULE_DARK_COLONY
-    int sheet, row;
-    if (DC_OverlayFrame(u, &sheet, &row)) {
-        const spritesheet_t *fx = R_StateSprite(cache, game_info, sheet, NULL);
-        if (fx && row < fx->spritedef.numframes - fx->numlumps) {
-            const spriteframe_t *overlay = &fx->spritedef.spriteframes[fx->numlumps + row];
-            if (overlay->directions && overlay->directions[0].layers) {
-                ivec2_t ground = {(int)floorf(sx + 0.5f) + u->core.render_offset.x, (int)floorf(sy + 0.5f) + L_ScreenDY(u->core.render_offset.y)};
-                draw_sprite_layers(app, u, fx, overlay->directions[0].layers, ground, cache, game_info);
-            }
-        }
+    if (extra && order == DC_OVERLAY_FRONT) {
+        draw_sprite_layers(app, u, fx, extra, ground, cache, game_info);
     }
 #endif
     /* Only the unit's own living pictures, its spawn state's sheet, carry

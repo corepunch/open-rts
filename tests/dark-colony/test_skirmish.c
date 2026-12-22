@@ -231,11 +231,11 @@ static void economy(RtsGameModel *model)        {
     for (int i = 0; i < 2; ++i) {
         int sprite, frame;
         DC_HealEffect(excavator, i ? DC_TYPE_ZISP : DC_TYPE_MEDI_CRAFT);
-        assert(DC_OverlayFrame(excavator, &sprite, &frame) && sprite == SPR_GLOT && frame == 18 * i);
+        assert(DC_OverlayFrame(excavator, &sprite, &frame) == DC_OVERLAY_FRONT && sprite == SPR_GLOT && frame == 18 * i);
         leveltime += 20;
-        assert(DC_OverlayFrame(excavator, &sprite, &frame) && frame > 18 * i);
+        assert(DC_OverlayFrame(excavator, &sprite, &frame) == DC_OVERLAY_FRONT && frame > 18 * i);
         leveltime += 60;
-        assert(!DC_OverlayFrame(excavator, &sprite, &frame));
+        assert(DC_OverlayFrame(excavator, &sprite, &frame) == DC_OVERLAY_NONE);
     }
     for (int i = 0; i < 4; ++i) {
         ivec2_t cell = ivec2_add(origin, (ivec2_t){i / 3 - 1, i % 3 - 1});
