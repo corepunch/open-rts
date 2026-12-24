@@ -21,6 +21,7 @@ struct movie_s {
     size_t queued;
     unsigned volume;
     uint64_t start;
+    bool started;
     unsigned tick;
     uint8_t pixels[];
 };
@@ -154,8 +155,9 @@ static int wait_for_tick(movie_t *movie) {
             }
         }
         const uint64_t now = I_GetTicks64() * 1000;
-        if (!movie->start || now > movie->start + offset + 250000) {
+        if (!movie->started || now > movie->start + offset + 250000) {
             movie->start = now - offset;
+            movie->started = true;
         }
         if (now >= movie->start + offset) {
             return 0;

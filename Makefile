@@ -222,6 +222,12 @@ ifeq ($(RTS_MOVIES)$(filter 1,$(RTS_MOVIES_FFMPEG)),1)
 dc-compare: $(BUILD_DIR)/dc-compare
 $(BUILD_DIR)/dc-compare: tools/dc_compare.c $(BUILD_DIR)/lib/libopen-rts-dark-colony.a
 	$(CC) $(CPPFLAGS) -DRTS_EMBEDDED -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS) -Igames/dark-colony $(CFLAGS) $(SDL_CFLAGS) $^ $(or $(SDL_LIBS),$(shell $(PKG_CONFIG) --libs sdl2)) $(DC_MOVIE_LIBS) -lm -o $@
+EMBED_MOVIE_TEST_SOURCES := $(sort $(shell find tests/embedded/movie -name '*.c'))
+.PHONY: test-embedded-movie
+test-embedded-movie: $(BUILD_DIR)/test-embedded-movie
+	$<
+$(BUILD_DIR)/test-embedded-movie: $(EMBED_MOVIE_TEST_SOURCES) $(BUILD_DIR)/lib/libopen-rts-dark-colony.a
+	$(CC) $(CPPFLAGS) -DRTS_EMBEDDED -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS) -Igames/dark-colony -Iinterface $(CFLAGS) $(SDL_CFLAGS) $^ $(or $(SDL_LIBS),$(shell $(PKG_CONFIG) --libs sdl2)) $(DC_MOVIE_LIBS) -lm -o $@
 endif
 help:
 	@echo "make PLATFORM=embedded [$(EMBED_GAMES)]"
