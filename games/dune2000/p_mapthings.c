@@ -54,6 +54,11 @@ static d2k_placement_t decode_placement(unsigned special, const level_t *map,
             building = true;
             placement.side = (special >> 7) & 7;
             index = special & 127;
+            /* Extended maps reuse the primary/no-harvester bits for a
+             * turret's cardinal facing. */
+            if (index < D2K_BUILDING_TYPES &&
+                (actor_types[D2K_UNIT_TYPES + index].traits & MF_TURRET))
+                placement.facing = ((special >> 10) & 3) * 2;
         } else return placement;
     } else {
         if (special <= D2K_SPECIAL_THICK_SPICE || special == D2K_SPECIAL_START ||

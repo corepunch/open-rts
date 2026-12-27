@@ -130,6 +130,20 @@ The [data guide](D2K_DATA.md) lists representative checks.
   building corner plus its +134 art height. The renderer composes those
   layers into indexed sheets. Imported barrels turn with their hull.
   The native sandworm template has art ID −1 and starts without body art.
+- **Confirmed in data and OpenD2K.** Building rows 23–25 and 29–31
+  have body/barrel art IDs 10/11 and 12/13 at +20/+24. Their normal
+  body frames are 3124 and 3222. The barrel starts at 3157 or 3255,
+  plus the facing byte from the 32-entry table at +100. The base stays
+  at the corner plus art height. Both upper layers use the signed shift
+  at +96/+97, which is (−8, 0) in all six rows. This follows the pinned
+  OpenD2K `src/formats/templates.cpp` and `MapRenderer::drawBuilding`
+  in `src/render/map_renderer.cpp`. The previous importer skipped the
+  barrel and its shift for every building.
+- **Extended maps only.** OpenD2K `World::spawnMapObjects` in
+  `src/game/spawn.cpp` uses bits 10–11 of explicit turret placements
+  for north, east, south and west. The same bits have different meanings
+  on other buildings. This is a community format rule. No retail
+  executable behavior is inferred from it.
 - **Confirmed in data.** The 128 RGB555 shades in `COLOURS.BIN` match
   VGA palette entries 128–255 when the palette is converted to 5-bit
   channels. The port maps pixel indices 240–255 to the matching
@@ -139,6 +153,9 @@ The [data guide](D2K_DATA.md) lists representative checks.
   `Data/Bin/PALETTE.BIN`.
 
 `make test-dune2000` checks both first campaign sides, 14 placements per
-map, keyboard launch, sprite ramps, movement, and blocking removal.
+map, keyboard launch, sprite ramps, movement, and blocking removal. Its
+two-cell turret fixture checks both barrel sets, all 32 rotations per
+sheet, and cardinal frame bounds and anchors. For example, the medium
+turret spans x = 1 through 36 facing east and −5 through 31 facing west.
 All 79 local MAP files also passed headless terrain, placement, and
 sprite initialization.

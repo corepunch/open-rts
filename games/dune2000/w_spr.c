@@ -14,6 +14,10 @@ typedef struct {
     int width, height, x, y;
 } d2k_image_t;
 
+typedef struct {
+    int first, directions;
+} d2k_art_t;
+
 static bool image_index(const blob_t *data, d2k_image_t **images, int *count) {
     size_t at = 0;
     int used = 0, capacity = 0;
@@ -53,8 +57,8 @@ static bool image_index(const blob_t *data, d2k_image_t **images, int *count) {
     return true;
 }
 
-static bool art_starts(const blob_t *templates, int unit[MAX_UNIT_ART],
-                       int building[MAX_BUILDING_ART], int *units, int *buildings) {
+static bool art_starts(const blob_t *templates, d2k_art_t unit[MAX_UNIT_ART],
+                       d2k_art_t building[MAX_BUILDING_ART], int *units, int *buildings) {
     if (templates->size < D2K_TEMPLATES_BYTES) return false;
     const uint8_t *p = templates->bytes;
     *units = read_i32_le(p + UNIT_ART_COUNT);
@@ -66,22 +70,25 @@ static bool art_starts(const blob_t *templates, int unit[MAX_UNIT_ART],
         int frames = read_i32_le(p + UNIT_ANIMS + i * 4);
         int dirs = read_i32_le(p + UNIT_DIRS + i * 4);
         if (frames < 0 || frames > 256 || dirs < 0 || dirs > 256) return false;
-        unit[i] = index;
+        unit[i] = (d2k_art_t){index, dirs};
         index += frames * dirs;
     }
     for (int i = 0; i < *buildings; ++i) {
         int dirs = read_i32_le(p + BUILDING_DIRS + i * 4);
         if (dirs < 0 || dirs > 256) return false;
-        building[i] = index;
+        /* The base precedes the normal and damaged building frames. */
+        building[i] = (d2k_art_t){index + 1, dirs};
         index += dirs * 2 + 1;
     }
     return true;
 }
 
 static bool load_sprite(spritesheet_t *out, const blob_t *data, const d2k_image_t *images,
-                        int image_count, const uint32_t palette[256], int first,
-                        const uint8_t *directions, int direction_count, int base,
-                        int barrel, int barrel_dirs, int art_height) {
+                        int image_count, const uint32_t palette[256], const uint8_t *record,
+                        bool is_unit, d2k_art_t body, d2k_art_t barrel) {
+    bool turret = !is_unit && barrel.directions;
+    const uint8_t *directions = is_unit ? record + 60 : turret ? record + 100 : NULL;
+    int art_height = is_unit ? 0 : record[134];
     int rotations = directions ? 32 : 1;
     if (!R_AllocSpriteCells(out, rotations)) return false;
     out->indexed = true;
@@ -101,23 +108,30 @@ static bool load_sprite(spritesheet_t *out, const blob_t *data, const d2k_image_
     for (int r = 0; r < rotations; ++r) {
         /* The native lookup is clockwise from north; engine rotations are counterclockwise. */
         int direction = directions ? directions[(32 - r) & 31] : 0;
-        int at = first + direction;
-        if (direction >= direction_count || at < 0 || at >= image_count) goto fail;
-        const d2k_image_t *image = &images[at];
-        const d2k_image_t *under = base >= 0 && base < image_count ? &images[base] : NULL;
-        const d2k_image_t *over = barrel >= 0 && direction < barrel_dirs && barrel + direction < image_count ?
-            &images[barrel + direction] : NULL;
-        if ((!image->offset || !image->width || !image->height) && under && under->offset) {
-            image = under;
-            under = NULL;
+        int frame = is_unit ? direction : 0;
+        if (frame >= body.directions || body.first + frame >= image_count) goto fail;
+        d2k_image_t layers[3] = {0};
+        if (!is_unit) layers[0] = images[body.first - 1];
+        layers[1] = images[body.first + frame];
+        if (!layers[0].offset && !layers[1].offset) goto fail;
+        if (barrel.directions) {
+            if (direction >= barrel.directions || barrel.first + direction >= image_count) goto fail;
+            layers[2] = images[barrel.first + direction];
         }
-        if (!image->offset || !image->width || !image->height) goto fail;
+        /* The signed exit point shifts the turret body and barrel together.
+         * Its foundation remains anchored to the building corner. */
+        if (turret) {
+            for (int i = 1; i <= 2; ++i) {
+                layers[i].x -= (int8_t)record[96];
+                layers[i].y -= (int8_t)record[97];
+            }
+        }
+        const d2k_image_t *image = layers[1].offset ? &layers[1] : &layers[0];
         int left = -image->x, top = -image->y;
         int right = left + image->width, bottom = top + image->height;
-        const d2k_image_t *layers[] = {under, image, over};
         for (size_t layer = 0; layer < sizeof(layers) / sizeof(*layers); ++layer) {
-            const d2k_image_t *src = layers[layer];
-            if (!src || !src->offset) continue;
+            const d2k_image_t *src = &layers[layer];
+            if (!src->offset) continue;
             if (-src->x < left) left = -src->x;
             if (-src->y < top) top = -src->y;
             if (-src->x + src->width > right) right = -src->x + src->width;
@@ -128,8 +142,8 @@ static bool load_sprite(spritesheet_t *out, const blob_t *data, const d2k_image_
         if (!indices) goto fail;
         out->lumps[r].indices = indices;
         for (size_t layer = 0; layer < sizeof(layers) / sizeof(*layers); ++layer) {
-            const d2k_image_t *src = layers[layer];
-            if (!src || !src->offset) continue;
+            const d2k_image_t *src = &layers[layer];
+            if (!src->offset) continue;
             for (int y = 0; y < src->height; ++y) for (int x = 0; x < src->width; ++x) {
                 uint8_t pixel = data->bytes[src->offset + (size_t)y * src->width + x];
                 if (pixel) indices[(size_t)(y - src->y - top) * width + x - src->x - left] = pixel;
@@ -153,7 +167,8 @@ bool R_InitSprites(const char *root, const level_t *map,
     if (!count) return R_BindSprites(cache, &game_info);
     blob_t templates = { 0 }, data = { 0 };
     d2k_image_t *images = NULL;
-    int image_count = 0, unit[MAX_UNIT_ART], building[MAX_BUILDING_ART], units, buildings;
+    int image_count = 0, units, buildings;
+    d2k_art_t unit[MAX_UNIT_ART], building[MAX_BUILDING_ART];
     uint32_t palette[256];
     bool ok = D2K_ReadAsset(root, "Data/Bin/Templates.bin", &templates) &&
               D2K_ReadAsset(root, "Data/DATA.R8", &data) &&
@@ -174,22 +189,19 @@ bool R_InitSprites(const char *root, const level_t *map,
         if (!is_unit && index >= D2K_BUILDING_TYPES) continue;
         const uint8_t *record = templates.bytes + (is_unit ? index * D2K_UNIT_RECORD_BYTES :
             D2K_BUILDINGS_OFFSET + index * D2K_BUILDING_RECORD_BYTES);
-        int art = read_i32_le(record + 20);
-        if (art < 0 || art >= (is_unit ? units : buildings)) {
-            fprintf(stderr, "Dune 2000: invalid art %d for %s\n", art, actor->name);
+        const d2k_art_t *arts = is_unit ? unit : building;
+        int art_count = is_unit ? units : buildings;
+        int art = read_i32_le(record + 20), barrel_art = read_i32_le(record + 24);
+        if (art < 0 || art >= art_count || barrel_art < -1 || barrel_art >= art_count) {
+            fprintf(stderr, "Dune 2000: invalid art %d/%d for %s\n", art, barrel_art, actor->name);
             ok = false;
             continue;
         }
-        int first = is_unit ? unit[art] : building[art] + 1;
-        int dirs = is_unit ? read_i32_le(templates.bytes + UNIT_DIRS + art * 4) : 1;
-        int barrel_art = is_unit ? read_i32_le(record + 24) : -1;
-        int barrel = barrel_art >= 0 && barrel_art < units ? unit[barrel_art] : -1;
-        int barrel_dirs = barrel >= 0 ? read_i32_le(templates.bytes + UNIT_DIRS + barrel_art * 4) : 0;
+        d2k_art_t barrel = barrel_art < 0 ? (d2k_art_t){0} : arts[barrel_art];
         cachedsprite_t *slot = &cache->entries[cache->count];
         memset(slot, 0, sizeof(*slot));
-        if (!load_sprite(&slot->sprite, &data, images, image_count, palette, first,
-                         is_unit ? record + 60 : NULL, dirs, is_unit ? -1 : building[art],
-                         barrel, barrel_dirs, is_unit ? 0 : record[134])) {
+        if (!load_sprite(&slot->sprite, &data, images, image_count, palette, record,
+                         is_unit, arts[art], barrel)) {
             fprintf(stderr, "Dune 2000: cannot load sprite for template %d\n", type - 1);
             ok = false;
             continue;

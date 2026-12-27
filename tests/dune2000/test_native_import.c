@@ -1,5 +1,6 @@
 #include "engine.h"
 #include <assert.h>
+#include <stdlib.h>
 #include <strings.h>
 
 static void enter(app_t *app) {
@@ -74,10 +75,54 @@ static void check_campaign(void) {
     P_FreeLevel(&level);
 }
 
+static void check_turrets(void) {
+    /* Two explicit building placements, medium turret facing east and large
+     * turret facing south. Use the installed mission and native art tables. */
+    static const uint8_t grid[] = {
+        2, 0, 1, 0,
+        0, 0, 23, 0x24,
+        0, 0, 29, 0x28,
+    };
+    P_InitThinkers();
+    level.width = 2;
+    level.height = 1;
+    strcpy(level.map_path, g_game_default_map);
+    level.native_data = malloc(sizeof(grid));
+    assert(level.native_data);
+    memcpy(level.native_data, grid, sizeof(grid));
+    level.destroy_native_data = free;
+    assert(G_LoadLevelData(g_game_default_root, &level));
+    assert(P_InitSight());
+    assert(P_LoadThings(level.map_path) == 2);
+    mobjlist_t objects = P_ListMobjs();
+    static spritecache_t cache;
+    assert(R_InitSprites(g_game_default_root, &level, objects.items, objects.count, &cache));
+    assert(objects.count == 2);
+    for (int i = 0; i < objects.count; ++i) {
+        const mobj_t *actor = objects.items[i];
+        const spritesheet_t *sprite = R_CacheLookup(&cache, actor->info->sprite_name);
+        assert(sprite && sprite->numlumps == 32);
+        if (actor->type_id == 54) {
+            assert(actor->core.angle == 0);
+            assert(sprite->cells[0].rect.h == 44 && sprite->cells[0].ground_point.y == 14);
+            assert(sprite->cells[24].rect.w == 36 && sprite->cells[24].ground_point.x == -1);
+            assert(sprite->cells[8].rect.w == 37 && sprite->cells[8].ground_point.x == 5);
+        } else {
+            assert(actor->type_id == 60 && actor->core.angle == ANG270);
+            assert(sprite->cells[0].rect.h == 39 && sprite->cells[0].ground_point.y == 9);
+            assert(sprite->cells[16].rect.h == 44 && sprite->cells[16].ground_point.y == 14);
+        }
+    }
+    R_FreeSpriteCache(&cache);
+    P_FreeMobjList(&objects);
+    P_FreeLevel(&level);
+}
+
 int main(void) {
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
     check_menu();
     check_campaign();
+    check_turrets();
     SDL_Quit();
     puts("Dune 2000 native menu, placement, sprites, and movement passed");
     return 0;
