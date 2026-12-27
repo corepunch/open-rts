@@ -1157,6 +1157,7 @@ void W2_ShowResult(bool victory) {
     int race = button_race = side();
     w2_mission_t *mission = level.mission;
     if (mission) { mission->done = true; mission->victory = victory; }
+    if (!front_app) return; /* A headless model has no menu or dialog archive. */
     if (netgame) { open_stats(victory); return; }
     if (!native_scene(s, victory ? 3057 : 3058, NULL, &art.panel[race][W2_PANEL_DIALOG], NULL)) return;
     for (int i = 1; i < s->menu.numitems; ++i) {
@@ -1613,6 +1614,7 @@ menu_t *G_ControlPanel(app_t *app, bool inlevel) {
 }
 
 void G_ShutdownMenus(void) {
+    front_app = NULL;
     w2_free_menu_art(&art);
     w2_strings_free();
 }
