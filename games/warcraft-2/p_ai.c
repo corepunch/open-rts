@@ -260,6 +260,28 @@ static int clump(const mobj_t *caster, mobj_t *const *units, int count, ivec2_t 
     return score;
 }
 
+/* Wargus SpellBlizzard scores Fireball positions by the net priority
+ * within five tiles of the target's footprint. Keep our area-spell rule
+ * that a friendly in the first blast vetoes the shot. */
+static int fireball_value(const mobj_t *caster, const mobj_t *target, mobj_t *const *units, int count) {
+    int score = stats(target)->priority;
+    ivec2_t at = cell_of(target);
+    int radius = w2_effects[W2_FX_FIREBALL].range - 1;
+    irect_t blast = {at.x - radius, at.y - radius, 2 * radius + 1, 2 * radius + 1};
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *other = units[i];
+        if (other == caster || other == target || !alive(other) || (other->traits & MF_NOBLOCKMAP) ||
+            W2_Distance(target, other) > 5) continue;
+        if (P_IsAlly(caster, other)) {
+            if (irect_intersects(blast, P_MobjCells(other))) return 0;
+            score -= stats(other)->priority;
+        } else if (enemy_of(caster, other) && P_VisibleTo(caster, other)) {
+            score += stats(other)->priority;
+        }
+    }
+    return score > 20 ? score : 0;
+}
+
 static bool flame_shielded(const mobj_t *unit) {
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *fx = (const mobj_t *)th;
@@ -303,17 +325,17 @@ static int worth(const mobj_t *caster, int spell, const mobj_t *target, mobj_t *
         int n = enemy ? clump(caster, units, count, cell_of(target)) : 0;
         return n >= 3 ? n : 0;
     }
-    case W2_SPELL_DEATH_COIL: return enemy && organic && warrior ? target->hp : 0;
-    case W2_SPELL_FIREBALL: return enemy && warrior ? s->priority : 0;
+    case W2_SPELL_DEATH_COIL: return enemy && organic ? target->hp : 0;
+    case W2_SPELL_FIREBALL: return enemy ? fireball_value(caster, target, units, count) : 0;
     default: return 0;
     }
 }
 
 static bool cast_best(mobj_t *caster, mobj_t *const *units, int count) {
     static const w2_spell_id_t order[] = {
-        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY, W2_SPELL_DEATH_COIL,
+        W2_SPELL_HEAL, W2_SPELL_EXORCISM, W2_SPELL_BLIZZARD, W2_SPELL_DECAY,
         W2_SPELL_POLYMORPH, W2_SPELL_BLOODLUST, W2_SPELL_HASTE, W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD,
-        W2_SPELL_WHIRLWIND, W2_SPELL_FIREBALL,
+        W2_SPELL_WHIRLWIND, W2_SPELL_DEATH_COIL, W2_SPELL_FIREBALL,
     };
     bool battle = false;
     for (int i = 0; i < count && !battle; ++i)
@@ -322,8 +344,9 @@ static bool cast_best(mobj_t *caster, mobj_t *const *units, int count) {
     for (size_t k = 0; k < sizeof(order) / sizeof(*order); ++k) {
         w2_spell_id_t spell = order[k];
         if (!W2_CanCast(caster, spell) || caster->w2.mana < w2_spells[spell].mana) continue;
-        /* Healing waits for no battle; the rest are battle spells. */
-        if (!battle && spell != W2_SPELL_HEAL) continue;
+        /* The two basic offensive spells need an opponent, not a battle. */
+        if (!battle && spell != W2_SPELL_HEAL && spell != W2_SPELL_FIREBALL && spell != W2_SPELL_DEATH_COIL)
+            continue;
         mobj_t *best = NULL;
         int best_worth = 0, range = w2_spells[spell].range;
         for (int i = 0; i < count; ++i) {

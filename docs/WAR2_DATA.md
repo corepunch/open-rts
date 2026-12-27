@@ -345,6 +345,21 @@ These are engine choices, not traced `WAR2.EXE` behavior.
   sites found by spiral search around the hall with a free ring of cells,
   and workers sent gold-first with every third on lumber to the deposit
   nearest their depot. Workers never join defense rallies or attack waves.
+- The computer can aim Fireball and Death Coil without a nearby armed
+  opponent. In pinned [Wargus](../REFERENCES.md#blizzard-completeness-recheck-2026-10-11)
+  `scripts/spells.lua`, Fireball uses `SpellBlizzard` and Death Coil uses
+  `SpellDeathCoil`. Fireball sums the target priority and nearby enemy
+  priorities, subtracts allied priorities and requires a score above 20.
+  Stratagus `CclGetUnitsAroundUnit` and `SelectAroundUnit` expand the
+  target footprint by five tiles for this calculation. Death Coil prefers
+  the organic opponent with the most current HP. Both spells target a
+  position. The local AI scores visible enemies and rejects Fireball
+  when its first impact would hit a friend. The five-tile scoring area
+  is wider than that blast. Later bounces can still endanger allies.
+  Local spell order favors researched abilities such as Haste and
+  Whirlwind over Death Coil. These policies have no retail timing claim.
+  `tests/warcraft-2/test_ai.c` exercises the score threshold, allied
+  penalty, initial blast, organic target choice and competing spells.
 - Patrol, stand ground, and repair set a status line and do not issue an
   order. Save, load, and options are not stored.
 - The advanced build page is shown only when the player owns a lumber mill

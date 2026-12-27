@@ -173,7 +173,7 @@ static int mage(void) {
     caster->w2.mana = 255;
     mobj_t *friend = spawn(MT_FOOTMAN, 13, 10, 1);
     tactics(1);
-    CHECK(caster->w2.cast.spell != W2_SPELL_BLIZZARD); /* A friend in the clump. */
+    CHECK(!caster->w2.cast.spell); /* A friend in range of both Blizzard and Fireball. */
     P_RemoveMobj(friend);
     tick(1);
     tactics(1);
@@ -209,6 +209,35 @@ static int mage(void) {
     caster->w2.mana = 100;
     tactics(1);
     CHECK(caster->w2.cast.spell != W2_SPELL_FLAME_SHIELD); /* Shielded already. */
+    return 0;
+}
+
+/* Wargus SpellBlizzard requires net priority above 20. A farm scores 20
+ * and two nearby farms score 40. Neither building can start a battle. */
+static int basic_spells(void) {
+    field(32);
+    mobj_t *caster = spawn(MT_MAGE, 4, 10, 1);
+    mobj_t *farm = spawn(MT_FARM, 10, 9, 0);
+    caster->w2.mana = 255;
+    tactics(1);
+    CHECK(!caster->w2.cast.spell);
+    spawn(MT_FARM, 10, 13, 0);
+    mobj_t *friend = spawn(MT_FOOTMAN, 7, 12, 1);
+    tactics(1);
+    CHECK(!caster->w2.cast.spell);
+    P_RemoveMobj(friend);
+    tactics(1);
+    CHECK(caster->w2.cast.spell == W2_SPELL_FIREBALL && !caster->w2.cast.target);
+    CHECK(fixed2_equal(fixed3_xy(caster->w2.cast.position), fixed3_xy(farm->core.position)));
+
+    field(32);
+    caster = spawn(MT_DEATH_KNIGHT, 4, 10, 1);
+    caster->w2.mana = 255;
+    mobj_t *worker = spawn(MT_PEASANT, 13, 10, 0);
+    spawn(MT_FOOTMAN, 13, 12, 0)->hp = 1;
+    tactics(1);
+    CHECK(caster->w2.cast.spell == W2_SPELL_DEATH_COIL && !caster->w2.cast.target);
+    CHECK(fixed2_equal(fixed3_xy(caster->w2.cast.position), fixed3_xy(worker->core.position)));
     return 0;
 }
 
@@ -404,6 +433,7 @@ int main(void) {
     RTS_RUN(defenses());
     RTS_RUN(paladin());
     RTS_RUN(ogre_mage());
+    RTS_RUN(basic_spells());
     RTS_RUN(mage());
     RTS_RUN(death_knight());
     RTS_RUN(heroes());
