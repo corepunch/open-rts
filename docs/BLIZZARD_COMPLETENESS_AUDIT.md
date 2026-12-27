@@ -1,10 +1,13 @@
 # StarCraft and Warcraft II completeness audit — 2026-10-11
 
-Neither game is complete. Warcraft II has the broader working base-game
-mechanics, but only the first mission of each campaign has a victory objective.
-StarCraft has substantial three-race gameplay, but still lacks essential orders,
-several abilities, usable save/load, music and briefing audio, and full scenario semantics.
-Loading every unit graphic is not equivalent to implementing every unit.
+This is a historical audit with later annotations. See the
+[cross-game review](REFERENCE_IMPLEMENTATION_COVERAGE.md#cross-game-audit)
+for the subsequent Wargus, OpenBW and Stargus checks. Several gaps below
+have since closed. The Human and Orc objective tests now exercise missions
+2–14, the results tests check scores and ranks, and StarCraft has
+[save and research checks](SC_EXE_FINDINGS.md#chk-per-player-research-rules-2026-11-13)
+and [tile-based creep](SC_CONSTRUCTION_READINESS.md#creep-growth-and-recession-issue-99-item-3).
+Full campaign playthroughs and retail equivalence remain unverified.
 
 ## Scope and evidence
 
@@ -29,6 +32,10 @@ was run. Existing native fingerprints and evidence remain in
 The priority order is an implementation recommendation, not an original-game rule.
 
 ## Warcraft II
+
+This table describes the October audit. The campaign, score and ground
+attack entries predate `test_obj_human`, `test_orc_objectives`, `test_stats`
+and `test_ground_attack`.
 
 | Area | Current coverage | Remaining work and evidence |
 |---|---|---|
@@ -61,6 +68,9 @@ or authoritative format documentation establishes the layout. Wargus's
 cannot independently validate our decoder.
 
 ## StarCraft
+
+The October findings below include selected November follow-ups. For newer
+Larva, creep and placement findings see [construction readiness](SC_CONSTRUCTION_READINESS.md).
 
 | Area | Current coverage | Remaining work and evidence |
 |---|---|---|

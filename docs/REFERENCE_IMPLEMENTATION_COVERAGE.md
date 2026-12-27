@@ -1,4 +1,31 @@
-# Zod and Stargus implementation coverage
+# Reference implementation coverage
+
+## Cross-game audit
+
+This pass started at open-rts `ad693b09`. It checks selected behaviors
+against the [pinned projects](../REFERENCES.md) and exercises the local
+code paths with headless tests. A passing row establishes the behavior
+described here. It cannot establish full game or retail equivalence.
+
+| Reference | What the comparison found | Regression and remaining limit |
+|---|---|---|
+| Wargus `cde1a071` and Stratagus `3d87c93f` | [Warcraft II spell selection](WAR2_DATA.md) now considers enemy positions for Fireball and organic opponents for Death Coil. The previous fallback casts interfered with Blizzard and Haste. | `test_ai`, `test_ai_game` and `test_features` cover orders and gameplay. First-impact friendly-fire avoidance and spell precedence are local policies. |
+| OpenBW `4b046d5f` | [Larva order timing and hatching](SC_CONSTRUCTION_READINESS.md#larva-model-versus-openbw-issue-99-follow-up) now exclude nonparticipants from timer slots and check ground clearance before release. | `test_larva` and the `AI_SPORE` case in `test_ai` cover both regressions. Thinker ordering and grid collision still approximate OpenBW. |
+| Stargus `2a4d5460` | Its `src/Chk.cpp` checks the lengths of UPGR, PUPx, PTEC and PTEx and skips their payloads. Keep the [local research decoder](SC_EXE_FINDINGS.md#chk-per-player-research-rules-2026-11-13), which applies player overrides and revision rules. | `test_map` and `test_save` exercise the decoded state. Expanded upgrade rows 47–61 still lack definitions. |
+| OpenD2K `3442f926` | [Dune 2000 building art](D2K_EXE_FINDINGS.md#indexed-world-sprites) now uses the directional barrel and signed offset for all six turret templates. | `test_native_import` checks both turret sizes and the headless loader accepted all 79 local maps. Extended turret facing is a community map convention. |
+| Zod `5ccb43ab` | Factory rally orders carry over to produced squads. Leaving a cannon suppresses automatic re-entry until an explicit boarding order. The [Z comparison](#zod) describes where native findings take precedence. | `test_production`, `test_capture` and `test_detour` passed. APC crew identity across save and reload still needs a dedicated round trip. |
+| OpenKrush `76c634d0` | The KKnD Power Station matches the 4×3 reference footprint with a passable bottom row. Keep [placement separate from docking](KKND_EXE_FINDINGS.md#placement-footprints-2026-10-08). | `test_building_placement` covers placement, reservation and release. It does not validate DOS path blocking. |
+| OpenDR `98079a90` | [OpenDR supplies sequence metadata](DR_INFO_GEN.md). Dark Reign's [Sniper acquisition rule](DR_UNIT_BEHAVIORS.md) comes from native definitions and parser evidence. | `test_unit_traits` confirms that the Sniper can attack an explicit target and skips fallback acquisition. Retaliation semantics remain unverified. |
+
+The StarCraft [gathering and construction checks](SC_EXE_FINDINGS.md#repair-bounds-follow-flight-and-gathering-waits-2026-10-11)
+also distinguish the current OpenBW timers from the earlier Stargus waits.
+The Road War AI spent gas reserved for a Fleet Beacon before the Probe
+arrived. Accounting for pending construction restored Carrier production.
+The full `test_ai` run passed all three race matches and the Zerg–Protoss
+duel, including the Terran siege check. The effect of different base
+layouts on tank movement still needs an isolated test.
+
+## Earlier Zod and Stargus inventory
 
 Source inventory at open-rts `efa8ee2`, Zod `5ccb43ab76ee08c9f624906fb465dc3ba76a7a35`, and Stargus `2a4d54604949e4772f6638a8412c8ebd62444044`. This is a bounded module-level comparison, not a claim of retail or reference parity. The source groups below cover the reference gameplay and AI entry points identified in these trees; an **open** row identifies concrete remaining work, and **partial** means only the cited behavior is present. A reference's policy, constants, incomplete code, or TODO is not evidence of the original game. Existing verified native findings take priority over conflicting remake policies.
 
