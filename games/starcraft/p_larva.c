@@ -20,11 +20,11 @@
  * keeps its four larva spawn side values (sc.larva_side, OpenBW's
  * larva_spawn_side_values) that worker deliveries bias.
  *
- * Every 150 frames OpenBW restarts each unit's order timer from its place in
- * the unit list (update_units; the counter starts at 10, so frames 10, 160,
- * 310, ...). The thinker list stands in for that list. OpenBW's timer counts
- * down to its run at 0, and a hatchery's spawn — its secondary order, which
- * runs only once the main order has counted the timer down to 0 — fires one
+ * Every 150 frames OpenBW restarts each visible unit's order timer from its
+ * place in the visible-unit list (update_units; the counter starts at 10, so
+ * frames 10, 160, 310, ...). We approximate that order with the thinker list.
+ * OpenBW's timer counts down to its run at 0. A hatchery's secondary order
+ * runs only once the main order has counted the timer down to 0, so it fires one
  * frame later when the timer reads 1. The stored run phase counts up to its
  * run at 0 instead, so it restarts at (1 - v) for a hatchery and at (9 - v)
  * for a larva, whose order runs on the timer's 0 itself.
@@ -266,17 +266,14 @@ static void larva_frame(mobj_t *l) {
     l->sc.order.time = (l->sc.order.time & ~L_PHASE) | (phase + 1) % RUN_PERIOD;
 }
 
-/* update_units: every 150 frames each live unit's order timer restarts from
- * its place in the unit list, cycling 0 to 7. The thinker list stands in for
- * that list; the run phase stored here is the frame on which the unit runs
- * (0 to run now, counting up), so the timer's value v maps to (1 - v) for a
- * hatchery — its spawn fires when the timer reads 1 — and to (9 - v) for a
- * larva, whose order runs when the timer reads 0. */
+/* update_units cycles slots 0 to 7 over visible_units. Hidden units, map
+ * revealers and bullets belong to separate lists, independent of fog. */
 static void rephase(void) {
     int v = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         if (!live(th)) continue;
         mobj_t *mo = (mobj_t *)th;
+        if (!sc_unit(mo) || mo->type_id == MT_MAP_REVEALER || P_MobjIsHidden(mo)) continue;
         if (hatchery(mo->type_id)) {
             if (mo->sc.larva_ms != INT_MIN) {
                 int p = (1 - v) % RUN_PERIOD;

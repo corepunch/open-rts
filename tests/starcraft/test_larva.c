@@ -57,6 +57,27 @@ static mobj_t *hatchery(void) {
     return h;
 }
 
+/* The transport comes after the Hatchery. Boarding leaves slot 0 for
+ * the Hatchery, unloading gives it slot 1. Each frame also advances the
+ * newly assigned phase once, so the observed phases are 2 and 1. */
+static int rephase_slots(void) {
+    reset(SEED);
+    mobj_t *marine=spawn(MT_MARINE,FIXED2_LIT(10,10),0);
+    CHECK(marine&&spawn(MT_MAP_REVEALER,FIXED2_LIT(12,10),0));
+    sc_spawn_visual(marine->core.position,SC_PROJECTILE_STATE);
+    mobj_t *h=hatchery();
+    mobj_t *ship=spawn(MT_DROPSHIP,FIXED2_LIT(10,10),0);
+    CHECK(h&&ship&&sc_board(marine,ship));
+    until(10);
+    CHECK(marine->sc.flags&SC_LOADED);
+    CHECK(((h->sc.larva_ms>>6)&15)==2);
+    sc_unload_at(ship,fixed3_xy(ship->core.position));
+    until(160);
+    CHECK(!(marine->sc.flags&SC_LOADED));
+    CHECK(((h->sc.larva_ms>>6)&15)==1);
+    return 0;
+}
+
 static int cadence(void) {
     reset(SEED);
     mobj_t *h=hatchery();
@@ -130,6 +151,32 @@ static int position(void) {
     int lx=(int)(l->core.position.x/(FIXED_ONE/32)),ly=(int)(l->core.position.y/(FIXED_ONE/32));
     CHECK(lx==cx&&ly==cy+32+10);
     CHECK((l->sc.order.time>>4&3)==3);
+    return 0;
+}
+
+/* The native spawn point just below a Hatchery can still lie inside its
+ * blocked tile rectangle. The egg waits for an exit before the Drone rallies. */
+static int hatch_exit(void) {
+    reset(SEED);
+    mobj_t *h=hatchery();
+    CHECK(h);
+    until(1);
+    mobj_t *egg=nth(h,0);
+    CHECK(egg&&!P_CheckPosition(&level,egg,fixed3_xy(egg->core.position)));
+    level.player_resources[0][0]=50;
+    CHECK(G_QueueProduct(egg,G_ModelProductByUIId(NULL,MT_DRONE)));
+    tick();
+    CHECK(egg->type_id==MT_EGG&&egg->production);
+    egg->production->time_left_ms=1;
+    memset(level.blocked,1,(size_t)W*W);
+    tick();
+    CHECK(egg->type_id==MT_EGG&&egg->production&&egg->production->blocked);
+    memset(level.blocked,0,(size_t)W*W);
+    tick();
+    CHECK(egg->type_id==MT_DRONE&&!egg->production&&level.player_resources[0][0]==0);
+    CHECK(P_CheckPosition(&level,egg,fixed3_xy(egg->core.position)));
+    fixed2_t bay;
+    CHECK(P_ApproachFootprint(egg,(ivec2_t){16,24},(isize2_t){2,2},&bay));
     return 0;
 }
 
@@ -236,9 +283,11 @@ int main(void) {
     level.blocked=calloc(W*W,1);
     level.cell_solid=calloc(W*W,1);
     level.mission=&mission;
+    CHECK(rephase_slots()==0);
     CHECK(cadence()==0);
     CHECK(blocked()==0);
     CHECK(position()==0);
+    CHECK(hatch_exit()==0);
     CHECK(wandering()==0);
     CHECK(orphan()==0);
     CHECK(save_load()==0);

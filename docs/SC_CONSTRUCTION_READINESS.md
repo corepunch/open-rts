@@ -231,7 +231,7 @@ and the visibility tests in `can_place_building` are not applied to creep.
 Tests: `tests/starcraft/test_creep.c` (hand-derived first steps, final
 ellipse, blocked tiles, completion, morph, pre-placed state from code and from a
 CHK, recession order and timing, sustained creep, placement, determinism,
-save/load mid-growth and mid-recession, malformed state). Save layout 22 (now 26, see the larva section).
+save/load mid-growth and mid-recession, malformed state). This change used save layout 22.
 
 Commands: `env SDL_VIDEODRIVER=dummy TEST_JOBS=4 TEST_BUDGET=60 make -o
 starcraft-maps test-starcraft`.
@@ -241,14 +241,31 @@ starcraft-maps test-starcraft`.
 Code: `games/starcraft/p_larva.c`; tests: `tests/starcraft/test_larva.c`. Save
 layout 25 to 26 (a hatchery's `larva_ms` now packs timer, run phase and morph
 mark; a larva keeps phase, side and move target in `sc.order`; both are
-validated in `G_SavedObjectValid`).
+validated in `G_SavedObjectValid`). Layout 28 added four saved and hashed
+side scores per Hatchery.
+
+The [pinned OpenBW source](../REFERENCES.md#starcraft-core-order-implementation-2026-10-11)
+separates visible units from hidden units, map revealers and bullets.
+`bwgame.h` lines 12879–12888 reset order slots over `visible_units` only.
+Loading a passenger calls `hide_unit` (3104, 17057–17058). Map revealers
+go to their own list (17184–17187), bullets to `active_bullets` (14504).
+Visibility here means list membership, independent of fog. Death animation
+does not keep a unit in the list once `destroy_unit_impl` runs (4535–4537,
+16211–16215).
+
+In `test_larva` a boarded Marine, a map revealer and a visual effect
+precede the Hatchery. Counting all three yielded phase 8 after frame 10.
+Filtering them leaves slot 0, hence phase 2 after that frame's increment.
+The unloaded Marine takes a slot at the next reset, producing phase 1
+after frame 160. Open-rts keeps thinker order on unload. OpenBW reinserts
+the unit in its own list, so exact order after visibility changes is unverified.
 
 | Aspect | OpenBW | Local | Status |
 | --- | --- | --- | --- |
-| Spawn timer | `secondary_order_SpawningLarva`: runs only when `order_process_timer` is 0 (once per 9 frames), spawns at timer 0 then sets 37 (3 after a failed spawn) | same; spawns at native frames 1, 343, 685 | done; absolute phase per unit untraced (OpenBW re-phases every 150 frames from list order) |
+| Spawn timer | `secondary_order_SpawningLarva` runs every nine frames, resets to 37 after spawning and 3 after failure | The isolated Hatchery spawns on frames 1, 363 and 717 with resets at 10, 160, 310 and so on | The earlier 1, 343, 685 sequence omitted timer resets. Thinker order approximates OpenBW list order. |
 | Reset rule | `initialize_unit_type` zeroes `larva_timer` on morph end; timer frozen at the cap and while the order is not set | morph mark resets timer at morph end; frozen at cap and while incomplete | done (old code reset the timer to 342 frames at the cap) |
 | Cap | 3 larvae with `connected_unit == hatchery`, not hidden, found in a 256 px square | parent id, centre within 256 px | done |
-| Spawn position | `get_spawn_larva_position`: sides 3,0,2,1 scored by `larva_spawn_side_values`, creep and occupied/walkable tests, fallback offsets | same with all side values 0: below the box centre, 10 px under it; larvae start stacked | side values NOT done (worker return needs a hook in shared play code) |
+| Spawn position | `get_spawn_larva_position` scores sides 3, 0, 2, 1 using delivery bias, creep, occupancy and walkability | `sc_harvest_deposited` reduces nonzero scores by one and adds 25 to the delivery side when below 100 | With zero scores, `test_larva` checks the first spawn 10 px below the box. |
 | Side | `spawn_larva` order_state 0-3 | same (`sc.order.time` bits 4-5) | done |
 | Wander | `order_Larva` every 9 frames: `lcg_rand(20)`, bits 8 and 0x80 pick a +-10 px diagonal, target needs map bounds and creep, must stay on the larva's side of the hatchery box, else side point 10 px out | same, `sc_random` | done |
 | Return to hatchery | beyond 10 px of the hatchery box (`units_distance`, `xy_length`) `move_to_target` | walks to the nearest point of the box grown by the larva's extent | stop position approximated |
@@ -259,6 +276,24 @@ validated in `G_SavedObjectValid`).
 | Larva used by a command | UI selection; no engine rule in OpenBW | `G_PlayerBuildProduct` takes the first free larva | unknown (needs a retail trace of the AI pick) |
 | Cancelled egg | `cancel_building_unit`: egg refunded and killed (cocoon/lurker egg morph back) | same; larva is not returned | done (test_gameplay assertion changed) |
 | Melee start | `create_starting_units`: two `spawn_larva`, third by the first run (frame 1) | three at load (shared lobby test pins 9 units at load); same count a frame later | unchanged on purpose |
+
+### Ground clearance at hatching
+
+On `(2)road war.scm`, `AI_SPORE=1` showed Drone 57 at pixel (256, 3930),
+inside solid cell (8, 122) below a Hatchery at (256, 3888). Navigation
+returned region 0. The computer had 1,305 minerals, an Evolution Chamber
+and 99% observed air strength, but the nearest Drone could not reach any
+construction bay. Three other Drones could reach the chosen site at (5, 124).
+
+`order_ZergBirth` in OpenBW (`bwgame.h` 6346–6383) resolves birth positions
+before rallying. Its pixel bounds and twin offsets differ from the shared
+tile grid. The local release path checks the new unit's collision radius
+and movement class at each intended position and uses `sc_place_near` for
+blocked ground. If no position fits, the paid egg stays queued for another
+attempt. This is an engine clearance rule. Exact OpenBW emergence offsets
+and collision resolution remain unverified. Run `test_larva` for the
+blocked exit and retry, and `AI_SPORE=1 build/bin/tests/starcraft/test_ai`
+with `SDL_VIDEODRIVER=dummy` for the defense sequence.
 
 Changed assertions: `test_zerg` first larva needs tick(2) (the first tic holds
 no native frame) and the incomplete-hatchery check uses the packed timer;

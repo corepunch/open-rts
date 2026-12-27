@@ -406,6 +406,11 @@ existing Warcraft II extra-state hooks, not the retail SNX format.
 
 ### StarCraft core-order implementation (2026-10-11)
 
+- The same OpenBW pin supplies the [order timer reset](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L12879-L12888)
+  and [Zerg birth order](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L6346-L6383).
+  See [Larva timing and ground clearance](docs/SC_CONSTRUCTION_READINESS.md#larva-model-versus-openbw-issue-99-follow-up)
+  for the differences between the reference's lists and pixel coordinates
+  and the local thinker and tile model.
 - Blizzard's [Unit Commands](https://classic.battle.net/scc/gs/com.shtml) and
   [SCV guide](https://classic.battle.net/scc/terran/uscv.shtml): movement,
   attack-move, hold, patrol and repair behavior. These describe player-visible

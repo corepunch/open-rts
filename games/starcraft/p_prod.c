@@ -759,6 +759,23 @@ bool G_ModelCompleteConstruction(RtsGameModel *m,mobj_t *site,
     }
     return true;
 }
+/* A larva can stand just outside the Hatchery's pixel box but inside its
+ * solid map cells. Check both birth positions with the emerging unit's
+ * movement class and radius before consuming an egg or issuing a rally. */
+static bool hatch_positions(uint16_t type, fixed2_t at[2], fixed_t *radius) {
+    mobj_t form = {0};
+    P_ApplyActorTypeDefaults(&form, P_ActorType(type));
+    P_InitMobj(gameinfo, &form);
+    *radius = form.radius;
+    for (int i = 0; i < per_egg(type); ++i) {
+        if (i) at[i] = fixed2_add(at[0], (fixed2_t){SC_PIXELS(12), SC_PIXELS(4)});
+        if ((form.traits & MF_FLY) || P_CheckPosition(&level, &form, at[i])) continue;
+        if (!sc_place_near(&form, at[i])) return false;
+        at[i] = fixed3_xy(form.core.position);
+    }
+    return true;
+}
+
 /* Finished research raises the owner's level, a Zerg morph turns the egg
  * or building into the product and a hangar keeps what it made; all leave
  * the queue here. An unpowered Protoss building holds what it finished until
@@ -777,13 +794,23 @@ bool G_ModelStartProductionRelease(RtsGameModel *m,mobj_t *u,const StaticProduct
         if(u->owner<8)level.upgrades[SC_UPGRADES+tech][u->owner].weapon=1;
         S_Bark(&u,1,SE_RESEARCH_COMPLETE,false);
     } else if(zerg_morph(p)) {
-        fixed2_t at=fixed3_xy(u->core.position);
+        fixed2_t at[2]={fixed3_xy(u->core.position)};
+        fixed_t radius=u->radius;
+        if(p->product_class==RTS_PRODUCT_UNIT&&!hatch_positions((uint16_t)p->product_type,at,&radius)) {
+            u->production->blocked=true;
+            u->production->time_left_ms=0;
+            return true;
+        }
         const mobj_t *hatchery=P_MobjById(u->sc.parent);
         if(!P_MorphMobj(u,(uint16_t)p->product_type))return false;
-        if(p->product_class==RTS_PRODUCT_UNIT)G_UnitProduced(u,hatchery);
+        if(p->product_class==RTS_PRODUCT_UNIT) {
+            u->radius=radius;
+            u->core.position=fixed3_with_xy(u->core.position,at[0]);
+            G_UnitProduced(u,hatchery);
+        }
         if(per_egg(p->product_type)>1) {
             mobj_t *twin=sc_spawn_actor((unsigned)p->product_type-1,
-                (ivec2_t){(at.x>>(FIXED_FRAC_BITS-5))+12,(at.y>>(FIXED_FRAC_BITS-5))+4},u->owner);
+                (ivec2_t){at[1].x>>(FIXED_FRAC_BITS-5),at[1].y>>(FIXED_FRAC_BITS-5)},u->owner);
             if(twin) { twin->team=u->team; twin->allegiance=u->allegiance; twin->hp=twin->max_hp*u->hp/u->max_hp; G_UnitProduced(twin,hatchery); }
         }
         S_Bark(&u,1,SE_READY,false);
