@@ -200,7 +200,8 @@ static void man_bunker(mobj_t *const *units, int count, mobj_t *u) {
 
 static void refill(mobj_t *u) {
     if (u->production || sc_hangar_count(u) >= sc_hangar_capacity(u)) return;
-    G_QueueProduct(u, G_ModelProductByUIId(NULL, sc_hangar_type(u->type_id)));
+    const StaticProductDefinition *p = G_ModelProductByUIId(NULL, sc_hangar_type(u->type_id));
+    if (sc_ai_budget(&level, u->owner, p) == AI_BUY_OK) G_QueueProduct(u, p);
 }
 
 /* An idle research building starts an ability some unit of ours casts. */
@@ -214,7 +215,7 @@ static void research(mobj_t *const *units, int count, mobj_t *u) {
             int techs[8], k = alive(units[j]) && units[j]->owner == u->owner ? sc_unit_techs(units[j]->type_id, techs, 8) : 0;
             while (k-- > 0 && !wanted) wanted = techs[k] == tech;
         }
-        if (wanted && G_QueueProduct(u, p)) return;
+        if (wanted && sc_ai_budget(&level, u->owner, p) == AI_BUY_OK && G_QueueProduct(u, p)) return;
     }
 }
 

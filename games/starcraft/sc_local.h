@@ -493,6 +493,7 @@ bool sc_merge(mobj_t *a, mobj_t *b);
 /* A silo of owner with a nuke ready, or NULL. */
 mobj_t *sc_armed_silo(int owner);
 /* Computer players: spells, sieging, Bunkers, hangars and research. */
+AiBuyStatus sc_ai_budget(const level_t *map, int owner, const StaticProductDefinition *product);
 void sc_ai_tactics(level_t *map, int owner, mobj_t *const *units, int count);
 /* Product ids: research of techdata row t is SC_TECH_UI + t. */
 enum { SC_TECH_UI = 2000 };

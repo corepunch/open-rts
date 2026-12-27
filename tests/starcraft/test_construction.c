@@ -146,6 +146,38 @@ static int protoss(void) {
     return 0;
 }
 
+/* A second purchase must leave the Probe enough gas and minerals for its
+ * Fleet Beacon, even though the game charges only at the foundation. */
+static int computer_budget(void) {
+    P_FreeThinkers();P_InitThinkers();
+    memset(level.cell_solid,0,(size_t)level.width*level.height);
+    mobj_t *probe=spawn(MT_PROBE,FIXED2_LIT(7.5,22.5),0);
+    CHECK(probe&&spawn(MT_PYLON,FIXED2_LIT(17,21),0));
+    CHECK(spawn(MT_STARGATE,FIXED2_LIT(12,21),0)&&spawn(MT_ASSIMILATOR,FIXED2_LIT(8,10),0));
+    const StaticProductDefinition *beacon=G_ModelProductByUIId(NULL,MT_FLEET_BEACON);
+    const StaticProductDefinition *scout=G_ModelProductByUIId(NULL,MT_SCOUT);
+    CHECK(beacon&&scout);
+    int minerals=beacon->cost+scout->cost,gas=beacon->extra_costs[0]+scout->extra_costs[0];
+    level.player_resources[0][0]=minerals;
+    level.player_resources[0][1]=gas-1;
+    const AiGameInterface *ai=G_AiInterface();
+    CHECK(ai->can_purchase(&level,0,MT_SCOUT)==AI_BUY_OK);
+    CHECK(G_PlaceProduct(probe,beacon,(ivec2_t){18,24}));
+    CHECK(ai->can_purchase(&level,0,MT_SCOUT)==AI_BUY_NEED_CREDITS);
+    CHECK(sc_cancel_production(probe,-1));
+    CHECK(ai->can_purchase(&level,0,MT_SCOUT)==AI_BUY_OK);
+    CHECK(G_PlaceProduct(probe,beacon,(ivec2_t){18,24}));
+    level.player_resources[0][1]=gas;
+    level.player_resources[0][0]=minerals-1;
+    CHECK(ai->can_purchase(&level,0,MT_SCOUT)==AI_BUY_NEED_CREDITS);
+    level.player_resources[0][0]=minerals;
+    CHECK(ai->can_purchase(&level,0,MT_SCOUT)==AI_BUY_OK);
+    CHECK(reach_site(MT_FLEET_BEACON,NULL));
+    CHECK(level.player_resources[0][0]==scout->cost&&level.player_resources[0][1]==scout->extra_costs[0]);
+    CHECK(ai->can_purchase(&level,0,MT_SCOUT)==AI_BUY_OK);
+    return 0;
+}
+
 static int pending_interrupts(void) {
     P_FreeThinkers();P_InitThinkers();
     memset(level.cell_solid,0,(size_t)level.width*level.height);
@@ -535,7 +567,7 @@ int main(void) {
     RTS_RUN(pending_repair());
     RTS_RUN(shift_before_foundation());
     RTS_RUN(terran_cancel());RTS_RUN(killed_foundation_and_supply());
-    RTS_RUN(protoss());RTS_RUN(zerg());
+    RTS_RUN(protoss());RTS_RUN(computer_budget());RTS_RUN(zerg());
     RTS_RUN(site_selectable());
     P_FreeLevel(&level);
     puts("PASS: StarCraft Terran, Protoss and Zerg construction foundations");

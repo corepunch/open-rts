@@ -1061,9 +1061,28 @@ static uint16_t missing_addon(int owner,const StaticProductDefinition *p) {
 static mobj_t *idle_maker(int owner,int maker);
 static bool sc_ai_busy(const mobj_t *unit);
 static bool find_site(const mobj_t *builder,uint16_t type,ivec2_t *out);
+/* Workers pay on arrival. Keep those funds out of subsequent AI purchases
+ * until the foundation takes payment or the worker loses the order. */
+AiBuyStatus sc_ai_budget(const level_t *map,int owner,const StaticProductDefinition *product) {
+    if(!product)return AI_BUY_BLOCKED;
+    int64_t minerals=map->player_resources[owner][0],gas=map->player_resources[owner][1];
+    for(thinker_t *th=thinkercap.next;th&&th!=&thinkercap;th=th->next) {
+        const mobj_t *mo=(const mobj_t *)th;
+        if(th->function!=P_MobjThinker||mo->owner!=owner||mo->remove||mo->hp<=0||
+           !mo->production||!mo->production->placed||sc_foundation(mo))continue;
+        const StaticProductDefinition *due=G_ModelProductByUIId(NULL,mo->production->actor_id);
+        if(!sc_worker_build_product(mo,due))continue;
+        minerals-=due->cost;
+        gas-=due->extra_costs[0];
+    }
+    if(product->extra_costs[0]>gas)
+        return G_ModelHasActorType(NULL,owner,MT_REFINERY)||G_ModelHasActorType(NULL,owner,MT_EXTRACTOR)||
+            G_ModelHasActorType(NULL,owner,MT_ASSIMILATOR)?AI_BUY_NEED_CREDITS:AI_BUY_BLOCKED;
+    return minerals<product->cost?AI_BUY_NEED_CREDITS:AI_BUY_OK;
+}
+
 /* Puts missing power or an add-on in place; true while one is coming. */
 static bool sc_ai_develop(level_t *map,int owner,int ui) {
-    (void)map;
     const StaticProductDefinition *product=G_ModelProductByUIId(NULL,ui);
     if(product&&product->worker_build&&(sc_units[product->product_type-1].flags&0x80000)&&
        G_ModelProductAvailable(NULL,owner,product)) {
@@ -1076,7 +1095,8 @@ static bool sc_ai_develop(level_t *map,int owner,int ui) {
                    mo->production&&mo->production->product_type==MT_PYLON)return true;
             }
             const StaticProductDefinition *pylon=G_ModelProductByUIId(NULL,MT_PYLON);
-            return find_site(worker,MT_PYLON,&cell)&&G_PlaceProduct(worker,pylon,cell);
+            return sc_ai_budget(map,owner,pylon)==AI_BUY_OK&&
+                find_site(worker,MT_PYLON,&cell)&&G_PlaceProduct(worker,pylon,cell);
         }
     }
     uint16_t addon=product?missing_addon(owner,product):MT_NONE;
@@ -1088,7 +1108,7 @@ static bool sc_ai_develop(level_t *map,int owner,int ui) {
             continue;
         const mobj_t *pending=sc_addon_building(mo);
         if((mo->production&&mo->production->product_type==addon)||(pending&&pending->type_id==addon)) return true;
-        if(!sc_addon_of(mo)&&G_QueueProduct(mo,build)) return true;
+        if(!sc_addon_of(mo)&&sc_ai_budget(map,owner,build)==AI_BUY_OK&&G_QueueProduct(mo,build)) return true;
     }
     return false;
 }
@@ -1111,11 +1131,7 @@ static int sc_ai_can_purchase(const level_t *map,int owner,int ui) {
         if(available&&addon_waits(owner,(uint16_t)product->product_type)) return AI_BUY_NEED_CREDITS;
         return missing_addon(owner,product)?AI_BUY_NEED_TECH:AI_BUY_BLOCKED;
     }
-    /* Short of gas: saved for while a refinery of ours draws it. */
-    if(product->extra_costs[0]>map->player_resources[owner][1])
-        return G_ModelHasActorType(NULL,owner,MT_REFINERY)||G_ModelHasActorType(NULL,owner,MT_EXTRACTOR)||
-            G_ModelHasActorType(NULL,owner,MT_ASSIMILATOR)?AI_BUY_NEED_CREDITS:AI_BUY_BLOCKED;
-    return map->player_resources[owner][0]<product->cost?AI_BUY_NEED_CREDITS:AI_BUY_OK;
+    return sc_ai_budget(map,owner,product);
 }
 /* A worker for a new building, the one nearest our first town hall: not
  * one already on a job, nor one walking somewhere other than the minerals
@@ -1366,7 +1382,8 @@ static int sc_ai_expand(level_t *map,int owner) {
         if(claimed||!P_NavNearestReachable(map,P_MobjMoveClass(worker),fixed2_cell(fixed3_xy(worker->core.position)),
                                            fixed2_cell(centre),4,&near)) continue;
         ++tries;
-        if(map->player_resources[owner][0]<product->cost) return AI_BUY_NEED_CREDITS;
+        AiBuyStatus budget=sc_ai_budget(map,owner,product);
+        if(budget!=AI_BUY_OK)return budget;
         if(town_site(map,hall,member,centre,worker,&cell)&&G_PlaceProduct(worker,product,cell)) return AI_BUY_OK;
     }
     return AI_BUY_BLOCKED;

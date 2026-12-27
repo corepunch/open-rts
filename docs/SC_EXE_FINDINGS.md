@@ -464,19 +464,21 @@ accumulate during travel. Animation repetition remains independently authored.
 Temporary logging measured 5016 ms for minerals and 1683 ms for gas at the
 transfer tick; it was removed after tests passed.
 
-**Retail gathering (2026-10-14), superseding the Stargus waits above.**
-StarCraft now uses the OpenBW order timers: 75 frames at a mineral field
-(3125 ms) and 37 frames inside a refinery (1542 ms) at 24 frames a second,
-and cargo drops the tick the worker reaches the depot. The OpenBW source is
-not vendored here; the 75 comes from the citation above, the 37 and the
-instant drop-off from the OpenBW order functions as recalled, unverified
-against an executable trace. Two retail rules came with it as shared data:
+**OpenBW gathering (2026-10-14), superseding the Stargus waits above.**
+The [pinned OpenBW source](../REFERENCES.md#starcraft-core-order-implementation-2026-10-11)
+sets the mineral timer to 75 frames in `order_MiningMinerals` (`bwgame.h`
+4389) and the gas timer to 37 in `order_HarvestGas` (4890). At 24 frames
+per second the local waits are 3125 and 1542 ms. `order_ReturnGas` calls
+`order_ReturnMinerals` (4447–4449), whose arrival branch credits the
+carried resources without another wait (4474–4497). The local depot
+wait is zero. Exact tick alignment with the retail executable remains
+unverified. Two related rules use shared data:
 `harvestresource_t.exclusive` lets one worker work a field or refinery at a
 time (others wait beside it or move to a free field within four cells), and
 `resourcevent_t.depleted_rate` keeps an exhausted geyser yielding 2 gas a
 trip. `test_mining` checks the waits, the queue and the depleted geyser.
 
-The timing change exposed an existing AI placement assumption on `(2)road war`:
+The earlier switch to Stargus waits exposed an AI placement assumption on `(2)road war`:
 the first Pylon, Gateway and Cybernetics Core could exhaust available powered
 sites. Logged Stargate purchases repeatedly reported no site. An untouched
 HEAD archive passed with the former worker timing, proving this was an exposed
@@ -487,6 +489,26 @@ This is engine AI behavior, not an original-game finding.
 The AI soak keeps all its advanced-unit and level-two upgrade assertions,
 but runs for 30 simulated minutes instead of 14 to accommodate the slower
 economy. The old duration reached only level-one upgrades for all three races.
+
+**Computer construction budget.** At open-rts `ad693b09`, the Protoss
+Road War run issued nine Fleet Beacon orders in the first 16 minutes.
+All nine Probes reached legal sites with the prerequisite available.
+Each needed 300 minerals and 200 gas. The first arrived with 908 and 78,
+and none arrived with more than 146 gas. The computer spent the balance
+on other orders during the walk.
+
+`sc_ai_budget` now deducts outstanding worker orders from the computer's
+spending decisions. Actual payment still occurs when the foundation starts.
+Cancelling the order releases the budget. The foundation no longer counts
+against it once paid. This is a local AI policy. `test_construction` checks
+both resources, cancellation and payment against a subsequent Scout purchase.
+
+The 30-minute `test_ai` matches then reached a peak of two Carriers and
+observed Siege Mode. Before the budget correction, Terran researched
+Siege Mode, but the closest tank stayed over 138 cells from a ground
+enemy at the one-second samples. The changed purchase sequence also
+changed base layouts and wave timing. This run does not isolate a
+navigation defect or establish that every army can leave its base.
 
 **Reproduce.** `build/sc_catalog data/STARCRAFT/native` emits the extents.
 Run `test_orders`, `test_mining`, `test_gameplay`, and `test_tech_path_protoss`

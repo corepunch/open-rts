@@ -179,9 +179,8 @@ static void observe(int owner, const mobj_t *start_hall, race_run_t *out) {
         if (level.upgrades[u][owner].weapon > out->upgrade_level) out->upgrade_level = level.upgrades[u][owner].weapon;
 }
 
-/* Thirty simulated minutes at Stargus's five-second mineral gathering rate.
- * Keep the advanced-unit and level-two research assertions from the former
- * fourteen-minute soak at the one-second engine gathering rate. */
+/* Thirty simulated minutes. This window dates to the Stargus gathering
+ * waits. The current workers use OpenBW's 75/37-frame mineral/gas timers. */
 static int play(int race, race_run_t *out) {
     static const char road[] = "maps/(2)road war.scm/staredit/scenario.chk";
     static const char *const script[3] = {"ZMCu", "TMCu", "PMCu"};
