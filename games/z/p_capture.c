@@ -690,6 +690,7 @@ static void fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, 
     {
         ivec2_t start = water ? water_origin(attacker, aim) :
             fixed2_cell(fixed2_scale(fixed3_xy(attacker->core.position), FIXED_FROM_INT(Z_TILE)));
+        if (Z_APCGroundActive(attacker)) start = Z_AITopLeft(attacker);
         if (attacker->type_id == MT_UNIT_LIGHT_TANK || attacker->type_id == MT_UNIT_MED_TANK ||
             attacker->type_id == MT_UNIT_HEAVY_TANK) start = tank_origin(attacker);
         if (attacker->type_id == MT_UNIT_LIGHT_GUN || attacker->type_id == MT_UNIT_HOWITZER) {
@@ -934,8 +935,8 @@ static bool launch_grenade(mobj_t *attacker, mobj_t *target, ivec2_t aim) {
 }
 
 bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
-    if (weapon && Z_PyroAPC(attacker))
-        return Z_APCGroundActive(attacker) ? Z_APCGroundPyro(attacker) : Z_APCScannerPyro(attacker);
+    if (weapon && Z_AutonomousAPC(attacker))
+        return Z_APCGroundActive(attacker) ? Z_APCGroundFire(attacker) : Z_APCScannerPyro(attacker);
     if (throws_at(attacker, target)) {
         int target_type = Z_UnitType(target);
         ivec2_t aim;
@@ -1018,6 +1019,14 @@ bool Z_ThrowAtPoint(mobj_t *attacker, ivec2_t point) {
 /* 0x60c9d..0x60d58: the launcher shell of action 0x13 aimed at a point with
  * the same scatter. */
 bool Z_ShellAtPoint(mobj_t *attacker, ivec2_t point) {
+    /* 0x1eeb4 uses the APC origin and the already jittered point.
+     * Only a walking Tough applies the ordinary weapon scatter here. */
+    if (Z_APCGroundActive(attacker)) {
+        const mobjtype_t *driver = P_ActorType(MT_UNIT_TOUGH);
+        if (!driver || attacker->z.driver != MT_UNIT_TOUGH - MT_UNITS + 1) return false;
+        fire_shell(attacker, NULL, shell_speed(MT_UNIT_TOUGH - MT_UNITS), driver->attack.damage, false, false, 0, &point);
+        return true;
+    }
     int speed = shell_speed(Z_UnitType(attacker));
     if (!speed) return false;
     ivec2_t aim = scatter_aim(attacker, Z_AITopLeft(attacker), point, 2);

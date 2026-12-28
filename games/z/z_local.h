@@ -233,8 +233,9 @@ bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target);
 /* APC scanner (0x1ea5c) and command 12 (0x1eb04) share the flame flight path. */
 bool Z_LaunchFlame(mobj_t *attacker, ivec2_t start, ivec2_t aim);
 bool Z_FireFlameFrom(mobj_t *attacker, mobj_t *target, const ivec2_t *port);
-bool Z_PyroAPC(const mobj_t *apc);
-bool Z_APCGroundPyro(mobj_t *apc);
+bool Z_APCGroundCapable(const mobj_t *apc);
+bool Z_AutonomousAPC(const mobj_t *apc);
+bool Z_APCGroundFire(mobj_t *apc);
 bool Z_APCFireReady(const mobj_t *apc);
 bool Z_APCScannerPyro(mobj_t *apc);
 void Z_APCAdvancePhases(mobj_t *apc);

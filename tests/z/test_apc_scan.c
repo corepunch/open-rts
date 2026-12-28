@@ -106,6 +106,69 @@ static int coordinate_salvo(zmap_t *map) {
     return 0;
 }
 
+static int tough_salvo(zmap_t *map) {
+    ivec2_t origin = {320, 260}, point = {389, 291};
+    mobj_t *apc = spawn(MT_UNIT_APC, 0, origin);
+    CHECK(apc);
+    apc->z.driver = MT_UNIT_TOUGH - MT_UNITS + 1;
+    apc->z.crew_count = 15;
+    apc->z.crew[0].flame_phase = 3;
+    apc->z.crew[1].flame_phase = 15;
+    apc->z.body_tracked = true;
+    apc->z.body_fire = 76;
+    uint32_t id = apc->id;
+    ticcmd_t cmd = {.order = TC_ATTACK_GROUND, .count = 1, .units = {id},
+                    .position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(point), FIXED_ONE / Z_TILE), 0)};
+    G_RunTiccmd(0, &cmd);
+    CHECK(Z_APCGroundActive(apc) && !apc->attack.target && Z_APCFireReady(apc));
+    CHECK(Z_PointPhaseValid(apc));
+    apc->z.driver = MT_UNIT_GRUNT - MT_UNITS + 1;
+    CHECK(!Z_PointPhaseValid(apc));
+    apc->z.driver = MT_UNIT_TOUGH - MT_UNITS + 1;
+    app_t app = {0};
+    hudtext_t hud = {0};
+    static AiContext ai;
+    void *save = NULL;
+    size_t size = 0;
+    CHECK(G_SaveGameBlob(&save, &size, "Tough ground fire", &app, &ai, &hud));
+    uint16_t seed = map->combat_seed;
+    A_Look(apc);
+    CHECK(apc->core.state_id == S_APC_FIRE && P_TickMobjState(apc) && P_TickMobjState(apc));
+    CHECK(apc->z.crew[0].flame_phase == 4 && apc->z.crew[1].flame_phase == 0);
+    int count = 0;
+    uint32_t shell_id = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *shot = (mobj_t *)th;
+        if (th->function != P_MobjThinker || shot->type_id != MT_SHELL) continue;
+        ivec2_t aim = point;
+        aim.x += (Z_NextRandom(&seed) & 15) - 8;
+        aim.y += (Z_NextRandom(&seed) & 15) - 8;
+        shell_id = shot->id;
+        CHECK(shot->target == apc && !shot->attack.target && aims_at(shot, aim));
+        CHECK(ivec2_equal(shot->z.water.start, origin) && shot->z.water.remaining > 0);
+        CHECK(shot->z.water.speed == 10 && shot->missile.damage == P_ActorType(MT_UNIT_TOUGH)->attack.damage);
+        ++count;
+    }
+    CHECK(count == 15 && !flame(0) && map->combat_seed == seed && !P_Attack(apc));
+    CHECK(apc->attack.cooldown_left_ms == 24 * 1000 / Z_NATIVE_HZ);
+    uint32_t hash = G_Consistency();
+    CHECK(G_LoadGameBlob(save, size, &app, &ai, &hud));
+    free(save);
+    apc = P_MobjById(id);
+    CHECK(apc && Z_APCGroundActive(apc) && ivec2_equal(apc->z.point, point));
+    A_Look(apc);
+    CHECK(P_TickMobjState(apc) && P_TickMobjState(apc) && G_Consistency() == hash);
+    mobj_t *shell = P_MobjById(shell_id);
+    CHECK(shell && shell->core.state_id == S_SHELL);
+    fixed2_t goal = shell->movement.goal;
+    for (int i = 0; i < 40 && shell->core.state_id == S_SHELL; ++i) A_ZWater(shell);
+    CHECK(shell->core.state_id == S_SHELL_BLAST && fixed2_equal(fixed3_xy(shell->core.position), goal));
+    cmd.order = TC_STOP;
+    G_RunTiccmd(0, &cmd);
+    CHECK(!Z_PointActive(apc) && !Z_APCFireReady(apc));
+    return 0;
+}
+
 int main(void) {
     static zmap_t map;
     static uint8_t blocked[Z_MAP_STRIDE * Z_MAP_STRIDE];
@@ -213,6 +276,9 @@ int main(void) {
     P_InitThinkers();
     level.sight.cells = sight;
     RTS_RUN(coordinate_salvo(&map));
+    P_FreeThinkers();
+    P_InitThinkers();
+    RTS_RUN(tough_salvo(&map));
     level.sight.cells = NULL;
     P_FreeThinkers();
     puts("PASS: Z APC scanner and coordinate salvos, phase gates, reload, impact and save replay");

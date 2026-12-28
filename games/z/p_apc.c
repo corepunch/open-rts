@@ -72,9 +72,14 @@ static mobj_t *scan_sector(const zmap_t *map, const mobj_t *apc, const scan_bin_
     return best && ivec2_distance_squared64(best->at, from) <= range * range ? best->unit : NULL;
 }
 
-bool Z_PyroAPC(const mobj_t *apc) {
-    return apc->type_id == MT_UNIT_APC && apc->z.driver == MT_UNIT_PYRO - MT_UNITS + 1 &&
-           apc->z.crew_count <= Z_CREW_MAX;
+bool Z_APCGroundCapable(const mobj_t *apc) {
+    return apc->type_id == MT_UNIT_APC && apc->z.crew_count <= Z_CREW_MAX &&
+           (apc->z.driver == MT_UNIT_PYRO - MT_UNITS + 1 || apc->z.driver == MT_UNIT_TOUGH - MT_UNITS + 1);
+}
+
+bool Z_AutonomousAPC(const mobj_t *apc) {
+    return Z_APCGroundCapable(apc) &&
+           (Z_APCGroundActive(apc) || apc->z.driver == MT_UNIT_PYRO - MT_UNITS + 1);
 }
 
 static bool scan_targets(const mobj_t *apc, int facing, ivec2_t from, mobj_t *targets[4]) {
@@ -132,18 +137,20 @@ void Z_APCAdvancePhases(mobj_t *apc) {
 
 /* 0x1eb86 walks the entire crew, including members beyond scanner port 12.
  * Only eligible phases draw the two offsets, always from the original point. */
-bool Z_APCGroundPyro(mobj_t *apc) {
+bool Z_APCGroundFire(mobj_t *apc) {
     zmap_t *map = level.native_data;
-    if (!map || !Z_PyroAPC(apc) || !Z_APCGroundActive(apc)) return false;
+    if (!map || !Z_APCGroundCapable(apc) || !Z_APCGroundActive(apc)) return false;
+    bool pyro = apc->z.driver == MT_UNIT_PYRO - MT_UNITS + 1;
     ivec2_t from = Z_AITopLeft(apc);
     int count = apc->z.crew_count ? apc->z.crew_count : 1;
     Z_APCAdvancePhases(apc);
     for (int member = 0; member < count; ++member) {
-        if (*phase_of(apc, member) >= 4) continue;
+        if (pyro && *phase_of(apc, member) >= 4) continue;
         ivec2_t aim = apc->z.point;
         aim.x += (Z_NextRandom(&map->combat_seed) & 15) - 8;
         aim.y += (Z_NextRandom(&map->combat_seed) & 15) - 8;
-        Z_LaunchFlame(apc, from, aim);
+        if (pyro) Z_LaunchFlame(apc, from, aim);
+        else Z_ShellAtPoint(apc, aim);
     }
     return true;
 }

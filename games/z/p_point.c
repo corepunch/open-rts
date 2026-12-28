@@ -175,7 +175,7 @@ void Z_PointCancel(mobj_t *unit) {
 bool Z_APCGroundActive(const mobj_t *apc) { return apc->z.point_mode == MODE_APC_GROUND; }
 
 void Z_APCGroundOrder(mobj_t *apc, ivec2_t point) {
-    if (!live(apc) || !Z_PyroAPC(apc) || !(apc->traits & MF_ATTACK) ||
+    if (!live(apc) || !Z_APCGroundCapable(apc) || !(apc->traits & MF_ATTACK) ||
         point.x < 0 || point.y < 0 || !L_Contains(&level, point.x / Z_TILE, point.y / Z_TILE)) return;
     Z_DetourCancel(apc);
     Z_CancelService(apc);
@@ -209,7 +209,7 @@ bool Z_PointPhaseValid(const mobj_t *unit) {
     if (unit->z.point.x < 0 || unit->z.point.y < 0 || unit->z.point.x >= Z_MAP_STRIDE * Z_TILE ||
         unit->z.point.y >= Z_MAP_STRIDE * Z_TILE) return false;
     if (Z_APCGroundActive(unit))
-        return Z_PyroAPC(unit) && !unit->z.point_phase && !unit->z.point_shots && !flag;
+        return Z_APCGroundCapable(unit) && !unit->z.point_phase && !unit->z.point_shots && !flag;
     return unit->z.point_mode <= MODE_VEHICLE && unit->z.point_phase <= PHASE_APPROACH &&
            unit->z.point_shots <= TOUGH_SHOTS &&
            (unit->z.point_mode == MODE_VEHICLE ? tank(type) : Z_IsRobot(type));

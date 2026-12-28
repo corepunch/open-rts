@@ -7268,3 +7268,27 @@ With `SMV 361AB0 00 1C 36 00`, `SMV 361C20 4C`, `BP 160:22DC12`,
 These results confirm the threshold and reload checks in
 `test_apc_scan`. Port targeting, flight and impact have local tests.
 A complete retail salvo against a moving target remains unverified.
+
+#### Tough APC ground salvos and other drivers
+
+In the same ZED.EXE, the increment at `0x1eb94` applies to every member.
+The jump at `0x1ebaa` skips the phase cutoff for every driver except
+class 15. The dispatcher compares +0x8b to 3 at `0x1edef` and sends
+a Tough to `0x1eeb4`. This branch loads the APC top left at +0x2c/+0x2e,
+loads the adjusted point from `0x12dc22/0x12dc26`, and calls the shell
+creator `0x59ed1` at `0x1ef3e`. No second accuracy scatter occurs here.
+The common loop restores the original aim before processing the next
+member. The same test occurs at `0x1eccd`, `0x1ed5c` and `0x1ee82`
+for the other port groups.
+
+`test_apc_scan` previously rejected the Tough order. Now all 15 crew
+launch a shell, including phase 4, with 30 random draws in order.
+The test checks the launch position, replay hash, body reload, impact
+position, Stop and rejection of a Grunt driver on a saved point order.
+The ordinary Tough unit-target path is unchanged. For bullet drivers
+`0x1ee09` instead enters `0x1ef90`, calls `0x75cc1` and reads +0x42/+0x44
+at `0x1f010` with an eight-pixel adjustment. How these aim fields are
+initialized for a ground command remains open.
+
+Reproduce with `r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 34 @ 0x1eb94' -c 'pd 15 @ 0x1ede6' -c 'pd 37 @ 0x1eeb4' -c 'pd 31 @ 0x1effd' -c q data/Z/ZED.EXE`
+and `SDL_VIDEODRIVER=dummy build/bin/tests/z/test_apc_scan`.
