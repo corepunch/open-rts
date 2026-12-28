@@ -157,7 +157,7 @@ The pinned OpenBW reference is documented in `REFERENCES.md` and its source is
   SCV and one progress update per game tick; it does not reproduce the worker's
   random construction animation positions.
 - `order_Repair` rejects incomplete, Stasis, loaded, non-mechanical, and
-  non-Terran targets (around 4656–4668). Local repair now checks construction
+  non-Terran targets (lines 4925–4939). Local repair checks construction
   readiness and Stasis again while the order is active.
 - `order_PlaceProtossBuilding` revalidates after movement, spends resources,
   creates the incomplete foundation, then releases the Probe (around

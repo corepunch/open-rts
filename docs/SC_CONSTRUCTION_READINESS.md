@@ -139,11 +139,16 @@ Addon to the selected parent. `test_gameplay` compares the rendered bar at
 two countdown values, cancels through the slot and verifies that the panel
 clears. The exact retail layout still needs a visual comparison.
 
-An explicit SCV Repair order on an incomplete add-on remains unmodelled.
-OpenBW routes it to `ConstructingBuilding`, though the default right-click
-excludes add-ons. The other retail command buttons during construction
-still need an executable trace. OpenBW permits infestation while an add-on
-is under construction. Locally this leaves the add-on frozen.
+An SCV cannot repair an incomplete add-on. In the pinned OpenBW
+`bwgame.h`, `order_Repair` returns immediately for an incomplete target
+(lines 4925–4934). The later `ConstructingBuilding` branch at 5006–5012
+is unreachable for such a target. The default right-click path also
+excludes add-ons at 3647–3654. `test_addon_construction` sends both
+commands to a damaged Machine Shop with 500 build frames left. Only the
+Factory advances it. The same explicit repair command succeeds after
+completion. Retail button availability still needs an executable trace.
+OpenBW permits infestation during construction. Locally this leaves the
+add-on frozen.
 
 ## Creep growth and recession (issue 99, item 3)
 
