@@ -243,14 +243,14 @@ static int animations(void) {
     /* The attack loop strikes on an attack opcode's frame and returns to idle. */
     bool strike = false;
     for (int s = 1 + SC_TYPES * 2, n = 0; n < 32; s = states[s].nextstate, n++) {
-        if (states[s].action == A_Attack) strike = true;
+        if (sc_attack_action(s) == A_Attack) strike = true;
         if (states[s].nextstate == 1) break;
     }
     CHECK(strike);
     /* ZealotGndAttkRpt's two attackmelee are one attack of two hits (weapondef_t.hits). */
     int strikes = 0, zealot = MT_ZEALOT - 1;
     for (int s = 1 + SC_TYPES * 2 + zealot, n = 0; n < 64; s = states[s].nextstate, n++) {
-        if (states[s].action == A_Attack) ++strikes;
+        if (sc_attack_action(s) == A_Attack) ++strikes;
         if (states[s].nextstate == 1 + zealot * 2) break;
     }
     CHECK(strikes == 1 && actor_types[MT_ZEALOT - 1].attack.hits == 2);

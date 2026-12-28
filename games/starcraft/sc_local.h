@@ -528,11 +528,14 @@ enum { SC_ANIM_INIT = 0, SC_ANIM_DEATH = 1, SC_ANIM_SPECIAL1 = 13, SC_ANIM_SPECI
        SC_ANIM_BURROW = 25, SC_ANIM_UNBURROW = 26 };
 void sc_script_begin(mobj_t *mo, int script, int anim);
 void sc_script_tick(mobj_t *mo, int frames);
+void sc_script_play_sound_at(mobj_t *mo, unsigned pc);
 /* Where script sounds go; sounds.c plays them (tests replace it). */
 extern void (*sc_script_play)(const mobj_t *actor, int row);
 /* sfxdata.dat ids of the first sound of an iscript animation; see w_assets.c. */
 int sc_iscript_sounds(const blob_t *script, unsigned id, int anim, uint16_t *out, int max);
 int sc_attack_opening_sound(const mobj_t *unit);
+bool sc_attack_has_script_sound(const mobj_t *unit);
+actionf_p1 sc_attack_action(int id);
 /* waitrand's compiled wait (w_assets.c names it on the state): the roll, and
  * the roll plus the animation group's own action where one would otherwise
  * have run. Only assigned where that action exists. */

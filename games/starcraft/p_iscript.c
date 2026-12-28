@@ -55,6 +55,22 @@ static int decode(unsigned op, const uint8_t *p, int *out) {
     return n;
 }
 
+/* A compiled cue and an interpreted sound draw from the same random source. */
+static void sound_opcode(unsigned op, const uint8_t *raw, const sc_script_host_t *h) {
+    int row = 0;
+    if (op == 24) {
+        row = read_u16_le(raw);
+    } else if (op == 26) {
+        unsigned lo = read_u16_le(raw), hi = read_u16_le(raw + 2);
+        unsigned r = h->random(h->ctx, 5);
+        row = (int)(lo + (hi >= lo ? r % (hi - lo + 1) : 0));
+    } else if ((op == 25 || op == 28) && raw[0]) {
+        unsigned r = h->random(h->ctx, 4);
+        row = read_u16_le(raw + 1 + (r % raw[0]) * 2);
+    }
+    if ((row || op == 24) && h->sound) h->sound(h->ctx, row);
+}
+
 /* Header layout is PyMS's: an offset table of (id, offset) pairs ending at
  * id 65535, each pointing at "SCPE", the animation-set type, and a table of
  * entry points whose length depends on the type. */
@@ -135,20 +151,10 @@ bool sc_script_frame(const blob_t *bin, sc_script_t *c, const sc_script_host_t *
             if (h->op) h->op(h->ctx, op, a, n);
             *c = (sc_script_t){0};
             return false;
-        case 24: if (h->sound) h->sound(h->ctx, a[0]); break;
-        case 25: case 28: case 26: {
+        case 24: case 25: case 26: case 28:
             if (op == 28 && h->op) h->op(h->ctx, op, a, n);
-            int row = 0;
-            if (op == 26) {
-                unsigned r = h->random(h->ctx, 5);
-                row = a[0] + (a[1] >= a[0] ? (int)(r % (unsigned)(a[1] - a[0] + 1)) : 0);
-            } else if (a[0] > 0) {
-                unsigned r = h->random(h->ctx, 4);
-                row = read_u16_le(raw + 1 + (r % (unsigned)a[0]) * 2);
-            }
-            if (row && h->sound) h->sound(h->ctx, row);
+            sound_opcode(op, raw, h);
             break;
-        }
         case 30: /* randcondjmp: jump when (rand & 0xff) <= chance */
             if ((h->random(h->ctx, 7) & 0xff) <= (unsigned)a[0]) pc = (unsigned)a[1];
             break;
@@ -256,6 +262,16 @@ static void host_sound(void *ctx, int row) {
     if (mo->type_id == MT_SC_PROJECTILE && mo->sc.projectile.pending) return;
     sc_script_play(ctx, row);
 }
+
+void sc_script_play_sound_at(mobj_t *mo, unsigned pc) {
+    const blob_t *bin = sc_iscript_bin();
+    if (!mo || !bin || pc >= bin->size) return;
+    unsigned op = bin->bytes[pc++];
+    if (sc_iscript_op_length(op, bin->bytes + pc, bin->size - pc) < 0) return;
+    sc_script_host_t host = {host_random, NULL, NULL, host_sound, mo};
+    sound_opcode(op, bin->bytes + pc, &host);
+}
+
 static bool host_cond(void *ctx, int op, const int *arg) {
     const mobj_t *mo = ctx;
     (void)arg;

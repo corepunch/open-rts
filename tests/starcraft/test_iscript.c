@@ -349,6 +349,69 @@ static int opening_sounds(void) {
     return 0;
 }
 
+/* Ultralisk GndAttkInit (native iscript.bin, script id 29) waits one frame,
+ * then plays one of rows 891-893 before its melee strike on frame five. */
+static int delayed_attack_sound(void) {
+    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    CHECK(S_Init(root));
+    sc_script_play = record;
+    sc_script_t cursor;
+    event_count = frame_now = draws = 0;
+    rolls[0] = rolls[1] = 0;
+    CHECK(sc_script_start(sc_iscript_bin(), &cursor, sc_unit_script[MT_ULTRALISK - 1], 2, &host));
+    for (frame_now = 1; frame_now <= 5; ++frame_now) sc_script_frame(sc_iscript_bin(), &cursor, &host);
+    CHECK(has(1, 's', 891) && has(5, 'm', 2) && has(5, 's', 894));
+    CHECK(draws == 2 && draw_sources[0] == 4 && draw_sources[1] == 4);
+
+    clear_level();
+    mobj_t *ultra = spawn(MT_ULTRALISK, FIXED2_LIT(5, 5), 0);
+    mobj_t *target = spawn(MT_MARINE, FIXED2_LIT(6, 5), 1);
+    CHECK(ultra && target);
+    ultra->attack.target = target;
+    sound_count = 0;
+    int start = leveltime, hp = target->hp;
+    uint32_t next = ((sc_mission_t *)level.mission)->rng * UINT32_C(22695477) + 1;
+    int expected = 891 + (int)(((next >> 16) & 0x7fff) % 3);
+    CHECK(P_SetMobjState(ultra, mobjinfo[MT_ULTRALISK].missilestate));
+    CHECK(sound_count == 0 && target->hp == hp);
+    step(ultra);
+    CHECK(sound_count == 1 && sounds[0].row == expected && sounds[0].tick == start + 1);
+    CHECK(((sc_mission_t *)level.mission)->rng == next && target->hp == hp);
+    /* Resume between windup and contact without replaying the first cue. */
+    app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+    void *save = NULL; size_t length = 0;
+    uint32_t id = ultra->id, victim = target->id, hash = G_Consistency();
+    CHECK(G_SaveGameBlob(&save, &length, "swing", &app, &ai, &hud));
+    CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+    free(save);
+    ultra = P_MobjById(id);
+    target = P_MobjById(victim);
+    CHECK(ultra && target && ultra->attack.target == target && G_Consistency() == hash);
+    for (int i = 0; i < 5; ++i) step(ultra);
+    CHECK(target->hp == hp && sound_count == 1);
+    step(ultra);
+    CHECK(target->hp < hp && sound_count == 2 && sounds[1].tick == start + 7);
+    CHECK(sounds[1].row == 894 || sounds[1].row == 895);
+    CHECK(gameinfo->sound->actor_sound(ultra, SE_ATTACK) == 0);
+
+    /* Each of the Zealot's two melee opcodes has its own sound. */
+    clear_level();
+    mobj_t *zealot = spawn(MT_ZEALOT, FIXED2_LIT(5, 5), 0);
+    target = spawn(MT_MARINE, FIXED2_LIT(6, 5), 1);
+    CHECK(zealot && target);
+    zealot->attack.target = target;
+    sound_count = 0;
+    start = leveltime;
+    CHECK(P_SetMobjState(zealot, mobjinfo[MT_ZEALOT].missilestate));
+    for (int i = 0; i < 6; ++i) step(zealot);
+    CHECK(sound_count == 3 && sounds[0].tick == start + 1 && (sounds[0].row == 662 || sounds[0].row == 663));
+    CHECK(sounds[1].tick == start + 4 && sounds[1].row == 664);
+    CHECK(sounds[2].tick == start + 6 && sounds[2].row == 664);
+    S_Shutdown();
+    clear_level();
+    return 0;
+}
+
 static int real_scripts(void) {
     CHECK(sc_iscript_load(root) && sc_iscript_bin());
     const blob_t bin = *sc_iscript_bin();
@@ -668,7 +731,7 @@ int main(int argc, char **argv) {
     if (compiled_fields()) return 1;
     P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
     if (argc == 2 && !strcmp(argv[1], "--audio-inventory")) return audio_inventory();
-    if (opening_sounds() || real_scripts() || missile_sounds() || worker_swings() || saves()) return 1;
+    if (opening_sounds() || delayed_attack_sound() || real_scripts() || missile_sounds() || worker_swings() || saves()) return 1;
     puts("PASS: IScript timing, branches, random draws, sounds and cursor saves");
     return 0;
 }

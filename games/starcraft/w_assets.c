@@ -208,9 +208,14 @@ int sc_iscript_sounds(const blob_t *script,unsigned id,int anim,uint16_t *out,in
     return first_sound(script,id,anim,out,max,false);
 }
 
-/* A shared visual attack chain can have different ground and air sounds.
- * The cue belongs to the opening state. The strike still uses A_Attack. */
+/* One visual chain can serve both target classes. A delayed sound belongs
+ * only to classes that actually use the compiled script. */
 static uint16_t attack_opening[SC_TYPES][2];
+static bool attack_script_sound[SC_TYPES][2];
+static struct {
+    unsigned pc, melee_pc;
+    actionf_p1 action; /* The original strike or random wait at this point. */
+} attack_cue[SC_STATES];
 
 int sc_attack_opening_sound(const mobj_t *unit) {
     int id=unit->core.state_id;
@@ -219,9 +224,35 @@ int sc_attack_opening_sound(const mobj_t *unit) {
     return attack_opening[unit->type_id-1][(unit->attack.target->traits & MF_FLY)!=0];
 }
 
+bool sc_attack_has_script_sound(const mobj_t *unit) {
+    int id=unit->core.state_id;
+    if(!unit->attack.target||unit->type_id<1||unit->type_id>SC_TYPES||
+       id<0||id>=SC_STATES||states[id].group!=SC_GROUP_ATTACK)return false;
+    int air=(unit->attack.target->traits&MF_FLY)!=0;
+    return attack_opening[unit->type_id-1][air]||attack_script_sound[unit->type_id-1][air];
+}
+
 static void A_AttackOpening(mobj_t *unit) {
     int row=sc_attack_opening_sound(unit);
     if(row) sc_script_play(unit,row);
+}
+
+static void A_AttackCue(mobj_t *unit) {
+    int id = unit->core.state_id;
+    actionf_p1 action = sc_attack_action(id);
+    const mobj_t *target = unit->attack.target;
+    bool cue = target && attack_script_sound[states[id].sprite][(target->traits & MF_FLY) != 0];
+    if (cue && attack_cue[id].pc) sc_script_play_sound_at(unit, attack_cue[id].pc);
+    /* attackmelee deals damage before choosing its sound. The following
+     * waitrand, if any, consumes a separate random draw after the sound. */
+    if (action == A_Attack || action == A_WaitRandAction) A_Attack(unit);
+    if (cue && attack_cue[id].melee_pc) sc_script_play_sound_at(unit, attack_cue[id].melee_pc);
+    if (action == A_WaitRand || action == A_WaitRandAction) A_WaitRand(unit);
+}
+
+/* Resolve the gameplay action even when a sound shares the strike frame. */
+actionf_p1 sc_attack_action(int id) {
+    return states[id].action == A_AttackCue ? attack_cue[id].action : states[id].action;
 }
 
 /* A turning GRP's playfram argument is a multiple of 17 plus the facing slot.
@@ -251,12 +282,16 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
     uint8_t dir1=0;
     (void)once;
     unsigned at=start,stack[16],sp=0,visited[128]; int ids[128],n=0,last=-1;
+    unsigned sound_pc=0, melee_pc=0;
     for(int step=0;step<2048 && at<script->size;step++) {
         unsigned here=at,op=script->bytes[at++];
         int size=sc_iscript_op_length(op,script->bytes+at,script->size-at);
         if(size<0) break;
         unsigned len=(unsigned)size;
         const uint8_t *arg=script->bytes+at; at+=len;
+        if(group==SC_GROUP_ATTACK&&n&&!sound_pc&&
+           (op==0x18||op==0x19||op==0x1a))sound_pc=here;
+        if (group == SC_GROUP_ATTACK && op == 28 && arg[0]) melee_pc = here;
         if(op==0) { int f=script_frame(sheet,turns,read_u16_le(arg),fixed); if(f<0) break; frame=f; }
         else if(op==1) {
             /* playframtile's operand plus the CHK ERA names one of the tileset's own frames. */
@@ -282,6 +317,16 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
                               group==SC_GROUP_IDLE?A_Look:NULL;
             /* A random wait rolls its length, then runs the action this wait replaces. */
             if(op==6) action=action?A_WaitRandAction:A_WaitRand;
+            if (sound_pc || melee_pc) {
+                unsigned script_id = sc_unit_script[sprite];
+                attack_script_sound[sprite][0] = start == sc_iscript_animation(script, script_id, SC_GND_ATTACK);
+                attack_script_sound[sprite][1] = start == sc_iscript_animation(script, script_id, SC_AIR_ATTACK);
+                attack_cue[id].pc = sound_pc;
+                attack_cue[id].melee_pc = melee_pc;
+                attack_cue[id].action = action;
+                action = A_AttackCue;
+                sound_pc = melee_pc = 0;
+            }
             if(strike) { strike=false; struck=true; }
             if(trail&&trail->image>=0&&!trail->image_state) trail->image_state=id;
             states[id]=(state_t){.sprite=sprite,.frame=frame,.tics=ticks,.tics_max=ticks_max,
@@ -533,6 +578,8 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     extra_count=0;
     memset(sc_unit_script,-1,sizeof(sc_unit_script)); memset(sc_weapon_script,-1,sizeof(sc_weapon_script));
     memset(attack_opening,0,sizeof(attack_opening));
+    memset(attack_cue,0,sizeof(attack_cue));
+    memset(attack_script_sound,0,sizeof(attack_script_sound));
     if(!sc_iscript_load(root) || !load_image_blends(root, map->tileset_name)) goto done;
     for(int i=1;i<NUMMOBJTYPES;i++) mobjinfo[i].deathstate=S_NULL;
     int loaded=0; unsigned image_ids[SC_SPRITES];
