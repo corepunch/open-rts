@@ -59,6 +59,7 @@ int main(void) {
     if (!grenade) return fail("grenade exists");
     grenade->core.position = cliff->core.position;
     P_ExplodeMissile(grenade);
+    if (grenade->z.flight_slot) return fail("impact releases slot before saving rubble");
     if (!cliff->remove) return fail("grenade blast destroys cliff");
     if (!L_IsWalkable(&level, at.x, at.y) || (map->terrain[at.y * Z_MAP_STRIDE + at.x] & 127) != 22)
         return fail("destruction leaves walkable rubble");

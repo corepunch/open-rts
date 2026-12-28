@@ -163,10 +163,14 @@ earlier entries.
   [Laser drawing](Z_EXE_FINDINGS.md#laser-tracer-comparison-in-level20)
   matched 20,480 palette indices. [Lead and recovery](Z_EXE_FINDINGS.md#fixed-gun-lead-and-recovery-in-level20)
   established the idle movement phase, the pre-scatter RNG bypass and
-  the two recovery paths. Z saves now use layout 33.
+  the two recovery paths. Layout 33 added the movement cursor.
 - **#100.** [Fire Truck reaction](Z_EXE_FINDINGS.md#fire-truck-flame-reaction-in-level20)
-  produced four pairs of shots in controlled DOS runs. Boarding direction,
-  in-flight aim and ambient map object behavior remain open.
+  produced four pairs of shots in controlled DOS runs.
+  [Shared flights](Z_EXE_FINDINGS.md#shared-flight-slots-and-flame-response-in-level20)
+  now use 50 slots in native order. Z saves require layout 34.
+  The radius and movement start were measured with a supplied candidate.
+  Boarding direction, in-flight reactions during normal play, ground-fire
+  display limits and ambient map object behavior remain open.
 - **#98.** [Command and Bring](SC_EXE_FINDINGS.md#command-and-bring-player-selection)
   now use the selected players. [AI checkpoints](SC_EXE_FINDINGS.md#campaign-ai-script-checkpoints)
   preserve active scripts and random state through save/load.
