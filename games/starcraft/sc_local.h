@@ -248,7 +248,7 @@ typedef struct {
     bool running, preserve, disabled;
     bool pauser; /* This trigger holds the game pause (retail trigger flag 0x20). */
 } sc_trig_t;
-typedef struct { uint16_t vf4[16], cv5; } sc_terrain_t;
+typedef struct { uint16_t vf4[16], cv5; uint8_t creep_variant; } sc_terrain_t;
 enum { SC_LOCATION_COUNT = 256 };
 typedef struct sc_creep sc_creep_t;
 enum {
@@ -352,6 +352,10 @@ bool sc_mission_bind(level_t *map);
  * create_initial_unit creep; sc_creep_reset drops the state so it is rebuilt
  * from the terrain. */
 bool sc_creep_at(ivec2_t cell);
+bool sc_visible_creep(const level_t *map, int x, int y);
+void sc_creep_frames(uint8_t frames[256]);
+void sc_init_creep_art(level_t *map);
+int sc_creep_tile(const level_t *map, int x, int y);
 bool sc_creep_receding(ivec2_t cell);
 int sc_creep_receding_count(void);
 void sc_creep_ticker(void);

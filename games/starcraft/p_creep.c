@@ -67,8 +67,23 @@ void sc_creep_reset(sc_mission_t *m) {
     m->creep = NULL;
 }
 
+static bool bottom_strip(int w, int h, int x, int y) {
+    return y == h - 1 || (y == h - 2 && (x < 5 || x >= w - 5));
+}
 static bool strip_tile(const sc_creep_t *c, int x, int y) {
-    return y == (int)c->h - 1 || (y == (int)c->h - 2 && (x < 5 || x >= (int)c->w - 5));
+    return bottom_strip((int)c->w, (int)c->h, x, y);
+}
+
+/* Drawing must never allocate or reset the simulation's lazy creep state. */
+bool sc_visible_creep(const level_t *map, int x, int y) {
+    const sc_mission_t *m = map->mission;
+    if (!m || !L_Contains(map, x, y)) return false;
+    const sc_creep_t *c = m->creep;
+    int i = L_Index(map, x, y);
+    if (c && (int)c->w == map->width && (int)c->h == map->height)
+        return (c->tile[i] & TILE_CREEP) != 0;
+    return m->terrain && (m->terrain[i].cv5 & SC_TERRAIN_CREEP) &&
+        !bottom_strip(map->width, map->height, x, y);
 }
 static const sc_terrain_t *terrain_at(const sc_creep_t *c, int x, int y) {
     const sc_mission_t *m = level.mission;

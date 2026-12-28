@@ -2863,6 +2863,11 @@ is recorded in `docs/DR_EXE_FINDINGS.md`; KKnD reference scope in
   full-health wireframe mappings, and the destination-dependent PCX2D
   `ofire.pcx` lookup used for SCVGlow. Damaged wireframe section coloring
   remains unknown.
+- [OpenBW creep edge keys](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L123-L151),
+  [variant selection](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L713-L724),
+  [terrain drawing](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L782-L848) and
+  [minimap tile choice](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L1351-L1362)
+  identify the CV5 group, GRP orientation and separate cosmetic stream.
 - [OpenBW indexed shadow draw](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L887-L892)
   uses the tileset's `dark.pcx` row 18 for image draw function 10.
 - [OpenBW Terran construction orders](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L4362-L4464)

@@ -1621,6 +1621,7 @@ typedef struct tileset_s {
     tilepalettecycle_t palette_cycle;
     int *tile_lookup;
     int tile_lookup_count;
+    spritesheet_t *transitions; /* Optional owned native terrain edge frames. */
     TileAnimation *animations;
     int animation_count;
     int count;

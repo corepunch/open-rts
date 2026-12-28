@@ -1947,6 +1947,8 @@ void R_FreeTileset(tileset_t *tileset) {
     free(tileset->palette_cycle.tiles);
     free(tileset->tile_lookup);
     free(tileset->animations);
+    R_FreeSprite(tileset->transitions);
+    free(tileset->transitions);
     memset(tileset, 0, sizeof(*tileset));
 }
 
