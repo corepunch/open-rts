@@ -132,14 +132,18 @@ both cancels (37/37 back), Lift Off, the building's death (incomplete
 cancelled, finished one neutral), a destroyed site (no refund), a blocked
 place (full refund), infestation leaving it frozen, and a save round trip.
 
-Not modelled: the add-on's progress shown on the building's status panel
-(the local panel shows it only when the add-on is selected); an SCV Repair
-order on an incomplete add-on (OpenBW `order_Repair` falls into
-`ConstructingBuilding`, which would also step it; the default right-click
-excludes add-ons); the retail button set for a building whose add-on is
-under construction beyond the Cancel Addon button (not traced in
-starcraft.exe); infestation is not refused for a building putting up an
-add-on in OpenBW either, and the frozen add-on cannot be finished locally.
+The owner's status panel reads the add-on site's countdown when its parent
+building is selected. The Factory and Machine Shop show the same progress
+without duplicating a queue on the Factory. Clicking the slot sends Cancel
+Addon to the selected parent. `test_gameplay` compares the rendered bar at
+two countdown values, cancels through the slot and verifies that the panel
+clears. The exact retail layout still needs a visual comparison.
+
+An explicit SCV Repair order on an incomplete add-on remains unmodelled.
+OpenBW routes it to `ConstructingBuilding`, though the default right-click
+excludes add-ons. The other retail command buttons during construction
+still need an executable trace. OpenBW permits infestation while an add-on
+is under construction. Locally this leaves the add-on frozen.
 
 ## Creep growth and recession (issue 99, item 3)
 
