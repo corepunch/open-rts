@@ -135,6 +135,67 @@ static bool load(const int *kinds, const int *races) {
     P_SyncBuildingBlocking();
     return ok && (hudmenu = G_InitHUD(&app, root)) != NULL;
 }
+static menuitem_t *portrait_item(void) {
+    for (int i=0;i<hudmenu->numitems;i++)
+        if (hudmenu->items[i].rect.x==413 && hudmenu->items[i].rect.y==410)
+            return &hudmenu->items[i];
+    return NULL;
+}
+/* Match the rendered portrait against any frame so the test is independent of the UI clock. */
+static int portrait_frame(menuitem_t *item,int id,bool talking) {
+    char path[2048]; spritesheet_t clip={0}; unsigned ms=0; uint32_t *palettes=NULL;
+    CHECK(sc_portrait_movie(root,id,talking,path,sizeof(path)));
+    CHECK(sc_movie(path,&clip,&ms,&palettes)&&clip.numimages&&ms&&palettes);
+    irect_t r=item->rect, expected={0,0,r.w,r.h};
+    CHECK(item->ownerdraw&&r.x>=r.w&&r.x+r.w<=screens[0].w&&r.y>=0&&r.y+r.h<=screens[0].h);
+    item->ownerdraw(hudmenu,item,r);
+    bool match=false;
+    for(int i=0;i<clip.numimages&&!match;i++) {
+        R_DrawIndexed(clip.images[i].indices,clip.frame_size,palettes+i*256,NULL,NULL,&expected,V_OPAQUE);
+        match=true;
+        for(int y=0;y<r.h;y++)
+            if(memcmp(screens[0].pixels+(r.y+y)*screens[0].w+r.x,screens[0].pixels+y*screens[0].w,r.w)) {
+                match=false;
+                break;
+            }
+    }
+    R_FreeSprite(&clip);free(palettes);
+    CHECK(match);
+    return 0;
+}
+static int talking_portrait_hud(void) {
+    mobj_t *scv=find(consoleplayer,MT_SCV);
+    CHECK(scv);
+    hudview_t previous=hudview;
+    mobjlist_t all=P_ListMobjs();
+    for(int i=0;i<all.count;i++)P_MobjSetSelected(all.items[i],false);
+    hudview=(hudview_t){.units=all.items,.unit_count=all.count,.sprites=&cache,.tileset=&tiles};
+    menuitem_t *item=portrait_item(); CHECK(item);
+    sc_mission_t *mission=level.mission; CHECK(mission);
+    uint16_t old_unit=mission->portrait_unit; int old_ms=mission->portrait_ms;
+    mission->portrait_unit=MT_SCV-1; mission->portrait_ms=1000;
+    hudmenu->refresh(hudmenu);
+    CHECK(item->visible); /* speaking portrait is shown with no selected unit */
+    CHECK(!portrait_frame(item,sc_units[MT_SCV-1].portrait,true));
+    mission->portrait_unit=SC_TYPES; /* invalid speaker is ignored safely */
+    hudmenu->refresh(hudmenu);
+    CHECK(!item->visible);
+    mission->portrait_unit=MT_SCV-1; mission->portrait_ms=1000;
+    hudmenu->refresh(hudmenu);
+    CHECK(item->visible);
+    mission->portrait_ms=0; mission->portrait_unit=0;
+    hudmenu->refresh(hudmenu);
+    CHECK(!item->visible); /* expired talk clears when nothing is selected */
+    P_MobjSetSelected(scv,true);
+    hudmenu->refresh(hudmenu);
+    CHECK(item->visible); /* selected unit's idle portrait is restored */
+    CHECK(!portrait_frame(item,sc_units[MT_SCV-1].portrait,false));
+    P_MobjSetSelected(scv,false);
+    mission->portrait_unit=old_unit; mission->portrait_ms=old_ms;
+    hudview=previous;
+    P_FreeMobjList(&all);
+    return 0;
+}
 static void unload(void) {
     G_ShutdownHUD();
     M_ClearMenus();
@@ -1333,6 +1394,7 @@ int main(void) {
     int races[8] = {0, 1};
     CHECK(load(kinds, races));
     CHECK(!animations());
+    CHECK(!talking_portrait_hud());
     CHECK(!economy_and_combat());
     CHECK(!dialogs());
     CHECK(!victory_and_score());

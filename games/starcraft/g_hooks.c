@@ -42,7 +42,7 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
         hash = G_HashValue(hash, lb->title); hash = G_HashValue(hash, lb->location);
         hash = G_HashValue(hash, lb->quantity);
         hash = G_HashValue(hash, m->leaderboard_computers);
-        hash = G_HashValue(hash, m->portrait_unit); hash = G_HashValue(hash, m->portrait_ms);
+        /* Talking Portrait runs only for the local trigger owner. */
         hash = G_HashValue(hash, m->trigger_paused);
         hash = G_HashValue(hash, m->doodad_off_count);
         for (int i = 0; i < m->doodad_off_count; ++i) hash = G_HashValue(hash, m->doodad_off[i]);
