@@ -694,10 +694,8 @@ checks that the depleted marker leaves the frame untouched.
 
 **Limits.** The reference mobile derrick checks the patch cell, turns and
 plants a new entity (lines 4472–4539). The engine still converts in place.
-The reference tanker takes one unit per loading invocation up to 500
-(lines 32341–32392). The DOS callback frequency is unverified. The engine
-retains its 100-capacity tanker and rate of 10 per second. The engine's
-3×3 docking footprint and AI distance policy also remain adaptations.
+The engine's 3×3 docking footprint and AI distance policy also remain
+adaptations. The DOS tanker loading routine is described below.
 
 ## Mobile bases and paid construction (issue #36)
 
@@ -750,3 +748,48 @@ build/bin/tests/kknd/test_mobile_base
 build/bin/tests/kknd/test_ai
 build/bin/tests/kknd/test_runtime_sprites
 ```
+
+## DOS tanker loading (issue #36)
+
+The installed `data/KKND/KKND.EXE` has SHA-256
+`92cc8440992620e91de596f266b6dd23e58650efd85ccdb1521ffab766393e21`.
+This identifies the file examined here separately from the disc hash in
+[the setup notes](KKND_CD.md). The outer MZ ends at 0xf474. The BW
+header's +0x1c link leads to the inner MZ at 0x26654, whose +0x3c
+pointer locates LE at file offset 0x28fec. Code object 1 begins at
+virtual 0x10000 and file offset 0x53454. With `scratch` pointing to an
+empty directory, reproduce the listing from the repository root.
+
+```sh
+dd if=data/KKND/KKND.EXE of="$scratch/KKLE.EXE" bs=1 skip=157268
+shasum -a 256 "$scratch/KKLE.EXE"
+r2 -q -e bin.cache=true -e bin.relocs.apply=true \
+   -c 'pd 78 @ 0x48f40' -c 'pd 35 @ 0x474d0' \
+   -c 'pd 31 @ 0x1a060' -c 'pd 35 @ 0x19efb' -c q "$scratch/KKLE.EXE"
+```
+
+The inner image has SHA-256
+`9e4180b47ed95cdea618f71d934ea0cf35c9ea87e2a197c2cd9727b1d2e53696`.
+
+- At 0x48f51–54 the loader reads the state at [esi+0x20] and compares
+  its first 32 bits of cargo with 0x1f4. At 500 it switches to
+  the return path through 0x48e70. Otherwise it follows state+0x0c
+  through the rig's +0x20 record to the oil patch.
+- At 0x48f84–8b it requests **one** oil from 0x474d0. The latter limits
+  the withdrawal to the stock at patch+0x0c and subtracts it at
+  0x4752b–32, or clears and unlinks the exhausted patch. Success increments
+  cargo once at 0x48f98. The 5000 and 500 thresholds concern warnings.
+- At 0x48ffc the loader reschedules 0x48f40. At 0x49019–26 it calls
+  0x1a060 with EBX=1 and EDX=0x80000000. This stores the countdown at
+  script+0x14 and wake mask at +0x28. The scheduler decrements at
+  0x19f05, sets the high bit at 0x19f0f on zero and checks the mask at
+  0x19f29. This gives one unit per loading update, consistent with the
+  OpenKKND tanker at lines 32341–32392.
+
+**Timing boundary.** The DOS wall clock remains unmeasured. The engine
+uses the same 25 updates per second as the normal-speed OpenKrush
+production conversion above. It accumulates 33 ms simulation steps
+towards 40 ms draws. For both factions, `test_derrick_deploy` checks
+cargo and stock after every step. Step 607 fills a tanker to 500 and
+leaves seven of the original 507. A second tanker takes the last seven.
+Save layout 3 rejects older saves that store the previous vent rate.

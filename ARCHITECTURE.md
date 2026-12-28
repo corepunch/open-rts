@@ -513,6 +513,15 @@ Warcraft III keeps per-race JASS files.
   Carrier's hangar). `tactics()` uses a game's unit abilities once per think:
   casting, siege mode, Bunkers, hangars. Units need no hand-written AI fields.
 
+7th Legion and [KKnD](docs/KKND_CD.md) use `M_OpenSkirmish` for local
+human versus computer setup. The game supplies its existing map and
+faction callbacks or uses its default map. `M_TakeSkirmish` consumes the
+selection once at map load. Actors carry the factions and the saved,
+hashed `level.income_scale` carries the computer's income multiplier.
+`P_AiSkirmishLevel` maps double income to Plus, following Dark Colony's
+rule. Normal uses the ordinary income rate. A human seat never runs the
+AI. Dark Reign retains its own Easy, Medium and Hard choices.
+
 Every think the engine scouts what the team can see, keeps a fading estimate of
 the enemy army and its air share, and notes when it first saw an enemy
 building (`found_ms`). Once the doctrine's `scout` product is bought, one

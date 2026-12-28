@@ -9,7 +9,7 @@ The supplied KKND.EXE SHA-256 is
 `2a96857b94c9ca39c6ad68180e910b3397ea81db3df65bf02c66ffa12c5c5d95`.
 It was inspected as data only.
 
-## Levels and LAN
+## Levels, skirmishes and LAN
 
 The menu's side and mission selectors enumerate the installed SURV and MUTE
 sequences, 01 through 15. **Multiplayer** (M) keeps the original
@@ -18,6 +18,11 @@ opens a separate two-player lobby with faction selection for installed
 MLTI maps 01 through 10. The extra button is hidden without those maps.
 Both players should use the same menu entry before Create Game or Join
 Game. In the MLTI lobby each player chooses a faction and presses Start.
+
+**Skirmish** (K) opens the shared local lobby on the installed MLTI maps.
+Choose a faction for each side, a map and Normal or Plus for the computer.
+Plus doubles the computer's harvested income. This is a shared open-rts
+rule. It does not change the faction's oil reserves or tanker capacity.
 
 MUTE_07.LVL (`ab32dab3525b5d1560ac3ee31cd889424c4b1b62c33c394ee4f58789bc19764e`)
 has LRCS layers measuring 50×42 and 52×42. The final two offsets in each
@@ -31,10 +36,13 @@ dummy records use MOBD 51. The original game's exact start algorithm is
 unknown. The [manual, Multiplayer](https://www.bestoldgames.net/download/games/kknd/kknd-dos-manual.pdf#page=35)
 describes mobile bases and escorts.
 
-**Open-rts rule.** Only in a two-player LAN match with this layout and no
-authored playable units, the farthest pair of MOBD 20 positions becomes
-the two starts. Each seat receives its faction's mobile base and five
-infantry, matching the size of the starting rifle groups in SURV_01.
+**Open-rts rule.** For a local skirmish or two-player LAN match with
+this layout and no authored playable units, the farthest pair of MOBD 20
+positions becomes the two starts. Each seat receives its faction's mobile
+base and five infantry, matching the starting rifle groups in SURV_01.
+Escorts line up beyond the edge of the deployed building. The old
+adjacent row blocked deployment at all 40 combinations of map, start
+and faction checked by `test_skirmish`. All 40 now have room to deploy.
 This is a deterministic playable setup. Native lobby parity is unverified.
 
 ## Sound and video

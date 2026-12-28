@@ -139,6 +139,7 @@ bool W_LoadAssets(const char *root, const level_t *map, const char *sprite,
 }
 
 int P_LoadThings(const char *path) {
+    M_TakeSkirmish(path, &level, NULL);
     return sl_load_initial_units(path);
 }
 

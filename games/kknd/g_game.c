@@ -135,7 +135,7 @@ static const mobjtype_t ACTOR_TYPES[] = {
       .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE | MF_HARVESTER,
       .speed = KK_CELLS(35), .turn_step = KK_TURN(3), .max_hp = 3000,
       .armor_class = KK_ARMOR_VEHICLE,
-      .harvest = { .resources = { { .capacity = 100 } } },
+      .harvest = { .resources = { { .capacity = KK_TANKER_CAPACITY, .interval_ms = KK_LOAD_MS } } },
     },
     { .id = MT_SURV_MOBILE_OUTPOST, .name = "Mobile Outpost",
       .deploy = {.type = MT_SURV_OUTPOST},
@@ -325,7 +325,7 @@ static const mobjtype_t ACTOR_TYPES[] = {
       .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE | MF_HARVESTER,
       .speed = KK_CELLS(35), .turn_step = KK_TURN(3), .max_hp = 3000,
       .armor_class = KK_ARMOR_VEHICLE,
-      .harvest = { .resources = { { .capacity = 100 } } },
+      .harvest = { .resources = { { .capacity = KK_TANKER_CAPACITY, .interval_ms = KK_LOAD_MS } } },
     },
     { .id = MT_MUTE_CLANHALL_WAGON, .name = "Clanhall Wagon",
       .deploy = {.type = MT_MUTE_CLANHALL},
@@ -486,9 +486,9 @@ static uint16_t kknd_player_native_team(const char *path) {
 /* Open-rts two-player rule for the CD's MLTI layouts (no authored armies).
  * The dummy positions are map data. The farthest pair and the escort are
  * our deterministic lobby setup. See docs/KKND_CD.md. */
-static int lan_forces(const char *path, const KkndMapUnit *objects, int count) {
+static int match_forces(const char *path, const KkndMapUnit *objects, int count, const int *races) {
     const char *name = M_FileName(path);
-    if (!netgame || !doomcom || doomcom->numplayers != 2 || strlen(name) != 11 ||
+    if ((!races && (!netgame || !doomcom || doomcom->numplayers != 2)) || strlen(name) != 11 ||
         strncmp(name, "MLTI_", 5) || strcmp(name + 7, ".LVL") ||
         !((name[5] == '0' && name[6] >= '1' && name[6] <= '9') || (name[5] == '1' && name[6] == '0'))) return 0;
     int first = 0;
@@ -508,17 +508,23 @@ static int lan_forces(const char *path, const KkndMapUnit *objects, int count) {
     if (!distance) return 0;
     int spawned = 0;
     for (int player = 0; player < 2; ++player) {
-        int faction = M_NetPlayerRace(player);
+        int faction = races ? races[player] : M_NetPlayerRace(player);
         if (faction < 0) faction = player;
         int base = faction ? MT_MUTE_CLANHALL_WAGON : MT_SURV_MOBILE_OUTPOST;
         int troop = faction ? MT_MUTE_BERSERKER : MT_SURV_RIFLEMAN;
         ivec2_t at = fixed2_cell(candidates[picked[player]].position);
-        /* One five-person squad, like the infantry groups in SURV_01. */
+        /* Leave the whole deployed footprint clear. A wagon cannot
+         * unfold while a member of its own escort occupies a base cell. */
+        const mobjtype_t *building = P_ActorType(faction ? MT_MUTE_CLANHALL : MT_SURV_OUTPOST);
+        if (!building) return 0;
+        isize2_t size = building->footprint;
+        ivec2_t corner = fixed2_footprint_corner(fixed2_cell_center(at), size);
+        int row = at.y < level.height / 2 ? corner.y + size.h : corner.y - 1;
         for (int i = 0; i <= 5; ++i) {
             ivec2_t cell = at;
             if (i) {
                 cell.x += i - 3;
-                cell.y += at.y < level.height / 2 ? 1 : -1;
+                cell.y = row;
             }
             if (!L_Contains(&level, cell.x, cell.y)) continue;
             mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center(cell), 0), i ? troop : base);
@@ -531,7 +537,7 @@ static int lan_forces(const char *path, const KkndMapUnit *objects, int count) {
     return spawned;
 }
 
-uint32_t G_SaveLayout(void) { return 2; } /* Fixed oil sites and deployed base producers. */
+uint32_t G_SaveLayout(void) { return 3; } /* Stored oil rates now count one draw per loading update. */
 
 /* Preplaced rigs snap to the nearest oil patch within ten cells, using
  * Manhattan distance (OpenKKND oilspot_list_407090). */
@@ -557,6 +563,8 @@ static void attach_initial_rig(mobj_t *rig) {
 }
 
 int P_LoadThings(const char *path) {
+    int races[2];
+    bool skirmish = M_TakeSkirmish(path, &level, races);
     KkndMapUnit native[128];
     int native_count = load_kknd_map_units(path, native,
                                            (int)(sizeof(native) / sizeof(native[0])));
@@ -585,7 +593,7 @@ int P_LoadThings(const char *path) {
         count++;
     }
 
-    if (!count) count = lan_forces(path, native, native_count);
+    if (!count) count = match_forces(path, native, native_count, skirmish ? races : NULL);
     if (player_count > 0) {
         level.has_camera = true;
         level.camera = fvec2_from_fixed2((fixed2_t){ (fixed_t)(player_sum_x / player_count),

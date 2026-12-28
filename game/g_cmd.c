@@ -331,8 +331,10 @@ void G_ConsistencyVector(uint32_t out[CONSISTENCY_COUNT]) {
     HASH(leveltime); HASH(paused); HASH(game_speed); HASH(level.random_index); HASH(level.next_mobj_id); HASH(level.next_move_order_id);
     out[CONSISTENCY_GLOBALS] = hash;
     BEGIN();
-    for (int p = 0; p < RTS_MODEL_MAX_PLAYERS; ++p)
+    for (int p = 0; p < RTS_MODEL_MAX_PLAYERS; ++p) {
         for (int r = 0; r < RTS_MAX_RESOURCES; ++r) HASH(level.player_resources[p][r]);
+        if (level.income_scale[p]) { HASH(p); HASH(level.income_scale[p]); }
+    }
     for (int i = 0; i < level.resource_vent_count; ++i) {
         HASH(level.resource_vents[i].amount); HASH(level.resource_vents[i].active);
         if (level.resource_vents[i].fixed_site) HASH(level.resource_vents[i].source_id);

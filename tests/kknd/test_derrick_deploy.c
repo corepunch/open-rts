@@ -75,7 +75,26 @@ static int convert_derrick(uint16_t derrick_type, uint16_t rig_type, int ui_id,
     truck->owner = truck->team = owner;
     truck->allegiance = replacement->allegiance;
     CHECK(P_VentOpenTo(&level, vent, truck));
-    vent->amount = 7;
+    /* A docked tanker takes one unit every 40 ms, with a 500-unit cap.
+     * No power station exists here. A full tanker must leave 7 in stock. */
+    vent->amount = 507;
+    CHECK(P_HarvestUnitTo(&level, truck, vent->attachment));
+    for (int tick = 0; tick < 10 * RTS_TICRATE && truck->harvest.phase != HARVEST_PHASE_MINING; ++tick)
+        P_Ticker();
+    CHECK(truck->harvest.phase == HARVEST_PHASE_MINING && !truck->harvest.cargo);
+    for (int tick = 1; tick <= (500 * 40 + RTS_TICK_MS - 1) / RTS_TICK_MS; ++tick) {
+        P_Ticker();
+        CHECK(truck->harvest.cargo == tick * RTS_TICK_MS / 40);
+        CHECK(vent->amount + truck->harvest.cargo == 507);
+    }
+    CHECK(vent->active && vent->amount == 7 && truck->harvest.cargo == 500);
+    P_RemoveMobj(truck);
+    P_Ticker();
+    truck = P_SpawnMobj(fixed3_from_fixed2(vent->attachment, 0),
+                        owner ? MT_MUTE_OIL_TANKER : MT_SURV_OIL_TANKER);
+    CHECK(truck);
+    truck->owner = truck->team = owner;
+    truck->allegiance = replacement->allegiance;
     CHECK(P_HarvestUnitTo(&level, truck, vent->attachment));
     for (int tick = 0; tick < 10 * RTS_TICRATE && vent->active; ++tick) P_Ticker();
     CHECK(vent->amount == 0 && !vent->active && truck->harvest.cargo == 7);

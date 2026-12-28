@@ -5,8 +5,9 @@
 
 
 enum { KKND_RESEARCH = 9000 };
-/* Docked tanker transfer rate remains an engine gameplay value. */
-enum { KK_DRILLRIG_RATE = 10 };
+/* DOS 0x48f40 loads one oil per scheduled update, up to 500.
+ * Use the same normal-speed 25 Hz clock as production and research. */
+enum { KK_DRILLRIG_RATE = 1, KK_TANKER_CAPACITY = 500, KK_LOAD_MS = 1000 / 25 };
 void KK_DrawUnitOverlays(const unitoverlaycontext_t *ctx);
 bool KK_Research(mobj_t *target);
 int KK_NextTechLevel(const mobj_t *actor);
