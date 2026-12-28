@@ -57,6 +57,16 @@ static int camera_raster(void) {
 
 int main(void) {
     RTS_RUN(camera_raster());
+    production_t countdown={.time_ms=1000000000,.time_left_ms=500000000};
+    CHECK(HU_ProductionProgress(&countdown,100)==50 && HU_ProductionProgress(&countdown,37)==18);
+    countdown.time_left_ms=-1;
+    CHECK(HU_ProductionProgress(&countdown,108)==108);
+    countdown.time_left_ms=countdown.time_ms+1;
+    CHECK(HU_ProductionProgress(&countdown,100)==0);
+    CHECK(HU_ProductionProgress(NULL,100)==0);
+    irect_t rect=irect_union((irect_t){-2,3,4,8},(irect_t){1,-3,6,9});
+    CHECK(rect.x==-2 && rect.y==-3 && rect.w==9 && rect.h==14);
+    CHECK(irect_union(rect,(irect_t){0}).x==-2);
     CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
     uint32_t palette[256];
     for (int i = 0; i < 256; ++i) palette[i] = 0xff000000u | (unsigned)i * 0x010101u;

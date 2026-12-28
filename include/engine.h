@@ -228,6 +228,15 @@ static inline irect_t irect_from_points(ivec2_t a, ivec2_t b) {
     };
 }
 
+static inline irect_t irect_union(irect_t a, irect_t b) {
+    if (a.w <= 0 || a.h <= 0) return b;
+    if (b.w <= 0 || b.h <= 0) return a;
+    int x = a.x < b.x ? a.x : b.x, y = a.y < b.y ? a.y : b.y;
+    int right = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+    int bottom = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+    return (irect_t){x, y, right - x, bottom - y};
+}
+
 static inline bool irect_contains(irect_t rect, ivec2_t point) {
     return point.x >= rect.x && point.y >= rect.y &&
            point.x < rect.x + rect.w && point.y < rect.y + rect.h;
@@ -3657,6 +3666,7 @@ typedef struct {
     const tileset_t *tileset; /* Borrowed native terrain for minimap drawing. */
 } hudview_t;
 extern hudview_t hudview;
+int HU_ProductionProgress(const production_t *queue, int span);
 
 /* The HUD of games without a native one; their tables place these. */
 void HU_DrawCounter(const menu_t *menu, const menuitem_t *item, irect_t rect); /* resource item->value */
