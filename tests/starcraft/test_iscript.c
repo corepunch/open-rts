@@ -1,10 +1,13 @@
 /* The IScript runtime (p_iscript.c) against OpenBW's iscript_execute: exact
  * frames of frame changes, sounds and branches on synthetic programs, then
  * the real iscript.bin driving sounds of a missile impact, a lift-off, a
- * landing and a burrow in the running game, and the cursor through a save. */
+ * landing and a burrow in the running game, and the cursor through a save.
+ * --audio-inventory opts into a bounded mapped-animation sound inventory. */
 #include "t_local.h"
 #include "sc_local.h"
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #define CHECK(c) RTS_CHECK(c, "StarCraft IScript", #c)
 
 static const char *map = "data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk";
@@ -43,6 +46,71 @@ static bool host_cond(void *ctx, int op, const int *arg) {
 }
 static void host_sound(void *ctx, int row) { (void)ctx; note('s', row); }
 static const sc_script_host_t host = {host_random, host_op, host_cond, host_sound, NULL};
+
+/* Let a single deterministic path through each installed animation show
+ * whether a first-sound lookup at the strike can reproduce its timing. */
+typedef struct {
+    sc_script_t cursor;
+    int frame, strike, first_sound, first_row, delayed, sound_count;
+} sound_inventory_t;
+
+static uint32_t inventory_random(void *ctx, int source) {
+    (void)ctx; (void)source;
+    return 0;
+}
+static void inventory_op(void *ctx, int op, const int *arg, int n) {
+    sound_inventory_t *scan = ctx;
+    (void)arg; (void)n;
+    if (op == 36) scan->cursor = (sc_script_t){0};
+    /* First strike, using the same opcode set as animation() in w_assets.c. */
+    if (scan->strike < 0 && (op == 27 || op == 28 || op == 37 || op == 38 || op == 40 || op == 68))
+        scan->strike = scan->frame;
+}
+static bool inventory_cond(void *ctx, int op, const int *arg) {
+    (void)ctx; (void)arg;
+    return op == 48;
+}
+static void inventory_sound(void *ctx, int row) {
+    sound_inventory_t *scan = ctx;
+    if (!scan->sound_count++) {
+        scan->first_row = row;
+        scan->first_sound = scan->frame;
+    }
+    if (scan->frame > 0) scan->delayed = 1;
+}
+
+static int audio_inventory(void) {
+    enum { GROUND_ATTACK_INIT = 2, AIR_ATTACK_INIT = 3, MAX_FRAMES = 256 };
+    static const char *names[] = {"death", "ground-attack-init", "air-attack-init"};
+    const blob_t *bin = sc_iscript_bin();
+    CHECK(bin);
+    for (int anim = SC_ANIM_DEATH; anim <= AIR_ATTACK_INIT; ++anim) {
+        const char *name = names[anim - SC_ANIM_DEATH];
+        int entries = 0, audible = 0, delayed = 0, multiple = 0, offset = 0;
+        for (int i = 0; i < SC_TYPES; ++i) {
+            int script = sc_unit_script[i];
+            if (script < 0 || !sc_iscript_animation(bin, (unsigned)script, anim)) continue;
+            ++entries;
+            sound_inventory_t scan = {.strike = -1};
+            sc_script_host_t callbacks = {inventory_random, inventory_op, inventory_cond, inventory_sound, &scan};
+            bool running = sc_script_start(bin, &scan.cursor, (unsigned)script, anim, &callbacks);
+            for (scan.frame = 1; running && scan.frame < MAX_FRAMES; ++scan.frame)
+                running = sc_script_frame(bin, &scan.cursor, &callbacks);
+            if (!scan.sound_count) continue;
+            ++audible;
+            delayed += scan.delayed;
+            multiple += scan.sound_count > 1;
+            if (anim >= GROUND_ATTACK_INIT && scan.strike >= 0 && scan.first_sound != scan.strike) {
+                ++offset;
+                printf("%s %s: first sound row %d frame %d, strike frame %d\n",
+                       name, sc_units[i].name, scan.first_row, scan.first_sound, scan.strike);
+            }
+        }
+        printf("%s: entries=%d audible=%d delayed=%d multiple=%d off-strike=%d\n",
+               name, entries, audible, delayed, multiple, offset);
+    }
+    return 0;
+}
 
 /* Runs prog from its first byte for frames frames; frame 0 is the call that
  * starts it. */
@@ -230,6 +298,55 @@ static void clear_level(void) {
     memset(level.cell_solid, 0, (size_t)level.width * level.height);
     memset(level.blocked, 0, (size_t)level.width * level.height);
     ((sc_mission_t *)level.mission)->rng = 2;
+}
+
+/* The Drone and Mutalisk play a fixed sound, wait one frame and only then
+ * attack. Standalone attack events still need a sound outside that chain. */
+static int opening_sounds(void) {
+    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    CHECK(S_Init(root));
+    sc_script_play = record;
+    static const struct { int type, target, row; } cases[] = {
+        {MT_DRONE, MT_MARINE, 64}, {MT_MUTALISK, MT_MARINE, 113}, {MT_MUTALISK, MT_MUTALISK, 113},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        int anim = cases[i].target == MT_MUTALISK ? 3 : 2;
+        sc_script_t cursor;
+        event_count = frame_now = 0;
+        CHECK(sc_script_start(sc_iscript_bin(), &cursor, sc_unit_script[cases[i].type - 1], anim, &host));
+        CHECK(has(0, 's', cases[i].row) && !has(0, 'o', 37));
+        frame_now = 1;
+        sc_script_frame(sc_iscript_bin(), &cursor, &host);
+        CHECK(has(1, 'o', 37)); /* attackwith follows the opening wait */
+        clear_level();
+        mobj_t *unit = spawn(cases[i].type, FIXED2_LIT(5, 5), 0);
+        mobj_t *enemy = spawn(cases[i].target, FIXED2_LIT(6, 5), 1);
+        CHECK(unit && enemy);
+        P_UpdateSight();
+        unit->attack.target = enemy;
+        CHECK(gameinfo->sound->actor_sound(unit, SE_ATTACK) == cases[i].row);
+        sound_count = 0;
+        int now = leveltime;
+        CHECK(P_SetMobjState(unit, mobjinfo[unit->type_id].missilestate));
+        CHECK(sound_count == 1 && sounds[0].row == cases[i].row && sounds[0].tick == now);
+        CHECK(unit->attack.cooldown_left_ms == 0);
+        if (!i) {
+            app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+            void *save = NULL; size_t length = 0;
+            uint32_t id = unit->id, hash = G_Consistency();
+            CHECK(G_SaveGameBlob(&save, &length, "windup", &app, &ai, &hud));
+            CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+            free(save);
+            unit = P_MobjById(id);
+            CHECK(unit && G_Consistency() == hash && sound_count == 1);
+        }
+        step(unit);
+        CHECK(unit->attack.cooldown_left_ms > 0 && sound_count == 1);
+        CHECK(gameinfo->sound->actor_sound(unit, SE_ATTACK) == 0);
+    }
+    S_Shutdown();
+    clear_level();
+    return 0;
 }
 
 static int real_scripts(void) {
@@ -538,7 +655,7 @@ static int compiled_fields(void) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     CHECK(SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO) == 0);
     if (synthetic()) return 1;
     static spritecache_t cache; static tileset_t tiles; static spritesheet_t fallback;
@@ -550,7 +667,8 @@ int main(void) {
     CHECK(R_InitSprites(root, &level, units.items, units.count, &cache));
     if (compiled_fields()) return 1;
     P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
-    if (real_scripts()) return 1; if (missile_sounds()) return 1; if (worker_swings()) return 1; if (saves()) return 1;
+    if (argc == 2 && !strcmp(argv[1], "--audio-inventory")) return audio_inventory();
+    if (opening_sounds() || real_scripts() || missile_sounds() || worker_swings() || saves()) return 1;
     puts("PASS: IScript timing, branches, random draws, sounds and cursor saves");
     return 0;
 }
