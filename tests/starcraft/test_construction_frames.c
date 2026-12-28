@@ -2,6 +2,7 @@
 #include "starcraft.h"
 #include "sc_local.h"
 #include <stdlib.h>
+#include <stdio.h>
 
 #define CHECK(c) RTS_CHECK(c,"StarCraft construction frames",#c)
 
@@ -328,10 +329,11 @@ static int unmodelled(void) {
     return 0;
 }
 
-static int extractor_cancel(void) {
+static int extractor_build(bool cancel) {
     reset();
     free(level.resource_vents);
     level.resource_vents=calloc(1,sizeof(*level.resource_vents));
+    CHECK(level.resource_vents);
     level.resource_vent_count=1;
     spawn(MT_HATCHERY,FIXED2_LIT(10.5,34.5),0);
     ivec2_t cell={20,34};
@@ -354,28 +356,50 @@ static int extractor_cancel(void) {
     int steps=600-site->sc.construction.frames;
     CHECK(steps<=1&&raw(site)==(int64_t)site->max_hp*256/10+(int64_t)steps*
           (((int64_t)site->max_hp*256*9/10+599)/600));
+    int almost=sc_construction_site_states[MT_EXTRACTOR-1][3];
+    CHECK(almost>0&&states[almost].sprite>=SC_TYPES&&
+          !strcmp(sprnames[states[almost].sprite],"sc-img-102"));
+    CHECK(site->core.state_id==mobjinfo[MT_EXTRACTOR].spawnstate);
+    if(!cancel) {
+        CHECK(until_frames(site,0));
+        int start=leveltime;
+        CHECK(site->core.state_id!=almost);
+        for(int i=0;i<4&&site->sc.construction.stage<2;i++)tick();
+        CHECK(frames_between(start,leveltime)==2&&site->core.state_id==almost);
+        CHECK(sc_hand_over(MT_EXTRACTOR)==7);
+        for(int i=0;i<12&&site->production;i++)tick();
+        CHECK(frames_between(start,leveltime)==8&&!site->production);
+        CHECK(site->core.state_id==mobjinfo[MT_EXTRACTOR].spawnstate);
+        return 0;
+    }
     int before=level.player_resources[0][0];
     CHECK(sc_cancel_production(site,-1));
     /* 50 minerals refund 37; the Drone returns at full HP, not the 9 it had. */
     CHECK(level.player_resources[0][0]==before+37&&product->cost==50&&drone->type_id==MT_DRONE&&
-          drone->hp==drone->max_hp&&drone->sc.wound==0);
+          drone->hp==drone->max_hp&&drone->sc.wound==0&&
+          drone->core.state_id==mobjinfo[MT_DRONE].spawnstate);
     return 0;
 }
 
 int main(void) {
+    static spritecache_t cache;
     G_InitGame();P_InitThinkers();consoleplayer=0;
     level.width=level.height=48;
     level.blocked=calloc(48*48,1);
     level.cell_solid=calloc(48*48,1);
     level.map_path[0]='x';level.map_path[1]=0;
+    snprintf(level.tileset_name,sizeof(level.tileset_name),"badlands");
     static sc_mission_t mission;mission.rng=1;level.mission=&mission;
     CHECK(level.blocked&&level.cell_solid);
+    CHECK(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_TIMER)==0);
+    CHECK(R_InitSprites("data/STARCRAFT",&level,NULL,0,&cache));
     CHECK(sc_iscript_load("data/STARCRAFT")&&sc_hand_over(MT_PYLON)>0);
     RTS_RUN(terran_hp_steps());RTS_RUN(terran_completion_frame_count());
     RTS_RUN(terran_early_damage());RTS_RUN(terran_late_damage());
     RTS_RUN(terran_interrupted_and_resumed());RTS_RUN(terran_cancel_refund());
     RTS_RUN(hand_over_table());RTS_RUN(protoss_steps_and_release());RTS_RUN(protoss_cancel());RTS_RUN(protoss_hand_over());
-    RTS_RUN(zerg_steps_and_cancel());RTS_RUN(extractor_cancel());RTS_RUN(unmodelled());
+    RTS_RUN(zerg_steps_and_cancel());RTS_RUN(extractor_build(true));RTS_RUN(extractor_build(false));RTS_RUN(unmodelled());
+    R_FreeSpriteCache(&cache);SDL_Quit();
     P_FreeLevel(&level);
     puts("PASS: StarCraft construction HP and shields follow OpenBW per-frame steps");
     return 0;

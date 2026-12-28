@@ -129,12 +129,11 @@ remain (Protoss T + 1, Zerg T + 2, no step on completion). Terran
 (`resume_building_unit`) needs no signal. Save layout is unchanged by this: only
 the meaning and range of the existing `stage` field grew.
 
-Not modelled: the images the hand-over runs (construction graphic stages, the
-warp-in picture), worker animations and exact SCV movement and placement timing;
-which frame of the creating order the foundation's first step lands on is the
-first batch's mapping. The frame order assumption (order, then sprite pass)
-and the call counting are from reading `update_unit`, `iscript_execute_sprite`
-and `sprite_run_anim` in the pinned OpenBW, not a retail trace.
+The [Zerg final construction phase](#zerg-final-construction-phase)
+now uses the construction image. The Protoss warp-in picture, complete
+worker animations, exact SCV movement and placement timing still need
+comparison. The order and sprite-pass timing comes from `update_unit`,
+`iscript_execute_sprite` and `sprite_run_anim` in the pinned OpenBW.
 
 The command card status panel shows the site's queue and progress bar and
 offers cancellation for the site. Incomplete sites are excluded from
@@ -166,8 +165,9 @@ The pinned OpenBW reference is documented in `REFERENCES.md` and its source is
 - `order_DroneLand`/`order_DroneBuild` revalidate after movement and charge
   only after a valid site is reached; then the Drone morphs into the building
   (around 6075–6181). The local implementation preserves the Drone mobj and
-  restores its saved HP on cancel, but does not reproduce all Zerg birth art
-  and special Extractor visuals.
+  restores the saved HP on cancel except for the Extractor, which returns
+  a full-health Drone. The final Zerg transition uses the native image.
+  Earlier birth art remains incomplete.
 - `cancel_building_unit` and `cancel_morphing_building` handle unfinished
   objects, including the 75-percent refund and Drone restoration (around
   2171–2228).
@@ -210,3 +210,23 @@ verifies construction production, builder references, progress fields and
 construction HP survive save/load and contribute to the consistency hash.
 `tests/starcraft/test_orders.c` checks that repair orders reject unfinished
 mechanical foundations and Stasis targets and stop if a target enters Stasis.
+
+## Zerg final construction phase
+
+The native construction-image column of units.dat starts at byte 1332.
+A morph reaching state 5 now uses animation 15 (AlmostBuilt) of that
+image. The [construction test](../tests/starcraft/test_construction_frames.c)
+loads native graphics and builds an Extractor on a geyser. Its site
+keeps the existing body when the countdown first reaches zero. The
+next two native updates enter states 4 and 5. Image 102 starts on
+the second update, and the completed actor returns to its regular
+state eight updates after the countdown reached zero. Cancellation
+restores the Drone art and full HP.
+
+The loader shares the same immutable sequence across units with the
+same image. On the installed data the initial implementation required
+4,199 states and 68 effect sprites. Sharing and skipping images without
+animation 15 reduced that to 4,135 states and 67 sprites. The prior
+build used 4,119 states and 64 sprites. The full StarCraft suite and
+smoke test passed. The earlier morph presentation and live retail
+frame comparison remain open in #99.
