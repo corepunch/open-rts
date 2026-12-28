@@ -255,7 +255,10 @@ static void map_units(const sc_tables_t *t) {
     {
         long bullet = flingy_script(t, read_u32_le(t->weapons.bytes + 2 * nw + 4 * w));
         weapon_sfx[w] = (uint16_t)script_sound(t, bullet, 0);
-        mark_script(t, bullet, 1); /* a missile's impact sounds while its Death script runs */
+        mark_script(t, bullet, SC_ANIM_DEATH);
+        /* Intermediate hits run SpecialState1 before the final Death animation. */
+        if (sc_weapons[w].behavior == SC_BEHAVIOR_BOUNCE)
+            mark_script(t, bullet, SC_ANIM_SPECIAL1);
     }
     for (int race = 0; race < 3; ++race) {
         int ids[] = {SFX_BASE_ATTACKED, SFX_UNITS_ATTACKED, SFX_RESEARCH_COMPLETE, SFX_UPGRADE_COMPLETE,

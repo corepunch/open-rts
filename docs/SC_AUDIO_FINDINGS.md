@@ -80,7 +80,7 @@ synchronized LCG OpenBW uses for them, and are made whether or not the sound
 is audible. Wired animations: missile Death (impact) and bounce
 (`SpecialState1`), Burrow, UnBurrow, Lift Off and Landing. Rows 471/472 are the
 Terran lift-off (frame 0) and landing (frames 15 to 25) sounds, 354 a Spider
-Mine's burrow, 91 and 93 a Glave Wurm's bounce and impact, and 72, 79, 9, 66,
+Mine's burrow, 91 or 92 a Glave Wurm's bounce, 93 its final impact, and 72, 79, 9, 66,
 614 and others the impact sounds of the other bullets. Sound rows named by
 these scripts are loaded with the bank (`mark_rows` in `sounds.c`). A script
 sound honors Mute Unit Speech per chosen row (choose, then suppress) and the
@@ -146,6 +146,38 @@ export SDL_VIDEODRIVER=dummy
 build/bin/tests/starcraft/test_iscript --audio-inventory
 build/bin/tests/starcraft/test_iscript
 ```
+
+## Projectile sound inventory and bounce playback
+
+For #101, the same `test_iscript --audio-inventory` command now also
+walks the animations for weapons with compiled projectile states.
+This counts weapon rows, including those sharing a script. Only bounce
+weapons use SpecialState1. The deterministic path uses the 256-frame
+bound and branch choices above.
+
+| Projectile animation | Mapped | Audible | Delayed | Multiple sounds |
+|---|---:|---:|---:|---:|
+| Init | 37 | 33 | 0 | 0 |
+| Ground Attack Init (flight) | 37 | 0 | 0 | 0 |
+| Death | 37 | 16 | 0 | 0 |
+| SpecialState1 (bounce) | 2 | 2 | 0 | 0 |
+
+All sampled flight paths were silent. Weapon rows 48 and 49 both
+use script 264. At frame zero of SpecialState1, draws 0 and 1 choose
+rows 91 and 92. Death selects 93 on its first frame. The previous
+interpreter test intercepted these calls before audio playback. In the
+running sound bank, rows 91 and 92 had null data and empty names.
+Only 93 had a sample. The loader walked Death and skipped SpecialState1.
+
+The bank now walks SpecialState1 for bounce weapons. The same run
+loaded `Bullet\ZQuHit00.wav`, `Bullet\ZQuHit01.wav` and
+`Bullet\ZQuHit02.wav` in row order. The bank grew from 806 to 808
+samples with 110 groups in both runs. [Sound bank checks](../tests/starcraft/test_sounds.c)
+verify data and filenames. [Interpreter checks](../tests/starcraft/test_iscript.c)
+exercise both choices and compare bounce and final hit ticks.
+`make test-starcraft` passed all 39 tests with dummy video, dummy audio
+and loopback access. `build/bin/starcraft --check` passed Terran01.
+Retail playback and trajectories still need independent comparison.
 
 ## Channel priority and never_preempt
 
