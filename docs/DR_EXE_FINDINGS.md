@@ -143,8 +143,10 @@ spawns a Raider and refreshes the model snapshot before exercising combat.
 MedicHeal range 1, firing delay 10 cycles, offense H1 strength -20,
 `CanOnlyShootHumans()` and `CanShootGroundUnit()`. MechanicRepair gives the
 same range/delay, R1 strength -5, `CanOnlyShootNonHumans()` and
-`CanShootGroundUnit()`. FGMedic and Karoch use MedicHeal; FGMechanic uses
-MechanicRepair. Weapon parser `0x00483e70` stores the human-only classifier
+`CanShootGroundUnit()`. FGMedic uses MedicHeal; FGMechanic uses
+MechanicRepair. Karoch's `UNITS.TXT` definition (SetType 3117) has no
+`AddWeapon` and specifies `SetAttack(0)`. Karoch is an unarmed civilian.
+Weapon parser `0x00483e70` stores the human-only classifier
 at weapon `+0xa1` (`0x0048433b`) and nonhuman-only at `+0xa2`
 (`0x004843d7`). These are weapon properties, distinct from building
 `CanHeal`/`CanRepair` service flags.
@@ -201,7 +203,7 @@ is a metadata/capability check, not evidence that all units or HUD pages work.
 **Verification.** `test_unit_traits` reads retail definitions in C and checks
 Fly, human, harvesting and NoAutoTarget in both runtime and generated tables.
 It exercises support amount, cooldown, cap, enemy/full-health/aircraft rejection,
-ordinary thinker execution including Karoch, unarmed rigs, and assigned versus
+ordinary support execution, unarmed Karoch and rigs, and assigned versus
 automatic sniper targeting. `test_mission_hud` verifies every production entry
 has one icon, loads the combined catalog, clicks the selected Imperium rig's
 HQ slot and checks the 750-credit debit. Headless BMPs are written under
@@ -211,6 +213,7 @@ all six omissions and were removed after recording them here.
 Temporary `OPEN_RTS_DEBUG_DR_TRAITS` logging at `P_ApplyActorTypeDefaults`
 also recorded actual spawned type/traits against generated flags, including
 Medic `0xc007`, Mechanic `0x14007`, Karoch `0xc007` and Sniper `0x2400f`.
+That trace predates the removal of the erroneous `MF_HEAL` flag from Karoch.
 It was removed before the final rebuild. Final verification passed `make`,
 generated-table comparisons, `make tags`, 58 test executables across Dark
 Reign/Dark Colony/7th Legion, both model-command tests and all four game

@@ -51,7 +51,8 @@ Focused, freshly checked instruction excerpts:
 | Freighter / Hover Freighter, 13/14/1006/1007 | Two resource records; authored source/destination pairs; 135-degree section-1 docking | Exact bay, turning, one-shot batch transfer, cargo preservation for both factions | Native stock/economy and local traffic arbitration |
 | Sky Bike / Outrider / Recon Drone / Cyclone / Sky Fortress | `SetMoveMode(Fly)` | Actual spawned actors retain `MF_FLY`; Recon Drone stays unarmed | Flight speed/height, full weapon and rearming rules |
 | Sniper and other `NoAutoTarget` units | Disable automatic acquisition | Automatic fallback scans disabled; assigned valid target still works | Retail retaliation/order distinction |
-| Field Medic / Karoch | MedicHeal; human-only ground target; range 1; strength -20; delay 10 cycles | Trait-driven allied healing, cap, minimum cooldown, ordinary state actions | Native projectile, defense factors, support-order search and boost cancellation |
+| Field Medic | MedicHeal, human-only ground target, range 1, strength -20, delay 10 cycles | Trait-driven allied healing, cap, minimum cooldown, ordinary state actions | Native projectile, defense factors, support-order search and boost cancellation |
+| Karoch, native 3117 | `SetAttack(0)`, no `AddWeapon` | Unarmed civilian with no healing action | Mission-specific orders |
 | Mechanic | MechanicRepair; nonhuman ground unit; range 1; strength -5; delay 10 cycles | Trait-driven allied repair; excludes humans, aircraft and buildings | Exact projectile/defense factors and support-order dispatch |
 | Raider / Mercenary / Phase Tank | `CanPhase(30 25 ft1 0)` | Ordinary movement and authored weapons | Phasing lifecycle, destination eligibility and orders |
 | Sniper / Scout / Saboteur | Morph into overlay `electric_blue_explosion`, argument 10 | Ordinary body/state rendering | Concealment, overlay transformation and cancellation |
@@ -126,7 +127,7 @@ env SDL_VIDEODRIVER=dummy make test-dark-reign
 ```
 
 The focused tests establish recipient classes, pulse amounts, cooldown, cap,
-enemy/full-health/aircraft rejection, Karoch thinker dispatch, unarmed rigs,
+enemy/full-health/aircraft rejection, unarmed Karoch and rigs,
 flight defaults and assigned versus automatic sniper targeting. The separate
 [transport report](DR_TRANSPORTER_ANIMATION.md) records its stricter animation
 and conservation checks.

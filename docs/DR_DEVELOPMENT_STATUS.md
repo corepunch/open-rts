@@ -14,7 +14,7 @@ topic reports; [DR_EXE_FINDINGS.md](DR_EXE_FINDINGS.md) retains the dated eviden
 | Collision | Native overlay masks preserve walkable docking bays | `test_harvest_build` footprint and blocked-destination checks |
 | Flight capability | Five mapped Fly types retain the trait after actual spawning | `test_unit_traits` |
 | Human/manual-target traits | Native IsHuman and NoAutoTarget declarations agree with runtime/generated tables | `test_unit_traits` audits 65 native definitions |
-| Support | Medic/Karoch heal damaged allied ground humans; Mechanic repairs allied ground nonhumans; amounts, cap and minimum cooldown | `test_unit_traits` |
+| Support | Medic heals damaged allied ground humans. Mechanic repairs allied ground nonhumans. Both enforce amounts, cap and minimum cooldown. Karoch is unarmed. | `test_unit_traits` |
 | Construction rigs | Move and build, with invented offensive weapons removed | `test_unit_traits`, `test_playable` |
 | Production | Authored faction products, makers, prerequisites, resources, queueing and AI production | `test_production`, `test_playable` |
 | Upgrades | IsUpgradeOf HQ, barracks, assembly and phasing tiers bought on the building and turned in place, keeping their health share; higher tiers satisfy lower prerequisites and AI counts | `test_upgrade`, `test_product_audit` |

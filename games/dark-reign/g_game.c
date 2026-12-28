@@ -760,17 +760,15 @@ static const mobjtype_t DARK_REIGN_ACTOR_TYPES[] = {
         .attack = { .range = FIXED_FROM_INT(7), .damage = 170, .cooldown_ms = 100,
                     .targets = MOBJ_TARGET_GROUND },
     },
-    {   /* MedicHeal support — no offensive attack */
+    {   /* Karoch has no AddWeapon in UNITS.TXT. */
         .id = MT_CIV_KAROCH,
         .name = "Karoch",
         .sprite_name = "uocspst0.spr",
         .shadow_name = "ucmensh0.spr",
-        .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE | MF_HEAL | MF_HUMAN,
+        .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE | MF_HUMAN,
         .speed = DR_SPEED(8),
         .move_class = DR_MOVE_FOOT,
         .max_hp = 250,
-        .attack = { .range = FIXED_FROM_INT(1), .damage = -20, .cooldown_ms = 333,
-                    .targets = MOBJ_TARGET_GROUND },
     },
     {   /* Unarmed pedestrian */
         .id = MT_CIV_COLONEL,
