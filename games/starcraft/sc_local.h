@@ -39,7 +39,7 @@ enum { SC_SIZE_INDEPENDENT, SC_SIZE_SMALL, SC_SIZE_MEDIUM, SC_SIZE_LARGE };
 /* units.dat special ability flags. */
 enum {
     SC_UNIT_BUILDING = 0x1, SC_UNIT_WORKER = 0x8, SC_UNIT_TURRET = 0x10, SC_UNIT_FLYING_BUILDING = 0x20, SC_UNIT_HERO = 0x40,
-    SC_UNIT_REGENERATES = 0x80, SC_UNIT_CLOAKABLE = 0x200,
+    SC_UNIT_REGENERATES = 0x80, SC_UNIT_CLOAKABLE = 0x200, SC_UNIT_POWERUP = 0x800,
     SC_UNIT_ROBOTIC = 0x4000, SC_UNIT_ORGANIC = 0x10000, SC_UNIT_BURROWABLE = 0x100000, SC_UNIT_SPELLCASTER = 0x200000,
     SC_UNIT_PERMANENT_CLOAK = 0x400000, SC_UNIT_MECHANICAL = 0x40000000,
 };
@@ -400,6 +400,7 @@ bool sc_tech_aimed(int tech);
 /* Spell upkeep each engine tic: timers, damage over time, effect areas,
  * disabled units and pending casts. frames is the 24 Hz frames passed. */
 void sc_spell_ticker(mobj_t *mo, int frames);
+void sc_cloak_fields(void);
 /* Dark Swarm is checked at launch; hallucination and Matrix affect hits. */
 bool sc_dark_swarm_protects(const mobj_t *target);
 int sc_projectile_spell_hit(const mobj_t *attacker, mobj_t *target, int dealt);

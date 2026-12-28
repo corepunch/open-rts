@@ -34,8 +34,14 @@ const sc_weapon_t *sc_weapon(int id) {
  * weapons.dat's damage factor already gives the Goliath and Scout 2 air hits. */
 static const mobjtype_id_t strikes_twice[] = {MT_FIREBAT, MT_ZEALOT, 10 + 1 /* Gui Montag */, 77 + 1 /* Fenix */};
 
-/* The 24 Hz frames this engine tic spans (0 or 1 at 35 tics a second). */
+/* The 24 Hz frames this engine tic spans (0 or 1 at 30 tics a second). */
 static int tic_frames(void) { return leveltime * 24 / RTS_TICRATE - (leveltime - 1) * 24 / RTS_TICRATE; }
+
+/* Resolve fields after all units have moved, before the usual sight update. */
+void G_ClockEnd(int64_t before, int64_t clock) {
+    if (tic_frames()) sc_cloak_fields();
+    if (clock != before && (clock & 3) == 0) P_UpdateSight();
+}
 static int frames_ms(int frames) { return (frames * 1000 + 23) / 24; }
 static bool sc_type(const mobj_t *mo) { return sc_unit(mo) != NULL; }
 enum { HERO_RAYNOR_VULTURE = 20, HERO_HUNTER_KILLER = 54, HERO_DEVOURING_ONE = 55, HERO_YGGDRASILL = 58,
@@ -815,7 +821,7 @@ static void sc_mobj_ticker(mobj_t *mo) {
     if (sc_foundation(mo)) return; /* update_unit_energy runs only for completed units */
     if (!(u->flags & SC_UNIT_SPELLCASTER)) return;
     if ((mo->traits & MF_CLOAKED) && !(mo->info->traits & MF_CLOAKED) &&
-        !(mo->sc.flags & SC_BURROWED)) {
+        !(mo->sc.flags & SC_BURROWED) && !mo->sc.field_cloak) {
         mo->sc.energy -= SC_CLOAK_DRAIN * frames;
         if (mo->sc.energy <= 0) { mo->sc.energy = 0; mo->traits &= ~MF_CLOAKED; }
     } else if (mo->sc.energy < sc_max_energy(mo)) {

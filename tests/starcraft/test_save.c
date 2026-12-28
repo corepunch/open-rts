@@ -160,7 +160,7 @@ static bool accepts_retry_or_release_state(const void *data,size_t length,uint32
 int main(void) {
     G_InitGame();
     P_InitThinkers();
-    CHECK(G_SaveLayout() == 29);
+    CHECK(G_SaveLayout() == 30);
     sc_set_map_mode(SC_MAP_CAMPAIGN);
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk", &level));
     CHECK(G_LoadLevelData(g_game_default_root,&level));
@@ -312,6 +312,17 @@ int main(void) {
     saved_carrier->sc.timers[SC_TIMER_MAIN_ORDER] = 14;
     CHECK(G_Consistency() != queued_hash);
     saved_carrier->sc.timers[SC_TIMER_MAIN_ORDER] = 15;
+    mobj_t *arbiter = sc_spawn_actor(MT_ARBITER - 1, (ivec2_t){512, 416}, 0);
+    CHECK(arbiter);
+    sc_cloak_fields();
+    CHECK(saved_duke->sc.field_cloak == SC_FIELD_ONLY && (saved_duke->traits & MF_CLOAKED));
+    CHECK(!saved_ghost->sc.field_cloak); /* A hallucination is excluded. */
+    uint32_t field_hash = G_Consistency();
+    saved_duke->sc.field_cloak = SC_FIELD_OVER_CLOAK;
+    CHECK(G_Consistency() != field_hash);
+    saved_duke->sc.field_cloak = SC_FIELD_OVER_CLOAK + 1;
+    CHECK(!G_SavedObjectValid(saved_duke));
+    saved_duke->sc.field_cloak = SC_FIELD_ONLY;
     queued_hash = G_Consistency();
     snprintf(m->objectives, sizeof(m->objectives), "Saved objective");
     uint32_t presentation_hash = G_ConsistencyExtra(0);
@@ -388,6 +399,7 @@ int main(void) {
           saved_ghost->hp == 1 && saved_ghost->sc.wound == 141 && (saved_ghost->sc.flags & SC_INVINCIBLE) &&
           (saved_ghost->sc.flags & SC_HALLUCINATION) && saved_ghost->sc.timers[SC_TIMER_LIFE] == 1350);
     saved_duke = P_MobjById(duke_id);
+    CHECK(saved_duke && saved_duke->sc.field_cloak == SC_FIELD_ONLY && (saved_duke->traits & MF_CLOAKED));
     CHECK(saved_duke && saved_duke->core.state_id == SC_DUKE_SIEGE_STATE);
     saved_neutral = P_MobjById(neutral_id);
     CHECK(saved_neutral && saved_neutral->owner == 11 && saved_neutral->team == 11 &&

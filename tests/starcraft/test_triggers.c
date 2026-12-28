@@ -816,7 +816,7 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 29);
+    CHECK(G_SaveLayout() == 30);
     unload();
     return 0;
 }

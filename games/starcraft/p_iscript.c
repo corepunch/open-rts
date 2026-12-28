@@ -195,6 +195,8 @@ bool sc_script_valid(const sc_script_t *c) {
 
 /* The engine asks each saved mobj (game/g_save.c parse_save). */
 bool G_SavedObjectValid(const mobj_t *mo) {
+    if (mo->sc.field_cloak > SC_FIELD_OVER_CLOAK ||
+        (mo->sc.field_cloak && (!sc_unit(mo) || !(mo->traits & MF_CLOAKED)))) return false;
     /* A pending hit needs a weapon row to deal it from. */
     if (mo->type_id == MT_SC_PROJECTILE && mo->sc.projectile.pending && !sc_weapon(mo->sc.projectile.weapon)) return false;
     /* A shot waiting for its attacker's script (a flame) is at most four frames from being made. */
