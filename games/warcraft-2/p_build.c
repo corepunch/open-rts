@@ -67,6 +67,9 @@ bool W2_CountsAs(uint16_t type, uint16_t wanted) {
 
 bool W2_Buildable(uint16_t type) {
     if (type == 0 || type >= NUMMOBJTYPES || !mobjinfo[type].name) return false;
+    if (type == MT_HUMAN_WALL || type == MT_ORC_WALL) {
+        return !W2_Legacy() && netgame;
+    }
     const w2_stats_t *s = &mobjinfo[type].w2;
     if ((s->flags & (W2_STRUCTURE | W2_SKIP)) != W2_STRUCTURE || s->costs.time <= 0) return false;
     if (type == MT_HUMAN_OIL_PLATFORM || type == MT_ORC_OIL_PLATFORM) return true;
@@ -83,10 +86,20 @@ bool W2_UnderConstruction(const mobj_t *unit) {
         (mobjinfo[unit->type_id].w2.flags & W2_STRUCTURE) && unit->w2.build_left_tics > 0;
 }
 
-int W2_BuildProgress(const mobj_t *site) {
-    if (!site || site->w2.build_tics <= 0) return 100;
-    int left = site->w2.build_left_tics < 0 ? 0 : site->w2.build_left_tics;
-    return (site->w2.build_tics - left) * 100 / site->w2.build_tics;
+int  W2_BuildProgress(const mobj_t *site) {
+    if (!W2_UnderConstruction(site)) {
+        return 100;
+    }
+    if (!W2_Legacy() && site->w2.build_tics > 0) {
+        return 100 * (site->w2.build_tics - site->w2.build_left_tics) / site->w2.build_tics;
+    }
+    return 100 * site->w2.build_progress / 255;
+}
+
+static int foundation_hp(const mobj_t *site) {
+    /* CD 0x445c3 gives the site a tenth of full HP, capped at forty */
+    int hp = site->max_hp / 10;
+    return hp > 40 ? 40 : hp < 1 ? 1 : hp;
 }
 
 static ivec2_t structure_cell(const mobj_t *unit) {
@@ -135,6 +148,9 @@ static bool cell_has_unit(ivec2_t cell, const mobj_t *builder) {
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
+        if (other->type_id == MT_CIRCLE_OF_POWER && alive(other) && !footprint_gap(cell, (isize2_t){1, 1}, structure_cell(other), mobjinfo[other->type_id].w2.footprint)) {
+            return true;
+        }
         if (blocks_cell(other, builder) && ivec2_equal(cell, fixed2_cell(fixed3_xy(other->core.position))))
             return true;
     }
@@ -151,7 +167,7 @@ bool W2_BuildCellClear(uint16_t type, ivec2_t cell, const mobj_t *builder) {
  * takes the units, the structures the spacing rules name and the mining
  * lanes once instead of walking every object for every cell. */
 typedef struct {
-    uint8_t *units;          /* Cells a ground unit stands on. */
+    uint8_t *units;          /* ground units and the owner's pending sites with their margin */
     const mobj_t **spaced;   /* Structures a spacing rule measures from. */
     int spaced_count;
     irect_t *lanes;          /* Hall-to-gold-mine rectangles of the owner. */
@@ -164,6 +180,9 @@ typedef struct {
  * halls from a gold mine. */
 static bool spacing_blocks(const w2_stats_t *s, ivec2_t cell, const mobj_t *other) {
     const w2_stats_t *o = &mobjinfo[other->type_id].w2;
+    if (other->type_id == MT_CIRCLE_OF_POWER) {
+        return footprint_gap(cell, s->footprint, structure_cell(other), o->footprint) == 0;
+    }
     if ((s->store_mask & 4) && (o->gives_mask & 4) &&
         footprint_gap(cell, s->footprint, structure_cell(other), o->footprint) <= 3) return true;
     return (s->flags & W2_HALL) && other->type_id == MT_GOLD_MINE &&
@@ -227,13 +246,22 @@ static void show(mobj_t *unit, bool visible) {
     P_MobjSetHidden(unit, !visible);
 }
 
-/* The builder is free again, standing where it entered. */
+/* a builder leaves the site on completion or cancellation */
 static void release(mobj_t *unit) {
+    mobj_t *site = P_MobjById(unit->w2.site);
     unit->w2.build_phase = W2_BUILD_NONE;
-    unit->w2.build_type = 0;
-    unit->w2.site = 0;
+    unit->w2.build_type  = 0;
+    unit->w2.site        = 0;
     unit->w2.build_tries = 0;
-    if (!alive(unit)) return;
+    if (!alive(unit)) {
+        return;
+    }
+    /* 0x4362d releases a builder by the completed footprint. A tanker
+     * stays at its platform to begin the first oil trip. */
+    fixed2_t point = {0};
+    if (site && !(mobjinfo[unit->type_id].w2.flags & W2_SEA) && W2_ExitPoint(unit, site, &point)) {
+        unit->core.position = fixed3_with_xy(unit->core.position, point);
+    }
     show(unit, true);
     P_ClearMove(unit);
     unit->movement.goal = fixed3_xy(unit->core.position);
@@ -256,9 +284,18 @@ static bool walk_to_site(mobj_t *unit) {
     return true;
 }
 
-bool W2_ConstructOrder(mobj_t *builder, uint16_t type, ivec2_t cell) {
-    if (!worker(builder) || builder->owner >= 8 || !W2_CanPlace(type, cell, builder) ||
-        !W2_SiteAllowed(builder->owner, builder->type_id, type)) return false;
+static bool within_limit(int owner, uint16_t type) {
+    int error = w2_production_limit(owner, type);
+    if (error && owner == consoleplayer) {
+        w2_production_notice(error);
+    }
+    return !error;
+}
+
+bool        W2_ConstructOrder(mobj_t *builder, uint16_t type, ivec2_t cell) {
+    if (!worker(builder) || builder->owner >= 8 || !W2_CanPlace(type, cell, builder) || !W2_SiteAllowed(builder->owner, builder->type_id, type) || !within_limit(builder->owner, type)) {
+        return false;
+    }
     const int *price = mobjinfo[type].w2.costs.resources, *stock = level.player_resources[builder->owner];
     for (int r = 0; r < 3; ++r) if (stock[r] < price[r]) return false;
     W2_InterruptRepair(builder);
@@ -286,7 +323,9 @@ bool W2_ConstructOrder(mobj_t *builder, uint16_t type, ivec2_t cell) {
 static bool start_site(mobj_t *unit) {
     uint16_t type = unit->w2.build_type;
     ivec2_t cell = unit->w2.build_cell;
-    if (!W2_CanPlace(type, cell, unit) || unit->owner >= 8) return false;
+    if (!W2_CanPlace(type, cell, unit) || unit->owner >= 8 || !within_limit(unit->owner, type)) {
+        return false;
+    }
     const int *price = mobjinfo[type].w2.costs.resources;
     int *stock = level.player_resources[unit->owner];
     for (int r = 0; r < 3; ++r) if (stock[r] < price[r]) return false;
@@ -300,19 +339,21 @@ static bool start_site(mobj_t *unit) {
         vent->source_id = site->id;
     }
     for (int r = 0; r < 3; ++r) stock[r] -= price[r];
-    site->owner = unit->owner;
-    site->team = unit->team;
-    site->allegiance = unit->allegiance;
-    site->core.angle = ANG270;
-    site->harvest.target = -1;
-    site->hp = 1;
-    site->w2.build_tics = mobjinfo[type].w2.costs.time * 6;
+    site->owner              = unit->owner;
+    site->team               = unit->team;
+    site->allegiance         = unit->allegiance;
+    site->core.angle         = ANG270;
+    site->harvest.target     = -1;
+    site->hp                 = W2_Legacy() ? foundation_hp(site) : 1;
+    int rate = W2_WorkRate(site->owner);
+    int cost = mobjinfo[type].w2.costs.time;
+    site->w2.build_tics      = W2_Legacy() ? (cost + 1) * W2_SITE_STEP : (600 * cost + rate - 1) / rate;
     site->w2.build_left_tics = site->w2.build_tics;
-    site->w2.builder = unit->id;
+    site->w2.builder         = unit->id;
     w2_mark_footprint(cell.x, cell.y, foot);
     P_SetMobjState(site, W2_BUILD_STATE(type - 1));
     W2_EnsureUnitSprite(type - 1);
-    unit->w2.site = site->id;
+    unit->w2.site        = site->id;
     unit->w2.build_phase = W2_BUILD_WORKING;
     P_ClearMove(unit);
     unit->core.momentum = fixed3_zero();
@@ -322,23 +363,78 @@ static bool start_site(mobj_t *unit) {
     return true;
 }
 
-/* Hit points track the time spent: one at the start, full at the end. */
-static int hp_at(const mobj_t *site, int left) {
-    int total = site->w2.build_tics;
-    if (total <= 0) return site->max_hp;
-    if (left < 0) left = 0;
-    return 1 + (int)((int64_t)(site->max_hp - 1) * (total - left) / total);
-}
-
+/* CD 0x4340c distributes the missing HP over the cost steps. Taking
+ * differences of the two integer quotients retains the original remainder
+ * and leaves damage already inflicted on the unfinished site intact. */
 void w2_advance_build(mobj_t *site, int ticks) {
-    int before = hp_at(site, site->w2.build_left_tics);
-    site->w2.build_left_tics -= ticks;
-    site->hp += hp_at(site, site->w2.build_left_tics) - before;
-    if (site->hp > site->max_hp) site->hp = site->max_hp;
+    int cost = mobjinfo[site->type_id].w2.costs.time;
+    if (cost < 1) {
+        return;
+    }
+    /* Stratagus advances 100 out of 600 work points per time unit.
+     * Carry the damage through fractional gains and helper contributions.
+     * Saved CD sites finish on their original clock. */
+    if (!W2_Legacy() && site->w2.build_tics > 0 && site->w2.build_tics != (cost + 1) * W2_SITE_STEP) {
+        int total   = site->w2.build_tics;
+        int elapsed = total - site->w2.build_left_tics;
+        int next    = ticks >= site->w2.build_left_tics ? total : elapsed + ticks;
+        site->hp += (int)((int64_t)next * site->max_hp / total - (int64_t)elapsed * site->max_hp / total);
+        if (site->hp > site->max_hp) {
+            site->hp = site->max_hp;
+        }
+        site->w2.build_progress  = (255 * next + total - 1) / total;
+        site->w2.build_left_tics = total - next;
+        ticks                    = 0;
+    } else if (site->w2.build_tics == 6 * cost) {
+        /* migrate a pre-CD save, preserving work already done and damage */
+        int old     = site->w2.build_tics;
+        int elapsed = old - site->w2.build_left_tics;
+        int damage  = 1 + (int)((int64_t)(site->max_hp - 1) * elapsed / old) - site->hp;
+        int initial = foundation_hp(site);
+        int steps   = elapsed * cost / old;
+        site->w2.build_tics      = (cost + 1) * W2_SITE_STEP;
+        site->w2.build_left_tics = site->w2.build_tics - elapsed * W2_SITE_STEP / 6;
+        site->w2.build_progress  = 255 * elapsed / old;
+        site->hp                 = initial + (site->max_hp - initial) * steps / cost - damage;
+        if (site->hp < 1) {
+            site->hp = 1;
+        } else if (site->hp > site->max_hp) {
+            site->hp = site->max_hp;
+        }
+    }
+    while (ticks > 0 && site->w2.build_left_tics > 0) {
+        int step = 1 + (site->w2.build_left_tics - 1) % W2_SITE_STEP;
+        if (ticks < step) {
+            site->w2.build_left_tics -= ticks;
+            break;
+        }
+        site->w2.build_left_tics -= step;
+        ticks                    -= step;
+        if (site->w2.build_progress == 255) {
+            break;
+        }
+        if (!site->w2.build_left_tics) {
+            /* a damaged site that never reached full HP spends one more
+             * step at the final marker, just like 0x43539 */
+            site->w2.build_progress  = 255;
+            site->w2.build_left_tics = W2_SITE_STEP;
+            continue;
+        }
+        int elapsed = (site->w2.build_tics - site->w2.build_left_tics) / W2_SITE_STEP;
+        int gain    = site->max_hp - foundation_hp(site);
+        site->hp += gain * elapsed / cost - gain * (elapsed - 1) / cost;
+        if (site->hp >= site->max_hp) {
+            site->hp                 = site->max_hp;
+            site->w2.build_left_tics = W2_SITE_STEP;
+        }
+        int health   = 255 * site->hp / site->max_hp;
+        int progress = 255 * elapsed / (cost + 1);
+        site->w2.build_progress = health > progress ? health : progress;
+    }
     if (site->w2.build_left_tics <= 0) {
         mobj_t *builder = P_MobjById(site->w2.builder);
         site->w2.build_left_tics = 0;
-        site->w2.builder = 0;
+        site->w2.builder         = 0;
         P_SetMobjState(site, mobjinfo[site->type_id].spawnstate);
         W2_TallyProduced(site);
         if (builder) {
@@ -347,12 +443,19 @@ void w2_advance_build(mobj_t *site, int ticks) {
             if (mobjinfo[site->type_id].w2.gives_mask)
                 W2_HarvestOrder(builder, fixed3_xy(site->core.position));
         }
+        if (site->type_id == MT_HUMAN_WALL || site->type_id == MT_ORC_WALL) {
+            w2_finish_wall(site);
+        }
         return;
     }
-    int percent = W2_BuildProgress(site);
-    int stage = percent < 25 ? 0 : percent < 50 ? 1 : 2;
+    int stage = site->w2.build_progress < 64 ? 0 : site->w2.build_progress < 128 ? 1 : 2;
+    if (stage == 2 && (site->type_id == MT_HUMAN_WALL || site->type_id == MT_ORC_WALL)) {
+        stage = 1;
+    }
     int state = W2_BUILD_STATE(site->type_id - 1) + stage;
-    if (site->core.state_id != state) P_SetMobjState(site, state);
+    if (site->core.state_id != state) {
+        P_SetMobjState(site, state);
+    }
 }
 
 bool W2_TickBuild(mobj_t *unit) {
@@ -378,11 +481,13 @@ bool W2_TickBuild(mobj_t *unit) {
     return true;
 }
 
-/* Cancelling returns the whole price (retail refunds a cancelled site). */
+/* Stratagus CancelBuildingCostsFactor applies only to unfinished construction */
 bool W2_CancelConstruction(mobj_t *site) {
     if (!W2_UnderConstruction(site) || site->owner >= 8) return false;
     const int *price = mobjinfo[site->type_id].w2.costs.resources;
-    for (int r = 0; r < 3; ++r) level.player_resources[site->owner][r] += price[r];
+    for (int r = 0; r < 3; ++r) {
+        level.player_resources[site->owner][r] += W2_Legacy() ? price[r] : price[r] * 75 / 100;
+    }
     mobj_t *builder = P_MobjById(site->w2.builder);
     site->w2.build_left_tics = 0;
     site->w2.builder = 0;
@@ -479,12 +584,21 @@ static bool scan_init(sitescan_t *scan, int owner, uint16_t type, const mobj_t *
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
+        if (other->owner == owner && alive(other) && other->w2.build_phase == W2_BUILD_TO_SITE && other->w2.build_type <= W2_TYPE_COUNT) {
+            ivec2_t  cell = other->w2.build_cell;
+            isize2_t foot = mobjinfo[other->w2.build_type].w2.footprint;
+            for (int y = cell.y - 2; y < cell.y + foot.h + 2; ++y) {
+                for (int x = cell.x - 2; x < cell.x + foot.w + 2; ++x) {
+                    if (L_Contains(&level, x, y)) {
+                        scan->units[L_Index(&level, x, y)] = 1;
+                    }
+                }
+            }
+        }
         if (blocks_cell(other, NULL)) {
             ivec2_t at = fixed2_cell(fixed3_xy(other->core.position));
             if (L_Contains(&level, at.x, at.y)) scan->units[L_Index(&level, at.x, at.y)] = 1;
-        } else if (spaced_structure(other, NULL) &&
-                   (((s->store_mask & 4) && (mobjinfo[other->type_id].w2.gives_mask & 4)) ||
-                    ((s->flags & W2_HALL) && other->type_id == MT_GOLD_MINE))) {
+        } else if (spaced_structure(other, NULL) && (other->type_id == MT_CIRCLE_OF_POWER || ((s->store_mask & 4) && (mobjinfo[other->type_id].w2.gives_mask & 4)) || ((s->flags & W2_HALL) && other->type_id == MT_GOLD_MINE))) {
             scan->spaced[scan->spaced_count++] = other;
         }
     }
@@ -530,7 +644,7 @@ static bool site_with_margin(const sitescan_t *scan, uint16_t type, ivec2_t cell
 }
 
 /* The open oil patch nearest `from` that the tanker can sail to. */
-static bool oil_site(uint16_t type, fixed2_t from, const mobj_t *walker, ivec2_t *out) {
+static bool          oil_site(uint16_t type, fixed2_t from, const mobj_t *walker, ivec2_t *out) {
     int64_t best = 0;
     bool found = false;
     for (int i = 0; i < level.resource_vent_count; ++i) {
@@ -543,10 +657,48 @@ static bool oil_site(uint16_t type, fixed2_t from, const mobj_t *walker, ivec2_t
     return found;
 }
 
+/* CD 0x1c980 looks for a mine holding at least fifty loads. 0x1c8e0
+ * checks the 13 by 13 square around its footprint for an existing hall. */
+static const mobj_t *expansion_mine(const mobj_t *walker) {
+    const mobj_t *best    = NULL;
+    int64_t       nearest = INT64_MAX;
+    for (int i = 0; walker && i < level.resource_vent_count; ++i) {
+        const resourcevent_t *vent = &level.resource_vents[i];
+        if (vent->resource_type || !vent->active || vent->amount < 5000) {
+            continue;
+        }
+        int64_t distance = fixed2_distance_squared64(fixed3_xy(walker->core.position), vent->attachment);
+        if (distance >= nearest || !w2_site_reachable(walker, vent->cell, vent->footprint)) {
+            continue;
+        }
+        const mobj_t *mine = P_MobjById(vent->source_id);
+        if (!mine || mine->type_id != MT_GOLD_MINE) {
+            continue;
+        }
+        bool taken = false;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap && !taken; th = th->next) {
+            const mobj_t *other = (const mobj_t *)th;
+            if (th->function != P_MobjThinker || !alive(other) || other->type_id > W2_TYPE_COUNT) {
+                continue;
+            }
+            if (mobjinfo[other->type_id].w2.flags & W2_HALL) {
+                taken = W2_Distance(mine, other) <= 5;
+            } else if (other->owner == walker->owner && other->w2.build_phase == W2_BUILD_TO_SITE && (other->w2.build_type == MT_TOWN_HALL || other->w2.build_type == MT_GREAT_HALL)) {
+                taken = footprint_gap(vent->cell, vent->footprint, other->w2.build_cell, mobjinfo[other->w2.build_type].w2.footprint) <= 5;
+            }
+        }
+        if (!taken) {
+            best    = mine;
+            nearest = distance;
+        }
+    }
+    return best;
+}
+
 /* A footprint with a free ring of land around it, so the base stays
  * passable, nearest to the owner's hall (or any structure, or a worker);
  * a platform goes on the nearest open oil patch. */
-bool W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
+bool                 W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
     if (!out || !W2_Buildable(type)) return false;
     const mobj_t *anchor = NULL, *walker = NULL;
     int best = 0;
@@ -562,7 +714,14 @@ bool W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
         if (!walker && (unit->traits & MF_MOBILE) && worker(unit) && ((s->flags & W2_SEA) != 0) == platform)
             walker = unit;
     }
-    if (!anchor) return false;
+    const w2_mission_t *mission = level.mission;
+    bool                expand  = best == 3 && (type == MT_TOWN_HALL || type == MT_GREAT_HALL) && mission && (unsigned)owner < AI_MAX_TEAMS && mission->scripts.player[owner].pc;
+    if (expand) {
+        anchor = expansion_mine(walker);
+    }
+    if (!anchor) {
+        return false;
+    }
     fixed2_t centre_at = fixed3_xy(anchor->core.position);
     ivec2_t centre = fixed2_cell(centre_at);
     if (platform) return oil_site(type, centre_at, walker, out);
@@ -570,18 +729,25 @@ bool W2_FindBuildSite(int owner, uint16_t type, ivec2_t *out) {
     ivec2_t origin = { centre.x - foot.w / 2, centre.y - foot.h / 2 };
     /* The nearest site wins; past the town's edge a full town sprawls, and
      * the coast may lie well beyond it. */
-    int reach = 40;
+    int reach = expand ? 10 : 40;
     sitescan_t scan;
     if (!scan_init(&scan, owner, type, walker)) return false;
     uint8_t *crowd = P_IdleBlockers(&level, NULL, 0);
     bool found = false;
-    for (int radius = 1; radius <= reach && !found; ++radius)
-        for (int dy = -radius; dy <= radius && !found; ++dy)
+    for (int radius = 1; radius <= reach && !found; ++radius) {
+        for (int dy = -radius; dy <= radius && !found; ++dy) {
             for (int dx = -radius; dx <= radius && !found; ++dx) {
-                if (abs(dx) != radius && abs(dy) != radius) continue;
-                ivec2_t cell = { origin.x + dx, origin.y + dy };
-                if (site_with_margin(&scan, type, cell, walker, crowd)) { *out = cell; found = true; }
+                if (abs(dx) != radius && abs(dy) != radius) {
+                    continue;
+                }
+                ivec2_t cell = {origin.x + dx, origin.y + dy};
+                if (site_with_margin(&scan, type, cell, walker, crowd)) {
+                    *out  = cell;
+                    found = true;
+                }
             }
+        }
+    }
     free(crowd);
     scan_free(&scan);
     return found;

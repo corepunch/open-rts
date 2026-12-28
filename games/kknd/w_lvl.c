@@ -109,6 +109,11 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
     }
 
     int count = 0;
+    /* Keep LAN candidates out of the unit buffer so they cannot displace
+     * authored units from another edition or from a custom map. */
+    KkndMapUnit starts[7];
+    int num_starts = 0;
+    bool lan = netgame && !strncmp(M_FileName(path), "MLTI_", 5);
     for (int list = 0; list < 4; ++list) {
         uint32_t node = read_u32_le(segment + cplc + 4 + (size_t)list * 4);
         while (node != 0) {
@@ -128,12 +133,18 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
                 range_ok(size, name_offset, 1)) {
                 size_t name_size = cplc_end - name_offset;
                 size_t name_length = strnlen((const char *)segment + name_offset, name_size);
-                if (name_length < sizeof(out[0].name) &&
+                if (name_length < name_size && name_length < sizeof(out[0].name) &&
                     name_length >= 5 &&
-                    strncmp((const char *)segment + name_offset, "UNIT_", 5) == 0 &&
-                    strcmp((const char *)segment + name_offset, "UNIT_DUMMY") != 0) {
-                    if (count < max_units) {
-                        KkndMapUnit *unit = &out[count];
+                    strncmp((const char *)segment + name_offset, "UNIT_", 5) == 0) {
+                    KkndMapUnit *unit = NULL;
+                    if (strcmp((const char *)segment + name_offset, "UNIT_DUMMY")) {
+                        if (count < max_units) unit = &out[count];
+                        ++count;
+                    } else if (lan && read_u32_le(record + 32) == 20 && !read_u32_le(record + 40)) {
+                        if (num_starts < 7) unit = &starts[num_starts];
+                        ++num_starts;
+                    }
+                    if (unit) {
                         memset(unit, 0, sizeof(*unit));
                         memcpy(unit->name, segment + name_offset, name_length);
                         unit->native_team = read_u16_le(record + 56);
@@ -143,7 +154,6 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
                             (fixed_t)((uint64_t)read_u32_le(record + 9) * (FIXED_ONE / 32)),
                         };
                     }
-                    count++;
                 }
             }
             node = read_u32_le(record + 16 + (size_t)list * 4);
@@ -152,5 +162,11 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
 
     free(visited);
     W_FreeFile(&blob);
+    if (lan && count == 12 && (num_starts == 6 || num_starts == 7) && count + num_starts <= max_units) {
+        for (int i = 0; i < count; ++i)
+            if (out[i].native_team || strcmp(out[i].name, "UNIT_SURV_BARBEDWIRE")) return count;
+        memcpy(out + count, starts, (size_t)num_starts * sizeof(*starts));
+        count += num_starts;
+    }
     return count > max_units ? max_units : count;
 }

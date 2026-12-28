@@ -116,6 +116,34 @@ static int test_info_layouts(menu_t *menu, mobj_t *worker) {
         if (item->rect.x == 110 && item->rect.y == 241) training = item->visible && item->frame.outer;
     }
     CHECK(training);
+    /* compare the automatic reason after reselecting a waiting hall
+     * with the same localized warning on a rejected order */
+    CHECK(w2_strings_load("data/WAR2"));
+    uint8_t  warning[640 * 16];
+    uint8_t *status = screens[0].pixels + 464 * 640;
+    int      supply = mobjinfo[MT_FARM].w2.food.supply;
+    mobjinfo[MT_FARM].w2.food.supply = 0;
+    CHECK(w2_production_limit(consoleplayer, MT_PEASANT) == W2_NO_FOOD);
+    CHECK(!G_PlayerBuildProduct(hall, G_ModelProductByUIId(NULL, 3)));
+    M_MenuDrawer(menu);
+    memcpy(warning, status, sizeof(warning));
+    P_MobjSetSelected(hall, false);
+    M_MenuDrawer(menu);
+    P_MobjSetSelected(hall, true);
+    M_MenuDrawer(menu);
+    CHECK(memcmp(warning, status, sizeof(warning)));
+    G_ProductionTicker(hall->production->time_left_ms);
+    CHECK(hall->production && !hall->production->time_left_ms);
+    P_MobjSetSelected(hall, false);
+    M_MenuDrawer(menu);
+    P_MobjSetSelected(hall, true);
+    M_MenuDrawer(menu);
+    CHECK(!memcmp(warning, status, sizeof(warning)));
+    mobjinfo[MT_FARM].w2.food.supply = supply;
+    G_ProductionTicker(RTS_TICK_MS);
+    M_MenuDrawer(menu);
+    CHECK(!hall->production && memcmp(warning, status, sizeof(warning)));
+    w2_strings_free();
     P_MobjSetSelected(hall, false);
     P_MobjSetSelected(worker, true);
     M_MenuDrawer(menu);
@@ -135,6 +163,43 @@ static const menuitem_t *training_slot(const menu_t *menu) {
     for (int i = 0; i < menu->numitems; ++i)
         if (menu->items[i].rect.x == 110 && menu->items[i].rect.y == 241) return &menu->items[i];
     return NULL;
+}
+
+/* compare the real text and resource icons with and without a refusal.
+ * The clock crosses UINT32_MAX while the selection stays unchanged. */
+static int               prices(menu_t *menu, const menuitem_t *item, int error) {
+    uint8_t   blank[640 * 16];
+    uint8_t   cost[640 * 16];
+    uint8_t  *line  = screens[0].pixels + 464 * 640;
+    app_t    *app   = menu->app;
+    uint32_t  start = UINT32_MAX - 1000;
+    SDL_Event away  = {.motion = {.type = SDL_MOUSEMOTION, .x = 400,              .y = 240}};
+    SDL_Event over  = {.motion = {.type = SDL_MOUSEMOTION, .x = item->rect.x + 1, .y = item->rect.y + 1}};
+    CHECK(item->visible && item->enabled && item->tooltip);
+    app->ticks_ms = start;
+    M_MenuResponder(menu, app, &away);
+    M_MenuDrawer(menu);
+    memcpy(blank, line, sizeof(blank));
+    M_MenuResponder(menu, app, &over);
+    M_MenuDrawer(menu);
+    CHECK(M_MenuHover(menu) == item && memcmp(blank, line, sizeof(blank)));
+    memcpy(cost, line, sizeof(cost));
+    uint32_t before = G_Consistency();
+    w2_production_notice(error);
+    M_MenuDrawer(menu);
+    for (size_t i = 0; i < sizeof(cost); ++i) {
+        if (cost[i] != blank[i]) {
+            CHECK(line[i] == cost[i]);
+        }
+    }
+    M_MenuResponder(menu, app, &away);
+    app->ticks_ms = start + 4999;
+    M_MenuDrawer(menu);
+    CHECK(memcmp(blank, line, sizeof(blank)));
+    app->ticks_ms = start + 5000;
+    M_MenuDrawer(menu);
+    CHECK(!memcmp(blank, line, sizeof(blank)) && G_Consistency() == before);
+    return 0;
 }
 
 static void relist(mobjlist_t *units) {
@@ -164,6 +229,7 @@ static int test_research_buttons(menu_t *menu, mobjlist_t *units, mobj_t *worker
     CHECK(weapon->tooltip && !strcmp(weapon->tooltip, orc ? "Upgrade battle axe" : "Upgrade sword"));
     CHECK(shield->tooltip && !strcmp(shield->tooltip, "Upgrade shield"));
     RTS_RUN(test_button_frames(menu));
+    RTS_RUN(prices(menu, weapon, W2_NO_GOLD));
     int *stock = level.player_resources[consoleplayer];
     int gold = stock[0], lumber = stock[1];
     stock[0] = 1000;
@@ -207,6 +273,7 @@ static int test_research_buttons(menu_t *menu, mobjlist_t *units, mobj_t *worker
     }
     const menuitem_t *upgrade = command_slot(menu, 1);
     CHECK(upgrade->visible && upgrade->look[MS_NORMAL].cell == 66 && !strcmp(upgrade->tooltip, "Upgrade to keep"));
+    RTS_RUN(prices(menu, upgrade, W2_NO_OIL));
     P_MobjSetSelected(hall, false);
     stock[0] = gold;
     stock[1] = lumber;
@@ -245,6 +312,7 @@ static int test_construction_buttons(menu_t *menu, app_t *app, mobjlist_t *units
     M_MenuDrawer(menu);
     const menuitem_t *farm_button = command_slot(menu, 0);
     CHECK(farm_button->visible && farm_button->hotkey == SDLK_f && farm_button->look[MS_NORMAL].cell == (orc ? 39 : 38));
+    RTS_RUN(prices(menu, farm_button, W2_NO_WOOD));
     key.key.keysym.sym = SDLK_f;
     CHECK(t_hud_event(menu, app, units->items, units->count, &key));
     CHECK(menu->target == farm_button);
@@ -314,12 +382,81 @@ static int test_construction_buttons(menu_t *menu, app_t *app, mobjlist_t *units
     CHECK(command.order == TC_CONSTRUCT && command.product == 0 && command.units[0] == site->id);
     uint32_t site_id = site->id;
     G_RunTiccmd(consoleplayer, &command);
-    CHECK(!P_MobjById(site_id) && stock[0] == gold && stock[1] == lumber);
+    CHECK(!P_MobjById(site_id) && stock[0] == gold - 125 && stock[1] == lumber - 63);
     CHECK(worker->w2.build_phase == W2_BUILD_NONE && (worker->traits & MF_SELECTABLE));
     P_RunThinkers();
     relist(units);
     P_MobjSetSelected(worker, true);
     M_MenuDrawer(menu);
+    return 0;
+}
+
+/* compare the real mine and flying sprites with a reference composed
+ * one actor at a time. Both world paths must agree for either list order. */
+static int overflight(app_t *app, spritecache_t *sprites, const mobjlist_t *units) {
+    static const int types[] = {MT_ZEPPELIN, MT_DRAGON, MT_FLYING_MACHINE, MT_GRYPHON_RIDER};
+    mobj_t *mine = NULL;
+    for (int i = 0; i < units->count; ++i) {
+        if (units->items[i]->type_id == MT_GOLD_MINE) {
+            mine = units->items[i];
+            break;
+        }
+    }
+    CHECK(mine);
+    size_t   size     = (size_t)screens[0].w * screens[0].h;
+    uint8_t *ground   = malloc(size);
+    uint8_t *expected = malloc(size);
+    int      cases    = 0;
+    CHECK(ground && expected);
+    app->cam = fvec2_sub((fvec2_t){400, 240}, fvec2_scale(fixed3_xy_to_fvec2(mine->core.position), 32));
+    for (int i = 0; i < 4; ++i) {
+        CHECK(w2_cache_unit_sprite("data/WAR2", sprites, types[i] - 1));
+        mobj_t *flyer = P_SpawnMobj(mine->core.position, types[i]);
+        CHECK(flyer && (flyer->traits & MF_FLY));
+        flyer->owner      = consoleplayer;
+        flyer->team       = consoleplayer;
+        flyer->core.angle = ANG270;
+        P_UpdateSight();
+        CHECK(P_VisibleToPlayer(mine) && P_VisibleToPlayer(flyer));
+        for (int pass = 0; pass < 6; ++pass) {
+            int dy = pass % 3 - 1;
+            P_MobjSetSelected(flyer, pass >= 3);
+            flyer->core.position.y = mine->core.position.y + dy * (FIXED_ONE / 2);
+            uint32_t before = G_Consistency();
+            memset(screens[0].pixels, 0, size);
+            R_DrawThings(app, &mine, 1, NULL, sprites, gameinfo, 0);
+            memcpy(ground, screens[0].pixels, size);
+            R_DrawThings(app, &flyer, 1, NULL, sprites, gameinfo, 0);
+            memcpy(expected, screens[0].pixels, size);
+            size_t hit = 0;
+            while (hit < size && (!ground[hit] || expected[hit] == ground[hit])) {
+                ++hit;
+            }
+            CHECK(hit < size);
+            for (int order = 0; order < 2; ++order) {
+                mobj_t *pair[2] = {0};
+                pair[order]     = flyer;
+                pair[1 - order] = mine;
+                for (int path = 0; path < 2; ++path) {
+                    memset(screens[0].pixels, 0, size);
+                    if (path) {
+                        R_DrawThings(app, pair, 2, NULL, sprites, gameinfo, 0);
+                    } else {
+                        R_RenderPlayerView(app, &level, NULL, pair, 2, NULL, sprites, gameinfo, 0);
+                    }
+                    CHECK(!memcmp(expected, screens[0].pixels, size));
+                    ++cases;
+                }
+                if (pass < 3) {
+                    CHECK(R_PickUnit(app, &level, pair, 2, NULL, sprites, gameinfo, hit % screens[0].w, hit / screens[0].w, -1) == order);
+                }
+            }
+            CHECK(G_Consistency() == before);
+        }
+    }
+    free(expected);
+    free(ground);
+    printf("PASS: %d mine overflights, both draw paths and both object orders\n", cases);
     return 0;
 }
 
@@ -392,7 +529,7 @@ static int test_hud(const char *capture, bool orc) {
     CHECK(native.small_font.glyph_size.h < native.font.glyph_size.h);
     CHECK(native.font.sprite.source_palette[2] == tiles.palette[246]);
     CHECK(native.font.sprite.source_palette[13] == tiles.palette[192]);
-    CHECK(native.info.numlumps == 4 && native.menu_widgets.numlumps == 50);
+    CHECK(native.info.numlumps == 4 && native.menu_widgets.numlumps == (native.icons.numlumps == 196 ? 53 : 50));
     CHECK(native.spell_icons.numlumps == W2_BUFF_COUNT);
     for (int i = 0; i < W2_BUFF_COUNT; ++i)
         CHECK(native.spell_icons.cells[i].rect.w == 16 && native.spell_icons.cells[i].rect.h == 16);
@@ -436,7 +573,7 @@ static int test_hud(const char *capture, bool orc) {
     G_Responder(&app, &level, units.items, units.count, &unit, &sprites, gameinfo, &event);
     ticcmd_t command;
     G_BuildTiccmd(&command);
-    CHECK(command.order == TC_ORDER && command.count == 1 && command.units[0] == worker_unit->id);
+    CHECK(command.order == TC_ORDER && command.count == 1 && command.units[0] == worker_unit->id && command.target == units.items[mine_hit]->id);
     netactive = false;
     G_RunTiccmd(consoleplayer, &command);
     CHECK(worker_unit->harvest.phase == HARVEST_PHASE_TO_MINE);
@@ -454,6 +591,9 @@ static int test_hud(const char *capture, bool orc) {
     CHECK(bottom && right && wide);
     w2_free_hud_art(&native);
     G_ShutdownHUD();
+    if (orc) {
+        RTS_RUN(overflight(&app, &sprites, &units));
+    }
     V_FreeScreen();
     R_FreeTileset(&tiles);
     R_FreeSprite(&unit);

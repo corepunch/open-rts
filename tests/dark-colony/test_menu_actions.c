@@ -2,6 +2,7 @@
 #define _DARWIN_C_SOURCE
 #include "dark-colony.h"
 #include "info.h"
+#include "dc_local.h"
 #include <assert.h>
 #include <unistd.h>
 
@@ -120,13 +121,20 @@ int main(void) {
     const void *mission = DC_MissionArchive(&mission_size);
     void *mission_copy = malloc(mission_size);
     assert(mission_copy); memcpy(mission_copy, mission, mission_size);
+    dc_history_t *history = DC_History();
+    assert(history);
+    history->count    = 2;
+    history->cursor   = 1;
+    history->items[1] = (dc_notice_t){.id = 2, .color = 7, .seconds = 6};
     assert(DC_SaveGame(g_savefile, g_savename, &app, &ai, &hud));
+    *history = (dc_history_t){0};
     dc_saveinfo_t info;
     assert(DC_SaveInfo(g_savefile, &info) && !strcmp(info.name, g_savename));
     for (int i = 0; i < 25; ++i) tick(&ai, &hud);
     uint32_t later = G_Consistency();
     assert(later != before);
     assert(DC_LoadGame(g_savefile, &app, &ai, &hud));
+    assert(DC_History()->count == 2 && DC_History()->cursor == 1 && DC_History()->items[1].seconds == 6);
     assert(G_Consistency() == before && app.cam.x == 2 && app.cam.y == 3);
     actor = P_MobjById(id); target = P_MobjById(target_id);
     assert(actor && target && actor->target == target && actor->attack.target == target &&

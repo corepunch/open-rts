@@ -140,6 +140,26 @@ static void fix_neighbors(ivec2_t cell) {
     for (int i = 0; i < 4; ++i) fix_wall(ivec2_add(cell, offsets[i]));
 }
 
+/* after construction Stratagus replaces the temporary building with a
+ * terrain wall. Its occupied cell stays solid until the wall is breached. */
+void w2_finish_wall(mobj_t *site) {
+    ivec2_t cell = fixed2_cell(fixed3_xy(site->core.position));
+    if (!in_walls(cell)) {
+        w2_walls_init(&level);
+    }
+    if (!in_walls(cell)) {
+        w2_clear_footprint(cell.x, cell.y, (isize2_t){1, 1});
+        P_RemoveMobj(site);
+        return;
+    }
+    int index = L_Index(&level, cell.x, cell.y);
+    int race  = site->type_id == MT_HUMAN_WALL ? HUMAN : ORC;
+    set_hp(index, wall_max_hp());
+    level.tile_ids[index] = wall_tile_for(race, direction(cell, race), wall_hp[index]);
+    fix_neighbors(cell);
+    P_RemoveMobj(site);
+}
+
 /* CMap::RemoveWall: Value 0 picks the destroyed tile, then the field stops
  * being a wall and its neighbors re-join around the gap. */
 static void remove_wall(ivec2_t cell) {
@@ -148,6 +168,7 @@ static void remove_wall(ivec2_t cell) {
     fix_wall(cell);
     if (level.cell_solid) level.cell_solid[i] = 0;
     level.blocked[i] = level.cell_terrain[i] != 0;
+    w2_open_region(cell, 0);
     fix_neighbors(cell);
 }
 
@@ -169,14 +190,11 @@ void W2_ClearTile(ivec2_t cell) {
     else if (terrain == 2) w2_remove_tree(cell);
 }
 
-/* CalculateDamageStats against the wall's own stats (armor 20). */
-int W2_WallDamage(const mobj_t *attacker, int basic, int piercing, uint32_t roll) {
-    (void)attacker;
-    int damage = basic - mobjinfo[MT_HUMAN_WALL].w2.armor;
-    if (damage < 1) damage = 1;
-    damage += piercing;
-    damage -= (int)(roll % (uint32_t)((damage + 2) / 2));
-    return damage < 1 ? 1 : damage;
+/* 0x212f8 stores accumulated damage in the upper five tile bits.
+ * Twenty increments destroy a wall. Save files track the same wall in HP. */
+void w2_strike_wall(ivec2_t cell, int damage) {
+    int steps = damage >= 4 ? damage / 4 : 1;
+    W2_HitWall(cell, (steps * wall_max_hp() + 19) / 20);
 }
 
 void w2_demolish_terrain(ivec2_t centre, int range) {

@@ -105,8 +105,110 @@ static int test_fog(const char *bmp) {
     return 0;
 }
 
-int main(int argc, char **argv) {
+static const sightmemory_t *remembered(uint32_t id) {
+    const sightmemory_t *images = NULL;
+    int                  count  = P_SightMemory(&images);
+    for (int i = 0; i < count; ++i) {
+        if (images[i].id == id) {
+            return &images[i];
+        }
+    }
+    return NULL;
+}
+
+/* EARS has a natural mine at (42,39) and the enemy Great Hall at (30,16).
+ * Visit both with a scout, leave, destroy the hall out of sight and reload. */
+static int                  contacts(void) {
+    const char *path = "data/WAR2/EARS.PUD";
+    P_InitThinkers();
+    CHECK(G_DoLoadLevel(path, &level) && G_LoadLevelData("data/WAR2", &level) && P_InitSight());
+    CHECK(P_LoadThings(path) > 0 && consoleplayer == 0);
+    uint32_t mine = 0, hall = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *unit = (const mobj_t *)th;
+        if (unit->type_id == MT_GOLD_MINE && fixed_floor_int(unit->core.position.x) == 43) {
+            mine = unit->id;
+        }
+        if (unit->type_id == MT_GREAT_HALL && unit->owner == 1) {
+            hall = unit->id;
+        }
+    }
+    CHECK(mine && hall);
+    mobj_t *scout = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 65.5), 0), MT_FLYING_MACHINE);
+    CHECK(scout);
+    scout->owner = scout->team = 0;
+    uint32_t id = scout->id;
+    fixed3_t home = scout->core.position;
+    P_UpdateSight();
+    CHECK(!remembered(mine) && !remembered(hall));
+    scout->core.position = P_MobjById(mine)->core.position;
+    P_UpdateSight();
+    CHECK(remembered(mine) && !remembered(hall));
+    fixed3_t target = P_MobjById(hall)->core.position;
+    scout->core.position = target;
+    P_UpdateSight();
+    CHECK(remembered(hall) && remembered(mine) && !P_VisibleToPlayer(P_MobjById(mine)));
+    int frame = remembered(hall)->core.frame;
+    scout->core.position = home;
+    P_UpdateSight();
+    CHECK(!P_VisibleToPlayer(P_MobjById(hall)) && !P_VisibleTo(scout, P_MobjById(hall)));
+    P_RemoveMobj(P_MobjById(hall));
+    P_Ticker();
+    P_UpdateSight();
+    CHECK(!P_MobjById(hall) && remembered(hall) && remembered(hall)->core.frame == frame);
+
+    app_t     app    = {.win = {640, 480}, .cell = {32, 32}, .cam = {100000, 100000}};
+    AiContext ai     = {0};
+    hudtext_t hud    = {0};
+    void     *bytes  = NULL;
+    size_t    length = 0;
+    uint32_t  digest = G_Consistency();
+    CHECK(G_SaveGameBlob(&bytes, &length, "Fog", &app, &ai, &hud));
+    /* a local rollback restores private knowledge with the world */
+    CHECK(P_InitSight() && !P_SightMemory(NULL));
+    net_checkpoint = true;
+    CHECK(G_ResyncLoad(bytes, length, &app, &ai, &hud) && remembered(mine) && remembered(hall));
+    net_checkpoint = false;
+    CHECK(P_InitSight() && !P_SightMemory(NULL));
+    CHECK(G_LoadGameBlob(bytes, length, &app, &ai, &hud));
+    free(bytes);
+    CHECK(G_Consistency() == digest && remembered(mine) && remembered(hall) && remembered(hall)->core.frame == frame);
+    CHECK(!P_MobjById(hall) && !P_VisibleToPlayer(P_MobjById(mine)));
+
+    V_AllocScreen(640, 480);
+    menu_t *menu = G_InitHUD(&app, "data/WAR2");
+    CHECK(menu);
+    menuitem_t *map = NULL;
+    for (int i = 0; i < menu->numitems; ++i) {
+        if (menu->items[i].kind == MI_MINIMAP) {
+            map = &menu->items[i];
+        }
+    }
+    CHECK(map && map->ownerdraw);
+    irect_t rect = M_MenuItemRect(menu, map);
+    hudview = (hudview_t){0};
+    map->ownerdraw(menu, map, rect);
+    int mine_x = rect.x + 42 * rect.w / level.width + 2;
+    int mine_y = rect.y + 39 * rect.h / level.height + 2;
+    int hall_x = rect.x + 30 * rect.w / level.width + 2;
+    int hall_y = rect.y + 16 * rect.h / level.height + 2;
+    CHECK(pixel(mine_x, mine_y) == V_NearestIndex(0xffffff00u));
+    CHECK(pixel(hall_x, hall_y) == 212);
+    P_MobjById(id)->core.position = target;
+    P_UpdateSight();
+    CHECK(!remembered(hall) && remembered(mine));
+    map->ownerdraw(menu, map, rect);
+    CHECK(pixel(hall_x, hall_y) != 212 && pixel(mine_x, mine_y) == V_NearestIndex(0xffffff00u));
+    G_ShutdownHUD();
+    V_FreeScreen();
+    P_FreeLevel(&level);
+    puts("PASS: EARS retains mine and enemy hall in fog across reload, removes the hall on rediscovery");
+    return 0;
+}
+
+int                         main(int argc, char **argv) {
     RTS_RUN(test_fog(argc > 1 ? argv[1] : NULL));
+    RTS_RUN(contacts());
     puts("PASS: Warcraft II fog masks");
     return 0;
 }

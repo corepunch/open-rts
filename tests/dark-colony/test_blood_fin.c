@@ -1,6 +1,6 @@
 #include "engine.h"
 #include "info.h"
-#include "dark-colony.h"
+#include "dc_local.h"
 #include "t_local.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +29,12 @@ static void draw_native_parts(app_t *app, const level_t *map,
             CHECK(R_RenderSpriteShadow(app, sprite, part->lump, ground, part->flags));
         }
         if (part->layer == 2) continue;
-        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) continue;
+        if (part->flags & RTS_FRAME_FLIP_X) {
+            ++dst.x;
+        }
+        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) {
+            continue;
+        }
         int intensity = part->intensity > 0 ? part->intensity : 16;
         uint32_t flags = (part->flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
         CHECK(R_DrawSprite(sprite, part->lump, team, &src, &dst, flags, intensity));
@@ -72,6 +77,14 @@ static void lifecycle(void) {
     CHECK(blood->team == 3 && blood->core.angle == ANG90);
     int state = blood->core.state_id, tics = blood->core.tics;
     A_DC_Damage(owner);
+    CHECK(thinkercap.prev == &blood->thinker && owner->special.blood_pending);
+    uint8_t before = level.random_index;
+    for (int tick = 0; tick < 60 && owner->special.blood_wait; ++tick) {
+        DC_TickBlood(owner);
+    }
+    CHECK(thinkercap.prev == &blood->thinker && level.random_index == before);
+    DC_TickBlood(owner);
+    CHECK(!owner->special.blood_pending && level.random_index == (uint8_t)(before + 1));
     mobj_t *second = (mobj_t *)thinkercap.prev;
     CHECK(second != blood && second->type_id == MT_BLOOD);
     CHECK(state == blood->core.state_id && tics == blood->core.tics);

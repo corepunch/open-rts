@@ -205,18 +205,20 @@ bool G_SavedObjectValid(const mobj_t *mo) {
 
 /* The retained program, and which unit and bullet image scripts play. */
 static blob_t program;
-static char program_root[1024];
+static char program_path[2048];
 int sc_unit_script[SC_TYPES];
 int sc_weapon_script[SC_WEAPONS];
 
 const blob_t *sc_iscript_bin(void) { return program.size ? &program : NULL; }
 
 bool sc_iscript_load(const char *root) {
-    if (program.size && !strcmp(program_root, root)) return true;
+    char path[sizeof(program_path)];
+    sc_asset_path(path, sizeof(path), root, "scripts/iscript.bin");
+    if (program.size && !strcmp(program_path, path)) return true;
     W_FreeFile(&program);
     program = (blob_t){0};
-    if (!sc_read(root, "scripts/iscript.bin", &program)) return false;
-    snprintf(program_root, sizeof(program_root), "%s", root);
+    if (!W_ReadFile(path, &program)) return false;
+    strcpy(program_path, path);
     sc_handover_load(root, &program);
     return true;
 }

@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
+#include "i_platform.h"
 #include "rustfront.h"
 
 #include <stdio.h>
@@ -310,7 +311,7 @@ static void draw_world(const menu_t *m, const menuitem_t *item, irect_t rect) {
     (void)m;
     world_screen = rect;
     RF_DrawWorldMap(item->rect, rect, campaign_faction, campaign_mission, have_fonts ? &body : NULL,
-                    SDL_GetTicks());
+                    I_GetTicks());
 }
 
 /* The mission whose marker is nearest the click, within reach, or one fought in the territory. */
@@ -877,6 +878,9 @@ void G_ShutdownMenus(void) {
     if (have_backdrop) R_FreeSprite(&backdrop);
     if (have_fonts) R_FreeSprite(&body.sprite), R_FreeSprite(&head.sprite);
     RF_FreeSkin();
+    RF_FreeWorldMap();
+    front_app = NULL;
+    return_page = MAIN;
     have_backdrop = have_fonts = initialized = false;
     memset(items, 0, sizeof(items));
     menu.numitems = 0;

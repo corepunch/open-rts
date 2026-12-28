@@ -1,4 +1,4 @@
-#include "dark-colony.h"
+#include "dc_local.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -6,8 +6,101 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #include "info.h"
+
+/* DOS resource names are case insensitive. Only walk directories on
+ * a miss. Keep the requested path intact for saves and scenario IDs. */
+static const char *case_path(const char *requested) {
+    enum { PATH_CAPACITY = 1536 };
+    static _Thread_local char resolved[PATH_CAPACITY];
+    if (!requested || !*requested || strlen(requested) >= sizeof(resolved)) {
+        return NULL;
+    }
+    char path[PATH_CAPACITY];
+    strcpy(path, requested);
+    char *start = path + (path[0] == '/');
+    while (*start) {
+        char *end = strchr(start, '/');
+        if (end) {
+            *end = 0;
+        }
+        if (access(path, R_OK) != 0) {
+            size_t prefix = (size_t)(start - path);
+            if (prefix) {
+                memcpy(resolved, path, prefix);
+                resolved[prefix] = 0;
+            }
+            DIR *dir = opendir(prefix ? resolved : ".");
+            if (!dir) {
+                return NULL;
+            }
+            int            matches = 0;
+            struct dirent *entry;
+            while ((entry = readdir(dir))) {
+                if (!strcasecmp(entry->d_name, start)) {
+                    memcpy(start, entry->d_name, strlen(start));
+                    ++matches;
+                }
+            }
+            closedir(dir);
+            if (matches != 1) {
+                return NULL;
+            }
+        }
+        if (!end) {
+            break;
+        }
+        *end  = '/';
+        start = end + 1;
+    }
+    strcpy(resolved, path);
+    return resolved;
+}
+
+/* an extracted installation keeps Council Wars below EXP. Only probe
+ * shared lookup names here. The language-specific banks use explicit EXP paths. */
+const char        *W_AlternatePath(const char *requested) {
+    const char *found = case_path(requested);
+    if (found || !requested) {
+        return found;
+    }
+    const char *relative = NULL;
+    for (const char *p = requested; p && *p;) {
+        if (!strncasecmp(p, "SCENARIO/", 9) || !strncasecmp(p, "ANIMATE/", 8) || !strncasecmp(p, "SPRITES/", 8) || !strcasecmp(p, "GAMESTAT/HXSCENE.TXT") || !strcasecmp(p, "GAMESTAT/GXSCENE.TXT")) {
+            relative = p;
+            break;
+        }
+        const char *slash = strchr(p, '/');
+        p = slash ? slash + 1 : NULL;
+    }
+    if (!relative) {
+        const char *dot = strrchr(requested, '.');
+        if (!dot || (strcasecmp(dot, ".RMP") && strcasecmp(dot, ".RGB") && strcasecmp(dot, ".GIF"))) {
+            return NULL;
+        }
+        relative = strrchr(requested, '/');
+        relative = relative ? relative + 1 : requested;
+    }
+    int prefix = (int)(relative - requested);
+    if (prefix >= 4 && !strncasecmp(relative - 4, "EXP/", 4)) {
+        return NULL;
+    }
+    char path[1536];
+    int  length = snprintf(path, sizeof(path), "%.*sEXP/%s", prefix, requested, relative);
+    return length > 0 && length < (int)sizeof(path) ? case_path(path) : NULL;
+}
+
+const char        *DC_AssetPath(const char *path) {
+    if (path && access(path, R_OK) != 0) {
+        const char *found = W_AlternatePath(path);
+        if (found) {
+            return found;
+        }
+    }
+    return path;
+}
 
 static const char *dependency_name(const char *dependency) {
     char *stem = M_Upper(M_va("%.8s", dependency));
@@ -17,7 +110,7 @@ static const char *dependency_name(const char *dependency) {
     return M_va("SPRITES/%s.SPR", stem);
 }
 
-static bool asset_exists(const char *path) { return path && access(path, R_OK) == 0; }
+static bool asset_exists(const char *path) { return path && access(DC_AssetPath(path), R_OK) == 0; }
 
 /* JUNGLE.BTS and ATLANTIS.BTS store the team slots 138..143 as a (0,63,0)
  * placeholder, whereas 225 SPR files and the retail JUNGLE/DESERT/PALETTE
@@ -45,10 +138,12 @@ static void decode_palette(const uint8_t palette[256][3], uint32_t colors[256]) 
 }
 
 typedef struct {
-    bool valid;
+    bool     valid;
     uint32_t palette[256];
-    uint8_t selector5[256 * 256];
-    uint8_t shadowmap[256];
+    uint8_t  selector5[256 * 256];
+    uint8_t  shadowmap[256];
+    uint8_t  light[256 * 256];
+    uint8_t  teams[DC_PLAYER_COUNT][256];
 } RenderTables;
 
 static RenderTables render_tables;
@@ -152,17 +247,30 @@ bool load_render_tables(const char *data_root, const char *tileset_name) {
     decode_palette(header->palette, render_tables.palette);
     W_FreeFile(&bts);
 
+    // use the full eight-bit display palette when present. BTS stores
+    // six bits per channel and cannot reproduce the individual ramps.
+    spritesheet_t gif = {0};
+    if (W_LoadGIFTexture(M_va("%s/%s.GIF", data_root, tileset_name), &gif)) {
+        memcpy(render_tables.palette, gif.source_palette, sizeof(render_tables.palette));
+        render_tables.palette[0] = 0;
+        R_FreeSprite(&gif);
+    }
     blob_t rmp;
     if (!W_ReadFile(M_va("%s/%s.RMP", data_root, tileset_name), &rmp)) return false;
     if (rmp.size < 3 * 256 * 256) {
         W_FreeFile(&rmp);
         return false;
     }
+    // EXP drawspritelist selects bank two at ambient intensity 16
+    memcpy(render_tables.light, rmp.bytes, sizeof(render_tables.light));
+    memcpy(render_tables.teams, rmp.bytes + (2 * 256 + 16 * 8) * 256, sizeof(render_tables.teams));
     memcpy(render_tables.selector5, rmp.bytes + 256 * 256,
            sizeof(render_tables.selector5));
-    /* DC.EXE 0x45bb0b selects AH=0x48 in the first RMP bank. */
-    memcpy(render_tables.shadowmap, rmp.bytes + 0x4800,
-           sizeof(render_tables.shadowmap));
+    // DC.EXE 0x45bb0b selects light row 0x48. The destination can already
+    // contain cyan player pixels, which row zero would recolor as team red.
+    enum { SHADOW = 0x48, CYAN = 7, FIRST = 138, SHADES = 6 };
+    memcpy(render_tables.shadowmap, rmp.bytes + SHADOW * 256, sizeof(render_tables.shadowmap));
+    memcpy(render_tables.shadowmap + FIRST, rmp.bytes + (SHADOW + CYAN) * 256 + FIRST, SHADES);
     W_FreeFile(&rmp);
     render_tables.valid = true;
     return true;
@@ -263,6 +371,17 @@ static bool load_cell(dc_spr_t *spr, int index,
     cell->bounds = cell->rect;
     cell->ground_point = (ivec2_t){ cell->rect.w / 2, cell->rect.h };
     return true;
+}
+
+const uint8_t *DC_SpriteColors(unsigned team)         {
+    return render_tables.valid && team < DC_PLAYER_COUNT ? render_tables.teams[team] : NULL;
+}
+
+void           DC_TerrainLighting(tileset_t *tileset) {
+    memcpy(tileset->palette, render_tables.palette, sizeof(tileset->palette));
+    memcpy(tileset->light_rows, render_tables.light + 16 * 8 * 256, sizeof(tileset->light_rows));
+    tileset->light_row_count = 8;
+    tileset->fog_rows        = render_tables.light;
 }
 
 static bool load_cells(dc_spr_t *spr, spritesheet_t *out, const uint32_t palette[256]) {
@@ -479,7 +598,8 @@ bool load_dark_colony_unit_sprites(const char *data_root,
                                    const level_t *map, mobj_t *const *units, int unit_count,
                                    spritecache_t *cache) {
     bool ok = true;
-    for (int i = 0; i < NUMSPRITES; ++i)
+    const gameinfo_t *defs = map && DC_CouncilMap(map->map_path) ? gameinfo : &game_info;
+    for (int i = 0; i < defs->sprite_count; ++i)
         ok &= sprite_cache_load_dark_colony(cache, data_root, sprnames[i]);
     if (map) {
         for (int i = 0; i < map->decoration_count; ++i) {
@@ -496,5 +616,5 @@ bool load_dark_colony_unit_sprites(const char *data_root,
     if (!cache->ui) cache->ui = calloc(1, sizeof(*cache->ui));
     if (!cache->ui) return false;
     ok &= load_ui_sprites(data_root, cache->ui);
-    return R_BindSprites(cache, &game_info) && ok;
+    return R_BindSprites(cache, defs) && ok;
 }

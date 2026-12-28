@@ -1,5 +1,5 @@
-#ifndef __DARK_COLONY__
-#define __DARK_COLONY__
+#ifndef OPEN_RTS_INCLUDE_DARK_COLONY_H
+#define OPEN_RTS_INCLUDE_DARK_COLONY_H
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -14,6 +14,7 @@ void DC_OpenQuitDialog(struct app_s *app);
 void DC_OpenOptionsDialog(struct app_s *app);
 void DC_OpenObjectives(struct app_s *app);
 void DC_OpenSave(struct app_s *app);
+const char *DC_Caption(const char *english, const char *translation);
 /* The mission's end: the WINGAMEE debrief after a campaign mission, the
  * MULTIWNE result after a skirmish, network or custom map (menu/m_menu.c). */
 void DC_ShowResult(outcome_t outcome);
@@ -24,14 +25,24 @@ void DC_ControlLooks(menuitem_t *item, int normal, int pushed, int remap,
 /* Gameplay lookup is hand-authored, independent of generated state tables. */
 const struct mobjtype_s *actor_type_by_id(uint16_t type_id);
 
+/* DC.EXE (0x4117fc/0x411a30) moves an object speed/256 of a cell once per
+ * 66 ms world tick; the simulation stores cells per second. */
+#define DC_SPEED(raw) ((fixed_t)(((int64_t)(raw) * 1000 * FIXED_ONE + 66 * 128) / (66 * 256)))
+
+/* Additional map objects belong only to The Council Wars campaigns. */
+bool DC_CouncilMap(const char *path);
+bool DC_ConfigureCouncil(const char *path, gameinfo_t *game, mobjtype_t *actors, int count);
+uint16_t DC_CouncilActor(int native_type);
+int DC_CityActor(int race, int slot);
+
 /* SOUND2.DAT, SLIST.DAT and tileset ambience (sounds.c). */
 extern const soundinfo_t dc_soundinfo;
+void DC_PlayNarration(const char *root, const char *name);
+void DC_StopBriefing(void);
 
-/* Scenario TEAM records are native map data, but AI consumption belongs to
- * the simulation.  owner 0 is the human side; non-zero owners are DC's
- * computer-controlled side in the current runtime mapping. */
+/* campaign AI mode 3 runs the strategic player, mode 4 follows the script. */
 bool map_has_ai(const struct level_s *map, int owner);
-int DC_PlayerRace(int owner);
+int  DC_PlayerRace(int owner);
 void DC_SelectPurchase(int owner, int ui_id, bool refund);
 void DC_SubmitPurchases(int owner);
 void DC_RunPurchases(void);
@@ -43,7 +54,7 @@ enum {
     BUILDING_OBJECT_COUNT = 8 * BUILDINGS_PER_SIDE,
     DYNAMIC_OBJECT_FIRST = 0x98,
     OBJECT_SIZE = 0xdc,
-    OBJECT_TYPE_PETRA7_VENT = 40,
+    OBJECT_TYPE_PETRA7_VENT = DC_TYPE_PETRA7_VENT,
     FIXED_TILE_CENTER = 0x80,
 };
 
@@ -130,7 +141,7 @@ struct level_s;
 const dc_skirmish_t *DC_LevelSkirmish(const struct level_s *map);
 bool DC_PlayerActive(int player);
 const char *DC_PlayerName(int player);
-void DC_SetAlliance(int player, int other, int channel, bool offer);
+bool DC_SetAlliance(int player, int other, int channel, bool offer);
 void DC_InitAlliances(level_t *map);
 const void *DC_MissionArchive(size_t *size);
 bool DC_ValidateMissionArchive(const void *data, size_t size);
@@ -166,12 +177,7 @@ void A_DC_Damage(mobj_t *target);
 int P_DC_BloodStates(uint16_t native_type, int out[7]);
 
 
-bool DC_StartDropship(int team, ivec2_t origin,
-                      const DropshipPayload *payload, int payload_count);
-
-
-void DC_UpdateAI(const level_t *map, mobj_t *const *units, int unit_count);
-
+mobj_t *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload *payload, int payload_count);
 
 typedef enum {
     MISSION_ACTIVE, MISSION_WON, MISSION_LOST, MISSION_ALLY_LOST,
@@ -179,13 +185,22 @@ typedef enum {
 typedef struct ScriptState ScriptState;
 
 ScriptState *DC_LoadScript(const char *map_path);
-void DC_FreeScript(ScriptState *script);
+void         DC_FreeScript(ScriptState *script);
+unsigned     DC_ScriptErrors(const ScriptState *script);
+uint32_t     DC_MissionHash(uint32_t hash);
+int          DC_ScriptAI(const level_t *map, int owner, int initial);
+void         DC_RecordIncome(level_t *map, int owner, int amount);
+bool         DC_CanUndeploy(void);
+bool         DC_CanDeploy(const mobj_t *actor);
+bool         DC_UseAbility(mobj_t *unit);
+bool         DC_ExtractorOrder(mobj_t *unit, const ticcmd_t *cmd);
+void         DC_PreparePatrol(mobj_t *unit);
+bool         DC_SecondaryImpact(mobj_t *shot);
+bool         DC_DependencyAllowed(int team, int row);
 MissionState DC_ScriptState(const ScriptState *script);
-/* The script ends the mission itself (a bail action), so the engine's
- * elimination rules do not apply to it. */
-bool DC_ScriptDecidesOutcome(const ScriptState *script);
-void DC_UpdateScript(ScriptState *mission, level_t *map, mobj_t *const *units,
-                     int *unit_count, hudtext_t *hud, int dt_ms);
+/* missions with scripted outcomes suppress elimination */
+bool         DC_ScriptDecidesOutcome(const ScriptState *script);
+void         DC_UpdateScript(ScriptState *mission, level_t *map, mobj_t *const *units, int *unit_count, hudtext_t *hud, int dt_ms);
 
 
 /* The level owns this aggregate; each subsystem owns its private state. */
@@ -207,22 +222,24 @@ mobj_t *DC_Occupant(ivec2_t cell, bool airborne, bool buried);
 
 
 void DC_TickSupport(int64_t clock);
-/* 0x418c52: every sixteen native ticks, base owners earn their exo income. */
-void DC_TickIncome(void);
+void DC_TickIncome(int64_t clock);
 
 
 void DC_AimMissile(mobj_t *missile, fixed3_t destination);
 void DC_ScatterMissile(mobj_t *missile, fixed3_t destination);
+void DC_BlastHit(mobj_t *victim, const mobj_t *shot, int damage);
 int DC_WeaponLevel(const mobj_t *actor);
 int DC_DefendedDamage(const mobj_t *victim, int damage);
-int DC_DaylightDamage(const mobj_t *shooter, int damage);
-bool DC_LoadWeapons(level_t *map, const char *root);
-void DC_FreeWeapons(level_t *map);
+int  DC_DaylightDamage(const mobj_t *shooter, int damage);
+int  DC_ImpactDamage(const mobj_t *actor, int damage);
+int  DC_DirectFactor(const mobj_t *attacker, const mobj_t *victim);
+void DC_ConfigureWeapon(mobjtype_t *actor, int id);
 mobj_t *DC_FireMissiles(mobj_t *source, mobj_t *target, uint16_t type);
 
 
 bool load_render_tables(const char *data_root, const char *tileset_name);
 void DC_RuntimePalette(uint32_t colors[256]);
+const char *DC_AssetPath(const char *path);
 bool DC_LoadFont(const char *root, const char *name,
                  bitmapfont_t *font);
 bool load_dark_colony_sprite(const char *path,
@@ -316,4 +333,4 @@ void DC_DrawUnitOverlays(const unitoverlaycontext_t *ctx);
 
 
 
-#endif
+#endif // OPEN_RTS_INCLUDE_DARK_COLONY_H

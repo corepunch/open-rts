@@ -1,13 +1,14 @@
 #include "sc_local.h"
+#include <ctype.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 enum { SC_UPGRADE_VENTRAL_SACS = 24 };
 /* CHK triggers are 2400 bytes: 16 conditions, 64 actions, then a 28-byte
- * execution mask at +2372. Retail campaign maps do not use Set Next Scenario;
- * the next file is the next numbered mission. */
+ * execution mask at +2372. Brood War can branch through Set Next Scenario. */
 
 static sc_mission_t *mission(level_t *map) {
     return map && map->mission ? map->mission : NULL;
@@ -82,13 +83,27 @@ bool sc_campaign_next(const char *map_path, char *out, size_t size) {
     race_name[rlen] = '\0';
     const char *folder = slash + 1, *folder_end = strchr(folder, '/');
     if (!folder_end) return false;
-    char next_folder[32];
-    if ((size_t)(folder_end - folder) == 8 && !memcmp(folder, "tutorial", 8))
-        snprintf(next_folder, sizeof(next_folder), "%s01", race_name);
-    else if ((size_t)(folder_end - folder) > rlen && !memcmp(folder, race_name, rlen)) {
-        int num = atoi(folder + rlen);
+    bool expansion = !strcmp(race_name, "expterran") || !strcmp(race_name, "expzerg") || !strcmp(race_name, "expprotoss");
+    const char *stem = expansion ? race_name + 3 : race_name;
+    size_t len = strlen(stem);
+    char next_folder[48];
+    if (expansion && m && m->next_scenario[0]) {
+        /* A trigger names e.g. Terran05b.scx. The extracted CHK is a
+         * sibling folder, and the original branch choice is authoritative. */
+        const char *name = m->next_scenario;
+        size_t n = strlen(name);
+        if (n <= 4 || n - 4 >= sizeof(next_folder) || strcasecmp(name + n - 4, ".scx")) return false;
+        for (size_t i = 0; i < n - 4; ++i) {
+            if (!isalnum((unsigned char)name[i])) return false;
+            next_folder[i] = (char)tolower((unsigned char)name[i]);
+        }
+        next_folder[n - 4] = 0;
+    } else if ((size_t)(folder_end - folder) == 8 && !memcmp(folder, "tutorial", 8))
+        snprintf(next_folder, sizeof(next_folder), "%s01", stem);
+    else if ((size_t)(folder_end - folder) > len && !memcmp(folder, stem, len)) {
+        int num = atoi(folder + len);
         if (num < 1) return false;
-        snprintf(next_folder, sizeof(next_folder), "%s%02d", race_name, num + 1);
+        snprintf(next_folder, sizeof(next_folder), "%s%02d", stem, num + 1);
     } else return false;
     char rel[256], replaced[1024];
     snprintf(rel, sizeof(rel), "install/campaign/%s/%s/staredit/scenario.chk", race_name, next_folder);

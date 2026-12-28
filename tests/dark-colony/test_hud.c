@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "info.h"
+#include "dc_local.h"
 #include "t_local.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -40,14 +41,14 @@ static void click(menu_t *ui, app_t *app, int id, int button) {
  * (in_text 148) carries only messages, the day count is centred in in_text
  * 234's three characters, and money is scount 75's right-aligned digit
  * pictures. All use their intens 31 remaps, which are cyan like retail's. */
-static bool cyan(uint8_t index) {
+static bool cyan(uint8_t index)                                                   {
     uint32_t c = vpalette[index];
     int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
     return b > 120 && g > 120 && r < b - 60;
 }
 
 /* Cyan pixels in a 640x480 frame: count and horizontal extent. */
-static int cyan_in(const uint8_t *pixels, irect_t r, int *left, int *right) {
+static int  cyan_in(const uint8_t *pixels, irect_t r, int *left, int *right)      {
     int n = 0;
     *left = r.x + r.w; *right = r.x - 1;
     for (int y = r.y; y < r.y + r.h; ++y)
@@ -60,7 +61,21 @@ static int cyan_in(const uint8_t *pixels, irect_t r, int *left, int *right) {
     return n;
 }
 
-static int text_fields(const spritecache_t *sprites) {
+static void check_digits(const spritesheet_t *sheet, int first)                   {
+    assert(sheet && first >= 0 && first + 10 <= sheet->numlumps);
+    for (int digit = first; digit < first + 10; ++digit) {
+        irect_t r   = sheet->cells[digit].rect;
+        int     lit = 0;
+        for (int i = 0; i < r.w * r.h; ++i) {
+            int index = sheet->lumps[digit].indices[i];
+            assert(index != 142 && index != 143);
+            lit += index >= 138 && index <= 141;
+        }
+        assert(lit);
+    }
+}
+
+static int  text_fields(const spritecache_t *sprites)                             {
     V_AllocScreen(640, 480);
     SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, 640, 480, 32, SDL_PIXELFORMAT_ARGB8888);
     app_t app = {.win = {640, 480}, .cell = {32, 32}, .running = true};
@@ -74,6 +89,16 @@ static int text_fields(const spritecache_t *sprites) {
     int left, right;
 
     t_hud_draw(ui, &app, objects.items, objects.count, sprites, &log);
+    const bitmapfont_t *digits = NULL;
+    for (int i = 0; i < ui->numitems; ++i) {
+        if (ui->items[i].id == DC_UI_EXPLOITER) {
+            digits = ui->items[i].font;
+        }
+    }
+    assert(digits);
+    check_digits(&digits->sprite, digits->glyph_index['0']);
+    // the large digits start at MAINBUT cell 104 in MAINE scount 75
+    check_digits(R_CacheLookup(sprites->ui, "INTRFACE/MAINBUT.SPR"), 104);
     if (cyan_in(pixels, (irect_t){0, 456, 516, 24}, &left, &right))
         return rts_fail("hud", "the strip is empty without messages");
     int idle = cyan_in(pixels, (irect_t){516, 400, 124, 18}, &left, &right);
@@ -101,16 +126,101 @@ static int text_fields(const spritecache_t *sprites) {
     int money = cyan_in(pixels, (irect_t){524, 456, 72, 17}, &left, &right);
     if (!money || right < 590 || left < 596 - 4 * 12)
         return rts_fail("hud", "money is four right-aligned 12-pixel digits ending at x=596");
+    // point at both deployed forms and an enemy base, then click an enemy soldier
+    const int types[] = {MT_MOBILE_TOWER, MT_XENO_TOWER, MT_EXPLOITER, MT_SLUG, MT_ALIEN_MINDHIVE, MT_TROOPER};
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); ++i) {
+        mobj_t *unit = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 67.5), 0), types[i]);
+        assert(unit);
+        unit->hp = 321;
+        if (unit->traits & MF_HARVESTER) {
+            unit->native_type_id = types[i] == MT_SLUG ? DC_TYPE_BROZAAR_DEPLOYED : DC_TYPE_EXPLOITER_DEPLOYED;
+            unit->harvest.phase  = HARVEST_PHASE_MINING;
+            unit->harvest.target = 0;
+            level.resource_vents[0].amount = 12345;
+            P_SetMobjState(unit, unit->info->harvest.state_id);
+        }
+        if (i >= 4) {
+            DC_AssignTeam(unit, 1);
+        }
+        if (level.sight.cells) {
+            for (int j = 0; j < level.width * level.height; ++j) {
+                level.sight.cells[j] = UINT32_MAX;
+            }
+        }
+        app.cam = (fvec2_t){0};
+        fvec2_t anchor;
+        R_MapPositionToScreen(&app, &level, unit->core.position, &anchor.x, &anchor.y);
+        app.cam   = fvec2_sub((fvec2_t){245, 225}, anchor);
+        app.mouse = (ivec2_t){types[i] == MT_ALIEN_MINDHIVE ? 185 : 245, 212};
+        if (types[i] == MT_TROOPER) {
+            SDL_Event e = {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT, .x = app.mouse.x, .y = app.mouse.y}};
+            G_Responder(&app, &level, &unit, 1, NULL, sprites, gameinfo, &e);
+            e.type = SDL_MOUSEBUTTONUP;
+            G_Responder(&app, &level, &unit, 1, NULL, sprites, gameinfo, &e);
+            app.mouse = (ivec2_t){0};
+        }
+        DC_PointAt(&app, &unit, 1, sprites);
+        assert(DC_Highlighted(unit) && !P_MobjIsSelected(unit));
+        t_hud_draw(ui, &app, &unit, 1, sprites, NULL);
+        bool found = false;
+        for (int j = 0; j < ui->numitems; ++j) {
+            const char *text = ui->items[j].text;
+            if (strstr(text, "321/") && (!(unit->traits & MF_HARVESTER) || strstr(text, "12345"))) {
+                found = true;
+            }
+        }
+        assert(found);
+        P_RemoveMobj(unit);
+    }
     P_FreeMobjList(&objects);
     G_ShutdownHUD();
     SDL_FreeSurface(surface);
     return 0;
 }
 
+/* block 2 pushes the scan countdown in reverse file order. The
+ * twelve messages must keep independent expiry times and navigation. */
+static void message_history(RtsGameModel *model)                                  {
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/ALIEN/ALIEN09.MAP"};
+    assert(rts_game_model_load(model, &config));
+    hudtext_t messages = {0};
+    mobj_t   *leader   = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){108, 13}), 0), MT_GRAY_COMMANDER);
+    assert(leader);
+    for (int i = 0; i < 2; ++i) {
+        leader->core.position = fixed3_from_fixed2(fixed2_cell_center((ivec2_t){108 + i, 13}), 0);
+        mobjlist_t units = P_ListMobjs();
+        G_MissionTicker(&level, units.items, &units.count, &messages, RTS_TICK_MS);
+        P_FreeMobjList(&units);
+    }
+    static const int ids[] = {1, 13, 10, 11, 2, 12, 8, 3, 7, 9, 4, 5};
+    dc_history_t    *log   = DC_History();
+    uint32_t         hash  = G_Consistency();
+    assert(log && log->count == sizeof(ids) / sizeof(*ids));
+    for (int i = 0; i < log->count; ++i) {
+        assert(log->cursor == i && log->items[i].id == ids[i]);
+        int      palette = 0;
+        uint32_t end     = log->start + 1000u * log->items[i].seconds;
+        assert(!*DC_Message(log->start, 0, NULL));
+        assert(*DC_Message(log->start + 200, -1, &palette));
+        assert(palette == 31 * 8 + 2 && log->cursor == i);
+        DC_Message(end, 0, NULL);
+        assert(log->cursor == i);
+        DC_Message(end + 1, 0, NULL);
+    }
+    assert(log->cursor == 11 && log->items[11].seconds == DC_READ);
+    int palette = 0;
+    assert(*DC_Message(log->start, -1, &palette) && log->cursor == 10 && palette == 10 * 8 + 2);
+    assert(*DC_Message(log->start,  1, &palette) && log->cursor == 11);
+    assert(!*DC_Message(log->start, 1, &palette) && log->cursor == 12);
+    assert(G_Consistency() == hash);
+}
+
 int main(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN02.MAP"};
-    assert(model && rts_game_model_load(model, &config));
+    assert(model);
+    message_history(model);
+    assert(rts_game_model_load(model, &config));
     if (level.destroy_mission) level.destroy_mission(level.mission);
     level.mission = NULL; level.destroy_mission = NULL;
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
@@ -120,6 +230,24 @@ int main(void) {
     assert(ui);
     mobj_t *barracks = find(MT_BRRKPOD), *center = find(MT_EXCOPOD);
     assert(barracks && center);
+    // Cyrillic editions reuse the lowercase ASCII slots on the HUD sheet
+    char probe[8], expected[40];
+    G_EncodeText(probe, sizeof(probe), "a");
+    bool russian = !strcmp(probe, "A");
+    G_EncodeText(expected, sizeof(expected), russian ? "ИГРА СОХРАНЕНА" : "Game saved");
+    assert(!strcmp(DC_Caption("Game saved", "ИГРА СОХРАНЕНА"), expected));
+    G_EncodeText(expected, sizeof(expected), russian ? "ЭКЗО-ЦЕНТР" : "Exo-Ctr");
+    P_MobjSetSelected(center, true);
+    SDL_Event motion = {.motion = {.type = SDL_MOUSEMOTION, .x = 100, .y = 100}};
+    t_hud_event(ui, &app, &center, 1, &motion);
+    bool found = false;
+    for (int i = 0; i < ui->numitems; ++i) {
+        if (ui->items[i].visible && !strcmp(ui->items[i].text, expected)) {
+            found = true;
+        }
+    }
+    assert(found);
+    P_MobjSetSelected(center, false);
     for (int t = 0; t < 300; ++t) P_Ticker();
     level.player_resources[0][0] = 100000;
     click(ui,&app,0,SDL_BUTTON_LEFT);
@@ -191,6 +319,38 @@ int main(void) {
     assert(trooper->waypoints.count == 2);
     click(ui,&app,150,SDL_BUTTON_LEFT);
     assert(!trooper->waypoints.count && !P_HasMoveOrder(trooper));
+    // unmodified letters belong to the camera, including a hidden patrol button
+    SDL_Event shortcut = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_w}};
+    SDL_Event escape   = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_ESCAPE}};
+    SDL_Event lost     = {.window = {.type = SDL_WINDOWEVENT, .event = SDL_WINDOWEVENT_FOCUS_LOST}};
+    assert(!t_hud_event(ui, &app, &trooper, 1, &shortcut) && !ui->target);
+    shortcut.key.keysym.mod = KMOD_LSHIFT;
+    P_MobjSetSelected(trooper, false);
+    t_hud_event(ui, &app, &trooper, 1, &shortcut);
+    assert(!ui->target);
+    P_MobjSetSelected(trooper, true);
+    point.button.button = SDL_BUTTON_LEFT;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    assert(t_hud_event(ui, &app, &trooper, 1, &point));
+    assert(t_hud_event(ui, &app, &trooper, 1, &escape) && !ui->target && !trooper->waypoints.count);
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    t_hud_event(ui, &app, &trooper, 1, &lost);
+    assert(!ui->target);
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    P_MobjSetSelected(trooper, false);
+    assert(!t_hud_event(ui, &app, &trooper, 1, &point) && !ui->target);
+    P_MobjSetSelected(trooper, true);
+    shortcut.key.keysym.sym = SDLK_m;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && trooper->move_only);
+    shortcut.key.keysym.sym = SDLK_a;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && !trooper->move_only);
+    shortcut.key.keysym.sym = SDLK_w;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && ui->target);
+    assert(t_hud_event(ui, &app, &trooper, 1, &point));
+    assert(t_hud_event(ui, &app, &trooper, 1, &point) && !ui->target);
+    assert(trooper->waypoints.count == 1 && trooper->waypoints.mode == WP_ONCE);
+    shortcut.key.keysym.sym = SDLK_s;
+    assert(t_hud_event(ui, &app, &trooper, 1, &shortcut) && !trooper->waypoints.count);
     /* Taller screens keep the sidebar column at the top-right corner and
      * cover the world under it; only the message strip follows the bottom. */
     G_ShutdownHUD();

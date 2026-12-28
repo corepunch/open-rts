@@ -1,5 +1,8 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "w2_local.h"
+#endif
 
 #include <math.h>
 #include <stdarg.h>
@@ -214,6 +217,7 @@ int G_ModelFindProducerIndex(const RtsGameModel *model, int owner,
     return -1;
 }
 
+#if !defined(RTS_MODULE_WARCRAFT_2) && !defined(RTS_AUTHORED_EXIT)
 static bool model_position_available(const mobj_t *spawned, fixed2_t at, fixed_t radius) {
     if (radius < FIXED_LIT(0.32)) radius = FIXED_LIT(0.32);
     if (at.x - radius < 0 || at.y - radius < 0 ||
@@ -295,6 +299,8 @@ static void order_barracks_exit_spacing(mobj_t *spawned, const mobj_t *producer,
     }
 }
 
+#endif
+
 static bool spawn_finished_product(const StaticProductDefinition *product,
                                     mobj_t *producer) {
     if (!product || !producer) return false;
@@ -340,12 +346,16 @@ static bool spawn_finished_product(const StaticProductDefinition *product,
         if ((actor_type->traits & MF_MOBILE) == 0)
             new_unit->radius = FIXED_LIT(1.2);
     }
-    fixed_t radius = new_unit->radius > FIXED_LIT(0.05) ? new_unit->radius : FIXED_LIT(0.42);
-
     fixed2_t spot = {0, 0};
+#if !defined(RTS_MODULE_WARCRAFT_2) && !defined(RTS_AUTHORED_EXIT)
+    fixed_t radius = new_unit->radius > FIXED_LIT(0.05) ? new_unit->radius : FIXED_LIT(0.42);
     bool use_special_release = false;
+#endif
     if (building) {
         spot = P_BuildingPosition(actor_id, site);
+#if defined(RTS_MODULE_WARCRAFT_2) || defined(RTS_AUTHORED_EXIT)
+    } else if (!G_ModelSpecialReleaseSpawnPoint(active_model, producer, product, new_unit, &spot)) {
+#else
     } else if (G_ModelSpecialReleaseSpawnPoint(active_model, producer, product, new_unit, &spot)) {
         /* The FIN release has already placed the actor at this authored
          * point. Adjacent foundation cells must not reject the handoff. */
@@ -355,6 +365,7 @@ static bool spawn_finished_product(const StaticProductDefinition *product,
         }
         use_special_release = true;
     } else if (!find_spawn_position_near(new_unit, producer, radius, &spot)) {
+#endif
         P_RemoveMobj(new_unit);
         return false;
     }
@@ -380,8 +391,11 @@ static bool spawn_finished_product(const StaticProductDefinition *product,
     if (state_id > 0 && !P_SetMobjState(new_unit, state_id)) return false;
     if (product->product_class == RTS_PRODUCT_BUILDING) P_SyncBuildingBlocking();
     model_emit_build_completion(active_model, new_unit, producer, product);
-    if (use_special_release)
+#if !defined(RTS_MODULE_WARCRAFT_2) && !defined(RTS_AUTHORED_EXIT)
+    if (use_special_release) {
         order_barracks_exit_spacing(new_unit, producer, spot);
+    }
+#endif
     G_UnitProduced(new_unit, producer);
     S_Bark(&new_unit, 1, SE_READY, false);
     return true;
@@ -476,6 +490,11 @@ bool G_QueueProduct(mobj_t *producer, const StaticProductDefinition *product) {
     uint16_t actor_id = G_ModelActorIdForProduct(product);
     if (actor_id == 0 || !P_ActorType(actor_id)) return false;
 
+#ifdef RTS_AUTHORED_EXIT
+    if (product->product_class != RTS_PRODUCT_UNIT) {
+        return G_PlayerBuildProduct(producer, product);
+    }
+#endif
     if (G_ModelProductTrainingTimeMs(product) > 0) {
         if (!enqueue_product(producer, product, actor_id)) return false;
         pay_product(owner, product);
@@ -517,6 +536,25 @@ bool G_PlaceProduct(mobj_t *producer, const StaticProductDefinition *product, iv
     return true;
 }
 
+// complete a paid release on the game's object clock, preserving
+// the same retry, event and queue semantics as the default ticker
+bool G_ReleaseProduct(mobj_t *producer)  {
+    production_t *production = producer ? producer->production : NULL;
+    if (!production || !production->release_active || !production->queue_count || producer->remove || producer->hp <= 0) {
+        return false;
+    }
+    const StaticProductDefinition *product = G_ModelProductByClassType(active_model, production->product_class, production->product_type);
+    if (!product || !spawn_finished_product(product, producer)) {
+        if (!production->blocked) {
+            model_emit_event(active_model, RTS_GAME_EVENT_BUILD_BLOCKED, producer, NULL, production->product_class, production->product_type);
+        }
+        production->blocked = true;
+        return false;
+    }
+    G_RemoveProductionAt(producer, 0);
+    return true;
+}
+
 bool G_ProductionTicker(int elapsed_ms) {
     if (elapsed_ms <= 0) return false;
     G_ProductionBegin(elapsed_ms);
@@ -537,19 +575,9 @@ bool G_ProductionTicker(int elapsed_ms) {
             continue;
         }
         if (production->release_active) {
-            if (!production->release_ready) continue;
-            const StaticProductDefinition *product = G_ModelProductByClassType(
-                active_model, production->product_class, production->product_type);
-            if (!product || !spawn_finished_product(product, producer)) {
-                if (!production->blocked)
-                    model_emit_event(active_model, RTS_GAME_EVENT_BUILD_BLOCKED, producer, NULL,
-                                     production->product_class,
-                                     production->product_type);
-                production->blocked = true;
-                continue;
+            if (production->release_ready && G_ReleaseProduct(producer)) {
+                spawned = true;
             }
-            spawned = true;
-            G_RemoveProductionAt(producer,0);
             continue;
         }
         const StaticProductDefinition *pending = G_ModelProductByClassType(active_model,
@@ -740,25 +768,34 @@ bool rts_game_model_tick(RtsGameModel *model, int dt_ms) {
     bool old_arrived[model->objects.count ? model->objects.count : 1];
     int old_count = model->objects.count;
     for (int i = 0; i < old_count; ++i) {
-        old_ids[i] = model->objects.items[i]->id;
-        old_types[i] = model->objects.items[i]->type_id;
-        old_owners[i] = model->objects.items[i]->owner;
-        old_hp[i] = model->objects.items[i]->hp;
-        old_state[i] = model->objects.items[i]->core.state_id;
-        old_arrived[i] = model->objects.items[i]->movement.order_arrived;
+        // a projectile or a fading impact is never a unit casualty
+        const mobj_t *unit = model->objects.items[i];
+        old_ids[i]     = unit->id;
+        old_types[i]   = unit->type_id;
+        old_owners[i]  = unit->owner;
+        old_hp[i]      = gameinfo && gameinfo->is_effect && gameinfo->is_effect(unit) ? 0 : unit->hp;
+        old_state[i]   = unit->core.state_id;
+        old_arrived[i] = unit->movement.order_arrived;
     }
     bool frozen = G_WorldFrozen();
     if (!frozen) P_Ticker();
     refresh_model_objects(model);
-    if (!frozen) P_AiTick(&model->ai, &level, model->objects.items, model->objects.count,
-                          gameinfo, dt_ms);
+    bool after_production = model->ai.game && model->ai.game->after_production;
+    if (!frozen && !after_production) {
+        P_AiTick(&model->ai, &level, model->objects.items, model->objects.count, gameinfo, dt_ms);
+    }
     G_MissionTicker(&level, model->objects.items, &model->objects.count,
                     &model->hud, dt_ms);
     refresh_model_objects(model);
     G_OutcomeTicker(model->objects.items, model->objects.count);
-    if (!frozen) G_ProductionTicker(dt_ms);
-
+    if (!frozen) {
+        G_ProductionTicker(dt_ms);
+    }
     refresh_model_objects(model);
+    if (!frozen && after_production) {
+        P_AiTick(&model->ai, &level, model->objects.items, model->objects.count, gameinfo, dt_ms);
+        refresh_model_objects(model);
+    }
     HU_Ticker(&model->hud, (float)dt_ms / 1000.0f);
     HU_Ticker(&chat_text, (float)dt_ms / 1000.0f);
     for (int i = 0; i < old_count; ++i) {
@@ -805,11 +842,15 @@ bool rts_game_model_command(RtsGameModel *model, const RtsGameCommand *command) 
     case RTS_GAME_COMMAND_NONE:
         return true;
     case RTS_GAME_COMMAND_SELECT_ALL_PLAYER_UNITS:
+#ifdef RTS_MODULE_WARCRAFT_2
+        w2_select_all(model->objects.items, model->objects.count);
+#else
         for (int i = 0; i < model->objects.count; ++i) {
             mobj_t *unit = model->objects.items[i];
             P_MobjSetSelected(unit, unit->owner == consoleplayer && unit->hp > 0 &&
                 (unit->traits & MF_SELECTABLE) != 0 && P_VisibleToPlayer(unit));
         }
+#endif
         return true;
     case RTS_GAME_COMMAND_SELECT_UNIT_INDEX:
         if (command->data.select_unit_index.unit_index < 0 ||
@@ -817,7 +858,11 @@ bool rts_game_model_command(RtsGameModel *model, const RtsGameCommand *command) 
             !P_VisibleToPlayer(model->objects.items[command->data.select_unit_index.unit_index])) {
             return false;
         }
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (!command->data.select_unit_index.additive || !w2_additive_click(model->objects.items, model->objects.count, model->objects.items[command->data.select_unit_index.unit_index])) {
+#else
         if (!command->data.select_unit_index.additive) {
+#endif
             for (int i = 0; i < model->objects.count; ++i)
                 P_MobjSetSelected(model->objects.items[i], false);
         }
@@ -874,7 +919,13 @@ bool rts_game_model_command(RtsGameModel *model, const RtsGameCommand *command) 
             G_ModelProductByUIId(model, command->data.activate_ui_button.ui_id);
         if (netactive)
             return G_BuildOrder(G_FindProducer(consoleplayer, product), command->data.activate_ui_button.ui_id);
-        bool ok = G_QueueProduct(G_FindProducer(consoleplayer, product), product);
+        mobj_t *producer = G_FindProducer(consoleplayer, product);
+#ifdef RTS_MODULE_DARK_COLONY
+        /* the first city module can be commissioned without a live producer */
+        bool ok = product && product->product_class == RTS_PRODUCT_BUILDING ? G_PlayerBuildProduct(producer, product) : G_QueueProduct(producer, product);
+#else
+        bool ok = G_QueueProduct(producer, product);
+#endif
         refresh_model_objects(model);
         return ok;
     }
@@ -912,7 +963,7 @@ bool rts_game_model_snapshot(const RtsGameModel *model, RtsRenderSnapshot *out) 
         const mobj_t *src = model->objects.items[i];
         RtsRenderUnit *dst = &out->units[i];
         dst->position = fvec2_from_fixed2(fixed3_xy(src->core.position));
-        dst->move_goal = fvec2_from_fixed2(src->movement.goal);
+        dst->move_goal = fvec2_from_fixed2(gameinfo && gameinfo->active_goal ? gameinfo->active_goal(src) : src->movement.goal);
         dst->type_id = src->type_id;
         dst->owner = src->owner;
         dst->traits = src->traits;

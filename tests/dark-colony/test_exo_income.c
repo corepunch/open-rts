@@ -80,11 +80,49 @@ static int test_exomoney_script(void) {
     return 0;
 }
 
+/* D2PLAY01 starts the daylight clock at 225. The first two effect
+ * ticks are 240 and 256, one native tick ahead of the base credits. */
+static int test_clock_domains(void) {
+    RtsGameModel *model = skirmish((int[]){0, 1});
+    REQUIRE(model && level.daylight.tics == 225, "skirmish starts at its SCN daylight offset");
+    mobj_t *base      = base_of(0);
+    mobj_t *scout     = P_SpawnMobj(base->core.position, MT_SCOUT);
+    mobj_t *ground    = P_SpawnMobj(base->core.position, MT_TROOPER);
+    mobj_t *commander = P_SpawnMobj(base->core.position, MT_HUMAN_COMMANDER);
+    REQUIRE(scout && ground && commander, "clock probe units");
+    commander->ability_charge = 0;
+    P_RemoveMobj(base);
+    for (int i = 1; i <= 62; ++i) {
+        REQUIRE(rts_tick(model, NULL), "advance clock");
+        int effects = i < 30 ? 0 : i < 62 ? 1 : 2;
+        REQUIRE(scout->hp == 800 - effects * DC_AIRCRAFT_DECAY, "aircraft loses five HP at the phase boundary");
+        REQUIRE(ground->hp == 800 && commander->ability_charge == (i == 62), "ground survives and recharge uses daylight");
+    }
+    REQUIRE(P_SpawnMobj(ground->core.position, MT_EXCOPOD), "rebuild center");
+    for (int i = 0; i < 32; ++i) {
+        REQUIRE(rts_tick(model, NULL), "advance to next effect tick");
+    }
+    REQUIRE(scout->hp == 790, "aircraft stops losing health after rebuild");
+    rts_game_model_destroy(model);
+
+    model = rts_game_model_create();
+    RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/ALIEN/ALIEN11.MAP"};
+    REQUIRE(model && rts_game_model_load(model, &config), "ALIEN11 loads");
+    for (int i = 1; i <= 32; ++i) {
+        REQUIRE(rts_tick(model, NULL), "advance to first scripted income");
+        REQUIRE(level.exo_income[0] == (i < 32 ? 3 : 0), "counter crossing activates block one on time");
+        REQUIRE(level.player_resources[0][0] == 800, "script disables income before payment");
+    }
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 int main(void) {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     static const int combos[3][2] = {{0, 1}, {1, 0}, {1, 1}};
     for (int c = 0; c < 3; ++c) RTS_RUN(test_trickle(combos[c]));
     RTS_RUN(test_exomoney_script());
+    RTS_RUN(test_clock_domains());
     puts("PASS: 3 exo credits per sixteen native ticks while the base stands; exomoney overrides it");
     return 0;
 }

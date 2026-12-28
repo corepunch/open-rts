@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "dark-reign.h"
+#include "dr_assets.h"
 #include "info.h"
 
 #include <stdio.h>
@@ -1171,6 +1172,7 @@ void G_InitGame(void) {
     memcpy(dr_runtime_states, states, sizeof(dr_runtime_states));
     dr_runtime_info = game_info;
     dr_runtime_info.states = dr_runtime_states;
+    dr_runtime_info.sound = &dr_soundinfo;
     dr_runtime_info.draw_fog = dr_draw_fog;
     dr_runtime_info.hit_damage = DR_HitDamage;
     dr_runtime_info.attack = DR_Attack;

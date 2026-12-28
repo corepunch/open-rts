@@ -35,6 +35,18 @@ Key patterns to follow from that lineage:
 - **Gametic / ticrate** — decouple simulation tics from render frames
 - **Lock-step networking** — exchange input commands per tic, never game state
 
+### Game-specific logic
+
+Prefer keeping each game's rules in `games/<game>/`. Use existing game
+hooks, state actions, and data tables to keep shared engine code independent
+of individual games. Minimize branches such as `#ifdef RTS_MODULE_DARK_COLONY`
+and `#ifdef RTS_MODULE_WARCRAFT_2` in shared code.
+
+When a rule cannot be isolated in the game's directory, or doing so would
+make development substantially more difficult, keep the conditional in
+the shared code as small as practical. Leave the rest of the rule in the
+game's directory.
+
 ### Menus and HUD (data-driven tables)
 
 Full design is in `ARCHITECTURE.md` ` "HUD and sidebar architecture"; the

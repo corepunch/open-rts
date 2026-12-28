@@ -116,6 +116,23 @@ static void human01(app_t *app, SDL_Surface *surface, spritecache_t *cache) {
         if (sergeant && troopers == 4) break;
     }
     assert(sergeant && sergeant->ability_charge == 64);
+    // a selected Osprey at (911,900) in the ENGEXP flyby. The
+    // camera is 100 pixels higher here to fit the test surface.
+    const spritesheet_t *client = R_CacheLookup(cache->ui, "INTRFACE/CLIENT.SPR");
+    mobj_t               scout  = {.type_id = MT_SCOUT};
+    P_ApplyActorTypeDefaults(&scout, actor_type_by_id(MT_SCOUT));
+    P_InitMobj(gameinfo, &scout);
+    P_MobjSetSelected(&scout, true);
+    scout.core.position = (fixed3_t){911 * DC_NATIVE_SCALE, 900 * DC_NATIVE_SCALE, DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE};
+    app->cam            = (fvec2_t){-60, 354 - level.height * app->cell.h};
+    assert(client && gameinfo->draw_position);
+    unitoverlaycontext_t ctx = {.app = app, .unit = &scout, .cache = cache, .game_info = gameinfo};
+    R_MapPositionToScreen(app, &level, gameinfo->draw_position(&scout), &ctx.anchor.x, &ctx.anchor.y);
+    I_SetPalette(client->palette);
+    clear();
+    DC_DrawUnitOverlays(&ctx);
+    reference(client, 0, (ivec2_t){48, 130});
+    compare();
     tileset_t tiles = {0};
     spritesheet_t fallback = {0};
     assert(W_LoadAssets(config.data_root, &level, g_game_default_sprite, &tiles, &fallback));

@@ -17,12 +17,27 @@ static const char *era_names[] = { "forest", "winter", "wasteland", "swamp" };
 static void destroy_pud(void *pointer) {
     w2_pud_t *pud = pointer;
     if (!pud) return;
+    w2_blob_free(&pud->programs);
+    w2_free_animations(pud);
+    free(pud->regions);
     free(pud->units);
     free(pud);
 }
 
 static bool tag_is(const uint8_t *p, const char *tag) {
     return memcmp(p, tag, 4) == 0;
+}
+
+/* 0x1f7d4 tests the whole footprint for coast buildings and objectives */
+bool           w2_region_touches(const uint16_t *regions, uint16_t wanted, irect_t area) {
+    for (int y = area.y; y < area.y + area.h; ++y) {
+        for (int x = area.x; x < area.x + area.w; ++x) {
+            if (L_Contains(&level, x, y) && regions[L_Index(&level, x, y)] == wanted) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 static uint8_t terrain_of(uint16_t sqm) {
@@ -59,7 +74,26 @@ static bool take_section(const uint8_t **p, const uint8_t *end,
 }
 
 /* Menu-chosen starting stock, per Wargus wc2.lua: gold, lumber, oil. */
-static int start_resources;
+static int        start_resources;
+static w2_setup_t next_setup;
+
+bool W2_ValidSetup(const w2_setup_t *setup) {
+    for (int i = 0; i < 8; ++i) {
+        if (setup->teams[i] > 8) {
+            return false;
+        }
+    }
+    return setup->stock <= 4 && setup->start <= 1 && setup->fog <= 1 && setup->reveal <= 2 && setup->difficulty <= 5 && setup->opponents <= 8 && setup->strategy <= 4 && setup->race <= 2 && setup->terrain <= 4 && setup->campaign <= W2_LAST_LEVEL && setup->orc <= 1;
+}
+
+void W2_Configure(const w2_setup_t *options) {
+    next_setup = options ? *options : (w2_setup_t){0};
+    W2_SetStartResources(next_setup.stock);
+    W2_SetDifficulty(next_setup.difficulty);
+    if (next_setup.campaign) {
+        W2_SetCampaign(next_setup.campaign, next_setup.orc);
+    }
+}
 /* Lobby races copied before the session setup is wiped. -1 is unset. */
 static int net_races[MAXPLAYERS];
 static bool net_races_set;
@@ -164,6 +198,122 @@ void w2_apply_net_seats(level_t *out) {
     point_at_start(out, pud);
 }
 
+/* preserve the map's authored resources and position for each seat.
+ * A random solo start is chosen once and carried by the replay header. */
+void W2_BeginMatch(level_t *map) {
+    w2_mission_t *mission = map->mission;
+    w2_pud_t     *pud     = map->native_data;
+    w2_match_t   *match   = &map->w2_match;
+    w2_setup_t    setup   = next_setup;
+    next_setup = (w2_setup_t){0};
+    if (!mission || !pud || W2_Legacy()) {
+        return;
+    }
+    setup.difficulty = mission->difficulty;
+    setup.campaign   = mission->campaign.number;
+    setup.orc        = mission->campaign.orc;
+    match->setup     = setup;
+    for (int i = 0; i < 8; ++i) {
+        map->player_colors[i] = i;
+    }
+    if (mission->campaign.number) {
+        return;
+    }
+    map->player_teams = netgame;
+    int seats[8], count = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (pud->owners[i] == 4 || pud->owners[i] == 5) {
+            seats[count++] = i;
+        }
+    }
+    if (!netgame && count && setup.shuffle && pud->view_player >= 0) {
+        pud->owners[pud->view_player] = 4;
+        pud->view_player = seats[(setup.shuffle - 1) % count];
+        pud->owners[pud->view_player] = 5;
+    }
+    if (setup.terrain && setup.terrain <= 4) {
+        pud->era = setup.terrain - 1;
+        snprintf(map->tileset_name, sizeof(map->tileset_name), "%s", era_names[pud->era]);
+    }
+    int    bots    = 0;
+    int    humans  = netgame && doomcom ? doomcom->numplayers : 1;
+    int    local   = pud->view_player;
+    bool   enabled = setup.strategy || setup.opponents || setup.start || setup.shuffle || setup.race;
+    bool   remove[8] = {false};
+    int    spawn[8];
+    for (int i = 0; i < 8; ++i) {
+        spawn[i] = -1;
+        if (pud->owners[i] != 4 && pud->owners[i] != 5) {
+            continue;
+        }
+        bool person = netgame ? i < humans : i == local;
+        if (!person && enabled) {
+            if (setup.opponents && (setup.opponents == 8 || bots >= setup.opponents)) {
+                remove[i] = true;
+                pud->owners[i] = 3;
+                continue;
+            }
+            pud->owners[i] = 4;
+            static const uint8_t plans[] = {W2_AI_LAND, W2_AI_SEA, W2_AI_AIR, W2_AI_PASSIVE};
+            if (setup.strategy && setup.strategy <= sizeof(plans)) {
+                pud->ai[i] = plans[setup.strategy - 1];
+            }
+            ++bots;
+        }
+        if (!netgame && person && (setup.race == 1 || setup.race == 2)) {
+            pud->sides[i] = setup.race - 1;
+        }
+    }
+    for (int i = 0; i < pud->unit_count; ++i) {
+        w2_pud_unit_t *u = &pud->units[i];
+        int            p = u->player;
+        if (p >= 8) {
+            continue;
+        }
+        if (remove[p]) {
+            u->type = UINT8_MAX;
+            continue;
+        }
+        if (!netgame && p == local && setup.race) {
+            uint8_t twin;
+            int side = paired_race(u->type, &twin);
+            if (side >= 0 && side != pud->sides[p]) {
+                u->type = twin;
+            }
+        }
+        if (!setup.start || (pud->owners[p] != 4 && pud->owners[p] != 5)) {
+            continue;
+        }
+        bool marker = u->type == MT_HUMAN_START_LOCATION - 1 || u->type == MT_ORC_START_LOCATION - 1;
+        if (marker || spawn[p] < 0 || u->type == MT_PEASANT - 1 || u->type == MT_PEON - 1) {
+            spawn[p] = i;
+        }
+        u->type = UINT8_MAX;
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (spawn[i] >= 0) {
+            pud->units[spawn[i]].type = (pud->sides[i] == 1 ? MT_PEON : MT_PEASANT) - 1;
+        }
+        if (netgame) {
+            match->configured = true;
+            match->allies[i] |= UINT32_C(0x40000000) >> i;
+            for (int j = 0; j < 8; ++j) {
+                if (setup.teams[i] && setup.teams[i] == setup.teams[j]) {
+                    match->allies[i]     |= UINT32_C(0x40000000) >> j;
+                    map->sight.allies[i] |= UINT32_C(0x40000000) >> j;
+                }
+            }
+        }
+    }
+    if (!netgame && setup.shuffle && (unsigned)local < 8) {
+        if (spawn[local] >= 0) {
+            map->camera = (fvec2_t){pud->units[spawn[local]].x, pud->units[spawn[local]].y};
+        } else {
+            point_at_start(map, pud);
+        }
+    }
+}
+
 static void apply_start_resources(level_t *out, const w2_pud_t *pud) {
     static const int stock[5][3] = {
         { 0, 0, 0 }, { 2000, 1000, 1000 }, { 5000, 2000, 2000 },
@@ -228,10 +378,15 @@ bool w2_campaign_infos(const char *root, bool orc, w2_pud_info_t infos[W2_CAMPAI
 }
 
 bool w2_extract_campaign_level(const char *root, int level, bool orc, char *path, size_t size) {
-    if (level < 1 || level > W2_CAMPAIGN_LEVELS) return false;
+    if (level < 1 || level > W2_LAST_LEVEL) return false;
     char name[64];
     snprintf(name, sizeof(name), "campaign-level%02d%c.pud", level, orc ? 'o' : 'h');
-    return w2_extract_map(root, W2_CAMPAIGN_ENTRY + 2 * (level - 1) + (orc ? 1 : 0), name, path, size);
+    int first = W2_CAMPAIGN_ENTRY;
+    if (level > W2_CAMPAIGN_LEVELS) {
+        first = W2_PORTAL_ENTRY;
+        level -= W2_CAMPAIGN_LEVELS;
+    }
+    return w2_extract_map(root, first + 2 * (level - 1) + (orc ? 1 : 0), name, path, size);
 }
 
 bool w2_extract_map(const char *root, int entry, const char *name, char *path, size_t size) {
@@ -280,18 +435,19 @@ static const uint8_t pud_upgrades[52] = {
     W2_UPGRADE_HASTE, W2_UPGRADE_UNHOLY_ARMOR, W2_UPGRADE_RUNES, W2_UPGRADE_DEATH_AND_DECAY,
 };
 
-/* UDTA: u16 use-default, then the arrays of 110 units in PUD order. */
+/* offsets in the CD records, excluding the PUD's two-byte use-default marker */
 enum { UDTA_UNITS = 110, UGRD_UPGRADES = 52 };
-enum { UDTA_SIGHT = 1238, UDTA_HP = 1678, UDTA_BUILD_TIME = 2008, UDTA_GOLD = 2118,
-       UDTA_LUMBER = 2228, UDTA_OIL = 2338, UDTA_RANGE = 3328, UDTA_ARMOR = 3658,
-       UDTA_BASIC = 3988, UDTA_PIERCING = 4098, UDTA_POINTS = 4926 };
-/* UGRD: u16 use-default, 52 time bytes, then 52 u16 gold, lumber and oil. */
-enum { UGRD_TIME = 2, UGRD_GOLD = 54, UGRD_LUMBER = 158, UGRD_OIL = 262 };
+enum {
+    UDTA_SIGHT    = 1236, UDTA_HP          = 1676, UDTA_BUILD_TIME = 2006, UDTA_GOLD     = 2116,
+    UDTA_LUMBER   = 2226, UDTA_OIL         = 2336, UDTA_RANGE      = 3326, UDTA_AI_RANGE = 3436,
+    UDTA_PERSON   = 3546, UDTA_ARMOR       = 3656, UDTA_PRIORITY   = 3876, UDTA_BASIC    = 3986,
+    UDTA_PIERCING = 4096, UDTA_REPAIR      = 4756, UDTA_POINTS     = 4924, UDTA_TARGETS  = 5144
+};
+enum { UGRD_TIME = 0, UGRD_GOLD = 52, UGRD_LUMBER = 156, UGRD_OIL = 260 };
 
-int w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, size_t ugrd_size,
-                    rulepatchset_t *out) {
+static int decode_tables(const uint8_t *udta, const uint8_t *ugrd, rulepatchset_t *out) {
     int before = out->count;
-    if (udta && udta_size >= W2_UDTA_SIZE && read_u16_le(udta) == 0) {
+    if (udta) {
         for (int unit = 0; unit < UDTA_UNITS; ++unit) {
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_SIGHT, (int32_t)read_u32_le(udta + UDTA_SIGHT + unit * 4));
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_HP, read_u16_le(udta + UDTA_HP + unit * 2));
@@ -305,9 +461,14 @@ int w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, 
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_BASIC, udta[UDTA_BASIC + unit]);
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_PIERCING, udta[UDTA_PIERCING + unit]);
             R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_POINTS, read_u16_le(udta + UDTA_POINTS + unit * 2));
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_AI_RANGE,    udta[UDTA_AI_RANGE + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_HUMAN_RANGE, udta[UDTA_PERSON + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_PRIORITY,    udta[UDTA_PRIORITY + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_REPAIR,      udta[UDTA_REPAIR + unit]);
+            R_PatchAdd(out, W2_PATCH_UNIT, unit, W2_UNIT_TARGETS,     udta[UDTA_TARGETS + unit]);
         }
     }
-    if (ugrd && ugrd_size >= W2_UGRD_SIZE && read_u16_le(ugrd) == 0) {
+    if (ugrd) {
         for (int slot = 0; slot < UGRD_UPGRADES; ++slot) {
             int id = pud_upgrades[slot];
             if (!id) continue;
@@ -318,6 +479,60 @@ int w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, 
         }
     }
     return out->count - before;
+}
+
+int        w2_decode_rules(const uint8_t *udta, size_t udta_size, const uint8_t *ugrd, size_t ugrd_size, rulepatchset_t *out) {
+    const uint8_t *units    = udta && udta_size >= W2_UDTA_SIZE && !read_u16_le(udta) ? udta + 2 : NULL;
+    const uint8_t *upgrades = ugrd && ugrd_size >= W2_UGRD_SIZE && !read_u16_le(ugrd) ? ugrd + 2 : NULL;
+    return decode_tables(units, upgrades, out);
+}
+
+/* CD 0x2c4b7 reads resources 1472 and 1001 independently when a scenario
+ * requests defaults. Older discs carry only the base unit table at 1000. */
+bool       G_LoadLevelData(const char *root, level_t *map) {
+    if (!map || !map->native_data || !map->mission || !root) {
+        return false;
+    }
+    char         path[1100];
+    w2_archive_t archive = {0};
+    M_PathJoin(path, sizeof(path), root, "DATA/MAINDAT.WAR");
+    if (!w2_archive_open(&archive, path)) {
+        return true;
+    }
+    /* explicit map patches were applied by G_DoLoadLevel. A standard
+     * game uses the Wargus definitions, v1 recordings use the CD tables. */
+    bool use_units    = W2_Legacy();
+    bool use_upgrades = W2_Legacy();
+    for (int i = 0; i < g_rulepatch.count; ++i) {
+        use_units    &= g_rulepatch.entries[i].table != W2_PATCH_UNIT;
+        use_upgrades &= g_rulepatch.entries[i].table != W2_PATCH_UPGRADE;
+    }
+    w2_blob_t units    = {0};
+    w2_blob_t upgrades = {0};
+    if (use_units && (!w2_archive_extract(&archive, 472, &units) || units.size != 5948)) {
+        w2_blob_free(&units);
+        if (!w2_archive_extract(&archive, 0, &units) || units.size != W2_UDTA_SIZE - 2) {
+            w2_blob_free(&units);
+        }
+    }
+    if (use_upgrades && (!w2_archive_extract(&archive, 1, &upgrades) || upgrades.size != W2_UGRD_SIZE - 2)) {
+        w2_blob_free(&upgrades);
+    }
+    if (decode_tables(units.data, upgrades.data, &g_rulepatch)) {
+        R_PatchApply(&g_rulepatch);
+    }
+    w2_blob_free(&units);
+    w2_blob_free(&upgrades);
+    w2_blob_t animations = {0};
+    if (w2_archive_extract(&archive, 278, &animations)) {
+        if (!w2_load_animations(map->native_data, &animations)) {
+            fprintf(stderr, "warcraft-2: invalid MAINDAT 278, using fallback timings\n");
+        }
+        w2_blob_free(&animations);
+    }
+    w2_scripts_load(&archive, map);
+    w2_archive_close(&archive);
+    return true;
 }
 
 /* ALOW: four sets of 16 players, one little-endian 32-bit mask each. A unit
@@ -371,8 +586,8 @@ bool w2_load_pud(const char *path, level_t *out) {
     if (!pud) { W_FreeFile(&file); return false; }
     pud->view_player = -1;
     int width = 0, height = 0, ver = -1;
-    const uint8_t *mtxm = NULL, *sqm = NULL, *units = NULL, *udta = NULL, *ugrd = NULL, *alow = NULL;
-    uint32_t mtxm_len = 0, sqm_len = 0, unit_len = 0, udta_len = 0, ugrd_len = 0, alow_len = 0;
+    const uint8_t *mtxm = NULL, *sqm = NULL, *units = NULL, *udta = NULL, *ugrd = NULL, *alow = NULL, *regm = NULL;
+    uint32_t       mtxm_len = 0, sqm_len = 0, unit_len = 0, udta_len = 0, ugrd_len = 0, alow_len = 0, regm_len = 0;
     bool failed = false;
 
     while (p < end) {
@@ -420,6 +635,9 @@ bool w2_load_pud(const char *path, level_t *out) {
         } else if (tag_is(header, "SQM ")) {
             sqm = payload;
             sqm_len = length;
+        } else if (tag_is(header, "REGM")) {
+            regm     = payload;
+            regm_len = length;
         } else if (tag_is(header, "UNIT")) {
             units = payload;
             unit_len = length;
@@ -497,6 +715,7 @@ bool w2_load_pud(const char *path, level_t *out) {
             return false;
         }
         pud->unit_count = count;
+        pud->circle_cell = -1;
         for (int i = 0; i < count; ++i) {
             const uint8_t *rec = units + (size_t)i * 8u;
             pud->units[i] = (w2_pud_unit_t){
@@ -506,6 +725,27 @@ bool w2_load_pud(const char *path, level_t *out) {
                 .player = rec[5],
                 .data = read_u16_le(rec + 6),
             };
+            const w2_pud_unit_t *record = &pud->units[i];
+            if (record->type + 1 == MT_CIRCLE_OF_POWER && L_Contains(out, record->x, record->y)) {
+                pud->circle_cell = L_Index(out, record->x, record->y);
+            }
+        }
+        /* both the Orc 9 objective and disembarkation use the original
+         * REGM words, independent of obstacles added during play */
+        if (regm && regm_len >= cells * 2) {
+            pud->regions = malloc(2 * cells * sizeof(*pud->regions));
+            if (!pud->regions) {
+                destroy_pud(pud);
+                W_FreeFile(&file);
+                P_FreeLevel(out);
+                return false;
+            }
+            pud->initial_regions = pud->regions + cells;
+            for (size_t i = 0; i < cells; ++i) {
+                pud->regions[i]          = read_u16_le(regm + 2 * i);
+                pud->initial_regions[i]  = pud->regions[i];
+                pud->region_digest      += (uint32_t)pud->regions[i] * (uint32_t)(i + 1);
+            }
         }
     }
     /* The map's own unit and upgrade data, applied by G_DoLoadLevel. */
@@ -548,7 +788,9 @@ void w2_clear_footprint(int x, int y, isize2_t foot) {
 static uint8_t allegiance_for(const w2_pud_t *pud, uint8_t player) {
     if (player < 8 && player == (uint8_t)consoleplayer) return ALLEGIANCE_PLAYER;
     if (player >= 8) return ALLEGIANCE_NEUTRAL;
-    if (pud && pud->owners[player] == 2) return ALLEGIANCE_NEUTRAL;
+    if (pud && (pud->owners[player] == 2 || pud->owners[player] == 6)) {
+        return ALLEGIANCE_NEUTRAL;
+    }
     return ALLEGIANCE_ENEMY;
 }
 
@@ -586,7 +828,9 @@ int w2_spawn_units(void) {
     const w2_pud_t *pud = level.native_data;
     if (!pud) return 0;
     int spawned = 0;
-    bool placed[8] = { false };
+    bool          placed[8] = {false};
+    int           prisoners = 0;
+    w2_mission_t *mission   = level.mission;
     for (int i = 0; i < pud->unit_count; ++i) {
         const w2_pud_unit_t *rec = &pud->units[i];
         if (rec->type >= W2_TYPE_COUNT) continue;
@@ -600,15 +844,37 @@ int w2_spawn_units(void) {
         unit->owner = rec->player;
         unit->team = rec->player < 8 ? rec->player : 8;
         unit->allegiance = allegiance_for(pud, rec->player);
+        /* CD 0x2be9c excludes preassigned fighters from the available forces */
+        if (mission && rec->player < 8 && mission->scripts.player[rec->player].pc && (uint8_t)rec->data && (unit->traits & (MF_MOBILE | MF_HARVESTER | MF_ATTACK)) == (MF_MOBILE | MF_ATTACK)) {
+            unit->w2.guard_post = 1 + L_Index(&level, rec->x, rec->y);
+        }
+        if (rec->player < 8 && (pud->owners[rec->player] == 6 || pud->owners[rec->player] == 7)) {
+            if (pud->owners[rec->player] == 6) {
+                unit->traits |= MF_NOAUTOTARGET;
+            }
+            /* the CD routine at 0x2be30 marks both rescue slots before transfer. The
+             * counted escorts in entries 194, 210 and 446 have 6, 8 and 7 movers. */
+            if (mission && (info->w2.flags & W2_MOBILE) && prisoners < 8) {
+                mission->prisoners[prisoners++] = unit->id;
+            }
+        }
+        if (mission && !mission->campaign.orc && mission->campaign.number == 23 && unit->type_id == MT_RUNESTONE) {
+            unit->hp = 400;
+        }
         unit->core.angle = ANG270;
-        if (info->w2.flags & W2_STRUCTURE) w2_mark_footprint(rec->x, rec->y, foot);
+        if ((info->w2.flags & W2_STRUCTURE) && unit->type_id != MT_CIRCLE_OF_POWER) {
+            w2_mark_footprint(rec->x, rec->y, foot);
+        }
         if ((rec->type == 92 || rec->type == 93 || rec->type == 86 || rec->type == 87) &&
-            L_Contains(&level, rec->x + foot.w - 1, rec->y + foot.h - 1))
+            L_Contains(&level, rec->x + foot.w - 1, rec->y + foot.h - 1)) {
+            /* CD 0x2be72 uses only the low byte, with zero meaning 120 lots */
+            int lots = (uint8_t)rec->data;
             level.resource_vents[level.resource_vent_count++] = (resourcevent_t){
                 .cell = {rec->x, rec->y}, .attachment = at, .footprint = foot,
-                .amount = rec->data * 2500, .rate = 100, .resource_type = rec->type == 92 ? 0 : 2,
-                .active = rec->data > 0, .source_id = unit->id,
+                .amount = (lots ? lots : 120) * 2500, .rate = 100, .resource_type = rec->type == 92 ? 0 : 2,
+                .active = true, .source_id = unit->id,
             };
+        }
         spawned++;
     }
     return spawned + spawn_start_units(pud, placed);
@@ -629,6 +895,18 @@ static bool load_named_sprite(const w2_archive_t *arc, const uint32_t palette[25
                               int era, int pud, spritesheet_t *out, int *phases) {
     const mobjinfo_t *unit = &mobjinfo[pud + 1];
     int entry = w2_grp_entry(unit, era, arc->count);
+    if (!entry && pud + 1 == MT_DEATHWING) {
+        /* Classic PUDs leave type 35 unused. The expansion's default UDTA
+         * omits the PUD use-default word. Its first graphic table names
+         * MAINDAT resource 1036 for Deathwing and 0x8000 | 1036 for Dragon. */
+        w2_blob_t defaults = {0};
+        if (w2_archive_extract(arc, 472, &defaults) && defaults.size == 5948) {
+            const uint8_t *graphics = defaults.data + 2 * UDTA_UNITS;
+            if (read_u16_le(graphics + 2 * pud) == 1036 &&
+                read_u16_le(graphics + 2 * (MT_DRAGON - 1)) == (0x8000 | 1036)) entry = 36;
+        }
+        w2_blob_free(&defaults);
+    }
     if (!entry) {
         fprintf(stderr, "warcraft-2: no GRP entry for %s\n", unit->name ? unit->name : "unit");
         return false;
@@ -670,7 +948,7 @@ bool w2_load_assets(const char *data_root, const level_t *map, const char *sprit
     uint32_t palette[256];
     w2_blob_t pal;
     int phases = 1;
-    bool ok = w2_archive_extract(&arc, w2_era_palette(era), &pal) &&
+    bool ok = w2_archive_extract(&arc, w2_map_palette(&arc, era), &pal) &&
               w2_decode_palette(&pal, palette) &&
               load_named_sprite(&arc, palette, era, named, unit_sprite, &phases);
     w2_blob_free(&pal);
@@ -681,6 +959,31 @@ bool w2_load_assets(const char *data_root, const level_t *map, const char *sprit
 
 bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
                              mobj_t *const *units, int unit_count, spritecache_t *cache) {
+    /* training a second unit of the same type already has every sheet.
+     * The shared sprites follow the PUD types in the bound state table. */
+    const sightmemory_t *memory = NULL;
+    int                  known  = P_SightMemory(&memory);
+    if (cache->sprites && cache->numsprites == W2_SPRITE_COUNT && cache->turrets) {
+        bool ready = true;
+        for (int i = W2_TYPE_COUNT; i < W2_SPRITE_COUNT && ready; ++i) {
+            ready = cache->sprites[i] != NULL;
+        }
+        for (int i = 0; i < unit_count && ready; ++i) {
+            int type = units[i] ? units[i]->type_id : 0;
+            if (type > 0 && type <= W2_TYPE_COUNT && type != MT_HUMAN_WALL && type != MT_ORC_WALL && mobjinfo[type].name) {
+                ready = cache->sprites[type - 1] != NULL;
+            }
+        }
+        for (int i = 0; i < known && ready; ++i) {
+            int sprite = memory[i].core.sprite_id;
+            if ((unsigned)sprite < W2_TYPE_COUNT) {
+                ready = cache->sprites[sprite] != NULL;
+            }
+        }
+        if (ready) {
+            return true;
+        }
+    }
     char path[1024];
     w2_archive_t arc;
     if (!w2_archive_open(&arc, maindat_path(data_root, path, sizeof(path)))) return false;
@@ -688,18 +991,20 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
     int era = pud ? pud->era : 0;
     w2_blob_t pal;
     uint32_t palette[256];
-    if (!w2_archive_extract(&arc, w2_era_palette(era), &pal) || !w2_decode_palette(&pal, palette)) {
+    if (!w2_archive_extract(&arc, w2_map_palette(&arc, era), &pal) || !w2_decode_palette(&pal, palette)) {
         w2_blob_free(&pal);
         w2_archive_close(&arc);
         return false;
     }
     w2_blob_free(&pal);
     bool ok = true;
-    for (int i = 0; i < unit_count; ++i) {
-        const mobj_t *unit = units[i];
-        if (!unit || unit->type_id == 0 || unit->type_id > W2_TYPE_COUNT) continue;
-        int type = unit->type_id - 1;
-        const char *name = mobjinfo[unit->type_id].name;
+    /* a remembered building can be absent from the restored world */
+    for (int i = 0; i < unit_count + known; ++i) {
+        int type = i >= unit_count ? memory[i - unit_count].core.sprite_id : units[i] ? (int)units[i]->type_id - 1 : -1;
+        if ((unsigned)type >= W2_TYPE_COUNT || type == MT_HUMAN_WALL - 1 || type == MT_ORC_WALL - 1) {
+            continue;
+        }
+        const char *name = mobjinfo[type + 1].name;
         if (!name || R_CacheFind(cache, name)) continue;
         if (cache->count >= MAX_DECORATION_SPRITES) { ok = false; break; }
         cachedsprite_t *slot = &cache->entries[cache->count];
@@ -720,6 +1025,9 @@ bool w2_load_runtime_sprites(const char *data_root, const level_t *map,
 }
 
 bool w2_cache_unit_sprite(const char *root, spritecache_t *cache, int pud) {
+    if (pud == MT_HUMAN_WALL - 1 || pud == MT_ORC_WALL - 1) {
+        return true;
+    }
     if (!cache || pud < 0 || pud >= W2_TYPE_COUNT || !mobjinfo[pud + 1].name) return false;
     if (R_CacheFind(cache, mobjinfo[pud + 1].name)) return true;
     if (cache->count >= MAX_DECORATION_SPRITES) return false;
@@ -730,7 +1038,7 @@ bool w2_cache_unit_sprite(const char *root, spritecache_t *cache, int pud) {
     int era = map ? map->era : 0;
     w2_blob_t pal = { 0 };
     uint32_t palette[256];
-    bool ok = w2_archive_extract(&arc, w2_era_palette(era), &pal) && w2_decode_palette(&pal, palette);
+    bool ok = w2_archive_extract(&arc, w2_map_palette(&arc, era), &pal) && w2_decode_palette(&pal, palette);
     w2_blob_free(&pal);
     if (!ok) {
         w2_archive_close(&arc);
@@ -759,18 +1067,18 @@ bool w2_load_shared_sprites(const w2_archive_t *arc, const uint32_t palette[256]
         "construction-site", "destroyed-site", "small-destroyed-site",
         "human-tanker-full", "orc-tanker-full", "human-shipyard-site", "orc-shipyard-site",
         "human-oil-well-site", "orc-oil-well-site", "human-refinery-site", "orc-refinery-site",
-        "human-foundry-site", "orc-foundry-site"};
+        "human-foundry-site", "orc-foundry-site", "corpse"};
     static const int rubble[4] = { 121, 163, 191, 191 }, small[4] = { 189, 190, 188, 188 };
     if (era < 0 || era > 3) era = 0;
     int shore = era == 1 ? 263 : 253, well = era == 1 ? 265 : era >= 2 ? 271 : 255;
     int refinery = era == 1 ? 267 : 257, foundry = era == 1 ? 269 : 259;
     const int entries[] = {124, 122, 125, 123, 252, rubble[era], small[era], 126, 127,
-        shore, shore + 1, well, well + 1, refinery, refinery + 1, foundry, foundry + 1};
+        shore, shore + 1, well, well + 1, refinery, refinery + 1, foundry, foundry + 1, 120};
     int shared = sizeof(entries) / sizeof(*entries);
     for (int i = 0; i < shared + W2_FX_COUNT; ++i) {
         const char *name = i < shared ? names[i] : w2_effects[i - shared].name;
         int entry = i < shared ? entries[i] : 324 + i - shared;
-        bool directional = i < shared ? i < 4 || i == 7 || i == 8 : w2_effects[i - shared].directional;
+        bool directional = i < shared ? i < 4 || i == 7 || i == 8 || entry == 120 : w2_effects[i - shared].directional;
         if (R_CacheFind(cache, name)) continue;
         if (cache->count >= MAX_DECORATION_SPRITES) return false;
         cachedsprite_t *slot = &cache->entries[cache->count];

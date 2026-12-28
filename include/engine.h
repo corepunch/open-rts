@@ -1,5 +1,13 @@
-#ifndef __ENGINE__
-#define __ENGINE__
+#ifndef OPEN_RTS_INCLUDE_ENGINE_H
+#define OPEN_RTS_INCLUDE_ENGINE_H
+
+#if defined(RTS_MOVIES_FFMPEG) && !defined(RTS_MOVIES)
+#define RTS_MOVIES
+#endif
+
+#if defined(RTS_MOVIES) || defined(RTS_SMACKER) || defined(RTS_VBC) || defined(RTS_VQA)
+#define RTS_MOVIE_OUTPUT
+#endif
 
 #include <SDL.h>
 #include "fixed.h"
@@ -580,6 +588,7 @@ typedef struct mobj_s mobj_t;
 typedef struct app_s app_t;
 typedef struct spritecache_s spritecache_t;
 typedef struct gameinfo_s gameinfo_t;
+typedef struct sightmemory_s sightmemory_t;
 typedef bool (*harvestdropoffmatchf_t)(const mobj_t *unit, int resource_type,
                                      const mobj_t *base, fixed2_t *position);
 typedef struct production_s production_t;
@@ -614,6 +623,7 @@ typedef enum {
     /* Unseen and untargetable by enemies unless one of their detectors
      * (MF_DETECTOR sight) covers its cell. Set by data or at runtime. */
     MF_CLOAKED = 1u << 19,
+    MF_CORPSE_SIGHT = 1u << 20, /* keep revealing terrain until the corpse leaves the world */
 } mobjflag_t;
 
 enum {
@@ -741,6 +751,10 @@ typedef struct state_s {
     int nextstate;
     int group; /* Gameplay animation group, independent of sprite presentation. */
     const int16_t *frame_tics; /* Optional per-frame durations, `count` entries. */
+#ifdef RTS_MODULE_WARCRAFT_2
+    const w2_step_t *steps;  /* CD programs can revisit a pose or move without changing it */
+    int              repeat; /* first step after a one-time introduction */
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     /* IScript's own per-state values, compiled by w_assets.c. Every other game
      * builds without them, so its positional state tables stay eight wide. */
@@ -758,6 +772,11 @@ static inline int P_StateFrames(const state_t *state) {
 }
 
 static inline int P_StateTics(const state_t *state, int frame) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (state->steps) {
+        return state->steps[frame].wait;
+    }
+#endif
     return state->frame_tics ? state->frame_tics[frame] : state->tics;
 }
 
@@ -841,6 +860,8 @@ struct gameinfo_s {
     int null_state;
     StateCoordMode state_coord_mode;
     selectionmarker_t selection_marker;
+    /* optional takeover of a departed network seat at a confirmed checkpoint */
+    void (*player_left)(int player);
     /* Either callback replaces the engine selection and health overlay. */
     unitoverlaydrawf_t draw_underlays; /* Ground marks drawn before all world sprites. */
     unitoverlaydrawf_t draw_overlays; /* Marks drawn after all world sprites. */
@@ -857,6 +878,7 @@ struct gameinfo_s {
     int game_speed; /* Default simulation speed in percent, 10..200; 0 means 100. */
     const struct soundinfo_s *sound; /* NULL: the game has no sounds yet. */
     void (*draw_fog)(app_t *app, const struct level_s *map, const tileset_t *tileset);
+    const uint8_t *(*ground_lights)(const app_t *app, const level_t *map, mobj_t *const *units, int count, const spritecache_t *cache);
     /* Optional: one hit's damage to hit points. damage is the weapon's, after
      * the versus table; divisor (1 for a direct hit) splits it for splash and
      * bounces once the game has added its upgrades, before armor. The game may
@@ -866,6 +888,9 @@ struct gameinfo_s {
     /* Optional: per-tic rules of a live actor before it moves (StarCraft
      * shields, energy and cloaking upkeep). */
     void (*mobj_ticker)(struct mobj_s *mobj);
+    /* optional handling of the last hit and subsequent corpse tics.
+     * return true while the game owns the death sequence. */
+    bool (*corpse_ticker)(struct mobj_s *mobj, bool start);
     /* Optional: an attack the game makes itself (StarCraft Carriers launch
      * interceptors, Reavers scarabs). True when it took the attack; the
      * engine then only starts the cooldown. */
@@ -874,11 +899,22 @@ struct gameinfo_s {
      * unit's tracked order target or facing. Its attack receives NULL. */
     bool (*autonomous_attack)(const struct mobj_s *attacker);
     bool (*autonomous_attack_ready)(const struct mobj_s *attacker);
+    bool (*can_retaliate)(const mobj_t *unit);
+    bool (*can_look)(const mobj_t *unit);
+    // a weapon may test a reserved square while other observers see the body
+    bool (*target_visible)(const mobj_t *unit, const mobj_t *target);
+    bool (*within_range)(const mobj_t *unit, const mobj_t *target, fixed_t range);
     /* Optional: cells added to a weapon's reach (a StarCraft Bunker's +1). */
     fixed_t (*range_bonus)(const struct mobj_s *attacker, const weapondef_t *weapon);
     /* Optional: further teams (sight bits, 0x40000000 >> team) that see what
      * this mobj sees (StarCraft Parasite). */
     uint32_t (*sight_teams)(const struct mobj_s *mobj);
+    /* optional viewer history in unused visibility bits. A fresh look
+     * invalidates the previous picture before the game records a new one. */
+    uint32_t   sight_history;
+    void     (*observe_sight)(void);
+    int      (*recall_sight)(sightmemory_t *images, int capacity);
+    bool     (*viewer_sight)(const mobj_t *unit, bool in_sight);
     /* Optional: false when the game's rules keep this attacker off this
      * victim whatever the weapon (Z robots need grenades for buildings). */
     bool (*can_target)(const struct mobj_s *attacker, const struct mobj_s *victim);
@@ -892,12 +928,27 @@ struct gameinfo_s {
     /* Optional per-object palette translation. Used when a game's sprite
      * owner can differ from its sight/AI team after ownership changes. */
     int (*mobj_palette)(const struct mobj_s *mobj);
+    const uint8_t *(*sprite_colors)(unsigned team);
     /* Optional transport hooks. can_board returns false to block a boarding
      * order the engine would otherwise accept (wrong domain, not infantry,
      * etc.). on_carrier_lost runs for each boarded passenger when its
      * carrier dies: the game may bail them out (RF) or kill them (WC2). */
     bool (*can_board)(const struct mobj_s *passenger, const struct mobj_s *carrier);
     void (*on_carrier_lost)(struct mobj_s *passenger, struct mobj_s *carrier);
+    /* optional game-defined collision at a projectile sample */
+    struct mobj_s *(*missile_hit)(const struct mobj_s *shot);
+    /* nonzero runs that many projectile steps together after a world turn */
+    unsigned missile_steps;
+    bool (*is_effect)(const mobj_t *unit);
+    /* optional active destination while a new order waits for a step to finish */
+    fixed2_t       (*active_goal)(const mobj_t *unit);
+    /* a native cell route owns occupancy, corners and group arrival */
+    bool           (*cell_route)(const level_t *map, struct mobj_s *unit, fixed2_t goal);
+    /* a game may handle one movement step and choose the travel animation */
+    bool           (*move_step)(struct mobj_s *unit, fixed2_t goal, bool final, bool *travel);
+    /* optional sub-tick presentation shared by picking, overlays and drawing */
+    fixed3_t       (*draw_position)(const struct mobj_s *unit);
+    angle_t        (*draw_angle)(const struct mobj_s *unit);
 };
 
 /* State-machine and presentation fields of an ordinary mobj. */
@@ -1005,6 +1056,9 @@ struct mobj_s {
 };
 
 static inline void P_ClearMove(mobj_t *unit) {
+#ifdef MOBJ_GAME_CLEAR_MOVE
+    MOBJ_GAME_CLEAR_MOVE(unit);
+#endif
     unit->movement.path = (navpath_t){0};
     unit->movement.stuck_tics = unit->movement.replans = 0;
     unit->movement.best_goal_dist = unit->movement.best_leg_dist = 0;
@@ -1059,6 +1113,7 @@ void P_InitThinkers(void);
 void P_AddThinker(thinker_t *thinker);
 void P_RemoveThinker(thinker_t *thinker);
 void P_RunThinkers(void);
+void P_RunMissiles(unsigned steps);
 void P_FreeThinkers(void);
 void P_MobjThinker(mobj_t *mobj);
 void P_TickWaypoints(mobj_t *actor);
@@ -1104,6 +1159,9 @@ typedef enum {
     TC_CANCEL_PRODUCTION, TC_SET_RALLY,
     TC_FOLLOW, TC_LIFT, TC_LAND,
     TC_ATTACK_GROUND, /* Warcraft II: fire at a point, no unit target. */
+#ifdef RTS_MODULE_WARCRAFT_2
+    TC_EXPLORE, TC_AUTO,
+#endif
     TC_RESYNC, /* Network only: one chunk of a resync save, never queued or run. */
     TC_MAX = TC_RESYNC
 } ticorder_t;
@@ -1143,6 +1201,54 @@ typedef struct {
     bool scene, failed, finished, hold;
 } demofile_t;
 extern demofile_t *demorecording;
+#ifdef RTS_MODULE_WARCRAFT_2
+bool        W2_Legacy(void);
+bool        W2_Playback(void);
+const char *W2_TakeReplay(void);
+const char *W2_RecordingPath(void);
+bool        W2_Explored(int owner, int x, int y);
+void        W2_RefreshExplored(void);
+bool        W2_ClassicMouse(void);
+bool        W2_ValidSetup(const w2_setup_t *setup);
+void        W2_Configure(const w2_setup_t *options);
+void        W2_BeginMatch(level_t *map);
+void        W2_UpdateBases(void);
+bool        W2_Hostile(const mobj_t *unit, const mobj_t *other);
+bool        W2_Revealed(const mobj_t *unit);
+bool        W2_ChangeRelation(int player, const ticcmd_t *cmd);
+size_t      W2_MatchSize(void);
+void        W2_SaveMatch(void *out);
+bool        W2_LoadMatch(const void *data, size_t size);
+bool        W2_PrepareMatch(const void *data, size_t size);
+bool        W2_SessionEvent(const SDL_Event *event);
+bool        W2_Typing(void);
+bool        W2_MapTerrain(void);
+bool        W2_Voice(int event);
+float       W2_ScrollSpeed(bool mouse);
+const char *W2_OptionText(int option, int row);
+void        W2_DrawSession(app_t *app);
+void        W2_ResetSession(void);
+void        W2_SetLegacy(bool enabled);
+void        W2_SetCampaign(int number, bool orc);
+void        W2_SetDifficulty(int difficulty);
+int         W2_Difficulty(void);
+int         W2_UnitLevel(const mobj_t *unit);
+bool        W2_CancelProductionAt(mobj_t *producer, int slot);
+bool        W2_AutoAvailable(const mobj_t *unit, int spell);
+bool        W2_AutoEnabled(const mobj_t *unit, int spell);
+bool        W2_HandleOrder(int player, const ticcmd_t *cmd);
+void        W2_TickOrders(void);
+size_t      W2_OrdersSize(void);
+void        W2_SaveOrders(void *out);
+bool        W2_LoadOrders(const void *data, size_t size);
+void        W2_ClearOrders(void);
+void        W2_ControlsReset(void);
+void        W2_UpdateTracking(app_t *app);
+void        W2_LastEvent(const mobj_t *unit);
+uint32_t    W2_MatchHash(uint32_t hash);
+void        W2_SetDiplomacy(int from, int to, int relation);
+void        W2_ShareVision(int from, int to, bool enabled);
+#endif
 bool G_BeginRecording(demofile_t *demo, const char *path, const char *map, bool scene, int runtime,
                       uint32_t signature);
 bool G_OpenDemo(demofile_t *demo, const char *path);
@@ -1225,6 +1331,10 @@ int G_WeaponCooldown(const mobj_t *unit, const weapondef_t *weapon, int cooldown
 /* False when a viewer (owner and ally row `team`, 8 for none) must not see
  * `target` whatever the fog says: units aboard a ship. */
 bool G_ViewerSees(const mobj_t *target, int owner, int team);
+/* sight for observers without a player fog plane */
+bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target);
+/* return true to handle the extraction cycle once a worker reaches its deposit */
+bool G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent);
 /* An order to harvest at a position over resolved units; true when the game
  * handles it itself (`*issued` says whether any unit took it). */
 bool G_GameHarvestAt(mobj_t *const *units, int count, fixed2_t position, bool *issued);
@@ -1248,6 +1358,9 @@ _Static_assert(MAXPLAYERS <= MAXNETNODES, "one network node per player");
 typedef struct {
     uint32_t checksum;
     uint8_t retransmitfrom, starttic, player, numtics;
+#ifdef RTS_ROLLBACK
+    uint32_t first, ack, received, hash_tic;
+#endif
     ticcmd_t cmds[BACKUPTICS];
 } doomdata_t;
 
@@ -1286,10 +1399,40 @@ typedef struct {
     bool (*load)(const void *data, size_t length);
 } netresync_t;
 void D_SetNetResync(const netresync_t *handlers);
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+void D_ReportDesync(int player, int tic, int detected, const ticcmd_t *theirs, const uint32_t ours[CONSISTENCY_COUNT]);
+#endif
+#ifdef RTS_ROLLBACK
+extern bool net_replaying, net_checkpoint, net_waiting;
+extern int  net_rollbacks, net_predicted, net_replayed;
+
+void            D_PreserveInputs(int base);
+void            G_PrependOrder(const ticcmd_t *cmd);
+uint32_t        P_PlanSequence(void);
+void            P_RestorePlanSequence(uint32_t sequence);
+void            D_ClearHistory(int base);
+void            D_ReceiveInputs(int node, int player);
+void            D_ExchangeInputs(int elapsed);
+int             D_PredictTics(const netresync_t *handlers);
+bool            D_PlayInputs(const netresync_t *handlers);
+bool            D_Confirmed(void);
+bool            D_RestoreConfirmed(const netresync_t *handlers);
+bool            D_Desync(void);
+const ticcmd_t *D_InputAt(int player, int tic);
+bool            D_DeferOutcome(void);
+#endif
 extern int netresyncs; /* Completed resyncs this game. */
 extern int nettics[MAXNETNODES];
 extern ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];
 extern char neterror[256];
+
+/* names use the game's single-byte alphabet on the wire and in the HUD. */
+enum { NET_NAME_SIZE = 17 };
+extern char player_name_utf8[65];
+void        G_EncodeText(char *out, size_t size, const char *utf8);
+const char *G_PlayerName(void);
+const char *I_NetPlayerName(int player);
+void        I_SetNetName(const char *name);
 
 /* Remove network switches from argv before the game parses its arguments. */
 bool I_InitNetwork(int *argc, char **argv);
@@ -1469,8 +1612,9 @@ typedef struct tileset_s {
     int draw_y_offset;
     /* Optional native terrain light-selector rows at full intensity, indexed
      * by night level 0..7 (DC.EXE 0x40a7b3/0x44ee68). Zero means none. */
-    int light_row_count;
-    uint8_t light_rows[8][256];
+    int            light_row_count;
+    uint8_t        light_rows[8][256];
+    const uint8_t *fog_rows;
 } tileset_t;
 
 typedef struct cachedsprite_s {
@@ -1501,6 +1645,11 @@ typedef struct bitmapfont_s {
     /* Its colours are its own: menus match them into the screen palette. */
     bool own_palette;
 } bitmapfont_t;
+#ifdef RTS_MODULE_WARCRAFT_2
+const bitmapfont_t *W2_SessionFont(void);
+bool                W2_Russian(void);
+void                W2_OpenDiplomacy(void);
+#endif
 
 #define RTS_MAX_HUD_MESSAGES 8
 
@@ -1624,8 +1773,10 @@ uint16_t read_u16_le(const uint8_t *p);
 int32_t read_i32_le(const uint8_t *p);
 uint32_t read_u32_le(const uint8_t *p);
 
-bool W_ReadFile(const char *path, blob_t *out);
-void W_FreeFile(blob_t *blob);
+/* optional read-only fallback for legacy file names */
+const char *W_AlternatePath(const char *path);
+bool        W_ReadFile(const char *path, blob_t *out);
+void        W_FreeFile(blob_t *blob);
 SDL_Surface *W_LoadImage(const char *path);
 /* Decode a BMP or PCX into one indexed spritesheet cell. Owns the lump pixels. */
 bool W_LoadIndexedSheet(const char *path, spritesheet_t *out);
@@ -1785,6 +1936,11 @@ mobj_t *P_AttackTarget(const mobj_t *attacker);
 const weapondef_t *P_MobjWeapon(const mobj_t *attacker, const mobj_t *target);
 /* Whether target lies within attacker's weapon range (see mobjtype_t.footprint). */
 bool P_InAttackRange(const mobj_t *attacker, const mobj_t *target);
+
+/* choose a legal approach when the target's position itself is unsuitable */
+fixed2_t G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal);
+/* current armor category, including units with a deployed form */
+unsigned G_ArmorClass(const mobj_t *unit);
 irect_t P_MobjCells(const mobj_t *unit);
 void P_DamageMobj(mobj_t *target, mobj_t *source, int damage);
 angle_t P_PointToAngle(fixed_t dx, fixed_t dy);
@@ -1810,17 +1966,18 @@ int P_SightBrightness(const level_t *map, ivec2_t cell);
  * only (never simulation state, never hashed). P_UpdateSight refreshes the picture of each one
  * in sight and keeps it once it is out of sight; a memory whose ground comes back into sight is
  * dropped (the structure, if it still stands, is seen again). Drawn only on fogged ground. */
-typedef struct {
-    uint32_t id;
-    uint16_t type_id;
-    uint8_t owner, team;
-    int hp, max_hp;
-    angle_t aim;
+struct sightmemory_s {
+    uint32_t   id;
+    uint16_t   type_id;
+    uint8_t    owner, team;
+    int        hp, max_hp;
+    angle_t    aim;
     mobjcore_t core;
-} sightmemory_t;
+};
 int P_SightMemory(const sightmemory_t **out); /* count of remembered structures */
 int R_FogSample(const int corners[4], ivec2_t pixel);
 void R_DrawFog(app_t *app, const level_t *map);
+void R_ShadeTerrain(app_t *app, const level_t *map, const tileset_t *tileset, const uint8_t *lights);
 void R_DrawMinimapFog(const level_t *map, irect_t rect);
 void R_DrawFogTiles(app_t *app, const level_t *map, const tileset_t *tileset);
 void R_FreeSprite(spritesheet_t *sprite);
@@ -1923,6 +2080,7 @@ sfxinfo_t *S_Sfx(int id);
 /* Loads an uncached sample from native WAV bytes. The engine owns the decoded
  * sample; callers retain the input. Groups and already loaded ids are rejected. */
 bool S_LoadSound(int id, const void *bytes, size_t size);
+bool S_LoadPCM(int id, const void *bytes, size_t size, int rate, int channels, int bits);
 /* Stops channels using this sample and releases it, retaining its sfx id. */
 void S_UnloadSound(int id);
 /* Stops world sounds and loads the level's own sound data. */
@@ -1953,6 +2111,9 @@ void S_Bark(mobj_t *const *units, int count, soundevent_t event, bool selected_o
 /* Moves the listener to the world view's centre, repositions sounds that
  * follow objects and runs the game's ambience. Call once per frame. */
 void S_UpdateSounds(const app_t *app, const level_t *map);
+/* Optional streaming music. Called on the game thread, never the device callback. */
+void G_UpdateMusic(const level_t *map);
+void G_StopMusic(void);
 /* Presentation-only random numbers (Doom's M_Random), not the gameplay RNG. */
 int S_Random(void);
 /* Whether the local player currently sees the cell at position. */
@@ -1961,13 +2122,24 @@ bool S_PositionVisible(const level_t *map, fixed2_t position);
 /* i_sound.c: platform mixer. Volumes are 0..256 per side. */
 typedef struct sfxsample_s sfxsample_t;
 bool I_InitSound(void);
+#if defined(RTS_MOVIE_OUTPUT) && !defined(RTS_EMBEDDED)
+void I_MovieSound(const int16_t *stereo, int frames);
+void I_EndMovieSound(void);
+#endif
 bool I_InitSoundCapture(void);
 int I_SoundSampleRate(void);
 bool I_CaptureSound(int16_t *stereo, int frames);
+/* Interleaved S16 stereo at I_SoundSampleRate() (22050 Hz). Counts are frames.
+ * Queue returns the number accepted without dropping earlier samples. */
+int I_MusicSpace(void);
+bool I_MusicPending(void);
+int I_QueueMusic(const int16_t *stereo, int frames);
+void I_ClearMusic(void);
 void I_ShutdownSound(void);
 sfxsample_t *I_LoadSample(const char *path);
 /* Decodes an in-memory WAV; the input remains owned by the caller. */
 sfxsample_t *I_LoadSampleMemory(const void *bytes, size_t size);
+sfxsample_t *I_LoadPCM(const void *bytes, size_t size, int rate, int channels, int bits);
 void I_FreeSample(sfxsample_t *sample);
 int I_StartSound(const sfxsample_t *sample, int left, int right, bool loop);
 void I_UpdateSoundParams(int handle, int left, int right);
@@ -2419,6 +2591,7 @@ bool     G_QueueProduct(mobj_t *producer, const StaticProductDefinition *product
 bool     G_QueueAllowsProduct(const production_t *queue, const StaticProductDefinition *product);
 /* Remove one queue slot, promoting the next product only when slot zero leaves. */
 void     G_RemoveProductionAt(mobj_t *producer, int slot);
+bool     G_ReleaseProduct(mobj_t *producer);
 int G_ModelRadarLevel(int owner);
 bool     G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinition *product);
 bool     G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product);
@@ -2802,9 +2975,11 @@ bool R_CanAfford(int owner, const StaticProductDefinition *product);
 
 typedef struct AiGameInterface {
     const char *name;
-    uint32_t features; /* AiFeature mask the game enables. */
-    int think_interval_tics; /* Zero uses AI_THINK_INTERVAL_TICKS. */
-    /* AiLevel of an owner; AI_LEVEL_NONE owners are skipped entirely. */
+    uint32_t    features;            /* AiFeature mask the game enables. */
+    int         think_interval_tics; /* zero uses AI_THINK_INTERVAL_TICKS */
+    bool        after_production;    /* include this turn's releases in the decision */
+    bool        script_idle;         /* visit idle seats in script order without assigning them a plan */
+    /* AI_LEVEL_NONE owners never run the generic controller. */
     int  (*player_level)(const level_t *map, int owner);
     /* Optional override of the owner's goal ladder. NULL builds it from
      * g_ruleset.factions[g_ruleset.faction_of(owner)] (R_FactionPlan). */
@@ -2863,6 +3038,8 @@ typedef struct AiGameInterface {
     /* Optional. The map's start locations, where enemy bases may stand;
      * fills up to cap and returns the count. Enables the doctrine's scout. */
     int  (*starts)(const level_t *map, fixed2_t *out, int cap);
+    /* optional per-tic scenario program. True owns production and waves for this seat. */
+    bool (*script)(struct AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 } AiGameInterface;
 
 typedef enum {
@@ -2959,6 +3136,9 @@ bool G_GameSave(const char *path, const char *name, const app_t *app,
                 const AiContext *ai, const hudtext_t *hud);
 bool G_GameLoad(const char *path, app_t *app, AiContext *ai, hudtext_t *hud);
 bool G_SaveInfo(const char *path, saveinfo_t *info);
+#ifdef RTS_MODULE_WARCRAFT_2
+bool W2_PrepareSave(const char *path, saveinfo_t *info);
+#endif
 bool G_SaveGame(const char *path, const char *name, const app_t *app, const AiContext *ai,
                 const hudtext_t *hud);
 bool G_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud);
@@ -3000,8 +3180,9 @@ int  P_AiCanPurchase(const AiContext *ctx, level_t *map, int owner, int product)
  * adjusted by g_ruleset.actors. */
 void P_AiUnitInfo(const AiContext *ctx, uint16_t type_id, AiUnitInfo *out);
 
-/* Pops the oldest retained AI event. Returns false when the log is empty. */
-bool P_AiPollEvent(AiContext *ctx, AiEvent *out);
+void           P_AiEmit(AiContext *ctx, AiEventType type, int owner, int value);
+/* pops the oldest retained AI event. Returns false when the log is empty. */
+bool           P_AiPollEvent(AiContext *ctx, AiEvent *out);
 const AiStats *P_AiStats(const AiContext *ctx, int owner);
 
 
@@ -3013,6 +3194,7 @@ enum {
     HARVEST_PHASE_TURNING = 4,
     HARVEST_PHASE_UNLOAD_TURNING = 5,
     HARVEST_PHASE_UNLOADING = 6,
+    HARVEST_PHASE_RETRACTING = 7,
 };
 
 bool P_HarvesterDocked(const mobj_t *unit);
@@ -3091,6 +3273,7 @@ bool P_SteerProgress(const level_t *map, mobj_t *unit, bool moved);
 bool P_ReplanUnit(const level_t *map, mobj_t *unit);
 void P_SeparateUnits(const level_t *map);
 void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int count, fixed2_t goal);
+void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int count, fixed2_t goal, const fixed2_t *destinations);
 bool P_HarvestUnitsAt(const level_t *map, mobj_t *const *units, int count,
                       fixed2_t goal, bool queued_execution);
 /* Return cargo to destination, or the nearest usable depot when NULL. */
@@ -3167,6 +3350,8 @@ struct menuitem_s {
     irect_t hitbox; /* Optional input area relative to rect; artwork keeps rect. */
     int anchor;
     bool visible, enabled;
+    bool shift_hotkey;    /* require Shift for this shortcut, not for mouse clicks */
+    bool confirm_target;  /* deliver MA_SECONDARY on right click while targeting */
     SDL_Keycode hotkey; /* activates the item while it is enabled */
     bool quiet;   /* activates without the click sound */
     bool release; /* a button: pressed shows on the way down, activates when the
@@ -3352,7 +3537,7 @@ typedef struct {
     int race_count;    /* 0 hides races; otherwise 2..8 */
     int joiner_fields; /* NET_FIELD_* a joiner may change on its own seat */
     void (*commit)(void); /* level is about to start; M_NetPlayerRace is valid */
-    const char *(*chat_name)(void); /* NULL uses Host / Player N */
+    const char *(*chat_name)(void); /* optional in-game override when hosting or joining */
 } netplay_t;
 void M_NetUse(const netplay_t *play);
 const netseat_t *M_NetSeat(int player);
@@ -3485,6 +3670,22 @@ bool I_InitGraphics(app_t *app, int window_w, int window_h, bool hidden, bool so
 void I_ShutdownGraphics(void);
 void I_GraphicsEvent(const SDL_Event *event);
 void I_FinishUpdate(void);
+#ifdef RTS_MOVIE_OUTPUT
+bool I_CanPlayMovie(const app_t *app);
+#endif
+#ifdef RTS_SMACKER
+int I_PlaySmacker(app_t *app, const char *path, unsigned volume);
+int I_PlaySmackerAt(app_t *app, const char *path, long offset, unsigned volume);
+#endif
+#ifdef RTS_VQA
+int I_PlayVqa(app_t *app, const char *path, unsigned volume);
+#endif
+#ifdef RTS_VBC
+int I_PlayVbc(app_t *app, const char *path, unsigned volume);
+#endif
+#ifdef RTS_MOVIES
+int I_PlayMovie(app_t *app, const char *path, unsigned volume);
+#endif
 bool I_SaveScreenshot(const char *path);
 void I_SetScaleMode(bool linear);
 
@@ -3510,7 +3711,12 @@ struct renderer_s {
     int height;
 };
 
+#ifdef RTS_EMBEDDED
+const rendererbackend_t *embedded_renderer_backend(void);
+#else
 const rendererbackend_t *sdl_renderer_backend(void);
+#endif
+const rendererbackend_t *renderer_default_backend(void);
 const rendererbackend_t *renderer_backend_by_id(const char *id);
 
 bool renderer_create(renderer_t *renderer, const rendererbackend_t *backend,
@@ -3522,4 +3728,4 @@ void renderer_end_frame(renderer_t *renderer);
 bool renderer_save_screenshot(renderer_t *renderer, const char *path);
 
 
-#endif
+#endif /* OPEN_RTS_INCLUDE_ENGINE_H */

@@ -44,7 +44,7 @@ static int lbm(void) {
 
 int main(void) {
     RTS_RUN(lbm());
-    char directory[] = "/private/tmp/open-rts-image-test-XXXXXX";
+    char directory[] = "/tmp/open-rts-image-test-XXXXXX";
     CHECK(mkdtemp(directory));
     char pcx_path[256], bmp_path[256];
     snprintf(pcx_path, sizeof(pcx_path), "%s/image.pcx", directory);

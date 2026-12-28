@@ -47,8 +47,10 @@ int main(void) {
         }
         at += 8 + length;
     }
-    const char *path = "/private/tmp/open-rts-w2-start.pud";
-    FILE *f = fopen(path, "wb");
+    char  path[] = "/tmp/open-rts-w2-start-XXXXXX";
+    int   fd     = mkstemp(path);
+    CHECK(fd >= 0);
+    FILE *f = fdopen(fd, "wb");
     CHECK(f && fwrite(copy, 1, out, f) == out && fclose(f) == 0);
     free(copy);
     W_FreeFile(&file);
@@ -58,12 +60,13 @@ int main(void) {
     CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level) && P_LoadThings(NULL) > 0);
     CHECK(owned(3, MT_GREAT_HALL) == 1 && owned(3, MT_PEON) == 2);
 
-    P_InitThinkers();
+    P_FreeLevel(&level);
     CHECK(G_DoLoadLevel(path, &level) && P_LoadThings(NULL) > 0);
     /* The orc computer: one great hall and one peon. */
     CHECK(owned(3, MT_GREAT_HALL) == 1 && owned(3, MT_PEON) == 1);
     /* Slots that kept their units are untouched. */
     CHECK(owned(2, MT_GREAT_HALL) == 1 && owned(1, MT_TOWN_HALL) == 1);
+    P_FreeLevel(&level);
     remove(path);
     puts("PASS: a Warcraft II start location without units gets its faction's start units");
     return 0;

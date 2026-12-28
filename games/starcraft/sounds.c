@@ -9,6 +9,7 @@
  * Stargus's scripts/<race>/sound.lua agree on which ranges are which.
  * Nothing here touches game state or the gameplay RNG. */
 #include "sc_local.h"
+#include "i_platform.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -407,7 +408,7 @@ static bool selected_alone(const mobj_t *actor) {
 /* Clicking one unit again and again annoys it: its pissed rows play in
  * order from the SC_PISSED_CLICKS-th quick click on. */
 static int select_sound(const mobj_t *actor, const sc_unitsfx_t *s) {
-    uint32_t now = SDL_GetTicks();
+    uint32_t now = I_GetTicks();
     int type = actor->type_id - 1;
     bool again = actor->id == pissed_unit && now - pissed_at <= SC_PISSED_GAP_MS && selected_alone(actor);
     pissed_clicks = again ? pissed_clicks + 1 : 1;
@@ -451,7 +452,7 @@ static int sc_actor_sound(const mobj_t *actor, soundevent_t event) {
     }
     case SE_ATTACKED: {
         if (race == RACE_NONE) break;
-        uint32_t now = SDL_GetTicks();
+        uint32_t now = I_GetTicks();
         if (alert_at[building] && now - alert_at[building] < SC_ALERT_GAP_MS) break;
         alert_at[building] = now ? now : 1;
         id = (building ? SFX_BASE_ATTACKED : SFX_UNITS_ATTACKED) + race;

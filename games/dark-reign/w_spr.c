@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "dark-reign.h"
+#include "dr_assets.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -14,43 +15,6 @@
 bool load_dark_tileset(const char *path, const uint32_t palette[256], tileset_t *out);
 void add_water_animations(tileset_t *tileset);
 bool DR_BuildingImages(const char *root, const char *sprite, char images[3][32]);
-
-/* ── FTG archive ────────────────────────────────────────────────────────── */
-
-typedef struct { char name[28]; uint8_t offset[4], size[4]; } FtgEntry;
-typedef struct { blob_t file; const FtgEntry *entries; int count; } FtgArchive;
-
-static bool ftg_load(const char *path, FtgArchive *out) {
-    memset(out, 0, sizeof(*out));
-    blob_t blob;
-    if (!W_ReadFile(path, &blob)) return false;
-    if (blob.size < 12 || memcmp(blob.bytes, "BOTG", 4) != 0) {
-        fprintf(stderr, "%s is not a Dark Reign FTG archive\n", path);
-        W_FreeFile(&blob); return false;
-    }
-    int32_t dir_offset = read_i32_le(blob.bytes + 4);
-    int32_t count      = read_i32_le(blob.bytes + 8);
-    if (dir_offset < 12 || count <= 0 || count > 65536 ||
-        (size_t)dir_offset + (size_t)count * 36 > blob.size) {
-        fprintf(stderr, "%s has invalid FTG directory\n", path);
-        W_FreeFile(&blob); return false;
-    }
-    out->file = blob;
-    out->entries = (const void *)(blob.bytes + dir_offset);
-    out->count = count;
-    return true;
-}
-
-static void ftg_free(FtgArchive *ftg) {
-    W_FreeFile(&ftg->file);
-    memset(ftg, 0, sizeof(*ftg));
-}
-
-static const FtgEntry *ftg_find(const FtgArchive *ftg, const char *name) {
-    for (int i = 0; i < ftg->count; ++i)
-        if (strlen(name) <= 27 && strncasecmp(ftg->entries[i].name, name, 27) == 0) return &ftg->entries[i];
-    return NULL;
-}
 
 /* ── palette ────────────────────────────────────────────────────────────── */
 
@@ -230,6 +194,14 @@ fail:
     return false;
 }
 
+/* The original campaigns keep their TIL and PAL files under graphics.
+ * The expansion's Alien terrain ships them inside its terrain folder. */
+static void terrain_file(char path[1024], const char *root, const char *terrain, const char *ext) {
+    snprintf(path, 1024, "%s/graphics/%s.%s", root, terrain, ext);
+    if (!strcasecmp(terrain, "ALIEN") && !DR_FileAvailable(path))
+        snprintf(path, 1024, "%s/graphics/ALIEN/ALIEN.%s", root, ext);
+}
+
 static bool load_unit_sprite(const char *data_root,
                              const char *tileset_name, const char *sprite_name,
                              const uint32_t palette[256], spritesheet_t *out) {
@@ -243,24 +215,20 @@ static bool load_unit_sprite(const char *data_root,
         asset_name = sprite_name + 5;
         first_archive = 1;
     }
-    char themed_path[1024], shared_path[1024];
-    snprintf(themed_path, sizeof(themed_path), "%s/graphics/%s/SPRITES.FTG", data_root, tileset_name);
-    snprintf(shared_path, sizeof(shared_path), "%s/graphics/SPRITES.FTG", data_root);
-    const char *archives[2] = { themed_path, shared_path };
-    for (int i = first_archive; i <= last_archive; ++i) {
-        FtgArchive ftg;
-        if (!ftg_load(archives[i], &ftg)) continue;
-        const FtgEntry *entry = ftg_find(&ftg, asset_name);
-        if (!entry) { ftg_free(&ftg); continue; }
-        int offset = read_i32_le(entry->offset), size = read_i32_le(entry->size);
-        if (offset < 0 || size <= 0 ||
-            (size_t)offset + (size_t)size > ftg.file.size) {
-            ftg_free(&ftg); return false;
+    /* The original banks retain precedence. Expansion-only names are
+       resolved from the additional PACKMAN archives. */
+    const char *banks[] = {"SPRITES.FTG", "SPRITEEX.FTG"};
+    for (int j = 0; j < 2; ++j) {
+        for (int i = first_archive; i <= last_archive; ++i) {
+            char path[1024];
+            if (i == 0) snprintf(path, sizeof(path), "%s/graphics/%s/%s", data_root, tileset_name, banks[j]);
+            else snprintf(path, sizeof(path), "%s/graphics/%s", data_root, banks[j]);
+            blob_t file;
+            if (!DR_ReadFtg(path, asset_name, &file)) continue;
+            bool ok = load_dark_sprite(file.bytes, file.size, palette, out);
+            W_FreeFile(&file);
+            return ok;
         }
-        bool ok = load_dark_sprite(ftg.file.bytes + offset,
-                                   (size_t)size, palette, out);
-        ftg_free(&ftg);
-        return ok;
     }
     if (strncasecmp(sprite_name, "tileset|", 8) != 0)
         fprintf(stderr, "sprite %s not found in Dark Reign FTG archives\n", sprite_name);
@@ -388,8 +356,7 @@ bool load_dark_reign_decoration_sprites(const char *data_root, const level_t *ma
     uint32_t sprite_palette[256];
     uint32_t terrain_palette[256];
     char palette_path[1024];
-    snprintf(palette_path, sizeof(palette_path), "%s/graphics/%s.PAL",
-             data_root, map->tileset_name);
+    terrain_file(palette_path, data_root, map->tileset_name, "PAL");
     if (!load_dark_terrain_palette(palette_path, terrain_palette)) return false;
     dark_sprite_palette(terrain_palette, sprite_palette);
 
@@ -432,7 +399,7 @@ bool plugin_load_assets(const char *data_root, const level_t *map,
                         spritesheet_t *unit_sprite) {
     uint32_t terrain_palette[256], sprite_palette[256];
     char palette_path[1024];
-    snprintf(palette_path, sizeof(palette_path), "%s/graphics/%s.PAL", data_root, map->tileset_name);
+    terrain_file(palette_path, data_root, map->tileset_name, "PAL");
     if (!load_dark_terrain_palette(palette_path, terrain_palette)) {
         snprintf(palette_path, sizeof(palette_path), "%s/graphics/BARREN.PAL", data_root);
         if (!load_dark_terrain_palette(palette_path, terrain_palette)) return false;
@@ -440,7 +407,7 @@ bool plugin_load_assets(const char *data_root, const level_t *map,
     dark_sprite_palette(terrain_palette, sprite_palette);
 
     char til_path[1024];
-    snprintf(til_path, sizeof(til_path), "%s/graphics/%s.TIL", data_root, map->tileset_name);
+    terrain_file(til_path, data_root, map->tileset_name, "TIL");
     if (!load_dark_tileset(til_path, terrain_palette, tileset)) {
         snprintf(til_path, sizeof(til_path), "%s/graphics/BARREN.TIL", data_root);
         if (!load_dark_tileset(til_path, terrain_palette, tileset)) return false;

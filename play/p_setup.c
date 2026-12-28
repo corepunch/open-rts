@@ -2,6 +2,11 @@
 #include <stdlib.h>
 
 void P_FreeLevel(level_t *map) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (map == &level) {
+        W2_ClearOrders();
+    }
+#endif
     if (map == &level) { P_FreeThinkers(); paused = false; }
     P_NavFree(map);
     G_FreeLevelData(map);

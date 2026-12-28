@@ -1,5 +1,12 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
+#include "i_platform.h"
+#ifdef RTS_MODULE_DARK_COLONY
+#include "dark-colony.h"
+#define HUD_CAPTION(en, ru) DC_Caption(en, ru)
+#else
+#define HUD_CAPTION(en, ru) (en)
+#endif
 
 #include <ctype.h>
 #include <math.h>
@@ -97,6 +104,9 @@ static bool focus_camera_on_map_start(app_t *app, const level_t *map) {
 
 /* Packaged builds keep the default data tree beside the executable. */
 static const char *default_data_root(void) {
+#ifdef RTS_EMBEDDED
+    return rts_config->data_directory;
+#else
     static char beside_executable[1024];
     if (access(g_game_default_root, F_OK) == 0) return g_game_default_root;
     char *base = SDL_GetBasePath();
@@ -108,6 +118,7 @@ static const char *default_data_root(void) {
         return g_game_default_root;
     if (access(beside_executable, F_OK) == 0) return beside_executable;
     return g_game_default_root;
+#endif
 }
 
 /* What a network resync needs to replace the running game under main()'s
@@ -121,6 +132,15 @@ static struct {
     int *unit_count;
     spritecache_t *sprites;
     const char *data_root;
+#ifdef RTS_ROLLBACK
+    /* a selected recruit might not exist at the beginning of replay */
+    struct {
+        uint32_t id;
+        uint16_t type;
+        uint8_t  owner;
+    } selected[MAXCOMMANDUNITS];
+    int count;
+#endif
 } resync;
 
 static bool resync_save(void **data, size_t *length) {
@@ -128,11 +148,30 @@ static bool resync_save(void **data, size_t *length) {
 }
 
 static bool resync_load(const void *data, size_t length) {
+#ifdef RTS_ROLLBACK
+    resync.count = 0;
+    for (int i = 0; net_checkpoint && i < *resync.unit_count && resync.count < MAXCOMMANDUNITS; ++i) {
+        const mobj_t *unit = (*resync.units)[i];
+        if (P_MobjIsSelected(unit)) {
+            int index = resync.count++;
+            resync.selected[index].id    = unit->id;
+            resync.selected[index].type  = unit->type_id;
+            resync.selected[index].owner = unit->owner;
+        }
+    }
+#endif
     if (!G_ResyncLoad(data, length, resync.app, resync.ai, resync.hud)) return false;
     P_FreeMobjList(resync.objects);
     *resync.objects = P_ListMobjs();
     *resync.units = resync.objects->items;
     *resync.unit_count = resync.objects->count;
+#ifdef RTS_ROLLBACK
+    if (net_checkpoint) {
+        hudview.units      = *resync.units;
+        hudview.unit_count = *resync.unit_count;
+        return true;
+    }
+#endif
     R_InitSprites(resync.data_root, &level, *resync.units, *resync.unit_count, resync.sprites);
     return true;
 }
@@ -148,25 +187,27 @@ static bool demo_camera(const char *text, int tic, void *context) {
     return true;
 }
 
+#ifdef RTS_EMBEDDED
+int D_RunGame(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
-#ifdef __ANDROID__
+#endif
+#if defined(__ANDROID__) && !defined(RTS_EMBEDDED)
     /* Retail paths are relative to data/, including paths in mission scripts. */
     const char *directory = SDL_AndroidGetInternalStoragePath();
     if (!directory || chdir(directory) != 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot enter app data directory");
         return 1;
     }
-#endif
-#ifdef __ANDROID__
     if (argc == 2 && !strcmp(argv[1], "--android-smoke")) {
         renderer_t probe;
         if (!renderer_create(&probe, sdl_renderer_backend(), "SDL probe", 640, 480, false, false))
             return 1;
         SDL_Log("OPEN_RTS_SMOKE_READY");
-        uint64_t until = SDL_GetTicks64() + 15000;
-        while (SDL_GetTicks64() < until) {
+        uint64_t until = I_GetTicks64() + 15000;
+        while (I_GetTicks64() < until) {
             SDL_Event event;
-            while (SDL_PollEvent(&event)) {
+            while (I_PollEvent(&event)) {
                 I_GraphicsEvent(&event);
                 if (event.type == SDL_QUIT) until = 0;
                 if (event.type == SDL_MOUSEBUTTONDOWN && event.button.which == SDL_TOUCH_MOUSEID)
@@ -176,7 +217,7 @@ int main(int argc, char **argv) {
             }
             renderer_begin_frame(&probe, (SDL_Color){11, 14, 16, 255});
             renderer_end_frame(&probe);
-            SDL_Delay(16);
+            I_Delay(16);
         }
         renderer_destroy(&probe);
         SDL_Log("OPEN_RTS_SMOKE_OK");
@@ -185,25 +226,37 @@ int main(int argc, char **argv) {
 #endif
     for (int i = 1; i < argc; ++i)
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) goto help;
+    I_LoadingProgress(RTS_LOAD_RESOURCES, 0);
     G_InitGame();
     /* A game may default above retail speed; --speed still overrides it. */
     if (gameinfo->game_speed) D_SetGameSpeed(gameinfo->game_speed);
     D_LoadSettings();
     if (!I_InitNetwork(&argc, argv)) {
-        fprintf(stderr, "%s\n", neterror);
+        I_DriverLog("%s\n", neterror);
         return 1;
     }
+#ifndef RTS_EMBEDDED
     atexit(D_QuitNetGame);
+#endif
     consoleplayer = doomcom->consoleplayer;
     bool check_only = false, screenshot_only = false;
     const char *screenshot_path = NULL;
     const char *play_demo = NULL, *record_demo = NULL, *attract_demo = NULL;
     demofile_t playback = {0}, recording = {0};
     bool demo_check = false, attract_playing = false;
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool menu_replay  = false;
+    bool menu_record  = false;
+    int  return_speed = 0;
+#endif
     bool software_renderer = false;
     int check_tics = 0, positional = 0;
     isize2_t window = {0, 0};
-    const char *paths[3] = {NULL, NULL, NULL};
+#ifdef RTS_EMBEDDED
+    window = (isize2_t){ (int)rts_config->width, (int)rts_config->height };
+#endif
+    const char *paths[3]    = {NULL, NULL, NULL};
+    const char *player_name = getenv("OPEN_RTS_PLAYER_NAME");
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--check")) check_only = true;
@@ -217,6 +270,12 @@ int main(int argc, char **argv) {
                 play_demo = argv[i];
                 demo_check = !strcmp(arg, "--demo-check");
             }
+        }
+        else if (!strcmp(arg, "--player-name")) {
+            if (++i == argc || !argv[i][0]) {
+                goto usage;
+            }
+            player_name = argv[i];
         }
         else if (!strcmp(arg, "--software")) software_renderer = true;
         else if (!strcmp(arg, "--nosound")) nosound = true;
@@ -264,10 +323,11 @@ int main(int argc, char **argv) {
     if (((play_demo || record_demo || attract_demo) && (netgame || check_only || check_tics || screenshot_only)) ||
         (play_demo && (paths[1] || record_demo || attract_demo)) ||
         (record_demo && (!paths[1] || attract_demo)) || (attract_demo && paths[1])) goto usage;
+    snprintf(player_name_utf8, sizeof(player_name_utf8), "%s", player_name ? player_name : "");
     const char *data_root = paths[0] ? paths[0] : default_data_root();
     const char *sprite_name = paths[2] ? paths[2] : g_game_default_sprite;
     if (play_demo && !G_OpenDemo(&playback, play_demo)) {
-        fprintf(stderr, "Could not open demo %s\n", play_demo);
+        I_DriverLog("Could not open demo %s\n", play_demo);
         return 1;
     }
     char default_demo[1024];
@@ -287,40 +347,56 @@ int main(int argc, char **argv) {
     isize2_t window_size = window.w > 0 ? window : app.win;
     app.show_grid = false;
     app.running = true;
-    if (!renderer_create(&renderer, sdl_renderer_backend(), "open-rts - paletted RTS base",
+    I_LoadingProgress(RTS_LOAD_GRAPHICS, 8);
+    if (!renderer_create(&renderer, renderer_default_backend(), "open-rts - paletted RTS base",
                              window_size.w, window_size.h,
                              check_only || screenshot_only || check_tics || demo_check,
                              check_only || screenshot_only || check_tics || demo_check || software_renderer)) {
         G_CloseDemo(&playback);
         return 1;
     }
+    app.win = (isize2_t){renderer.width, renderer.height};
     app.window = renderer.window;
     app.renderer = renderer.sdl;
     R_RefreshViewport(&app);
 
-    if (!check_only && !screenshot_only && !check_tics && !demo_check) S_Init(data_root);
+    if (!check_only && !screenshot_only && !check_tics && !demo_check) {
+#ifdef RTS_EMBEDDED
+        if (rts_host->audio) {
+            I_LoadingProgress(RTS_LOAD_AUDIO, 15);
+            S_InitCapture(data_root);
+        }
+#else
+        S_Init(data_root);
+#endif
+    }
     if (!check_only && !check_tics && !demo_check) {
+        I_LoadingProgress(RTS_LOAD_MENU, 70);
         if (!M_Init(&app, data_root)) {
-            fprintf(stderr, "Could not initialize %s menu\n", g_game_name);
+            I_DriverLog("Could not initialize %s menu\n", g_game_name);
             M_Shutdown();
             S_Shutdown();
             renderer_destroy(&renderer);
             return 1;
         }
         /* Every game boots to its main menu unless a map was given. */
-        if (!paths[1] && !netgame && !play_demo) M_StartControlPanel(&app);
+        if (!paths[1] && !netgame && !play_demo) {
+            I_LoadingProgress(RTS_LOAD_MENU, 95);
+            M_StartControlPanel(&app);
+            I_LoadingProgress(RTS_LOAD_MENU, 100);
+        }
     }
     /* No level, thinkers, mission or sidebar exists while choosing New Game. */
 main_menu:
     ;
-    uint64_t attract_at = SDL_GetTicks64() + 10000;
+    uint64_t attract_at = I_GetTicks64() + 10000;
     menu_t *attract_menu = currentmenu, *last_menu = currentmenu;
     while (app.running && menuactive) {
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        while (I_PollEvent(&event)) {
             if (event.type == SDL_KEYDOWN || event.type == SDL_MOUSEBUTTONDOWN ||
                 event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEWHEEL)
-                attract_at = SDL_GetTicks64() + 10000;
+                attract_at = I_GetTicks64() + 10000;
             I_GraphicsEvent(&event);
             M_Responder(&app, &event, false);
             if (event.type == SDL_WINDOWEVENT) R_RefreshViewport(&app);
@@ -329,10 +405,10 @@ main_menu:
         if (!menuactive || !app.running) break;
         if (currentmenu != last_menu) {
             last_menu = currentmenu;
-            attract_at = SDL_GetTicks64() + 10000;
+            attract_at = I_GetTicks64() + 10000;
         }
         if (attract_demo && currentmenu && (currentmenu->attract || currentmenu == attract_menu) && !menumap &&
-            !I_NetMenuSession() && SDL_GetTicks64() >= attract_at) {
+            !I_NetMenuSession() && I_GetTicks64() >= attract_at) {
             if (G_OpenDemo(&playback, attract_demo)) {
                 int size = playback.map[0] == '/' ?
                     snprintf(map_path, sizeof(map_path), "%s", playback.map) :
@@ -346,7 +422,7 @@ main_menu:
                 }
                 G_CloseDemo(&playback);
             }
-            fprintf(stderr, "Could not open attract demo %s\n", attract_demo);
+            I_DriverLog("Could not open attract demo %s\n", attract_demo);
             attract_demo = NULL;
         }
         M_Ticker();
@@ -361,7 +437,7 @@ main_menu:
             return saved ? 0 : 1;
         }
         renderer_end_frame(&renderer);
-        SDL_Delay(1);
+        I_Delay(1);
     }
     if (!app.running) {
         M_Shutdown();
@@ -371,6 +447,25 @@ main_menu:
     }
 load_level:
     paused = false;
+#ifdef RTS_MODULE_WARCRAFT_2
+    const char *requested = W2_TakeReplay();
+    if (requested) {
+        menumap = NULL;
+        if (!G_OpenDemo(&playback, requested)) {
+            M_StartControlPanel(&app);
+            M_StartMessage(HUD_CAPTION("Cannot read the selected replay.", "НЕ УДАЛОСЬ ОТКРЫТЬ ПОВТОР"));
+            goto main_menu;
+        }
+        menu_replay  = true;
+        return_speed = game_speed;
+        snprintf(map_name, sizeof(map_name), "%s", M_FileName(playback.map));
+    }
+    menu_record = false;
+    if (!playback.file && !record_demo && !netgame && !I_NetMenuSession() && !g_loadfile[0]) {
+        record_demo = W2_RecordingPath();
+        menu_record = record_demo != NULL;
+    }
+#endif
     if (playback.file) D_SetGameSpeed(playback.speed);
     app.cinematic_view = playback.file && playback.scene;
     app.cinematic_fog = app.cinematic_view;
@@ -385,8 +480,13 @@ load_level:
     int path_length = map_name[0] == '/' ?
         snprintf(map_path, sizeof(map_path), "%s", map_name) :
         snprintf(map_path, sizeof(map_path), "%s/%s", data_root, map_name);
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (menu_replay && (path_length < 0 || (size_t)path_length >= sizeof(map_path))) {
+        goto replay_failed;
+    }
+#endif
     if (path_length < 0 || (size_t)path_length >= sizeof(map_path)) {
-        fprintf(stderr, "Map path is too long\n");
+        I_DriverLog("Map path is too long\n");
         M_Shutdown();
         S_Shutdown();
         renderer_destroy(&renderer);
@@ -395,6 +495,11 @@ load_level:
     P_InitThinkers();
     if (!G_DoLoadLevel(map_path, &level) || !G_LoadLevelData(data_root, &level) || !P_InitSight()) {
         P_FreeLevel(&level);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_replay) {
+            goto replay_failed;
+        }
+#endif
         M_Shutdown();
         S_Shutdown();
         renderer_destroy(&renderer);
@@ -407,6 +512,13 @@ load_level:
     memset(&unit_sprite, 0, sizeof(unit_sprite));
     if (!W_LoadAssets(data_root, &level, sprite_name, &tileset, &unit_sprite)) {
         P_FreeLevel(&level);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_replay) {
+            R_FreeSprite(&unit_sprite);
+            R_FreeTileset(&tileset);
+            goto replay_failed;
+        }
+#endif
         M_Shutdown();
         S_Shutdown();
         renderer_destroy(&renderer);
@@ -431,7 +543,7 @@ load_level:
     memset(&decoration_sprites, 0, sizeof(decoration_sprites));
     if (!R_InitSprites(data_root, &level, units, unit_count,
                               &decoration_sprites)) {
-        fprintf(stderr, "warning: some %s runtime sprites were not loaded\n", g_game_name);
+        I_DriverLog("warning: some %s runtime sprites were not loaded\n", g_game_name);
     }
 
     if (!(netgame && focus_camera_on_first_player_unit(&app, &level, units, unit_count)) &&
@@ -462,13 +574,17 @@ load_level:
     hudtext_t hud_text = { 0 };
     if (g_loadfile[0]) {
         if (!G_GameLoad(g_loadfile, &app, &ai, &hud_text)) {
-            HU_PushMessage(&hud_text, "Could not restore saved game", 5000);
+            HU_PushMessage(&hud_text, HUD_CAPTION("Could not restore saved game", "НЕ УДАЛОСЬ ЗАГРУЗИТЬ ИГРУ"), 5000);
         }
         g_loadfile[0] = '\0';
         P_FreeMobjList(&objects);
         objects = P_ListMobjs(); units = objects.items; unit_count = objects.count;
         R_InitSprites(data_root, &level, units, unit_count, &decoration_sprites);
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_ControlsReset();
+    W2_ResetSession();
+#endif
     /* Loading may restore the local player and race used to build the HUD. */
     menu_t *hud = app.cinematic_view || demo_check ? NULL : G_InitHUD(&app, data_root);
     resync.app = &app; resync.ai = &ai; resync.hud = &hud_text;
@@ -477,7 +593,7 @@ load_level:
     D_SetNetResync(&resync_handlers);
     if (check_only || screenshot_only) {
         if (screenshot_only) {
-            app.ticks_ms = SDL_GetTicks();
+            app.ticks_ms = I_GetTicks();
             if (level.mission) {
                 int before_count = unit_count;
                 G_MissionTicker(&level, units, &unit_count,
@@ -513,7 +629,7 @@ load_level:
             R_DrawLevel(&app, &level, &tileset);
             R_RenderPlayerView(&app, &level, &tileset, units,
                                  unit_count, &unit_sprite,
-                                 &decoration_sprites, gameinfo, SDL_GetTicks());
+                                 &decoration_sprites, gameinfo, I_GetTicks());
 
             R_DrawGridOverlay(&app, &level);
             if (gameinfo->draw_fog)
@@ -540,17 +656,21 @@ load_level:
         return 0;
     }
 
-    uint64_t prev = SDL_GetPerformanceCounter();
-    double freq = (double)SDL_GetPerformanceFrequency();
-    int title_resources = -1;
-    uint32_t signature;
-    if (!G_NetSignature(map_path, &signature)) {
-        fprintf(stderr, "Could not fingerprint map %s\n", map_path);
+    uint64_t prev            = I_GetPerformanceCounter();
+    double   freq            = (double)I_GetPerformanceFrequency();
+    int      title_resources = -1;
+
+    /* a loader can extract the requested scenario to a different file.
+     * keep the portable name for the session and hash the file actually loaded. */
+    const char *loaded_map = level.map_path[0] ? level.map_path : map_path;
+    uint32_t    signature;
+    if (!G_NetSignature(loaded_map, &signature)) {
+        I_DriverLog("Could not fingerprint map %s\n", loaded_map);
         snprintf(neterror, sizeof(neterror), "Map fingerprint failed");
     } else if (playback.file && signature != playback.signature) {
         snprintf(neterror, sizeof(neterror), "Demo map or initial state differs (%08x versus %08x)",
                  signature, playback.signature);
-        fprintf(stderr, "%s\n", neterror);
+        I_DriverLog("%s\n", neterror);
     } else {
         D_CheckNetGame(signature);
         if (netgame) {
@@ -566,10 +686,23 @@ load_level:
             }
         }
     }
-    uint64_t check_started = SDL_GetTicks64();
-    if (record_demo && !neterror[0] && !G_BeginRecording(&recording, record_demo, map_name, false, 0, signature)) {
-        fprintf(stderr, "Could not record demo %s\n", record_demo);
-        snprintf(neterror, sizeof(neterror), "Demo recording failed");
+    uint64_t check_started = I_GetTicks64();
+    int      check_resyncs = netresyncs;
+    int      check_base    = 0;
+    const char *record_map = map_name;
+#ifdef RTS_MODULE_WARCRAFT_2
+    record_map = M_FileName(map_name);
+#endif
+    if (record_demo && !neterror[0] && !G_BeginRecording(&recording, record_demo, record_map, false, 0, signature)) {
+        I_DriverLog("Could not record demo %s\n", record_demo);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_record) {
+            HU_PushMessage(&chat_text, "Cannot write replay. Recording disabled.", 6000);
+        } else
+#endif
+        {
+            snprintf(neterror, sizeof(neterror), "Demo recording failed");
+        }
     }
     demorecording = recording.file ? &recording : NULL;
     bool demo_done = false;
@@ -577,13 +710,13 @@ load_level:
     ivec2_t demo_view = {-1, -1};
 
     while (app.running && !neterror[0] && !demo_done) {
-        uint64_t now = SDL_GetPerformanceCounter();
+        uint64_t now = I_GetPerformanceCounter();
         float frame_dt = (float)((double)(now - prev) / freq);
         if (frame_dt > 0.25f) frame_dt = 0.25f;
         prev = now;
 
         SDL_Event e;
-        while (SDL_PollEvent(&e)) {
+        while (I_PollEvent(&e)) {
             I_GraphicsEvent(&e);
             if (playback.file) {
                 if (e.type == SDL_QUIT) app.running = false;
@@ -593,6 +726,11 @@ load_level:
                 continue;
             }
             hudview = (hudview_t){units, unit_count, &decoration_sprites, &hud_text, &tileset};
+#ifdef RTS_MODULE_WARCRAFT_2
+            if (W2_SessionEvent(&e)) {
+                continue;
+            }
+#endif
             if (D_MenuResponder(&app, &e, hud)) {
                 if (menumap || menuleave || !app.running) break;
                 continue;
@@ -605,12 +743,15 @@ load_level:
                 }
                 if (netgame || recording.file) continue;
                 level.player_resources[consoleplayer][0] += 100;
-                HU_PushMessage(&hud_text, "CHEAT: +100 RESOURCES", 2000);
+                HU_PushMessage(&hud_text, HUD_CAPTION("CHEAT: +100 RESOURCES", "+100 РЕСУРСОВ"), 2000);
                 continue;
             }
 #ifndef RTS_ORDER_MODIFIERS
             if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
-                (SDL_GetModState() & KMOD_ALT) != 0) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                !(I_GetModState() & KMOD_SHIFT) && (!hud || !hud->target) &&
+#endif
+                (I_GetModState() & KMOD_ALT) != 0) {
                 if (netgame || recording.file) continue;
                 if (spawn_debug_enemy_unit(&level, &app, e.button.x, e.button.y)) {
                     P_FreeMobjList(&objects);
@@ -620,7 +761,7 @@ load_level:
                     if (!R_InitSprites(data_root, &level,
                                              units, unit_count,
                                              &decoration_sprites)) {
-                        fprintf(stderr, "warning: failed to load debug enemy sprite\n");
+                        I_DriverLog("warning: failed to load debug enemy sprite\n");
                     }
                 }
                 continue;
@@ -648,10 +789,17 @@ load_level:
         if (menumap || menuleave || !app.running || demo_done) break;
         if (g_savefile[0]) {
             bool saved = G_GameSave(g_savefile, g_savename, &app, &ai, &hud_text);
-            HU_PushMessage(&hud_text, saved ? "Game saved" : "Could not save game", 5000);
+            HU_PushMessage(&hud_text, saved ? HUD_CAPTION("Game saved", "ИГРА СОХРАНЕНА") : HUD_CAPTION("Could not save game", "НЕ УДАЛОСЬ СОХРАНИТЬ ИГРУ"), 5000);
             g_savefile[0] = '\0';
         }
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (!menuactive && !W2_Typing()) {
+            G_CameraMove(&app, frame_dt);
+            W2_UpdateTracking(&app);
+        }
+#else
         if (!menuactive) G_CameraMove(&app, frame_dt);
+#endif
         M_Ticker();
         R_ClampCamera(&app, &level, G_WorldViewportWidth(&app), app.win.h);
         /* A menu lobby belongs to the next level, not the paused old world. */
@@ -686,6 +834,11 @@ load_level:
                 !G_WriteDemoNote(&recording, gametic, 'N', "hold")) recording.failed = true;
             if (paused || playback.hold || (menuactive && !netgame)) {
                 ++gametic;
+#ifdef RTS_ROLLBACK
+                if (net_replaying) {
+                    continue;
+                }
+#endif
                 if (!playback.file) NetUpdate();
                 continue;
             }
@@ -718,7 +871,7 @@ load_level:
                     if (!R_InitSprites(data_root, &level,
                                              units, unit_count,
                                              &decoration_sprites)) {
-                        fprintf(stderr, "warning: failed to load scripted runtime sprites\n");
+                        I_DriverLog("warning: failed to load scripted runtime sprites\n");
                     }
                 }
             }
@@ -727,20 +880,36 @@ load_level:
             int before_production_count = unit_count;
             bool production_spawned;
             /* Every game's computer players buy through the universal AI. */
-            if (!frozen && !app.cinematic_view) P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
+            bool after_production = ai.game && ai.game->after_production;
+            if (!frozen && !app.cinematic_view && !after_production) {
+                P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
+            }
             production_spawned = !frozen && G_UpdateProduction(&level, units, &unit_count, RTS_TICK_MS);
             P_FreeMobjList(&objects);
             objects = P_ListMobjs();
             units = objects.items;
             unit_count = objects.count;
+            if (!frozen && !app.cinematic_view && after_production) {
+                P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
+                P_FreeMobjList(&objects);
+                objects    = P_ListMobjs();
+                units      = objects.items;
+                unit_count = objects.count;
+            }
             if (production_spawned || unit_count != before_production_count) {
                 if (!R_InitSprites(data_root, &level,
                                          units, unit_count,
                                          &decoration_sprites)) {
-                    fprintf(stderr, "warning: failed to load produced unit sprite\n");
+                    I_DriverLog("warning: failed to load produced unit sprite\n");
                 }
             }
-            HU_Ticker(&hud_text, RTS_TICK_MS);
+#ifdef RTS_ROLLBACK
+            if (net_replaying) {
+                ++gametic;
+                continue;
+            }
+#endif
+            HU_Ticker(&hud_text, RTS_TICK_MS / 1000.0f);
             HU_Ticker(&chat_text, RTS_TICK_MS / 1000.0f);
             if (hud) {
                 hudview = (hudview_t){units, unit_count, &decoration_sprites, &hud_text, &tileset};
@@ -751,30 +920,58 @@ load_level:
             if (!playback.file) NetUpdate();
         }
         if (neterror[0]) break;
+#ifdef RTS_ROLLBACK
+        if (resync.count) {
+            for (int i = 0; i < resync.count; ++i) {
+                mobj_t *unit = P_MobjById(resync.selected[i].id);
+                if (unit && unit->type_id == resync.selected[i].type && unit->owner == resync.selected[i].owner && !unit->remove && unit->hp > 0 && (unit->traits & MF_SELECTABLE) && G_UnitCommandable(unit)) {
+                    P_MobjSetSelected(unit, true);
+                }
+            }
+            resync.count = 0;
+        }
+        net_replaying = false;
+#endif
         if (check_tics && gametic == check_tics) {
+#ifdef RTS_ROLLBACK
+            if (netgame && !D_Confirmed()) {
+                I_Delay(1);
+                continue;
+            }
+            if (netgame) {
+                printf("Network prediction: predicted=%d rollbacks=%d replayed=%d resyncs=%d\n", net_predicted, net_rollbacks, net_replayed, netresyncs);
+            }
+#endif
             printf("Network check: player=%d gametic=%d consistency=%08x\n",
                    consoleplayer + 1, gametic, G_Consistency());
             app.running = false;
         }
-        if (check_tics && SDL_GetTicks64() - check_started > (uint64_t)check_tics * 1000 / RTS_TICRATE + 30000) {
+        /* a full peer timeout can consume the whole diagnostic grace
+         * period. Measure the remaining run from the confirmed restart. */
+        if (check_tics && check_resyncs != netresyncs) {
+            check_started = I_GetTicks64();
+            check_resyncs = netresyncs;
+            check_base    = gametic;
+        }
+        if (check_tics && I_GetTicks64() - check_started > (uint64_t)(check_tics - check_base) * 100000 / (RTS_TICRATE * game_speed) + 30000) {
             snprintf(neterror, sizeof(neterror), "Network check timed out at tic %d", gametic);
-            fprintf(stderr, "%s\n", neterror);
+            I_DriverLog("%s\n", neterror);
             app.running = false;
         }
-        if (check_tics || demo_check || demo_done) { if (check_tics) SDL_Delay(1); continue; }
+        if (check_tics || demo_check || demo_done) { if (check_tics) I_Delay(1); continue; }
         if (level.player_resources[consoleplayer][0] != title_resources) {
             char title[128];
             title_resources = level.player_resources[consoleplayer][0];
             snprintf(title, sizeof(title), "open-rts - %s - Resources %d", g_game_name, title_resources);
-            SDL_SetWindowTitle(app.window, title);
+            I_SetWindowTitle(app.window, title);
         }
 
-        app.ticks_ms = SDL_GetTicks();
+        app.ticks_ms = I_GetTicks();
         S_UpdateSounds(&app, &level);
         renderer_begin_frame(&renderer, (SDL_Color){ 11, 14, 16, 255 });
         R_DrawLevel(&app, &level, &tileset);
         R_RenderPlayerView(&app, &level, &tileset, units, unit_count, &unit_sprite,
-                             &decoration_sprites, gameinfo, SDL_GetTicks());
+                             &decoration_sprites, gameinfo, I_GetTicks());
 
         R_DrawGridOverlay(&app, &level);
         if (gameinfo->draw_fog)
@@ -785,29 +982,40 @@ load_level:
             V_DrawRectOutline(app.selection_rect, V_NearestIndex(0xff62e0a1u));
         hudview = (hudview_t){units, unit_count, &decoration_sprites, &hud_text, &tileset};
         if (hud) M_MenuDrawer(hud);
+#ifdef RTS_MODULE_WARCRAFT_2
+        W2_DrawSession(&app);
+#endif
         M_Drawer(&app);
         renderer_end_frame(&renderer);
-        if (playback.file) SDL_Delay(1);
+        if (playback.file) I_Delay(1);
     }
 
     /* Let bounded-check clients consume the final commands and quit before
      * shutting down their relay. No further simulation tics run here. */
     if (check_tics && gametic == check_tics && netgame && !consoleplayer && !I_NetJoining()) {
-        uint64_t until = SDL_GetTicks64() + 2000;
+        D_SetNetResync(NULL);
+        uint64_t until = I_GetTicks64() + 2000;
         bool waiting = true;
-        while (waiting && !neterror[0] && SDL_GetTicks64() < until) {
+        while (waiting && !neterror[0] && I_GetTicks64() < until) {
             NetUpdate();
             waiting = false;
             for (int p = 1; p < doomcom->numplayers; ++p) waiting |= playeringame[p];
-            SDL_Delay(1);
+            I_Delay(1);
         }
     }
     int exit_code = neterror[0] || menuerror || playback.failed ? 1 : 0;
     if (demo_check && playback.finished)
         printf("Demo check: gametic=%d consistency=%08x\n", gametic, G_Consistency());
     if (recording.file && !G_EndRecording(&recording, gametic)) {
-        fprintf(stderr, "Demo recording failed: %s\n", record_demo);
-        exit_code = 1;
+        I_DriverLog("Demo recording failed: %s\n", record_demo);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (menu_record) {
+            remove(record_demo);
+        } else
+#endif
+        {
+            exit_code = 1;
+        }
     }
     demorecording = NULL;
     record_demo = NULL;
@@ -816,12 +1024,30 @@ load_level:
         if (!menumap && I_NetMenuSession()) I_CancelNetGame();
         if (!(menumap && I_NetMenuSession())) D_QuitNetGame();
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_ResetSession();
+#endif
     G_ShutdownHUD();
     R_FreeSpriteCache(&decoration_sprites);
     R_FreeSprite(&unit_sprite);
     R_FreeTileset(&tileset);
     P_FreeMobjList(&objects);
     P_FreeLevel(&level);
+#ifdef RTS_MODULE_WARCRAFT_2
+replay_return:
+    if (menu_replay && app.running) {
+        menu_replay = false;
+        D_SetGameSpeed(return_speed);
+        neterror[0] = 0;
+        app.cinematic_view = app.cinematic_fog = false;
+        M_ClearMenus();
+        M_StartControlPanel(&app);
+        if (exit_code) {
+        M_StartMessage(HUD_CAPTION("Replay data or game rules do not match.", "ДАННЫЕ ПОВТОРА ИЛИ ПРАВИЛА ИГРЫ НЕ СОВПАДАЮТ"));
+        }
+        goto main_menu;
+    }
+#endif
     if (attract_playing && app.running) {
         if (exit_code) attract_demo = NULL;
         attract_playing = false;
@@ -841,8 +1067,15 @@ load_level:
     S_Shutdown();
     renderer_destroy(&renderer);
     return exit_code;
+#ifdef RTS_MODULE_WARCRAFT_2
+replay_failed:
+    G_CloseDemo(&playback);
+    D_QuitNetGame();
+    exit_code = 1;
+    goto replay_return;
+#endif
 network_failure:
-    fprintf(stderr, "%s\n", neterror);
+    I_DriverLog("%s\n", neterror);
     if (check_tics || !app.running || menuerror) {
         D_QuitNetGame();
         M_Shutdown();
@@ -853,11 +1086,12 @@ network_failure:
     D_NetGameError(&app);
     goto main_menu;
 usage:
-    fprintf(stderr, "Invalid arguments. Use --help for command-line options.\n");
+    I_DriverLog("Invalid arguments. Use --help for command-line options.\n");
     return 1;
 help:
     printf("Usage: %s [options] [data-root [map [sprite]]]\n"
            "  --host                 Host a game (you are player 1)\n"
+           "  --player-name <name>   Override OPEN_RTS_PLAYER_NAME for this run\n"
            "  --players <2..%d>       Players to wait for; default 2\n"
            "  --join <host[:port]>   Join; receive the host's map and player slot\n"
            "  --port <1..65535>      Local UDP port; host 5029, client automatic\n"

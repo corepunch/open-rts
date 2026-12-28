@@ -1,5 +1,9 @@
 # Warcraft II gathering and HUD evidence (2026-10-04)
 
+For the newer 2X 1.3 executable and the current training, movement and
+campaign checks, see the December 15 and 16 entries below. Older addresses
+and statements about missing objectives refer to earlier builds.
+
 ## Completeness recheck (2026-10-11)
 
 The [current source/regression audit](BLIZZARD_COMPLETENESS_AUDIT.md#warcraft-ii)
@@ -916,8 +920,9 @@ income reads living owned structures' catalog improvements.
   oil patches, circle of power and both start markers now retain that flag.
   Domain is separate from `SeaUnit`: naval resource structures can have
   `Type="naval"` without being ship units.
-- Deathwing has complete reference stats (HP 800) but its native GRP lookup
-  is still unknown, `{0,0,0,0}`. No Dragon graphic is silently substituted.
+- The original set left Deathwing (HP 800) without a native GRP lookup.
+  The [expansion tables](WAR2_PORTAL.md#deathwing-graphics) identify
+  resource 1036 for this unit.
 
 **Warcraft 2000 comparison:** `MapDiscr.h::GeneralObject` groups capability
 flags, `cost`, `delay`, `capMagic`, `ResourceID[]` and `ResAmount[]`;
@@ -2478,3 +2483,1177 @@ not decoded from WAR2.EXE.
 ```sh
 env SDL_VIDEODRIVER=dummy build/bin/tests/warcraft-2/test_stats
 ```
+
+## Network signatures for archive scenarios (2026-12-14)
+
+Confirmed in the port with the Russian data set. No retail executable was
+examined. The third built-in multiplayer scenario, «Битвы на мостах», names
+MAINDAT entry 222 as `scenario-222.pud`. Its DESC is `Bridge to bridge combat`.
+The extracted file has 121902 bytes and SHA-256
+`1b128b333d73c5517747d1ac2f08f81cfbc59506e1ae54c09cab3e39c4f16514`.
+
+The loader extracts the PUD to each player's user directory and records
+that file in `level.map_path`. The driver previously reopened the logical
+name under the data root for the network signature. That open returned
+ENOENT even when both extracted files matched. Keep the logical name in
+the session and read the loaded file for the signature. A changed PUD on
+one peer still triggers a setup mismatch.
+
+Run these commands in two terminals with different writable user directories.
+Both peers reached tic 120 with consistency `26758a3c` in this data set.
+
+```sh
+env SDL_VIDEODRIVER=dummy OPEN_RTS_USER_DIR="$(mktemp -d)" build/bin/warcraft-2 --nosound --host --players 2 --map scenario-222.pud --net-check 120
+env SDL_VIDEODRIVER=dummy OPEN_RTS_USER_DIR="$(mktemp -d)" build/bin/warcraft-2 --nosound --join 127.0.0.1 --net-check 120
+```
+
+## CD 2X 1.3 training and release (2026-12-15)
+
+The supplied WAR2ENG and WAR2RUS copies share SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+Addresses in this section use the supplied Ghidra export with LE code at
+0x10000 and data at 0x80000. The older address map differs.
+
+**Confirmed.** 0x1a52c dispatches through 0x8133c before charging the
+three resources at 0x1a5bb. Slot zero is 0x19f94. For PUD types below 58,
+it requires 0x90280[owner] > 0x90640[owner] - 0x90480[owner]. These are
+word arrays. The type counters at 0x819c4 identify the subtracted group
+as skeletons, daemons and critters. The callbacks at 0x81d34 select
+0x206c8 for 58/59 (+4) and 0x20740 for 74/75/88–91 (+1). Failure returns
+message 0x1b6 via 0x3e360. 0x3f36e loads resource 4001 and 0x5c4cc converts
+one-based message IDs to indices. Both CD sets have the food message at
+index 437. Gold, lumber and oil follow. The Russian first Human mission in
+DOSBox under Wine charged 400 gold on accepting a worker, from 1000 to 600.
+
+**Disproven.** Paid units must wait forever for a farm at completion.
+At 0x1a4ef the repeated check's return value is discarded before calling
+the second table (0x8134c). The unit handler 0x1a124 calls 0x44274 and
+refunds on failed placement (0x1a1c9). Some instructions are in the
+export's unassigned listing. Check the disassembly and relocated tables.
+The early open-rts queue reserved food across all producers. The later
+[reference rules](#production-and-campaign-reference-rules-2026-12-16)
+change this behavior. A failed placement refunds at the next delivery check.
+
+Run `test_research` and `test_match --full` with SDL_VIDEODRIVER=dummy
+from a working directory containing data/WAR2. The former covers unfinished
+farms, loss of a farm, shared supply, cancellation and a sealed exit. The
+latter uses two UDP peers, real training durations and per-tic comparisons.
+
+## Direction changes on straight segments (2026-12-15)
+
+**Confirmed in open-rts.** The move from (4.5, 4.5) to (24.5, 12.5)
+on a clear field alternated east, southeast, east on tics 16–18. Snapping
+each displacement to octants changed the remaining slope every tic.
+Keep fixed-point steering and face along the route. The GRP renderer
+already quantizes the heading to eight facings. In the 450-tic crossing
+test one walker went from 43 immediate reversals of facing to zero.
+Crowded units can still turn to follow a new waypoint. Retail path geometry
+and speed equivalence remain unverified. Run test_movement and
+PRINT_SIM_HASH=1 test_determinism_fixed. The new position/angle hash on
+x86-64 is 88ee8e1d and consistency is 071ece69.
+
+## CD field check and open-ground turns (2026-12-15)
+
+**Confirmed by playback of the same 2X 1.3 image.** In WAR2RUS under the
+disc's DOSBox 0.74 in Wine, start the first Human mission. Order one more
+worker and let it emerge. Ordering another leaves gold at 600 and displays
+the build-more-farms warning. The earlier order costs 400. The production
+panel substitutes the training label and portrait for the hall's income.
+
+A worker walking northeast on the snowfield at the initial game speed
+(speed=6, 40,000 DOSBox cycles) moved the top-left pixel of its selection
+box from (400,304) through (432,272), (478,226), (499,208), (510,208)
+to (528,208). The 96-pixel diagonal component finished before the final
+32-pixel horizontal component. Roughly 1.4 seconds elapsed in this capture.
+This single measurement does not establish a general speed conversion.
+For unobstructed land routes between cell centres, preserve that turn
+when both segments fit. The shared planner still handles irregular paths
+and local avoidance. Test all eight off-axis variants with test_movement.
+The elapsed time on every speed setting, naval turning and crowded paths
+remain unverified against the CD.
+
+## CD campaign dispatch, restrictions and rescues (2026-12-15)
+
+The following addresses use the same CD 2X SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+Check the relocated data in linear/obj2.bin at address minus 0x80000.
+For code without a recovered function use the full assembly listing.
+
+**Confirmed.** Index 0..51 alternates Human and Orc. The map IDs
+0x4a8..0x4c3 and 0x5a6..0x5bd map to entries 192..219 and 446..469.
+0x22948 reads the objective and escort requirement as the low word
+of four-byte records at 0x8202c and 0x820fc. The dispatcher at 0x48d4c
+chooses the handler in 0x981a0. 0x49254 and 0x4939c are the successful
+and failed result paths. The generic handler 0x47c08 tests elimination
+with flag 0x100 and escort counts with 0x200. The counter table at
+0x819c4 maps native PUD IDs to word arrays indexed by player.
+
+0x2c44d loads three 32-bit masks per index from 0x821cc, 0x8229c and
+0x8236c into 0x80008, 0x80108 and 0x80088 per player. Unit pairs share
+predicates. Compare 0x3a6f8 (workers), 0x3a7b0 (infantry), 0x3a914
+(tankers), the building table at 0x848f8 and the final 52 dwords in
+a CD UGRD section. The opening unit mask 0x04030003 enables workers,
+infantry, farms, barracks and halls. The campaign UI and issued orders
+share these restrictions. Custom PUD ALOW rules remain separate. The
+existing ALOW interpretation is still unverified.
+
+0x4493c increments the receiving player's transfer counter and re-registers
+the unit. 0x44af0 checks the town attribute before transferring remaining
+units. The circle handler at 0x218e2 consumes an eligible arrival and
+increments 0x802e2. Hero requirements carry bit 0x1000. Map 194 includes
+friendly archers in addition to the six prisoners in slot 6. 210 uses eight
+ordinary PUD type 2 peasants in slot 4. Checking only attack peasants
+made the mission impossible. Orc 8's 0x47f8c requires a surviving captured
+runestone and the loss of the opposing castle. Destroying the runestone
+loses the objective.
+
+**Expansion dispatch.** The following rows identify the branch selected
+for each PUD pair. The generic handler is shared by several missions.
+STRDAT 54 and actual PUD slots were checked against the predicates.
+
+| Episode | Human handler and objective | Orc handler and objective |
+| --- | --- | --- |
+| 1 | 48590, three heroes to circle | 480b4, Grom survives, enemy death knights and temple gone |
+| 2 | 48640, Danath and elimination | 4814c, Dentarg and Kargath and elimination |
+| 3 | 486cc, clear strongholds and fortresses then escort Turalyon | 47c08, elimination |
+| 4 | 487b0, castle and clear active enemies except slot 7 | 481c4, Teron and elimination |
+| 5 | 48808, three shipyards and no opposing yards | 48234, secure the dragon roost and dragons |
+| 6 | 48858, clear slot 4 then escort two heroes | 481c4, Teron and elimination |
+| 7 | 48988, Deathwing, lair and three surviving heroes | 4828c, five yards and no enemy fleet or yards |
+| 8 | 47c08, elimination | 47c08, elimination |
+| 9 | 48a80, slot 5 fortress and slot 4 stones | 4833c, the daemon in slot 1 |
+| 10 | 48ac0, survive siege | 48384, rescue mage, clear enemies and reach circle |
+| 11 | 48bdc, three heroes and elimination | 48448, eliminate slot 3 |
+| 12 | 48c88, Khadgar survives and portal falls | 484e8, capture portal and eliminate opponents |
+
+0x48a4c assigns 400 HP to the stones. 0x48b64 compares enemy gold
+to 400. The Human siege handler scans for four hero types even though
+five are present on the map. 0x48cf0 checks the neutral portal counter.
+
+**Adaptations and remaining uncertainty.** The engine uses footprint contact,
+stable IDs and saved escort bits in place of DOS object flags. Per-type
+restrictions apply to the campaign player. The CD program comparison below
+describes the computer. The siege check considers surviving enemy slots, portal
+capture uses adjacent friendly units, and the final Human mission enforces
+the Khadgar-only objective given in STRDAT. Exact CD eligibility, timing,
+scripted alliances and campaign AI have not all been traced. Run
+`test_campaign data/WAR2 --soak`, `test_obj_human` and `test_orc_objectives`.
+See WAR2_PORTAL.md for the difference between playable and staged checks.
+
+## CD panel strings, results and multiplayer (2026-12-15)
+
+**Confirmed.** In the same CD 2X banks, resource 4001 uses zero-based
+index PUD type + 1 for unit names. Its one-based IDs 411–421 cover the
+stat labels, 422–425 the production verbs and 427–434 the resource and
+progress labels. REZDAT has 104 records, including non-dialog entries
+91, 93, 94 and 96–103. Scene 3043 has eight records and the race buttons
+follow a static title. Scene 3089 uses text table 4063 and root y=50.
+The widget sheets have 53 lumps and the icon sheets 196.
+Check test_ui_scenes, test_pud, test_hud and test_menu on the supplied data.
+
+**Disproven.** STRDAT 21 index 1 is the defeat caption. It is the OK
+button of the defeat dialog. On the result screen use table 59 indices
+39/40 for defeat/victory and 2 times rank plus race for titles. Table
+40 indices 29–33 describe the factions and local/enemy/allied players.
+The score formula still follows the engine's existing rules.
+
+**Engine behaviour.** An exit on the surrender button alone left the host
+playing after its opponent returned to the title. A Warcraft-specific
+TC_SUBMIT action now retires the issuing seat on the same simulation tic.
+Use matching engine versions. This does not turn a connection loss into
+surrender. In two mcview instances (Linux and Windows in Wine), EARS.PUD
+gave both sides a worker, accepted moves and showed complementary outcomes.
+On ARENA.PUD each player with 3/1 food retained 2,000 gold and saw the
+localized food warning. Run native test_match --full and test_match --opening
+for the UDP equivalents. The second uses HOURGLAS.PUD with medium stock,
+including hall, barracks and farm construction, rejected purchases, both
+training paths, movement, surrender and a digest over every simulation tic.
+
+## CD 2X 1.3 simulation comparisons (2026-12-16)
+
+The DOS image used here has SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The supplied English and Russian MAINDAT archives have different hashes
+([archive identification](WAR2_PORTAL.md)). Three decoded entries used
+here were byte-identical across the two installations.
+
+| Entry | Bytes | SHA-256 | Use |
+| --- | ---: | --- | --- |
+| 1 | 780 | `3bf231d1a79bf1347dfe9f3a7d8b90c664d87df7a6a7f9a0194f2d5722274667` | Upgrade defaults |
+| 277 | 22377 | `407811faadc7bc9093b74a37fa92dd574223e6ad68e0a6bf2823f307fccfe911` | AIPL programs |
+| 472 | 5948 | `4d301ad842d4cdb784de8ab1ac0d130eda49fa75f887618f33bf9c64bab718c1` | Unit defaults |
+
+The two differential tests use measurements from the original x86
+routines, executed under qemu-i386 with the relocated code at 0x10000,
+data at 0x80000, BSS through 0xac43f and a freestanding caller. Only the
+digests are checked in. The engine executes C code and reads the player's
+data archives. It needs no emulator, Wine or DOS executable.
+
+### Unit records, combat and sight
+
+**Confirmed.** 0x2c4b7 selects 1472 and 1001 independently when UDTA
+or UGRD requests defaults. Their records omit the PUD's leading u16.
+The descriptor pairs at 0x88980 give the destination and length for
+each unit array. Of particular interest are the two reaction ranges
+(0x992f0, 0x99214), target priority (0x99282), repair priority (0x99516),
+and target mask (0x994a8). A guard tower has target priority 40 and
+repair priority 50. 0x2be72 converts the low byte of a mine, oil patch
+or platform record to lots of 2,500 and substitutes 120 for zero.
+
+0x1889c scores candidates using priority minus the integer square of
+distance divided by four, with a minimum score of one. Armed opponents
+receive 0x10000 outside reach, 0x20000 in reach or 0x30000 in reach for
+flyers and submarines. 0x18a50 can search farther than attack range.
+Footmen have a reaction range of four for people and six for computers.
+Engine visibility and pathfinding still govern the resulting pursuit.
+
+0x21050, 0x21134 and 0x211f8 return basic damage, piercing damage and
+armor. The upgrade increments at 0x81f5c give +2 basic for melee, +15
+for siege and +5 for ships. Bows and thrown axes gain +1 piercing.
+Marksmanship transfers a ranger's basic damage to piercing. Bloodlust
+doubles both components before armor. 0x21260 uses
+`total = max(0, basic - armor) + piercing`. Zero consumes no roll.
+For positive totals let `half = (total + 1) / 2` with integer division.
+The result is `min(255, half + roll % (half + 1))`. The top of this
+interval can exceed an odd total by one. The 0x59afc generator advances
+`state = 0x015a4e35 * state + 1` modulo 2^32 and returns bits 16–30.
+The in-game seed, call order for other activities, projectile motion,
+splash and recovery timing still require separate comparison.
+
+**Differential check.** For each of nine attack/armor tier pairs, run
+Bloodlust off/on crossed with Marksmanship off/on. Set owner zero,
+seed 7 at 0xa82dc for each combination, attacker +0x40 to the Bloodlust
+flag, 0x80856 to the Marksmanship flag and all corresponding tier bytes
+at 0x80248, 0x80258, 0x80298, 0x80816 and 0x80278, 0x80288. Use type
+byte +0x1f in ascending PUD order 0–104 excluding the five unbound IDs
+34, 36, 37, 48, 54. Call the three stat routines with the attacker in
+EAX, then 0x21260 with the same attacker in EAX and each of the 100
+receivers in EDX. `test_combat` hashes three little-endian words then
+100 result bytes per attacker using FNV-1a. Nine digests match over
+360,000 arithmetic cases. This includes pairs that cannot acquire one
+another in play. The comparison measures the arithmetic only.
+
+**Sight.** 0x2340c resolves ten indices through 0x82004. Indices 0 and
+1 map to the same function. The nine functions 0x2c67c–0x2c93c select
+square word grids. 0x2c606 skips code 16 for visibility. For radius 1–9
+the visible cell counts are 9, 21, 45, 77, 109, 157, 213, 277 and 349.
+`test_sight` compares the full bitmaps at (16,16) on a 32 by 32 map.
+0x447cc uses the footprint centre, 0x44884 uses the mine centre for an
+inside worker, and 0x45200 selects 3 during construction or 9 for elite
+archers with scouting. 0x45264 independently adds one attack cell for
+Longbow or Light Axes. Holy Vision remains a radial engine effect.
+
+### Scenario programs
+
+**Confirmed.** 0x26858 opens 1277. An AIPL byte selects a little-endian
+word offset. The first two words there locate a 255-terminated order
+list and a table of building delays. Instructions follow at +4.
+The 52 campaign maps use 78 different indices across 110 computer slots,
+including 12 passive slots. Skirmish profiles 25 and 26 cover sea and air play.
+
+0x267fc decrements a nonzero countdown and returns. Otherwise it executes
+until a wait. The dispatch table at 0x833b0 has four entries.
+
+| Opcode | Handler | Action |
+| --- | --- | --- |
+| 0 | 0x265e0 | Assign a byte at record offset 9–34 |
+| 1 | 0x2660c | Jump to an absolute little-endian u16 offset |
+| 2 | 0x267e8 | Wait a little-endian u32 number of tics |
+| 3 | 0x267b8 | Test one condition, wait one tic, retry on false |
+
+The eight entries at 0x83390 test shipyard, keep, castle, worker quota,
+land, sea and air group quotas, then hostile workers. The three pairs at
+13–18 specify group size and count. Offsets 19–32 specify role quotas and
+34 limits the active prefix of the order list. 0x283ec selects the human
+with the largest mobile force. 0x2845c services requests every 50 tics.
+
+**Differential check.** Point 0x915e0 at entry 277, start with a zeroed
+48-byte slot at 0x912d0, +4 pointing to the first instruction and +34
+set to 255. Call 0x267fc with EAX zero on every tic. Run 200,000 tics per
+profile for each of three inputs. Use zero counts, then 30 workers with
+30/20/15 available land/sea/air units and all boolean conditions true,
+then alternate those states every 1,000 tics starting empty. The CD
+count inputs are at 0x90260, 0x90020, 0x90000 and 0x8ffe0, building
+flags at 0x903c0, 0x90340 and 0x90440. Set hostility at 0x804bb and
+switch player one's worker count at 0x90262 between 0 and 8.
+
+`test_programs` folds the countdown and relative instruction offset each
+tic, and the 26 variables every 256 tics including tic zero and at the
+last tic. Each value is one XOR and one multiplication by 16777619
+modulo 2^32, starting at 2166136261. Fold the 83 profile digests in
+index order the same way. All three comparisons match over 49.8 million
+tics. They verify the interpreter under controlled inputs. A full battle
+also depends on the units counted, their availability and order execution.
+
+**Applying orders.** 0x318f0 consults pending buildings and reopens lost
+slots. 0x2199c compares the previous production timer with a per-type
+word. 65535 disables that producer. 0x319a0 considers planned supply
+and a three-food buffer. 0x1c980 looks for a mine with at least 50 loads
+and 0x1c8e0 excludes nearby halls. 0x317e8 varies lumber work with the
+stock of gold and lumber. 0x3157c and 0x31700 send at most half the
+workers rounded up to accessible finished structures below three quarters
+HP. Oil platforms are excluded. Both gold below 200 and lumber below
+100 restrict repairs to halls. 0x31460 tests a nine-cell square for
+opposing attackers. 0x2be9c, 0x20798 and 0x28ee0 distinguish posted
+fighters from the forces available for recruitment and waves.
+
+**Engine adaptations.** Producers sharing a type can contend for the
+same decision. Workers reconsider jobs between trips. The engine reserves
+a price while a builder walks, then charges it on arrival. Site search,
+rally and return paths, transport boarding, spell choices and the
+availability of troops already fighting still use open-rts decisions.
+Generic plans remain the fallback for absent resources or custom factions.
+A program bank signature, the per-slot countdown, instruction pointer and
+variables participate in saves and network checks. The existing per-actor
+word for lumber progress holds a producer delay or a guard post for those
+mutually exclusive roles. A legacy save without script state starts the
+program at its entry point. Use matching module versions on every peer.
+
+### Scope of the checks
+
+- `test_ai` runs LAND_SEA, ISLANDS and DRAGON for 40, 30 and 25 simulated
+  minutes. It checks land research, ship movement, landing and air raids.
+  Profile 26 requests three roosts and no spell research.
+- `test_match --full`, `--opening` and `--computers` use two independent
+  UDP processes on EARS, HOURGLAS and ARENA. The peers compare a digest of
+  every simulation tic and reject a resync. On ARENA the first surrender
+  keeps both peers connected. The eliminated player sees a waiting message.
+  Once the last human side falls, both peers show defeat, even when two
+  computer players are still fighting. This is a lockstep UI decision.
+  Two local Linux mcview instances also trained workers and infantry of
+  both races on scenario 220 and moved the four newly trained units.
+- `test_campaign data/WAR2 --soak` runs 1,800 tics and round-trips the
+  save on each of 52 maps. Both languages gave identical digests.
+  Both first missions reach victory by normal orders. Later objective
+  checks stage the relevant conditions. In a separate unattended run
+  51 missions lasted 9,000 tics and Human 25 ended in defeat at tic 8,011
+  after Turalyon died. These observations cannot establish a full
+  campaign completion rate or a percentage of overall fidelity.
+
+## CD 2X 1.3 clocks, actor programs and missiles (2026-12-16)
+
+The DOS executable is the 0x10000 image identified above, SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+MAINDAT entry 278 is 4,998 bytes in both the English and Russian sets,
+SHA-256 `9367b3f61ea1e5691d7ff1b84bac17509edf6141eb4f3a4702588ae01a2e7a77`.
+The original routines below ran independently in the same qemu-i386
+layout used for the combat checks. Pointers to the artwork, sound and
+order callbacks were replaced with data or probes in the test process.
+Only the measurements, the tests and the C implementation belong in
+the engine. All time values here count simulation tics.
+
+### Time and movement
+
+**Confirmed.** 0x11102 sets a 100 Hz timer, 0x6b6a8 converts the rate to
+a period and 0x11098 counts pulses. 0x11290 consumes the three successive
+delays for each speed at 0x10f90. The seven triples are (6,6,6), (5,5,6),
+(4,5,5), (4,4,4), (3,3,4), (2,3,3) and (2,2,2). 0x16056 selects index
+five by default. This gives 37.5 tics per second, represented by 125%
+on the open-rts 30 Hz clock. The slider, saved preferences and explicit
+speed overrides still use engine percentages. This matches the mean
+rate. The individual DOS timer pulses are not simulated.
+
+0x369ae opens resource 0x4fe. 0x36a18 indexes the first 110 little-endian
+words by PUD type and then the action table by slot. Both offsets count
+bytes from the beginning of entry 278. 0x36a5c uses the next directory
+at byte 220 for effects. Actor offsets +4, +7, +8, +9 and +0xa hold the
+program counter, wait, slot, frame and direction. 0x10b8c decrements
+the wait before dispatch through 0x81166. Slots 1 through 5 select
+fall, idle, walk, attack or work, and production.
+
+| Opcode | Observed action |
+| --- | --- |
+| 0, 1, 2, 3 | Yield to the order dispatcher for one tic, wait a byte count, stop, jump to an absolute word offset |
+| 4, 5, 6 | Set pose, advance pixels, or advance and set pose. Five stored facings make one row |
+| 7, 8, 9 | Adjust the wait for both speed effects, Haste only, or Slow only |
+| 10, 11 | Sound event and action release through 0x10f3c and 0x84554 |
+| 12 | Add one to the wait when carrying goods before applying speed modifiers |
+| 13, 14, 15 | Double displacement with optional pose, or transfer to neutral |
+
+0x109f1 applies Slow by doubling and Haste by halving with a minimum
+of one. 0x44c65 derives the cargo flag from bit 0x20 at +0x6d.
+The direction tables start at 0x81146. Diagonal steps advance the same
+pixel count on both axes. Attack recovery and release are independent.
+A footman hits at 10 and repeats after 25, an ogre hits at 7 and
+repeats after 25. An axe thrower repeats after 65, a submarine after 100.
+
+**Correction.** The HUD speed is derived from movement, see 0x10b65
+and 0x368e0. Dividing the displayed number by eight does not reproduce
+the displacement or its pauses. The old calculation is a fallback for
+games without usable programs. The native loader folds instructions up
+to each wait into a frame, preserves jumps after introductions and
+rejects invalid offsets and unbounded loops before binding any state.
+Lazy GRP loading cannot overwrite an active program. The archive digest,
+actor state and countdown participate in the peer consistency check.
+
+**Differential check.** In `test_animation`, compare the output of
+0x36a18 and 0x10b8c for the 53 named mobile types. Exclude PUD slots
+34, 36, 37, 48 and 54. For slot 4 skip the eight unarmed mobile types
+and add towers 96–99. Face east, replace actions 10 and 15 with no-ops,
+record action 11, and vary the signed speed and cargo bytes at 0x968bd
+and 0x968be. Run up to 520 tics for falling, stopping before the first
+order marker, then 72 for idle, 256 for walking and 512 for attacking.
+Fold X, row, remaining wait, marker and release as successive 32-bit
+words with `h = (h ^ word) * 16777619`, starting at 2166136261. All 24
+digests matched. Separately, 90 straight and diagonal runs through
+`P_Ticker` cover 128 pixels from the initial marker at tic zero.
+
+| Unit | Slow | Normal | Haste |
+| --- | ---: | ---: | ---: |
+| Footman | 124 | 64 | 48 |
+| Loaded peon | 172 | 88 | 48 |
+| Knight | 92 | 48 | 40 |
+| Mage | 140 | 72 | 48 |
+| Ballista | 252 | 128 | 68 |
+| Battleship | 210 | 106 | 64 |
+
+### Construction, repairs, production and resources
+
+**Confirmed.** 0x445c3 assigns an initial tenth of full HP capped at
+40. 0x44e4e invokes 0x4340c. Every twelfth tic distributes another share
+of the missing HP, retaining the integer remainder and any damage.
+Progress is the larger of the time and health fractions scaled to 255.
+0x433bc changes the art at 64 and 128. Completion follows the final
+marker at 0x43539. A damaged site may require an additional step.
+
+| Fixture | First art change | Second art change | Completion | HP, progress and frame digest |
+| --- | ---: | ---: | ---: | --- |
+| Farm | 204 | 540 | 1212 | `3d228e73` |
+| Town Hall | 696 | 1488 | 3072 | `650e799f` |
+| Scout Tower | 132 | 336 | 732 | `cd6df38d` |
+| Farm hit for 25 at tic 200 | 288 | 612 | 1224 | `17d41ebb` |
+
+`test_construction` checks the per-tic sequence before completion.
+The isolated x86 caller initialized +0x1a to foundation HP, +0x80 to
+time cost and +0x82 to missing HP. The final farm retained 25 damage.
+0x21fdc requires one gold and one lumber to repair. Every second stroke
+on the building spends that pair. Each ordinary stroke repairs four HP.
+Open-rts retains assistance during construction and its own exit choice.
+
+0x19f4a and 0x19fee double the unit or research cost. 0x44fc0 sets a
+three-tic delay and slot 5 adds ten before the first production callback.
+0x1a440 advances at five-tic intervals. One more callback after progress
+255 completes the order. The active duration is `13 + 10 * cost`.
+The former open-rts queue began this clock on acceptance and omitted
+the possible wait of up to four tics for a preceding idle marker.
+0x1a0c3 and 0x450c7 carry the amount of damage over to the upgraded type.
+
+| Order | Tics | Completed steps and progress digest |
+| --- | ---: | --- |
+| Peasant | 463 | `66fc8101` |
+| Footman | 613 | `22ed1880` |
+| Keep | 2013 | `72a73835` |
+| First sword upgrade | 2013 | `72a73835` |
+
+The table records the CD counters at +0x66 and +0x1e. The current
+`test_research` follows the [Stratagus clock](#production-and-campaign-reference-rules-2026-12-16).
+`test_save` restores two-item queues from both previous clocks, keeps
+the remaining fraction and rejects an unknown duration.
+A building from a six-tic save migrates on its next construction step.
+These fixtures do not establish compatibility with every old save.
+
+0x2657b deducts a load from the deposit on entry. 0x2653b calls 0x260c4
+to credit goods when entering the depot. A worker or tanker waits inside
+for 150 tics at 0x2643a, then outside for 25 at 0x26382. The last load
+survives depletion. 0x26559 and 0x2629b select the occupied mine and
+platform poses. 0x25ea1 requires 51 chops. See `test_harvest` and
+`test_naval` for repeated trips, the final load and interrupted delivery.
+
+0x219fd counts producer decisions on idle callbacks, five tics apart.
+0x318f0 skips unplaceable sites. Worker decisions and producer turns
+can have disjoint schedules. Considering skipped sites on both schedules
+lets an island player continue building when no mine can be claimed.
+`test_ai` checks LAND_SEA, ISLANDS and DRAGON including landings.
+
+### Recovery, corpses and spells
+
+**Confirmed.** The per-actor timers at 0x43790 restore one mana every
+40 tics below capacity. Researched berserkers (PUD 19) recover one HP
+every 240 tics. The hero at PUD 53 does not get this recovery.
+`test_animation` checks the first 1,000 and 8,000 tics against the
+original loop with the rune sweep disabled. Give the mage 85 mana,
+the paladin 255, spend 110 on tic 113 and start both trolls at 30 HP.
+The two digests are `3289f53a` and `08294791`.
+
+- 0x444dc and 0x438cf count 255 intervals from the unit decay table,
+  then take five HP per interval. Intervals are three tics for an eye
+  and 100 for a skeleton.
+- 0x216c3 maps the dead type through 0x81f89 to one of three programs
+  for PUD 105, MAINDAT 120. The ogre facing remap is at 0x81f7c.
+  Following the fall, land remains last 800 tics and transfer to neutral
+  after 200. Wrecks last 200. Open-rts retains the dead actor's type.
+  0x399a0 raises eligible land corpses within six cells for 50 mana each.
+- 0x39336 limits a heal to 40 HP at six mana per point. 0x39388 and
+  0x39094 visit undead in square rings to radius three at four per HP.
+  0x395b3 and 0x86054 give Flame Shield an 80 mana cost and 500 tics.
+- 0x3967a and 0x39e8e offset opposing speed durations against each
+  other. 0x39f18 halves HP with a minimum of one for Unholy Armor,
+  which lasts 500 tics. 0x43814 removes volatile units under armor or
+  invisibility.
+- 0x39a84 spends Death Coil mana before scanning a five-by-five square
+  on both layers. 0x39c62 sorts targets by ascending HP. It distributes
+  up to 50 points, launches an ordinary shot per target, overwrites the
+  damage at 0x39d98 and heals the caster on launch at 0x39da2.
+  `test_features` places the wounded target farther away.
+
+### Ordinary projectiles and area damage
+
+**Confirmed.** 0x1d17c and 0x1d354 create shots from mobile attackers and
+towers. 0x1d0c8 uses the target centre or the centre of a ground tile.
+The mobile launcher adds `(roll & 7) - 3` on each axis after setting
+damage. Towers omit this scatter. A direct shot stores the 0x21260 roll
+and its target at launch. 0x1da5e applies it to that target even after
+movement. For kinds 7, 13, 14 and 24, 0x818e8 selects area damage and
+0x211d0 stores the sum of both damage components capped at 255.
+
+0x2aa50 initializes an integer error from half the longer axis, minimum
+one. 0x2aaf0 subtracts the shorter axis each step, taking the minor step
+and adding the longer axis when the error reaches zero or below.
+0x818ca gives the step in pixels. Arrows and axes advance 12, siege
+shots eight and submarine shots 16. 0x81924 sets minimum distances
+of 64 pixels for cannon shots and 96 for siege. 0x1d64c switches to
+the impact program only when the remaining distance becomes negative.
+Each step consumes a synchronized roll. 0x1d6cc adds a second roll
+while selecting one of five arc phases for a rock or small cannon.
+The effect directory supplies launch, flight and impact slots. Lightning
+waits ten extra tics, Touch of Death fifteen, rocks and daemon fire four.
+
+At 0x1d858 the centre tile precedes a row-major scan and each unit
+is hit once. 0x1d778 compares the larger squared pixel offset to 0x1ff
+and 0x6ff. The resulting bands are 0–22 pixels at full strength, 23–42
+at a quarter, and no hit beyond 42. Armor applies after division. The
+shooter is excluded. A small cannon targeting a flyer also considers
+the air layer. Walls take the centre impact and a quarter on the four
+axial neighbours. 0x212f8 adds at least one damage step per hit, otherwise
+one per four points. Twenty steps destroy a wall. `test_walls` checks
+the conversion to a 40 HP tile and the melee and siege orders.
+
+**Differential check.** Seed 0xa82dc with seven and allocate free
+52-byte records at the pointer in 0x910e4. For each of 14 attacker
+types aim from pixel (400,400) at a grunt with offsets (128,0),
+(-143,68) and (37,-117). Use 0x10b8c and dispatch markers through
+0x81944 up to the first impact callback. `test_animation` compares
+damage at launch, impact tic and the digest of X, Y, row and RNG at
+each preceding tic. All 42 trajectories matched. A second probe recorded
+the damage passed to 0x21390 by 0x1d778 for four shots against a grunt,
+a farm and a town hall at offsets (d,-d) from -45 through 45. The 1,092
+damage and RNG samples matched. `test_save` resumes an arrow after
+60 pixels and checks consistency after the hit.
+
+**Still open.** Group paths, turning under obstruction, original placement
+and exit choices, the siege minimum override on certain computer wall
+orders, overlapping units, bouncing shots, persistent area spells, audio
+events and the order of RNG calls over a whole battle need more checks.
+The sampled functions establish specific behaviours only.
+
+### Integration checks
+
+`test_match --full` ran 601 tics on EARS, `--opening` ran 8,401 on HOURGLAS
+and `--computers` ran 2,461 on ARENA. Each pair of UDP peers compared
+the simulation every tic without a resync. Two local Linux mcview clients
+using the same WASM module trained and moved workers and infantry of both
+races on scenario 228, Opposing City States. Both reached the results
+screen after successive surrenders.
+
+All 52 English and Russian campaign logs matched after the 1,800-tic
+save round trip per map. Human 1 and Orc 1 won through player commands
+at 16,171 and 15,631 tics. In a separate unattended run, 51 maps remained
+active after 9,000 tics. Human 25 ended with Turalyon's death at 8,461.
+
+**Additional campaign checks.** A separate run used normal orders throughout
+the second and third missions for both factions. Both languages gave the
+same results. These are open-rts playthroughs, independent of the x86
+function comparisons.
+
+| CD mission | Last tic | Simulation digest | Observed condition |
+| --- | ---: | --- | --- |
+| Human 2 | 4,681 | `37ae7edc` | Breach (10,6), free the six original archers, hold the circle |
+| Orc 2 | 6,391 | `c5acbe13` | Breach (51,11), escort Zul'jin past the guards to the circle |
+| Human 3 | 48,001 | `51126001` | Replace the opposing platform at (57,57) |
+| Orc 3 | 48,541 | `c43a3c9b` | Replace the opposing platform at (59,1) |
+
+Use `test_campaign data/WAR2 --soak` on a 2X set. The model starts from
+each original PUD independently. The player's script knows the map and
+selects reachable sites. It issues ordinary orders and advances the world
+until the mission ends. No resources, positions, units or victory flags
+are injected during these six runs. For the other 46 missions the tests
+still stage the objective conditions separately from the opening soak.
+
+## CD 2X 1.3 movement orders and defence (2026-12-16)
+
+The same English and Russian LE executable has SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The comparisons used the relocated code at 0x10000 and data at 0x80000.
+In the isolated qemu-i386 runs, initialize the UDTA fields with MAINDAT
+472 via descriptor pairs 0x88980 through 0x88a80. Set 0x80322 to the map
+width and provide terrain, region, ground and air planes at the pointers
+in 0x8ffa0, 0x8ff8c, 0x8ffa8 and 0x8ff90. The actor stride is 132 bytes.
+Each digest below uses the word fold from the preceding section.
+
+### Orders, movement and facing
+
+**Confirmed.** 0x32c68 dispatches a context order per selected unit through
+the entries at 0x849cc, indexed by the byte at 0x9916c plus the unit type.
+0x36720 handles explicit orders. Both call 0x43a40. 0x43dac installs the
+target pointer at +0x80 and goal coordinates at +0x7c and +0x7e.
+0x4508c writes the pending order at +0x27. 0x44ec8 transfers it to +0x26
+on an order marker. Slot 60 denotes no pending order.
+
+For a reference click put the acting player at 0x8fb77 and selected
+pointers in that player's nine entries at 0x96050. Give the acting unit
+idle order 2, visibility byte +0x21 equal to 255 and owner +0x24 equal
+to zero. Mark owner 1 hostile at 0x804bb. Call 0x32c68 with X in EAX,
+Y in EDX and the picked unit in EBX, zero for terrain. Inspect +0x27.
+
+| Context | Handler | Observed order |
+| --- | --- | --- |
+| Fighter on empty terrain | 0x32bbc, 0x2df1c | 3, move |
+| Own mobile unit | 0x2df1c | 6, follow, then 7 on arrival |
+| Own transport clicked by a land unit | 0x2dd84 | 34, board |
+| Hostile unit clicked by a fighter | 0x32bbc, 0x2e0bc | 9, attack a unit |
+| Wall under a fighter's cursor | 0x32bbc | 11, attack the wall |
+| Empty worker on a mine or forest | 0x32aac, 0x2de40 | 23, harvest |
+| Loaded worker clicking a matching depot | 0x32aac | 24, deliver |
+| Worker clicking an injured building | 0x32aac | 27, repair |
+| Empty tanker on an owned platform, loaded tanker at a shipyard | 0x32a58 | 23 or 24, according to cargo |
+
+**Correction.** An ordinary right-click to move has flags 0x0004 in
+0x846c2. The moving dispatcher at 0x3008c does not acquire targets in
+that order. Attack on an empty cell selects order 10 and can react to
+being attacked through 0x19100. Patrol (5) stores the starting point at
++0x64 and +0x66 in 0x2e010 and exchanges ends at 0x19de0. Each selected
+actor receives its own return point. The open-rts route book remains
+available. An escort follows the saved actor reference across stops.
+`test_movement`, `test_transport`, `test_harvest`, `test_hud` and
+`test_save` exercise command delivery, including a mixed selection,
+a more distant depot and restoring a follow order.
+
+0x3653c measures the selection's bounding box and mean on each axis.
+Clicking inside the box or on either wall flag disables translation.
+Otherwise each axis spanning at most three cells preserves offsets from
+its truncated mean. 0x3668c clamps the translated origins to the map.
+`test_movement` checks eight digests for groups of 1, 2, 4 and 9 on a
+32 by 32 map. Use the same positions as the test for each pair of spans
+0 through 7. Fold X and Y in group order at every destination, with and
+without wall bit 4. All 2,097,152 individual destinations matched before
+resolving collisions.
+
+0x2a920 uses a half-axis threshold for eight facings. 0x2a9b0 aims a tile
+into a building. 0x2aa08 uses the previous facing and table 0x834d9 to
+present the side of a surface ship. Set its anchor to (16,16) and aim at
+every cell with a grunt or town hall and eight previous headings. Compare
+the low byte of EAX for both calls. The four digests in `test_movement`
+cover 32,768 headings.
+
+**Adaptation.** The shared planner still reserves the nearest free cell
+for coincident destinations. The map can accommodate larger selections
+than the CD. Shared crowd separation used to knock a unit off the axis
+of a one-cell breach by less than a pixel. Replanning then exhausted
+all eight attempts. The Warcraft II steering check now preserves the
+lateral coordinate while entering the gap. This fixes both mission 2
+breaches without modifying the terrain or reducing collision radii.
+
+### Acquisition, range and defensive response
+
+**Correction.** 0x18a50 selects a search rectangle using the current order's
+flags. A human player's idle unit uses attack range. A patrol can use the
+larger human reaction radius from 0x99214. Computer fighters use 0x992f0.
+Towers include an extra column and row on the far side. Targets need to
+intersect the rectangle at 0x189dc. UDTA 0x98920 gives ships and flyers
+one cell in this calculation even when they require two for navigation.
+0x1f990 measures the longer axis from the attacker's anchor to the target,
+accounting for building size. For automatic targeting the minimum comes
+from 0x81924 minus one for nonzero entries. The direct reach check for
+order 9 at 0x2fde0 omits that minimum. A close siege shot may overshoot.
+
+In `test_combat` use a 32 by 32 sample grid with one candidate per call.
+Set the count at 0x97f0c to one, put the candidate pointer at 0x975a8 and
+set its visibility mask at +0x21 to 255. Use the same slot and hostility
+setup as the click test. Position the attacker at (16,16). Test PUD types
+0, 4, 8, 30, 32, 42, 96 and 98 against types 1, 30, 43 and 75 at every
+sample point. Set the sea or flying bit in the target word at +0x14.
+The four modes are a direct search (EDX = 1), human idle, computer idle
+and human patrol. Towers use order 14 throughout. Fold whether the function
+returned the candidate, then combine the four digests starting at zero.
+All 131,072 decisions matched. For the six mobile types also compare
+0x2fde0 with order 9 and the same target at +0x80. The 24,576 additional
+samples matched. These tests check isolated eligibility and reach. Ties
+between multiple equally ranked units still use open-rts thinker order.
+
+**Confirmed.** When a unit or building takes damage, 0x21390 calls
+0x1931c before checking the armor spell. The first hostile source at
++0x4c causes 0x18e88 to alert idle fighters of the same owner.
+The search extends two tiles for a human player's land unit, four for
+a ship and thirteen for a computer player. Its lower Y bound is unusual.
+0x18650 starts three rows earlier and this caller only retests X.
+A posted computer guard with bit 2 at +0x57 also needs to be within
+four tiles of the victim (0x190bd). 0x2beb4 sets the flag for assigned
+map guards. Workers, volatile units, mages, death knights and towers are
+excluded from this call for help. They retain their separate behaviours.
+
+For the eight response digests move one footman over (6,6) through
+(45,45). Call 0x18e88 with the victim at (24,24) and an opposing archer
+at (32,28). Record whether pending order 12 was set. Stub 0x28ee0 to
+avoid changing the test guard's post. The victim is a footman, destroyer
+or town hall. In 12,800 positions the eligible counts were 40, 108, 88
+for the human, 810, 810, 990 for the computer and 81, 144 for the posted
+cases. All eight digests matched. Open-rts additionally checks player
+visibility and uses a saved reference to avoid repeated alerts. During
+escort that reference holds the leader.
+
+### Sustained ground fire
+
+**Disproven.** The previous single-shot interpretation of ground fire
+failed the CD test. 0x367a7 admits
+only UDTA flag 0x4000 (types 4, 5, 32 and 33). 0x2e114 selects order 17
+or approach order 18. 0x19d0c returns to 17 after the approach. 0x19aa4
+repeats the release through 0x10ed8. A wall attack uses order 11 and
+0x1971f checks for a wall before the next cycle. An explicit ground order
+keeps the point even if a unit there moves away.
+
+`test_ground_attack` starts at anchor (16,16), fires at (20,16) and checks
+799 tics. The reference run used 0x44ec8, the interpreter at 0x10b8c
+and the callback at 0x8436c indexed by +0x26. Count allocated records
+at the pointer in 0x910e4 without advancing the projectiles. For the
+wall case clear terrain bit 4 on tic 310. The first two launches occur
+in both cases. Only the point order continues for the next pair.
+
+| PUD type | Observed point release tics |
+| --- | --- |
+| 4, ballista | 29, 229, 429, 629 |
+| 5, catapult | 4, 204, 404, 604 |
+| 32 and 33, capital ships | 4, 234, 464, 694 |
+
+### Integrated checks and limits
+
+Both languages and the sanitizer build produced identical
+`test_campaign data/WAR2 --soak` logs. The second mission scripts stop
+at guard posts and explicitly attack the wall. The Human script now
+breaks through at (5,9) and clears the gate for returning archers. The
+naval scripts regroup off the eastern platform before committing ships.
+
+| CD mission | Last tic | Simulation digest |
+| --- | ---: | --- |
+| Human 2 | 4,981 | `3d86c89f` |
+| Orc 2 | 7,291 | `0891a45d` |
+| Human 3 | 48,031 | `e8c624fb` |
+| Orc 3 | 48,541 | `a6251993` |
+
+Both first missions still win at 16,171 and 15,631 tics. The unattended
+9,000-tic run again left 51 missions active. Human 25 lost Turalyon at
+tic 8,641. The other 46 missions have staged objective checks.
+
+`test_match --opening` now sends the new fighters to escort workers
+and starts a patrol before surrender. Two independent peers compared
+the simulation every tic on HOURGLAS, EARS and ARENA. Two Linux mcview
+clients also exercised training, patrol, follow, formation changes and
+successive surrenders in a real WASM session on scenario 228.
+
+**Unknown.** Exact crowd queues, approach to unreachable shores, the
+duration of each command transition in a running battle, defender
+decisions with multiple simultaneous threats and recovery of a patrol
+after pursuit still need full-session comparisons. The isolated checks
+do not establish a percentage for the whole game.
+
+## CD 2X 1.3 objectives and transfers (2026-12-16)
+
+The English and Russian LE binaries share SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The isolated qemu-i386 runs use the same relocated objects, actor stride
+and UDTA initialization as the movement tests above. The executable and
+the probes remain outside the engine. All checks below use original PUD
+type numbers, one less than the corresponding MT value.
+
+**Confirmed.** 0x48d4c sets the word at 0x981a4 to one. 0x111ab calls
+0x49184 after the actor update. It decrements that word, calls the
+function at 0x981a0 upon underflow and reloads 200. Starting at tic 1,
+the first five calls in isolation occurred on tics 2, 203, 404, 605 and
+806. The callbacks select 0x49254 for victory or 0x4939c for defeat.
+The engine displays the result when selected. Multiplayer surrender
+requests a check on the command tic. Snapshot restoration now retains
+the poll countdown in skirmish and multiplayer as well as campaign
+games. The countdown participates in the network consistency check.
+
+**Confirmed.** 0x20904 registers buildings in 0x90620 and mobile actors
+in 0x90640. Bit 7 at actor offset +0x16 gates completed-type counters
+at 0x819c4 and callbacks at 0x81d34. 0x47a98 and 0x47cc5 subtract oil
+tankers (0x903e0), transports (0x90460) and flying scouts (0x902a0)
+from the mobile count. 0x47a98 also checks the connection state of a
+human slot. A side with only these support units can still appear in
+the results. In solo play 0x47c08 treats the local player separately.
+Unit training in 0x80336 and construction in 0x80376 defer the generic
+check. With no mobile actors the player needs at least 400 gold and
+a completed producer counted by 0x90540. This includes PUD types
+60–61, 72–75, 88–91 and 96–99.
+
+Reproduce `test_obj_human` with 600 zeroed actor records at the pointer
+in 0x910e0 and connected human status 1 at 0x8fc08 + 36 times the slot.
+Register actors with 0x20904, bypassing 0x20798 and 0x3ef00 during
+isolated counter setup. The eight `balance` cases vary gold, presence of
+a footman for the other side, unit training, construction and completion
+state. Use slots zero and one in both directions. For each of 93 types
+per owner fold the return from 0x47c08 with objective mask 0x100, then
+the owning slot's result from 0x47a98. Start each digest at 2166136261
+and multiply by 16777619 after XOR with each result, modulo 2^32.
+All eight digests agreed over 1,488 pairs of results.
+
+**Confirmed.** For the 52 handlers use the two dwords for each index
+from 0x8202c and 0x820fc as words at 0x802dc and 0x802de. Use the
+`campaigns` roster in `test_obj_human`, slot 1 for Human, 5 for Orc,
+10,000 gold per player, eight transfers and a uniform region. Link
+owners through 0x8fd70 and actor +0x60. Call 0x48d4c with the diplomacy
+and redraw calls 0x45124 and 0x4542c stubbed out. Supply the required
+arrivals in 0x802e2 for up to three objective calls, stopping on either
+result handler. This lets two-stage objectives arm before the verdict.
+For each opposing slot and each of the 93 types in ascending order
+fold 0 for pending, 1 for defeat or 2 for victory. Repeat with unfinished
+structures. All 104 digests agreed over 67,704 last-opponent cases.
+This isolates the effect of one opposing type with positive conditions
+met. Tactics, completing the positive goals and losing a hero require
+separate tests.
+
+Several earlier interpretations above need qualification.
+
+- 0x47d68 counts four farms including the initial farm and one barracks.
+  0x48d0c counts four completed platforms even if the shipyard is lost.
+  0x47da0 checks all other slots for refineries. 0x47ed4 checks opposing
+  transports, shipyards and platforms. An intact refinery can remain.
+- 0x47e18 checks a completed castle and elimination. 0x47e9c arms
+  elimination after a transfer. 0x47f8c checks for a surviving runestone,
+  its capture and the absence of an opposing castle or fortress.
+- 0x480b4 counts slot 6 buildings and the spellcaster counter 0x9030c.
+  0x4828c excludes transports from the fleet objective but includes
+  tankers. 0x4833c checks a daemon in slot 1. 0x48384 checks a rescued
+  mage and the survival of slots 6, 0 and 2. A prior arrival counts.
+- 0x48590 separately requires three living heroes and three eligible
+  arrivals. 0x486cc exempts slot 4 from the keep and castle check.
+  0x48858 checks slot 4 itself. Both switch permanently to the escort
+  handler and rearm early arrivals. 0x48ac0 accepts generic elimination
+  or less than 400 gold in every other slot, including eliminated slots.
+  0x48494 marks the neutral portal for transfer in the final Orc mission.
+
+**Confirmed.** On entry 209, 0x2bfd0 loads REGM as 16-bit cells via the
+pointer at 0x8ff8c. 0x2bc60 takes the region at marker 100's origin
+(65,21) for objective 10. Its word is 0x4001 on 521 cells. 0x48000
+checks the completed Orc shipyard and fortress with 0x1f7d4. Any cell
+of each footprint can intersect this region. The previous rectangular
+test missed the irregular shoreline. The engine retains a bit per map
+cell on maps with this marker and plane. In row-major order, 694 of
+8,836 shipyard origins and 754 of 8,649 fortress origins match. The
+digests in `test_campaign` are 886a2511 and b4269ebb. The comparison
+covers membership independent of construction and terrain legality.
+
+**Confirmed.** 0x2be30 marks rescue actors of both OWNR 6 and 7.
+0x44994 scans the ground occupancy plane in row order. The upper and
+left margins are two tiles if actor +0x14 has bit 1, one otherwise.
+0x44464 initializes that word from 0x8244c using the movement class.
+0x44af0 checks the hall bit before transferring the remaining slot.
+With a captive at (24,24), move one human footman over the 12 by 12
+square starting at (20,20). Stub 0x448d0 to record the selected owner.
+The four digests in `contacts` cover 576 positions. There were 9 hits
+for an archer, 36 for a hall and 16 each for a destroyer and a dragon.
+
+0x21888 reads exactly the four ground cells of the circle. An eligible
+unit has bit zero of +0x15 set and a human controller. 0x21940 increments
+the count, 0x21951 clears eligibility and 0x21981 sets the wait to 50.
+A hero adds 0x1000 when requested. Repeating the scan with no sound
+callback recorded one arrival on each inside position and none outside.
+The actor stays present. Human 10 requires four different arrivals. A
+save in `test_campaign --soak` keeps two peasants in the marker across
+a load, checks the legacy solid tiles, then brings the other two in.
+
+**Adaptations and unknowns.** The engine retains the existing early
+defeat when no Human 11 captive can be saved and the Khadgar-only final
+attack from the briefing. It uses stable IDs and saved arrival flags for
+escorts. Ground contact during continuous movement, the first phase of
+the circle's wait and exact transition time to the CD result scene still
+need live comparisons. The tests do not establish end-to-end equivalence
+for all 52 missions.
+
+## CD 2X 1.3 transport orders and production exits (2026-12-16)
+
+The same English and Russian LE binaries have SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+Use the relocated code and data at 0x10000 and 0x80000, the MAINDAT
+472 descriptors and the four map planes described above. For the
+following isolated qemu-i386 runs use a 64 by 64 map and fold packed
+coordinates x | (y << 16) with the word digest from the objective tests.
+
+**Confirmed.** When a transport receives a land destination, 0x43dac
+checks its transport flag and terrain, then calls 0x3085c. From open
+water, 0x30734 walks from the click back toward the ship using 0x2aa50
+and 0x2aaf0, the same integer line step used for projectiles. It keeps
+the last tile before entering water in the ship's region. If necessary
+0x1f918 searches around the click with mask 2, movement class 3, limit
+8 and the destination's REGM constraint. The engine now keeps the map's
+16-bit REGM plane instead of the earlier Orc 9 bit mask, so the mission,
+ship orders and landing checks share the original region numbers.
+
+For `test_transport` place PUD 28 at (32,32) with movement class 2
+and word 10 at +0x14. Set 0x8ffa0 cells to 1 for land, 2 for coast,
+64 for water, and give the land and coast region 0x4000, water zero.
+For an edge at 18, also test the stepped edge 18 + ((y / 4) & 3),
+each reflected and transposed. Write each land destination at +0x7c
+and read it back after 0x3085c. All eight digests agreed over 9,600
+inland clicks.
+
+**Confirmed.** The function at 0x43b50 wraps 0x1163c with predicate
+0x43a78. The search starts immediately west of the top-left cell and
+moves south, east, north and west, including an extra step on the last
+side. The limit applies to the width before each expansion. Air and
+sea anchors use even coordinates. 0x1a17d passes the producer's origin
+and footprint to 0x44274, which supplies limit 12 without a region
+constraint. 0x43c50 uses a 1 by 1 anchor at the ship, limit 6 and
+matching REGM. 0x21cd8 only unloads on terrain with bit 2 set.
+This supersedes the earlier description of the generic eight-direction
+production search and the adjacent-only unload ring.
+
+Start at (28,28) with EAX pointing at the packed origin, EDX the
+movement class, EBX the packed size and ECX the original position.
+Supply the two stack arguments above. After each successful search
+mark the anchor occupied (0x100 for surface, 0x200 for air) and repeat.
+Each complete sequence below matched the C test, including exhaustion.
+
+| Source | Class | Distinct anchors | Digest |
+| --- | ---: | ---: | --- |
+| Beached transport | 0 | 49 | da354f47 |
+| 4 by 4 hall | 0 | 129 | a1afc49a |
+| 3 by 3 barracks | 0 | 161 | c07e5629 |
+| 3 by 3 aviary | 1 | 32 | 0815b615 |
+| 3 by 3 shipyard | 2 | 32 | 0815b615 |
+
+**Confirmed.** 0x21a30 accepts offsets through two cells on both axes
+from the ship's anchor. Across a 9 by 9 square, 25 were accepted
+(digest c841b2c4). 0x43d54 accepts a ship with order 32 and fills the
+first free word in six slots at +0x68. Empty is 0xffff. 0x21cd8 visits
+them in reverse order. In the isolated run, leave occupancy registration
+at 0x20098 active and stub order changes and redraw at 0x44ff0, 0x4508c
+and 0x3ef00. Board actor numbers 4, 2, 6, 1, 3 and 5, unload 2 at
+(27,28) using 0x43c50, then board 7. The slots become 4, 7, 6, 1, 3,
+5. With land west of x = 28, order 29 places those actors at (26,30),
+(26,29), (26,28), (26,27), (27,27) and (27,29) respectively.
+The engine stores one-based passenger slots in the previous padding
+beside the escort byte. Zero falls back to list order for earlier saves.
+
+**Adaptations.** The embedded and SDL versions keep the larger hull
+clearance of open-rts. A beach cell under the hull anchors a landing.
+New ships need a clear block of water. Open-rts retains allied boarding
+and individual passenger orders. The AI previews the same exit as a
+player, releases partial groups and retries a blocked landing within its
+existing ferry deadline. These retries are an engine decision. Their
+timing has not been measured in a CD match.
+
+In the old ferry loop four units landed and two stayed aboard for
+4,000 simulation tics. The new `test_transport` exercises the full trip
+starting with six soldiers on land. It lands all six after 301 tics on
+a free beach and 997 tics when 27 units block the beach after departure.
+The third CD missions now finish on tic 46,232 on both sides through
+ordinary orders. The Russian, English and sanitizer soak logs matched.
+
+## CD 2X 1.3 workers, regions and island missions (2026-12-16)
+
+The English and Russian LE binaries have SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The isolated qemu-i386 runs use the same relocated objects, actor
+stride and MAINDAT 472 initialization as the transport checks. Each
+digest starts at 2166136261. XOR the next word, then multiply by
+16777619 modulo 2^32.
+
+**Confirmed.** 0x263e7 puts a worker inside a resource building at
+its anchor. 0x262b1 starts with this anchor as its destination. On a
+loaded trip 0x2630c looks for a store. On return 0x2636c can dispatch
+the previous resource order. The 25-tic outside delay at 0x26382
+follows the 150-tic inside wait. 0x26386 and 0x4362d both call
+0x441f8, which uses the next destination at +0x7c when calling 0x43b50.
+A tanker completing a platform goes to the resource order at 0x43608.
+The original can also eject a builder from a lost site at 0x441b4.
+
+In 0x1163c, the initial edge depends on the destination relative to
+the footprint. A destination strictly inside the horizontal span starts
+the search along the top or bottom. A destination on the left boundary
+or farther left starts it down or up the west side. The right edge is
+the mirror image. A destination below the building reverses the vertical
+direction. Reproduce `test_harvest` with origin (28,28), a 64 by 64 map
+and all combinations of destination x and y in {20,29,40}. Pass the
+actor in EAX and the footprint pointer at 0x98920 + 4 times PUD type
+in EDX. Keep 0x20098 enabled so it registers each exit, and stub the
+failure callback 0x43eec. Fold x | (y << 16) until exhaustion. All
+27 sequences match for mine, hall and shipyard, with 161, 129 and 32
+distinct positions per direction respectively.
+
+**Confirmed.** For orders 23 and 24, 0x2fde0 starts with one cell from
+0x8473c and adds one for a tanker. 0x2fda0 and 0x1cda4 clamp the target
+to the building footprint. Place the destination at (16,16) in +0x80
+and vary the actor's anchor over 10 through 27 on each axis. The eight
+`test_work_range` cases match all 2,592 sampled decisions by digest.
+There are 25 accepted positions for the mine and lumber mill, 36 for a
+hall, and 49 for an oil platform, shipyard or refinery. In open-rts the
+closest navigation node supplies the anchor for a fractional position.
+The old exact-point arrival test could strand a loaded tanker touching
+its shipyard after another ship pushed it aside.
+
+**Confirmed.** 0x30e64 chooses the receiving store. Workers use
+0x30d94 and require matching REGM words at the two origins. Tankers
+use 0x30cf4 and accept the water region at any cell of the depot.
+0x30aac compares 0x1f990 tile distances and replaces on equality.
+0x16a67 puts a new actor at the head of the owner list. The equivalent
+forward traversal keeps the first store when distances tie.
+
+For `test_depots`, link four stores in reverse creation order at
+0x8fd70 through +0x60. The anchors are (9,13), (37,42), (43,9) and
+(25,24). Mark the last one unfinished. Set the cargo flags at +0x6d
+to 0x80, 0x40 or 0x20 for gold, lumber or oil. Compare the chosen
+store index, zero for none, at all 4,096 positions, first in a single
+region and then with boundaries at x = 24 and y = 43. All six digests
+agreed over 24,576 decisions. Explicit drop-off orders still select the
+requested depot when reachable.
+
+**Confirmed.** 0x41194 stores the lumberjack's current region at
+0x9686e. A felled tree at 0x41065 or a removed rock at 0x414bb adopts
+that region. 0x40ec8 can also select the first adjacent land label in
+row order, falling back to 0x4000. 0x40dd0 merges other neighbouring
+land labels across the map. A 0xfffa cell invokes the 3 by 3 patch
+at 0x40d50. In `test_walls` the three 512-case sweeps of 0x40ec8
+produce 141ac931, 9cfe199e and 8dd80ed4 for water, rock and special
+coast neighbours. The probes include map edges and remote cells with
+the same label. The earlier immutable REGM assumption could leave
+workers standing in 0xfffe after cutting through a forest.
+
+**Engine behaviour.** An optional tagged REGM block preserves the
+changed regions alongside the map planes. Older saves rebuild cleared
+forest and rock cells from the saved terrain and the original PUD.
+The running region digest participates in lockstep. The larger navigation
+footprint of ships remains an adaptation. The CD's failure path for an
+entirely sealed exit is not reproduced for workers already in play.
+Open-rts keeps the worker at its previous position in that case.
+
+In entry 198 a builder approaching the foundry could oscillate at
+(13,25) beside an archer and a farm. In entry 199 a farm order
+exhibited the same problem on the approach past the hall. The new
+one-sided clearance check retained all 1,920 orders in the wall-lane
+test. The previous build lost 720. A second case involved two archers
+queued at (13,22). Protecting the next straight segment through the
+turn let both board the second transport.
+
+**Scope.** The worker and tanker AI call the same store routines at
+0x31c89 and 0x31d81. The CD gold and oil selectors at 0x30f74 and
+0x31388 also score a source by distance from the depot plus half of
+the source-to-worker distance. 0x310e0 calls the worker-centred tree
+search at 0x41354. The exact initial AI source assignment and task
+timing remain separate from the verified return-trip changes. The
+campaign checks in WAR2_PORTAL.md exercise complete fourth missions using normal
+player orders and the CD computer programs. They do not measure
+whole-game fidelity.
+
+## Production and campaign reference rules (2026-12-16)
+
+The [pinned Wargus and Stratagus sources](../REFERENCES.md#warcraft-ii-production-and-early-campaign-goals-2026-12-16)
+take precedence for the following rules. The CD measurements above
+remain useful when comparing older saves and replays.
+
+- A producer advances on its first tic and then every sixth tic. A unit,
+  upgrade or research costing N time units takes `1 + 6 * (N - 1)` tics.
+  At default prices this gives 265 for a worker, 355 for infantry and
+  1,195 for the keep. Worker-built foundations retain their CD clock.
+- Check current demand at admission and delivery. A paid order at full
+  progress can wait for food or a unit slot. Its remaining time stays
+  zero, so old save records need no new fields. The model retries on
+  each simulation tic, up to five tics sooner than Stratagus. A sealed
+  exit still uses the separate placement failure and refund path.
+  The AI includes the outstanding demand when planning farms.
+- The first and third Tides missions require the player's own faction's
+  buildings. The third mission checks that the shipyard still stands.
+  This deliberately differs from the platform count at CD 0x48d0c.
+
+In `test_match --supply`, both EARS.PUD players queue five workers with
+four spare places. The fifth waits while both players build a second
+farm. Each player finishes with six workers, two farms and exactly five
+training fees paid. The peers compare the consistency digest over all
+3,600 tics. `test_hud` compares the localized warning pixels after a
+new selection and checks that the warning clears on release.
+
+## Naval campaign rules compared with Wargus (2026-12-16)
+
+The DOS observations above apply to the English and Russian CD 2X LE
+executable with SHA-256
+`7507b42411a975c1ecf56949c82aa84210498202a404899d7dc8ecdc30be4a1e`.
+The following are deliberate choices for Open RTS based on the
+[pinned campaign and spell sources](../REFERENCES.md#warcraft-ii-naval-campaigns-and-spell-targets-2026-12-16).
+The earlier CD observations remain useful for comparison.
+
+- **Crestfall.** The CD's 0x47ed4 checks opposing transports, shipyards
+  and platforms. Wargus checks completed Orc transports, shipyards and
+  refineries owned by slot zero. The initial port has one transport,
+  four yards and three refineries. The objective text in the English
+  and Russian briefing and F10 menu follows this change. The Human 12
+  spell mask changes from `0x1000db` to `0x1003db`, enabling Polymorph
+  and Blizzard research at the mage tower.
+- **Lordaeron.** Wargus counts hostile players with any surviving
+  non-wall unit, including a tanker, transport or flying scout. On
+  both maps the player's last unit or building keeps the player in
+  the game. Network games retain the separate CD elimination rules.
+- **Healing and Exorcism.** A paladin spends six mana per missing HP
+  or four per undead HP on the selected unit. The CD's 40 HP limit
+  at 0x39336 and ring scan at 0x39388 do not apply. With 255 mana the
+  paladin heals 42 HP. Killing a three-HP target uses 12 mana and
+  leaves other nearby undead unharmed.
+- **Passengers.** Flame Shield costs 50 mana and spawns five effects
+  lasting 600 through 628 tics at seven-tic intervals. Each one follows
+  the transport while the subject is aboard, then follows the passenger
+  again. The carrier is excluded from that shield's damage. In a
+  96-tic test the adjacent ship loses 60 HP. Manual casts can stack.
+  An invisible demolition squad can board and land alive. Unholy Armor
+  kills a volatile target immediately. On an unprotected unit with 101 HP
+  the same spell leaves 51 HP and grants protection for 500 tics.
+- **Movement and targeting.** Haste and Slow each replace the opposing
+  effect for 1,000 tics. The 128-pixel transport route takes 126 tics
+  slowed and 64 at either normal speed or with Haste. Its movement
+  waits are already at the one-tic minimum. Unit spells follow the
+  target. Blizzard and Death and Decay use the selected cell even if a
+  ship moves away, with five fields of eleven delayed effects per volley.
+- **Navigation.** The CD boarding range and six-slot handoff still
+  apply. The local ship can now choose a berth connected to both
+  the passenger's land region and its own sea region. Lumber workers
+  retry from their current position after a failed route. Friendly
+  flyers reserve separate destinations and idle flyers separate on
+  the air layer. This still permits crossing paths in flight.
+
+Run `test_campaign data/WAR2 --fleet`, `test_obj_human --fleet`,
+`test_transport`, `test_naval`, `test_animation`, `test_ai`, `test_harvest`
+and `test_movement` with dummy SDL video and audio. The
+[campaign report](WAR2_PORTAL.md#two-naval-missions-with-spellcasters)
+separates the staged checks from two full games. Exact frame timing
+against a running Stratagus build and other strategies remain unverified.
+
+## Converging in the Orc 1 starting area (2026-12-18)
+
+**Confirmed in open-rts.** Load MAINDAT entry 193 (archive SHA-256
+`eef9189547acd7171367d0a9dd37fb3f3f246bdd19cb6ce085bef90dd20c0afb`).
+Select the three initial grunts and right-click (25,19), using zero-based
+cells. The second grunt was assigned (25,18), already occupied by the
+peon. In 19 tics its facing switched twelve times between west and
+northwest, including five immediate reversals. From the same opening,
+(27,16) exhausted eight replans and (25,15) still had a moving order
+after 630 tics. The isolated diagonal walk and CD travel times passed.
+
+**Engine adaptation.** The raw destinations from 0x3653c and 0x3668c
+remain intact. To resolve overlaps, prefer the closer approach among
+equidistant land slots and check idle occupancy before committing a
+route. The alternate clicks (25,17) and (26,18) can otherwise shift a
+different slot onto the peon. Keep AI ferry staging separate. Applying
+this preference to every ground order left a soldier behind in
+`test_transport`. The CD's tie-breaking rule remains unknown.
+
+With dummy SDL video and audio, run `test_campaign data/WAR2` for all
+five clicks. All 15 grunts arrive without an immediate facing reversal.
+`test_movement` checks the original formation digests, `test_animation`
+checks 102 travel times and `test_transport` lands all six troops on
+both the free and contested shore.
+
+**Correction for single orders.** Restrict idle-cell reassignment to
+formations. A solo Move retains its explicit destination even if a unit
+is there when the order arrives. Applying the same reassignment to solo
+orders changed the Lordaeron replay checksum to `6de11a88`. Restricting
+only that step restores `9144e64e` at tic 247835 and preserves the five
+Orc 1 checks. Run `test_movement` and the two local fleet recordings
+with `--demo-check` to verify the result.

@@ -234,7 +234,8 @@ static bool pull_lobby(void) {
     dr_skirmish_t shared = {.count = opt[6], .credits = (int)money};
     for (int i = 0; i < 8; ++i) {
         shared.slots[i] = (dr_slot_t){.type = seats[i].type, .side = seats[i].race, .team = seats[i].team};
-        snprintf(shared.slots[i].name, sizeof(shared.slots[i].name), "%s", names[i]);
+        const char *name = I_NetPlayerName(i);
+        snprintf(shared.slots[i].name, sizeof(shared.slots[i].name), "%s", name[0] ? name : names[i]);
         ready[i] = seats[i].ready;
     }
     setup = shared;
@@ -453,8 +454,10 @@ static void build_rows(void) {
             caption(type_keys[slot->type], type_names[slot->type]);
         int me = joined ? doomcom->consoleplayer : 0;
         if (i == me) type = playername;
-        else if ((joined || hosting) && slot->type == DR_SLOT_HUMAN)
-            type = i < I_NetPlayerCount() ? M_va("Player %d", i + 1) : caption(type_keys[0], type_names[0]);
+        else if ((joined || hosting) && slot->type == DR_SLOT_HUMAN) {
+            const char *name = I_NetPlayerName(i);
+            type = i >= I_NetPlayerCount() ? caption(type_keys[0], type_names[0]) : name[0] ? name : M_va("Player %d", i + 1);
+        }
         if (hosting || joined) {
             /* ChatRowLaunch: a lobby player's ready light. */
             menuitem_t *light = DR_Text((irect_t){0, y, 19, 13}, 0, "", NULL, NULL, NULL);
@@ -936,6 +939,10 @@ static void escape(menu_t *screen) {
 
 bool DR_MultiOpen(app_t *app, const char *data_root, bool ia) {
     drscreen.menu.app = app;
+    const char *name = G_PlayerName();
+    if (name[0]) {
+        snprintf(playername, sizeof(playername), "%.15s", name);
+    }
     static const char *const names[] = {"F16BLUE.PCX", "F14BLUE.PCX", "F14BLUEO.PCX", "F14BLUEG.PCX", "F12GOLD.PCX",
                                         "F12TEAM.PCX", "F12BLUEN.PCX", "F12BLUEO.PCX", "F12BLUEG.PCX"};
     static const char *const bitmaps[] = {"BUTTON.BMP", "LAUNCH.BMP", "DROP.BMP", "DROP2.BMP", "COLOUR.BMP",

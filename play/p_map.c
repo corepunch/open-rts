@@ -1,6 +1,9 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "p_nav.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 static uint32_t next_move_order_id(void) {
     if (++level.next_move_order_id == 0) ++level.next_move_order_id;
@@ -67,7 +70,13 @@ bool P_TryMove(mobj_t *unit, fixed3_t position) {
     if (!(unit->traits & MF_FLY) &&
         !map_circle_walkable(&level, P_MobjMoveClass(unit), to, P_MobjRadius(unit), &from)) return false;
     if (!(unit->traits & MF_FLY)) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        w2_scan_t scan;
+        W2_Nearby(&scan, to, P_MobjRadius(unit) + W2_MaxRadius(), 0, thinkercap.next);
+        for (thinker_t *th; (th = W2_Next(&scan));) {
+#else
         for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+#endif
             if (th->function != P_MobjThinker) continue;
             const mobj_t *other = (const mobj_t *)th;
             if (other == unit || other->remove || other->hp <= 0 || !P_HarvesterDocked(other)) continue;
@@ -139,37 +148,53 @@ static bool find_nearest_walkable_cell(const level_t *map, int cls, cell_t wante
     return true;
 }
 
-/* Walkable spot nearest `wanted`: the point itself, else the closest nav node
- * of the class within search_radius nodes. With units != NULL, spots inside another
- * member's reserved goal (same order) are rejected too. */
-static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *units, int unit_count,
-                                  int self_index, uint32_t order_id, fixed2_t wanted,
-                                  fixed_t unit_radius, int search_radius, fixed2_t *out) {
-    if (!out) return false;
-    if (map_circle_walkable(map, cls, wanted, unit_radius, NULL) &&
-        !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
+/* reject another member's reserved goal and, when moving a slot off an
+ * occupied cell, any other stationary unit in the same navigation layer. */
+static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *units, int unit_count, int self_index, uint32_t order_id, fixed2_t wanted, fixed_t unit_radius, int search_radius, const uint8_t *idle, fixed2_t *out) {
+    if (!out) {
+        return false;
+    }
+    if (!idle && map_circle_walkable(map, cls, wanted, unit_radius, NULL) && !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
         *out = wanted;
         return true;
     }
-    ivec2_t node = P_NavNodeAt(map, cls, wanted);
-    int64_t best_d2 = INT64_MAX;
-    bool found = false;
-    fixed2_t best = wanted;
+    ivec2_t  node    = P_NavNodeAt(map, cls, wanted);
+    int64_t  best_d2 = INT64_MAX;
+    bool     found   = false;
+    fixed2_t best    = wanted;
     for (int dy = -search_radius; dy <= search_radius; ++dy) {
         for (int dx = -search_radius; dx <= search_radius; ++dx) {
             fixed2_t at = P_NavNodePoint(map, cls, (ivec2_t){ node.x + dx, node.y + dy });
-            if (!map_circle_walkable(map, cls, at, unit_radius, NULL)) continue;
-            if (position_overlaps_reserved_goal(units, unit_count, self_index, at, unit_radius, order_id))
+            if (!map_circle_walkable(map, cls, at, unit_radius, NULL)) {
                 continue;
+            }
+            if (idle && idle[L_Index(map, fixed_floor_int(at.x), fixed_floor_int(at.y))]) {
+                continue;
+            }
+            if (position_overlaps_reserved_goal(units, unit_count, self_index, at, unit_radius, order_id)) {
+                continue;
+            }
             int64_t d2 = fixed2_distance_squared64(at, wanted);
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* when two free cells are equally close to the click, enter
+             * from the unit's own side instead of crossing the group. */
+            if (d2 == best_d2 && cls == 1 && units && units[self_index]->move_only) {
+                fixed2_t start = fixed3_xy(units[self_index]->core.position);
+                if (fixed2_distance_squared64(at, start) < fixed2_distance_squared64(best, start)) {
+                    best = at;
+                }
+            }
+#endif
             if (d2 < best_d2) {
                 best_d2 = d2;
-                best = at;
-                found = true;
+                best    = at;
+                found   = true;
             }
         }
     }
-    if (!found) return false;
+    if (!found) {
+        return false;
+    }
     *out = best;
     return true;
 }
@@ -186,6 +211,17 @@ enum { PLAN_BUDGET_EXPANSIONS = 40000, SHARE_MIN_GROUP = 3 };
 static uint64_t budget_base;
 static uint32_t budget_tic = UINT32_MAX;
 static uint32_t plan_sequence;
+
+#ifdef RTS_ROLLBACK
+uint32_t P_PlanSequence(void) {
+    return plan_sequence;
+}
+
+void     P_RestorePlanSequence(uint32_t sequence) {
+    plan_sequence = sequence;
+    budget_tic    = UINT32_MAX;
+}
+#endif
 
 void P_NavBeginTick(void) {
     budget_base = P_NavStats().expansions;
@@ -214,33 +250,36 @@ uint8_t *P_IdleBlockers(const level_t *map, const mobj_t *exclude, uint32_t orde
     return cells;
 }
 
-static void adopt_route(mobj_t *unit, const navpath_t *path) {
-    unit->movement.path = *path;
-    unit->movement.goal = path->goal;
-    unit->movement.stuck_tics = unit->movement.replans = 0;
-    unit->movement.plan_pending = false;
+static void set_route(mobj_t *unit, fixed2_t goal, const navpath_t *path)                      {
+    // a cell mover switching to shared navigation must release its old leg.
+    // ordinary replans keep the closest distances until the order is cleared.
+#ifdef MOBJ_GAME_CLEAR_MOVE
+    P_ClearMove(unit);
+#endif
+    unit->movement.path          = path ? *path : (navpath_t){0};
+    unit->movement.goal          = goal;
+    unit->movement.stuck_tics    = 0;
+    unit->movement.replans       = 0;
+    unit->movement.plan_pending  = !path;
     unit->movement.order_arrived = false;
-    unit->core.momentum = fixed3_zero();
+    unit->core.momentum          = fixed3_zero();
+    if (!path) {
+        unit->movement.plan_seq = ++plan_sequence;
+    }
 }
 
-static void defer_route(mobj_t *unit, fixed2_t goal) {
-    unit->movement.path = (navpath_t){0};
-    unit->movement.goal = goal;
-    unit->movement.stuck_tics = unit->movement.replans = 0;
-    unit->movement.plan_pending = true;
-    unit->movement.plan_seq = ++plan_sequence;
-    unit->movement.order_arrived = false;
-    unit->core.momentum = fixed3_zero();
-}
-
-/* Plan now if the tic's budget allows, otherwise queue. False: no route exists. */
+// queue the request once this tic's planning budget is exhausted
 static bool assign_route(const level_t *map, mobj_t *unit, fixed2_t goal, const uint8_t *soft) {
-    if (over_budget()) { defer_route(unit, goal); return true; }
+    if (over_budget()) {
+        set_route(unit, goal, NULL);
+        return true;
+    }
     navpath_t path;
-    fixed2_t position = fixed3_xy(unit->core.position);
-    if (!P_NavPlan(map, P_MobjMoveClass(unit), P_MobjRadius(unit), position, goal, soft, &path))
+    fixed2_t  position = fixed3_xy(unit->core.position);
+    if (!P_NavPlan(map, P_MobjMoveClass(unit), P_MobjRadius(unit), position, goal, soft, &path)) {
         return false;
-    adopt_route(unit, &path);
+    }
+    set_route(unit, path.goal, &path);
     return true;
 }
 
@@ -263,8 +302,12 @@ void P_NavRunPlans(const level_t *map) {
                                  fixed3_xy(next->core.position),
                                  next->movement.goal, soft, &path);
         free(soft);
-        if (planned) adopt_route(next, &path);
-        else { P_ClearMove(next); next->movement.order_id = 0; }
+        if (planned) {
+            set_route(next, path.goal, &path);
+        } else {
+            P_ClearMove(next);
+            next->movement.order_id = 0;
+        }
     }
 }
 
@@ -287,13 +330,32 @@ static bool share_route(const level_t *map, const mobj_t *leader, mobj_t *unit, 
         else if (path.count < NAV_MAX_WAYPOINTS) path.points[path.count++] = slot;
         else return false;
     } else path.goal = unit->movement.goal;
-    adopt_route(unit, &path);
-    unit->movement.goal = slot;
+    set_route(unit, slot, &path);
     return true;
 }
 
-void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
-                   fixed2_t goal_position) {
+void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count, fixed2_t goal_position) {
+    P_MoveUnitsToSlots(map, units, unit_count, goal_position, NULL);
+}
+
+void P_MoveUnitsToSlots(const level_t *map, mobj_t *const *units, int unit_count, fixed2_t goal_position, const fixed2_t *destinations) {
+    // modules with cell occupancy resolve congestion as the order advances
+    if (gameinfo && gameinfo->cell_route && map->native_data) {
+        uint32_t order = next_move_order_id();
+        for (int i = 0; i < unit_count; ++i) {
+            mobj_t *unit = units[i];
+            if (unit->hp <= 0 || !(unit->traits & MF_MOBILE)) {
+                continue;
+            }
+            unit->harvest.target   = -1;
+            unit->harvest.timer_ms = 0;
+            unit->harvest.phase    = HARVEST_PHASE_NONE;
+            if (gameinfo->cell_route(map, unit, destinations ? destinations[i] : goal_position)) {
+                unit->movement.order_id = order;
+            }
+        }
+        return;
+    }
     int selected_count = 0;
     for (int i = 0; i < unit_count; ++i) {
         if (units[i]->hp <= 0 || (units[i]->traits & MF_MOBILE) == 0) continue;
@@ -301,7 +363,7 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
             units[i]->harvest.target = -1;
             units[i]->harvest.timer_ms = 0;
             units[i]->harvest.phase = 0;
-            P_MoveUnitTo(map, units[i], goal_position);
+            P_MoveUnitTo(map, units[i], destinations ? destinations[i] : goal_position);
             continue;
         }
         selected_count++;
@@ -315,7 +377,9 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
             lead_class = P_MobjMoveClass(units[i]);
             break;
         }
-    if (!find_nearest_walkable_cell(map, lead_class, goal, 8, &goal)) return;
+    if (!destinations && !find_nearest_walkable_cell(map, lead_class, goal, 8, &goal)) {
+        return;
+    }
 
     int formation_columns = selected_count < 3 ? selected_count : 3;
     int formation_rows = (selected_count + formation_columns - 1) / formation_columns;
@@ -333,22 +397,29 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
         unit->harvest.target = -1;
         unit->harvest.timer_ms = 0;
         unit->harvest.phase = 0;
-        int cls = P_MobjMoveClass(unit);
-        int row = selected_index / formation_columns;
-        int row_start = row * formation_columns;
-        int row_count = selected_count - row_start;
-        if (row_count > formation_columns) row_count = formation_columns;
-        int col = selected_index - row_start;
-        fixed_t spacing = fixed_mul32(P_MobjRadius(unit), FIXED_LIT(2.1));
-        fixed_t offset_x = fixed_mul32((2 * col - (row_count - 1)) * (FIXED_ONE / 2), spacing);
-        fixed_t offset_y = fixed_mul32((2 * row - (formation_rows - 1)) * (FIXED_ONE / 2), spacing);
-        fixed2_t slot = fixed2_add(goal_position, (fixed2_t){ offset_x, offset_y });
+        int      cls  = P_MobjMoveClass(unit);
+        fixed2_t slot = goal_position;
+        if (destinations) {
+            slot = destinations[i];
+        } else {
+            int row       = selected_index / formation_columns;
+            int row_start = row * formation_columns;
+            int row_count = selected_count - row_start;
+            if (row_count > formation_columns) {
+                row_count = formation_columns;
+            }
+            int     col      = selected_index - row_start;
+            fixed_t spacing  = fixed_mul32(P_MobjRadius(unit), FIXED_LIT(2.1));
+            fixed_t offset_x = fixed_mul32((2 * col - (row_count - 1)) * (FIXED_ONE / 2), spacing);
+            fixed_t offset_y = fixed_mul32((2 * row - (formation_rows - 1)) * (FIXED_ONE / 2), spacing);
+            slot = fixed2_add(goal_position, (fixed2_t){offset_x, offset_y});
+        }
         if (!P_CheckPosition(map, unit, slot) ||
             position_overlaps_reserved_goal(units, unit_count, i, slot, P_MobjRadius(unit), order_id)) {
-            fixed2_t adjusted = P_NavNodePoint(map, cls, P_NavNodeAt(map, cls, fixed2_cell_center(goal)));
-            if (!find_nearest_position(map, cls, units, unit_count, i, order_id, adjusted,
-                                       P_MobjRadius(unit), 8, &adjusted))
-                find_nearest_position(map, cls, NULL, 0, -1, 0, adjusted, P_MobjRadius(unit), 8, &adjusted);
+            fixed2_t adjusted = P_NavNodePoint(map, cls, P_NavNodeAt(map, cls, destinations ? slot : fixed2_cell_center(goal)));
+            if (!find_nearest_position(map, cls, units, unit_count, i, order_id, adjusted, P_MobjRadius(unit), 8, NULL, &adjusted)) {
+                find_nearest_position(map, cls, NULL, 0, -1, 0, adjusted, P_MobjRadius(unit), 8, NULL, &adjusted);
+            }
             slot = adjusted;
         }
         slots[i] = slot;
@@ -370,6 +441,16 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
         for (int i = 0; i < unit_count; ++i) {
             if (!ground[i] || (pass == 0) != (i == leader)) continue;
             mobj_t *unit = units[i];
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* an idle unit outside the formation can occupy a translated
+             * slot. Keep its neighbours clear of the other reserved goals. */
+            if (selected_count > 1 && destinations && soft && unit->move_only && P_MobjMoveClass(unit) == 1) {
+                ivec2_t cell = fixed2_cell(slots[i]);
+                if (L_Contains(map, cell.x, cell.y) && soft[L_Index(map, cell.x, cell.y)] && find_nearest_position(map, 1, units, unit_count, i, order_id, slots[i], P_MobjRadius(unit), 8, soft, &slots[i])) {
+                    unit->movement.goal = slots[i];
+                }
+            }
+#endif
             fixed2_t position = fixed3_xy(unit->core.position);
             if (fixed2_distance_squared64(slots[i], position) <= FIXED_LIT_64(0.05 * 0.05)) {
                 unit->movement.goal = slots[i];
@@ -378,9 +459,9 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
                 continue;
             }
             bool done = false;
-            if (pass == 1 && leader_planned && selected_count >= SHARE_MIN_GROUP &&
-                !units[leader]->movement.plan_pending)
+            if (!destinations && pass == 1 && leader_planned && selected_count >= SHARE_MIN_GROUP && !units[leader]->movement.plan_pending) {
                 done = share_route(map, units[leader], unit, slots[i]);
+            }
             if (!done) done = assign_route(map, unit, slots[i], soft);
             if (!done) { P_ClearMove(unit); unit->movement.order_id = 0; }
             else if (pass == 0) leader_planned = unit->movement.path.count > 0;
@@ -390,8 +471,18 @@ void P_MoveUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
 
 bool P_MoveUnitTo(const level_t *map, mobj_t *unit, fixed2_t goal_position) {
     if (!map || !unit || unit->hp <= 0 || (unit->traits & MF_MOBILE) == 0) return false;
+    if (gameinfo && gameinfo->cell_route && map->native_data) {
+        bool accepted = gameinfo->cell_route(map, unit, goal_position);
+        if (accepted && (unit->traits & MF_FLY)) {
+            unit->movement.order_id = next_move_order_id();
+        }
+        return accepted;
+    }
     unit->core.momentum = fixed3_zero();
     if (unit->traits & MF_FLY) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        goal_position = W2_FlightGoal(unit, goal_position);
+#endif
         unit->movement.goal = goal_position;
         P_ClearMove(unit);
         unit->movement.order_id = next_move_order_id();
@@ -458,6 +549,10 @@ bool P_HarvestUnitsAt(const level_t *map, mobj_t *const *units, int unit_count,
             continue;
         }
         if (!P_VentOpenTo(map, vent, unit)) continue;
+        if (unit->harvest.phase == HARVEST_PHASE_TURNING && unit->harvest.timer_ms > 0 && unit->harvest.target == vent_index) {
+            issued = true;
+            continue;
+        }
         if (!(unit->traits & MF_FLY)) {
             /* The planner falls back to the nearest reachable spot, which must
              * still be at the vent: a walled-off vent is not harvestable. */

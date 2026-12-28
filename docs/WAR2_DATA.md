@@ -147,9 +147,10 @@ checks a tree felled after the save; `test_walls.c` checks walls and rocks.
 spawned actor id is `type + 1` because `P_InitMobj` rejects type 0. Starts
 (types 94 and 95) and walls (103 and 104) are not spawned as units. `ALAMO` therefore
 spawns 64 of 71 records. Placement is the footprint center. Structures mark
-that footprint solid. Gold-mine reserves use `data * 2500`, checked against
-the PUD records and Wargus's PUD reader. Oil patches retain their PUD data;
-oil extraction is not implemented.
+that footprint solid. Gold mines, oil patches and platforms use the low
+byte of `data` in lots of 2,500. Zero selects 120 lots (CD 0x2be72).
+On computer-controlled fighters a nonzero byte reserves the unit for
+local defence (0x2be9c).
 
 `ALAMO` resources for the first two slots: gold 3000/3000, lumber 1000/1400,
 oil 1000/2000. Single player shows the `OWNR` 5 slot. On `ALAMO` that is
@@ -169,14 +170,13 @@ points/priority/annoyance, level, decay, transport capacity, movement domain,
 target/storage/resource-provider masks, income, gathering, capabilities,
 projectiles and spells. Native GRP numbers remain in this same definition.
 
-Values follow the pinned Wargus unit definitions with the documented
-Blizzard overrides. No Lua is loaded at runtime. Actor projections, HUD,
-production, depot selection, gathering capacity/waits and income read this
-table. Training time uses reference `Costs.time` in seconds, replacing the
-previous gold-dependent duration. The engine's current speed/sight/zero-HP
-projections do not alter the authored values. This imports base definitions,
-not a complete simulation of combat, spells, repair, transport or oil.
-See the full catalog audit in [the findings](WAR2_EXE_FINDINGS.md).
+The Wargus definitions provide fallbacks. MAINDAT 472 and 1 supply the
+CD unit and upgrade defaults. Map overrides take precedence. No Lua is
+loaded at runtime. MAINDAT 278 supplies the actor programs. Their pixel
+steps determine movement, including load and speed effects. Training,
+upgrades and research take `13 + 10 * cost` simulation tics from acceptance.
+The [timing comparisons](WAR2_EXE_FINDINGS.md#cd-2x-13-clocks-actor-programs-and-missiles-2026-12-16)
+cover the executable, archive fingerprints and remaining differences.
 
 **GRP.** Header is `u16` count, max width, max height, then per frame at
 `6 + i * 8`: `u8` x offset, y offset, width, height, and `u32` offset. The
@@ -185,6 +185,9 @@ high bit of the offset clears and the width grows by 256. Row zero is
 `& 0x80` skips `n = control & 0x7F` pixels; `& 0x40` repeats the next byte
 `n = control & 0x3F` times; otherwise it copies `n` bytes. `n == 0` fails the
 sprite. Forest footman is entry 45: 60 frames, 72×72, eight rotations.
+
+The [expansion UDTA](WAR2_PORTAL.md#deathwing-graphics) binds Deathwing
+(`fire-breeze`, PUD type 35) to resource 1036, MAINDAT entry 36.
 
 A mobile GRP whose frame count is a positive multiple of 5 is directional.
 Five authored facings fill eight slots, counter-clockwise from north:
@@ -320,31 +323,30 @@ Mega index 0 is a real tile (the fog tile), not a missing graphic.
 
 ## Presentation
 
-These are engine choices, not traced `WAR2.EXE` behavior.
+See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and tests.
 
-- Construction follows Wargus `constructions.lua` and the Stratagus build
-  order: the worker walks to a free cell beside the footprint, pays the
-  `mobjinfo[]` price on arrival, and steps inside (hidden, unselectable,
-  not a target). The site shows MAINDAT entry 252 (land construction site,
-  64x64) frame 0 to 25%, frame 1 to 50%, then the type's own second GRP
-  frame. Hit points rise from one to full over `costs.time` seconds, with
-  the retail `% Complete` panel and a Cancel button that refunds the whole
+- The worker walks to a free cell beside the footprint, pays the price
+  on arrival and steps inside. The site starts at a tenth of full HP
+  capped at 40 and gains HP every twelve tics. The larger of time and
+  health progress selects frame 0 or 1 of MAINDAT 252 and then the
+  building's own second GRP frame at thresholds 64 and 128 of 255.
+  The `% Complete` panel shows the progress. Cancel refunds the whole
   price and lets the builder out. The cursor cell is the footprint's
   top-left. Footprints need plain land with nothing standing on them; shore
   buildings need water beside them; halls keep three clear cells from a
   gold mine (Wargus `BuildingRules` distance). Walls show their icon and are
-  not built. Oil platforms, hall upgrades and map furniture are not placed.
+  unavailable for construction. Tankers place oil platforms on oil
+  patches. Hall and tower upgrades transform the existing building.
 - A destroyed structure leaves the era's destroyed-site sheet (MAINDAT 121
   forest, 163 winter, 191 wasteland; 189/190/188 for one-cell footprints;
   frames 2 and 3 over water) for two frames of 200 tics, as Wargus
   `animations-destroyed-place`, while the ground clears at once.
-- The computer player is the shared engine AI with a Warcraft interface:
-  computer and player PUD slots other than the console player's, a goal
-  ladder after Wargus `ai/land_attack.lua` (workers, farms, barracks,
-  soldiers, mill, smithy, first research, tower, keep, stables, knights),
-  sites found by spiral search around the hall with a free ring of cells,
-  and workers sent gold-first with every third on lumber to the deposit
-  nearest their depot. Workers never join defense rallies or attack waves.
+- AIPL selects a computer program from MAINDAT 277. Its timers, worker
+  and army quotas, build order and calls for waves drive the shared engine.
+  Sites require an open ring of cells. Builders reserve room on the way.
+  The computer adjusts lumber assignments between trips and assigns
+  repairs below three quarters of maximum HP. The Wargus-derived plans
+  remain available for missing programs or custom factions.
 - The computer can aim Fireball and Death Coil without a nearby armed
   opponent. In pinned [Wargus](../REFERENCES.md#blizzard-completeness-recheck-2026-10-11)
   `scripts/spells.lua`, Fireball uses `SpellBlizzard` and Death Coil uses
@@ -360,45 +362,47 @@ These are engine choices, not traced `WAR2.EXE` behavior.
   Whirlwind over Death Coil. These policies have no retail timing claim.
   `tests/warcraft-2/test_ai.c` exercises the score threshold, allied
   penalty, initial blast, organic target choice and competing spells.
-- Patrol, stand ground, and repair set a status line and do not issue an
-  order. Save, load, and options are not stored.
+- Right-click orders are resolved per selected actor. A worker can take
+  cargo to a chosen depot or repair a damaged building. Land units board
+  their own transports and follow other friendly units. A compact group
+  keeps its offsets independently on each axis. A patrol takes each unit's
+  own starting cell as its return point.
+- Idle human fighters and units standing ground search within attack
+  range. Patrols and computer units can react farther away. Nearby idle
+  defenders respond to attacks on a friendly unit or building. Surface
+  ships turn broadside when firing. Explicit ground fire from siege
+  units and capital ships repeats until replaced. Attacking a wall by
+  right-click ends when the wall falls. See the [CD order comparisons](WAR2_EXE_FINDINGS.md#cd-2x-13-movement-orders-and-defence-2026-12-16).
+- A worker spends one gold and one lumber every second repair stroke
+  on the target. Save data includes campaign progress, cooldowns,
+  active projectile steps and computer program state.
 - The advanced build page is shown only when the player owns a lumber mill
   (PUD 76 or 77) or a keep, stronghold, castle, or fortress (PUD 88–91).
-- Training spends gold and lumber atomically when its tic command executes.
+- Training pays for all three resources together after reserving food.
   Building placement and cancellation are tic commands too (`TC_CONSTRUCT`),
-  so they replay in lock step. Costs follow the authored `mobjinfo[]` catalog.
-- Sight uses the Stratagus simple-radial circle: a cell at `(dx, dy)` is
-  seen when `dx² + dy² < (radius + 1)²` (`ProceedSimpleRadial` in
-  `reference/stratagus/src/map/fov.cpp`). The Dark Colony ray table stops
-  at `radius²` and keeps only `(0, ±radius)` and `(±radius, 0)` on the
-  axes. Each of those cells has every shroud corner hidden, so
-  `TiledFogTable[15]` selects megatile 0, the empty mask, and the cell
-  stays fully lit: a square in the black or in the explored stipple, and
-  a one-cell cap on the circle. Forests still do not block sight.
+  so they replay in lock step. A custom UDTA or UGRD takes precedence over
+  the corresponding default table in MAINDAT.
+- Units and buildings reveal a mask centred on their position. For radii
+  1 through 9 the CD uses squares with clipped corners. An unfinished
+  structure uses radius 3. Scouting selects radius 9. Longbow and Light
+  Axes extend attack range only. Holy Vision retains the larger radial mask.
 - Harvest uses ordinary mobj thinkers, native axe/carrier graphics, finite
   deposits, owned reachable depots, repeated trips and a Return Goods command.
-  Lumber progress is private to each worker and finishes on chop 51, as
-  documented by Blizzard. Delay values are reference-derived, not EXE-traced.
+  Lumber progress is private to each worker and finishes on chop 51.
+  Deposits and player stocks change on entry. Workers and tankers wait
+  150 tics inside and 25 outside before resuming the route.
 
 ## Unknown
 
-- How `WAR2.EXE` converts a unit's speed byte into movement per tick. The
-  engine divides the Wargus speed by 8 (`W2_SPEED_DIVISOR`), so a footman
-  (speed 10) walks at 1.25 cells per second. Walk states last 4 tics
-  (`W2_WALK_TICS`). Both are presentation choices.
-- Deathwing (archive name fire-breeze, PUD type 35) has GRP entries `{0,0,0,0}`. No graphic is
-  borrowed.
+- Exact crowd queues, turns around moving blockers and naval routing.
 - Whether retail draws a damage frame. Frame 0 is the intact picture and
   frame 1 the half-built one (Wargus `main` frame 1 at 50%); every
   buildable structure's GRP holds exactly those two.
-- Retail attack recovery and sight blocking. This slice sets no `MF_ATTACK`.
-  Sight of 0 becomes 1, then sight is clamped to 10, so the oil patch and
-  circle of power are visible. On `ALAMO` the camera starts on the human.
-- Retail oil extraction and exact bonus/depletion accounting.
+- Bouncing projectiles, persistent spell areas, fog rendering and terrain occlusion.
+- Exact bonus and depletion behaviour with multiple simultaneous arrivals.
 - Exact minimap rendering, command visual states and complete HUD pixel fidelity.
-- Retail patrol, stand ground, repair, and wall placement. Retail
-  construction timing is taken from the Wargus `time` cost in seconds; the
-  builder's entry and exit positions are engine choices.
+- Exact patrol transitions, construction assistance and wall placement.
+  The builder's entry and exit positions remain engine choices.
 - Whether expansion swamp entries 438–441 differ from wasteland. This file
   does not contain them.
 

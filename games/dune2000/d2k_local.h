@@ -24,6 +24,8 @@ enum {
 bool D2K_ReadAsset(const char *root, const char *name, blob_t *out);
 bool D2K_LoadPalette(const char *root, uint32_t palette[256]);
 bool D2K_ResolvePath(char *path, bool directory);
+extern const soundinfo_t d2k_soundinfo;
+void D2K_MusicStart(const char *root, const level_t *map);
 int D2K_CampaignSide(const char *path);
 bool D2K_LoadThings(const char *root, level_t *map, const uint8_t *cells);
 

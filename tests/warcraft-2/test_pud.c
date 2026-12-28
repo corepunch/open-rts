@@ -66,6 +66,13 @@ static int test_alamo(void) {
     }
     RTS_CHECK(grass && trees && memcmp(grass, trees, 32u * 32u) != 0, "alamo", "tile art");
 
+    w2_pud_t *map = level.native_data;
+    int       probe = 0;
+    while (probe < map->unit_count && map->units[probe].type != 92) {
+        ++probe;
+    }
+    RTS_CHECK(probe < map->unit_count, "alamo", "mine record");
+    map->units[probe].data = 256;
     int spawned = P_LoadThings(NULL);
     fprintf(stderr, "alamo spawned=%d thinkers=%d\n", spawned, count_units());
     RTS_CHECK(spawned == 64 && count_units() == 64, "alamo", "spawn count");
@@ -78,7 +85,7 @@ static int test_alamo(void) {
         for (int v = 0; v < level.resource_vent_count; ++v) {
             const resourcevent_t *vent = &level.resource_vents[v];
             if (!vent->source_id || !ivec2_equal(vent->cell, (ivec2_t){rec->x, rec->y})) continue;
-            RTS_CHECK(vent->amount == rec->data * 2500, "alamo", "PUD mine reserves");
+            RTS_CHECK(vent->active && vent->amount == (i == probe ? 300000 : rec->data * 2500), "alamo", "PUD mine reserves");
             found = true;
         }
         RTS_CHECK(found, "alamo", "mine source");
@@ -118,9 +125,13 @@ static int test_alamo(void) {
     fprintf(stderr, "alamo visible human units=%d\n", visible_own);
     RTS_CHECK(visible_own > 1, "alamo", "human units in sight");
 
-    mobjlist_t list = P_ListMobjs();
-    spritecache_t cache = { 0 };
-    bool sprites_ok = R_InitSprites("data/WAR2", &level, list.items, list.count, &cache);
+    mobjlist_t            list       = P_ListMobjs();
+    spritecache_t         cache      = {0};
+    bool                  sprites_ok = R_InitSprites("data/WAR2", &level, list.items, list.count, &cache);
+    const spritesheet_t **bound      = cache.sprites;
+    RTS_CHECK(sprites_ok && R_InitSprites("no-archive-here", &level, list.items, list.count, &cache) && cache.sprites == bound, "alamo", "repeated types reuse the bound sheets without reading the archive");
+    const cachedsprite_t *corpse = R_CacheFind(&cache, "corpse");
+    RTS_CHECK(corpse && corpse->sprite.numlumps == 35 && corpse->sprite.spritedef.numframes == 7, "alamo", "CD corpse rows");
     fprintf(stderr, "alamo sprites ok=%d cache=%d\n", sprites_ok, cache.count);
     cachedsprite_t *grunt = R_CacheFind(&cache, "grunt");
     RTS_CHECK(grunt && grunt->sprite.spritedef.numframes >= 5 &&
@@ -140,6 +151,10 @@ static int test_alamo(void) {
                   carrier->sprite.spritedef.spriteframes[0].rotations == 8, "alamo", "native carrier frames");
     }
     RTS_CHECK(tileset.tile_lookup[W2_TILE_LOOKUP] == 126, "alamo", "native removed-tree tile");
+
+    mobj_t  dragon   = {.type_id = MT_DRAGON};
+    mobj_t *newcomer = &dragon;
+    RTS_CHECK(!cache.sprites[MT_DRAGON - 1] && R_InitSprites("data/WAR2", &level, &newcomer, 1, &cache) && cache.sprites[MT_DRAGON - 1], "alamo", "a new unit type still loads its sheet");
 
     P_FreeMobjList(&list);
     R_FreeSpriteCache(&cache);
@@ -220,11 +235,11 @@ static int test_ui_art(void) {
     RTS_CHECK(sheet_wh(&hud.resource, 0, 448, 16) &&
               sheet_wh(&hud.status, 0, 448, 16), "ui", "bars");
     RTS_CHECK(sheet_wh(&hud.filler, 0, 16, 480), "ui", "filler");
-    RTS_CHECK(hud.icons.numlumps == 186, "ui", "icons");
+    RTS_CHECK(hud.icons.numlumps == (menu.expansion ? 196 : 186), "ui", "icons");
     RTS_CHECK(hud.font.glyph_index[(unsigned)'0'] >= 0, "ui", "hud font");
     w2_free_hud_art(&hud);
     RTS_CHECK(w2_load_hud_art("data/WAR2", 0, true, &hud), "ui", "orc hud");
-    RTS_CHECK(sheet_wh(&hud.menu_button, 0, 176, 24) && hud.icons.numlumps == 186,
+    RTS_CHECK(sheet_wh(&hud.menu_button, 0, 176, 24) && hud.icons.numlumps == (menu.expansion ? 196 : 186),
               "ui", "orc chrome");
 
     w2_free_menu_art(&menu);

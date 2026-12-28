@@ -55,8 +55,10 @@ static int test_pud_file(void) {
     put32(copy + file.size + 4, 256);
     everything_allowed(copy + file.size + 8);
     put32(copy + file.size + 8 + (0 * 16 + 1) * 4, ~(1u << 2));
-    const char *path = "/private/tmp/open-rts-w2-allow.pud";
-    FILE *out = fopen(path, "wb");
+    char  path[] = "/tmp/open-rts-w2-allow-XXXXXX";
+    int   fd     = mkstemp(path);
+    CHECK(fd >= 0);
+    FILE *out = fdopen(fd, "wb");
     CHECK(out && fwrite(copy, 1, file.size + 8 + 256, out) == file.size + 8 + 256 && fclose(out) == 0);
     free(copy);
     W_FreeFile(&file);
@@ -77,9 +79,45 @@ static int test_pud_file(void) {
     return 0;
 }
 
+static int campaign_allow(void) {
+    static const struct {
+        int  number;
+        bool orc;
+        int  product;
+        int  type;
+        bool banned;
+    } cases[] = {
+        { 4, false, RTS_PRODUCT_BUILDING, MT_HUMAN_CANNON_TOWER,       true },
+        { 4, true,  RTS_PRODUCT_BUILDING, MT_ORC_GUARD_TOWER,          false},
+        { 6, true,  RTS_PRODUCT_UNIT,     MT_OGRE,                     false},
+        { 7, true,  RTS_PRODUCT_UPGRADE,  W2_UPGRADE_ORC_SHIP_ARMOR2, false},
+        {12, true,  RTS_PRODUCT_UPGRADE,  W2_UPGRADE_UNHOLY_ARMOR,    false},
+        {15, false, RTS_PRODUCT_UPGRADE,  W2_UPGRADE_ARROW2,          false},
+        {15, false, RTS_PRODUCT_UPGRADE,  W2_UPGRADE_SWORD1,          true },
+        {16, false, RTS_PRODUCT_BUILDING, MT_HUMAN_SHIPYARD,           true },
+        {19, false, RTS_PRODUCT_UNIT,     MT_GRYPHON_RIDER,            true },
+        {19, true,  RTS_PRODUCT_BUILDING, MT_DRAGON_ROOST,             true },
+        {20, true,  RTS_PRODUCT_BUILDING, MT_DRAGON_ROOST,             false},
+        {21, false, RTS_PRODUCT_BUILDING, MT_KEEP,                     true },
+        {21, false, RTS_PRODUCT_BUILDING, MT_MAGE_TOWER,               false}
+    };
+    w2_mission_t *mission = level.mission;
+    CHECK(mission);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        mission->campaign = (w2_campaign_t){cases[i].number, cases[i].orc};
+        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, cases[i].product, cases[i].type);
+        CHECK(product && W2_Banned(consoleplayer, product) == cases[i].banned);
+        mobj_t paladin = {.type_id = MT_PALADIN, .hp = 1};
+        CHECK(W2_CanCast(&paladin, W2_SPELL_VISION) == (cases[i].number != 21 || cases[i].orc));
+    }
+    P_FreeLevel(&level);
+    return 0;
+}
+
 int main(void) {
     RTS_RUN(test_decode());
     RTS_RUN(test_pud_file());
+    RTS_RUN(campaign_allow());
     puts("PASS: PUD ALOW bans units and research per player, hashes into the patch and lifts on the next load");
     return 0;
 }

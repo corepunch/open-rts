@@ -33,6 +33,40 @@ static void put_wall(int x, int y, uint16_t tile) {
 
 static fixed3_t at(int x, int y) { return fixed3_from_fixed2(fixed2_cell_center((ivec2_t){x, y}), 0); }
 
+static int test_build(void) {
+    for (int race = 0; race < 2; ++race) {
+        fixture();
+        w2_walls_init(&level);
+        int     type    = MT_HUMAN_WALL + race;
+        mobj_t *builder = P_SpawnMobj(at(3, 5), MT_PEASANT + race);
+        CHECK(builder);
+        builder->owner = builder->team = 0;
+        builder->allegiance = ALLEGIANCE_PLAYER;
+        level.player_resources[0][0] = 60;
+        level.player_resources[0][1] = 30;
+        CHECK(!W2_Buildable(type));
+        netgame = true;
+        CHECK(W2_Buildable(type));
+        CHECK(!W2_SiteAllowed(0, builder->type_id, MT_ORC_WALL - race));
+        for (int x = 3; x <= 5; ++x) {
+            ivec2_t cell = {x, 4};
+            CHECK(W2_ConstructOrder(builder, type, cell));
+            for (int t = 0; t < 900 && !W2_WallAt(cell); ++t) {
+                P_Ticker();
+            }
+            CHECK(W2_WallRace(cell) == race + 1 && W2_WallHp(cell) == 40);
+            CHECK(!builder->w2.site && (builder->traits & MF_MOBILE));
+            CHECK(!W2_CanPlace(type, cell, builder));
+        }
+        CHECK(!level.player_resources[0][0] && !level.player_resources[0][1]);
+        CHECK(level.tile_ids[idx(4, 4)] == (race ? 0x990 : 0x890));
+        W2_HitWall((ivec2_t){4, 4}, 40);
+        CHECK(!level.blocked[idx(4, 4)] && level.tile_ids[idx(3, 4)] == (race ? 0xa0 : 0x90));
+        netgame = false;
+    }
+    return 0;
+}
+
 static int test_classify(void) {
     CHECK(w2_wall_tile(0x090) && w2_wall_tile(0x0b0) && w2_wall_tile(0x0a0) && w2_wall_tile(0x0c0));
     CHECK(w2_wall_tile(0x830) && w2_wall_tile(0x841) && !w2_wall_tile(0x842));
@@ -86,9 +120,15 @@ static int test_orc_and_damage(void) {
     w2_walls_init(&level);
     CHECK(W2_WallRace((ivec2_t){4, 4}) == 2);
     CHECK(mobjinfo[MT_HUMAN_WALL].spawnhealth == 40 && mobjinfo[MT_ORC_WALL].w2.armor == 20);
-    /* CalculateDamageStats: basic - armor, at least 1, plus piercing. */
-    CHECK(W2_WallDamage(NULL, 8, 0, 0) == 1);
-    CHECK(W2_WallDamage(NULL, 50, 3, 0) == 33);
+    ivec2_t cell = {4, 4};
+    w2_strike_wall(cell, 0);
+    CHECK(W2_WallHp(cell) == 38);
+    w2_strike_wall(cell, 7);
+    CHECK(W2_WallHp(cell) == 36);
+    w2_strike_wall(cell, 71);
+    CHECK(W2_WallHp(cell) == 2);
+    w2_strike_wall(cell, 1);
+    CHECK(!W2_WallAt(cell));
     return 0;
 }
 
@@ -99,7 +139,9 @@ static int test_melee_attack(void) {
     mobj_t *grunt = P_SpawnMobj(at(3, 4), MT_GRUNT);
     CHECK(grunt);
     grunt->owner = 1; grunt->team = 1;
-    CHECK(W2_GroundOrder(grunt, at(4, 4)));
+    ticcmd_t click = {.order = TC_ORDER, .count = 1, .units = {grunt->id}, .position = at(4, 4)};
+    G_RunTiccmd(1, &click);
+    CHECK(grunt->w2.ground.active);
     for (int i = 0; i < 2000 && W2_WallAt((ivec2_t){4, 4}); ++i) P_Ticker();
     CHECK(!W2_WallAt((ivec2_t){4, 4}));
     CHECK(!level.cell_solid[idx(4, 4)]);
@@ -193,9 +235,59 @@ static int test_save_restore(void) {
     return 0;
 }
 
+/* 0x40ec8 on 512 combinations of adjoining clear land, rock,
+ * water and coast. The same labels recur outside the neighbourhood. */
+static int test_regions(void) {
+    static const uint32_t expected[] = {0x141ac931, 0x9cfe199e, 0x8dd80ed4};
+    P_FreeLevel(&level);
+    uint16_t regions[64 * 64] = {0};
+    w2_pud_t pud              = {.regions = regions};
+    level.width = level.height = 64;
+    level.native_data = &pud;
+    for (int mode = 0; mode < 3; ++mode) {
+        uint32_t hash = UINT32_C(2166136261);
+        for (int n = 0; n < 512; ++n) {
+            int x = n % 3 == 0 ? 0 : n % 3 == 1 ? 32 : 63;
+            int y = n % 5 == 0 ? 63 : n % 5 == 1 ? 0 : 32;
+            memset(regions, 0, sizeof(regions));
+            for (int dy = -3; dy <= 3; ++dy) {
+                for (int dx = -3; dx <= 3; ++dx) {
+                    if (!L_Contains(&level, x + dx, y + dy)) {
+                        continue;
+                    }
+                    int i = idx(x + dx, y + dy);
+                    int j = dx + 1 + (dy + 1) * 3;
+                    if (abs(dx) > 1 || abs(dy) > 1) {
+                        regions[i] = mode == 2 ? 0xfffa : 0;
+                    } else if (!dx && !dy) {
+                        regions[i] = 0xfffe;
+                    } else if (n & (1 << j)) {
+                        regions[i] = 0x4001 + j;
+                    } else {
+                        regions[i] = mode == 1 ? 0xfffd : mode == 2 ? 0xfffa : 0;
+                    }
+                }
+            }
+            for (int j = 0; j < 9; ++j) {
+                regions[idx(10 + j, 10)] = 0x4001 + j;
+            }
+            w2_open_region((ivec2_t){x, y}, 0);
+            for (int i = 0; i < 64 * 64; ++i) {
+                hash = (hash ^ regions[i]) * UINT32_C(16777619);
+            }
+        }
+        printf("CD regions %d, digest %08x\n", mode, hash);
+        CHECK(hash == expected[mode]);
+    }
+    level.native_data = NULL;
+    P_FreeLevel(&level);
+    return 0;
+}
+
 int main(void) {
     int failed = 0;
     failed += test_classify();
+    failed += test_build();
     failed += test_join_and_destroy();
     failed += test_neighbor_rejoin();
     failed += test_orc_and_damage();
@@ -204,6 +296,7 @@ int main(void) {
     failed += test_rock_borders();
     failed += test_catapult_shot();
     failed += test_save_restore();
+    failed += test_regions();
     if (!failed) printf("PASS: warcraft-2 tile walls and rocks\n");
     return failed;
 }

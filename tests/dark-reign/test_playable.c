@@ -34,6 +34,12 @@ static int test_map_loads(void) {
     if (snap.player_resources[0][0] <= 0 || snap.player_resources[1][0] <= 0)
         return fail("team credits from SCN");
     if (snap.resource_vent_count <= 0) return fail("resource vents from mines");
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        const resourcevent_t *vent = &level.resource_vents[i];
+        if (vent->footprint.w != 3 || vent->footprint.h != 3 || vent->source_id || vent->exhausts_source || vent->depleted || vent->depleted_rate || vent->occupant || vent->occupied_at) {
+            return fail("fresh terrain deposit has incorrect bounds or stale ownership");
+        }
+    }
     printf("PASS: dark-reign map loads with %d units, %d vents\n",
            snap.unit_count, snap.resource_vent_count);
     rts_game_model_destroy(model);

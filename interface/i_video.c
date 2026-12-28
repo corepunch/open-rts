@@ -4,6 +4,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef RTS_EMBEDDED
+#include "i_platform.h"
+
+/* The host owns the display and scaling. Only the indexed screen lives here. */
+void I_GraphicsEvent(const SDL_Event *event) { (void)event; }
+void I_SetScaleMode(bool linear) { (void)linear; }
+
+bool I_InitGraphics(app_t *app, int window_width, int window_height, bool hidden, bool software) {
+    (void)hidden;
+    (void)software;
+    if (window_width <= 0 || window_height <= 0 ||
+        (size_t)window_width > SIZE_MAX / (size_t)window_height) return false;
+    V_AllocScreen(window_width, window_height);
+    if (!screens[0].pixels || screens[0].w != window_width || screens[0].h != window_height)
+        return false;
+    if (app) {
+        app->win = (isize2_t){window_width, window_height};
+        app->window = NULL;
+        app->renderer = NULL;
+    }
+    return true;
+}
+#else
 static SDL_Window *video_window;
 static SDL_Renderer *video_renderer;
 static SDL_Texture *video_texture;
@@ -87,21 +110,29 @@ bool I_InitGraphics(app_t *app, int window_width, int window_height, bool hidden
     }
     return true;
 }
+#endif
 
 void I_ShutdownGraphics(void) {
     I_ShutdownSound();
     R_FreeSpriteBuffer();
+#ifndef RTS_EMBEDDED
     if (video_texture) SDL_DestroyTexture(video_texture);
     if (video_renderer) SDL_DestroyRenderer(video_renderer);
     if (video_window) SDL_DestroyWindow(video_window);
     video_texture = NULL;
     video_renderer = NULL;
     video_window = NULL;
+#endif
     V_FreeScreen();
+#ifndef RTS_EMBEDDED
     SDL_Quit();
+#endif
 }
 
 void I_FinishUpdate(void) {
+#ifdef RTS_EMBEDDED
+    if (screens[0].pixels) I_PresentFrame();
+#else
     if (video_background || !video_renderer || !screens[0].pixels) return;
     if (!resize_screen((isize2_t){screens[0].w, screens[0].h})) return;
     void *pixels = NULL;
@@ -120,6 +151,7 @@ void I_FinishUpdate(void) {
     SDL_RenderClear(video_renderer);
     SDL_RenderCopy(video_renderer, video_texture, NULL, NULL);
     SDL_RenderPresent(video_renderer);
+#endif
 }
 
 bool I_SaveScreenshot(const char *path) {
@@ -175,54 +207,73 @@ bool I_SaveScreenshot(const char *path) {
     return ok;
 }
 
-static bool sdl_renderer_create(renderer_t *renderer, const char *title, int width, int height,
-                                bool hidden, bool software) {
+static bool indexed_create(renderer_t *renderer, const char *title, int width, int height,
+                           bool hidden, bool software) {
     memset(renderer, 0, sizeof(*renderer));
     app_t scratch = {.win = {SCREENWIDTH, SCREENHEIGHT}};
     if (!I_InitGraphics(&scratch, width, height, hidden, software)) return false;
-    if (title) SDL_SetWindowTitle(video_window, title);
-    renderer->window = video_window;
-    renderer->sdl = video_renderer;
+#ifdef RTS_EMBEDDED
+    (void)title;
+#else
+    if (title) SDL_SetWindowTitle(scratch.window, title);
+#endif
+    renderer->window = scratch.window;
+    renderer->sdl = scratch.renderer;
     renderer->width = screens[0].w;
     renderer->height = screens[0].h;
     return true;
 }
 
-static void sdl_renderer_destroy(renderer_t *renderer) {
+static void indexed_destroy(renderer_t *renderer) {
     I_ShutdownGraphics();
     memset(renderer, 0, sizeof(*renderer));
 }
 
-static void sdl_renderer_begin_frame(renderer_t *renderer, SDL_Color clear) {
+static void indexed_begin_frame(renderer_t *renderer, SDL_Color clear) {
     (void)renderer;
     V_BeginFrame(0xff000000u | ((uint32_t)clear.r << 16) | ((uint32_t)clear.g << 8) | clear.b);
 }
 
-static void sdl_renderer_end_frame(renderer_t *renderer) {
+static void indexed_end_frame(renderer_t *renderer) {
     (void)renderer;
     I_FinishUpdate();
 }
 
-static bool sdl_renderer_save_screenshot(renderer_t *renderer, const char *path) {
+static bool indexed_save_screenshot(renderer_t *renderer, const char *path) {
     (void)renderer;
     return I_SaveScreenshot(path);
 }
 
-const rendererbackend_t *sdl_renderer_backend(void) {
-    static const rendererbackend_t backend = {
-        .id = "sdl",
-        .name = "indexed framebuffer",
-        .create = sdl_renderer_create,
-        .destroy = sdl_renderer_destroy,
-        .begin_frame = sdl_renderer_begin_frame,
-        .end_frame = sdl_renderer_end_frame,
-        .save_screenshot = sdl_renderer_save_screenshot,
-    };
-    return &backend;
+static const rendererbackend_t indexed_backend = {
+#ifdef RTS_EMBEDDED
+    .id = "embedded",
+#else
+    .id = "sdl",
+#endif
+    .name = "indexed framebuffer",
+    .create = indexed_create,
+    .destroy = indexed_destroy,
+    .begin_frame = indexed_begin_frame,
+    .end_frame = indexed_end_frame,
+    .save_screenshot = indexed_save_screenshot,
+};
+
+#ifdef RTS_EMBEDDED
+const rendererbackend_t *embedded_renderer_backend(void) { return &indexed_backend; }
+#else
+const rendererbackend_t *sdl_renderer_backend(void) { return &indexed_backend; }
+#endif
+
+const rendererbackend_t *renderer_default_backend(void) {
+#ifdef RTS_EMBEDDED
+    return embedded_renderer_backend();
+#else
+    return sdl_renderer_backend();
+#endif
 }
 
 const rendererbackend_t *renderer_backend_by_id(const char *id) {
-    const rendererbackend_t *backend = sdl_renderer_backend();
+    const rendererbackend_t *backend = renderer_default_backend();
     if (!id || strcmp(id, backend->id) == 0) return backend;
     return NULL;
 }
@@ -230,7 +281,7 @@ const rendererbackend_t *renderer_backend_by_id(const char *id) {
 bool renderer_create(renderer_t *renderer, const rendererbackend_t *backend,
                      const char *title, int width, int height,
                      bool hidden, bool software) {
-    if (!backend) backend = sdl_renderer_backend();
+    if (!backend) backend = renderer_default_backend();
     renderer->backend = backend;
     if (!backend->create(renderer, title, width, height, hidden, software)) return false;
     renderer->backend = backend;

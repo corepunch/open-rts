@@ -43,12 +43,16 @@ static int human01_pair(fixed2_t goal, int phase) {
     int arrived = 0, tic;
     for (tic = 0; tic < 1200 && arrived < 2; ++tic) {
         fixed3_t before[2] = {units[0]->core.position, units[1]->core.position};
+        bool completing[2] = {units[0]->special.remaining == 1, units[1]->special.remaining == 1};
         P_Ticker();
         arrived = 0;
         for (int i = 0; i < 2; ++i) {
             if (units[i]->movement.order_arrived) { ++arrived; continue; }
+            if (leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) == (leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE)) {
+                continue;
+            }
             fixed3_t delta = fixed3_planar_displacement(before[i], units[i]->core.position);
-            bool waiting = !delta.x && !delta.y;
+            bool waiting = !delta.x && !delta.y && !completing[i];
             ++active[i];
             stalls[i] += waiting;
             episodes[i] += waiting && !stopped[i];

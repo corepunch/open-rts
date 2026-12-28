@@ -1,5 +1,8 @@
 #include "engine.h"
 #include "p_nav.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "warcraft-2.h"
+#endif
 
 /* Locomotion and crowd handling shared by every game. The planner (p_nav.c)
  * only knows terrain; moving units are dealt with here, per tic:
@@ -14,10 +17,60 @@ enum {
     MAX_REPLANS = 8,
 };
 
-static bool ground_mover(const mobj_t *unit) {
-    return unit && !unit->remove && unit->hp > 0 &&
-           (unit->traits & (MF_MOBILE | MF_FLY)) == MF_MOBILE;
+static bool     mover(const mobj_t *unit, bool airborne) {
+    return unit && !unit->remove && unit->hp > 0 && (unit->traits & (MF_MOBILE | MF_FLY)) == (airborne ? MF_MOBILE | MF_FLY : MF_MOBILE) && (!airborne || !P_HasMoveOrder(unit));
 }
+
+#if defined(RTS_MODULE_WARCRAFT_2)
+#define LANE_CLASS 1
+#elif defined(RTS_MODULE_DARK_COLONY)
+#define LANE_CLASS 0
+#endif
+
+#ifdef LANE_CLASS
+/* a one-tile walker needs the full width of a cell next to a wall.
+ * Preserve the centre line on the side where a lateral shift would cut
+ * a corner. Include the outgoing leg when two units share a turn. */
+static fixed2_t lane_step(const level_t *map, const mobj_t *unit, fixed2_t candidate, bool queued) {
+    const navpath_t *path = &unit->movement.path;
+    if (path->current >= path->count || P_MobjMoveClass(unit) != LANE_CLASS || P_MobjRadius(unit) < FIXED_ONE / 2) {
+        return candidate;
+    }
+    fixed2_t position = fixed3_xy(unit->core.position);
+    ivec2_t  cell     = fixed2_cell(position);
+    fixed2_t centre   = fixed2_cell_center(cell);
+    fixed2_t goal     = path->points[path->current];
+    bool     bend     = fixed2_equal(goal, centre) && path->current + 1 < path->count;
+    if (bend) {
+        goal = path->points[path->current + 1];
+    }
+    bool vertical = goal.x == centre.x;
+    if ((vertical && goal.y == centre.y) || (!vertical && goal.y != centre.y)) {
+        return candidate;
+    }
+    fixed_t  axis = vertical ? centre.x : centre.y;
+    fixed_t  here = vertical ? position.x : position.y;
+    fixed_t *next = vertical ? &candidate.x : &candidate.y;
+    int      side = *next < axis ? -1 : 1;
+    if ((*next - here) * side <= 0) {
+        return candidate;
+    }
+    int start = vertical ? cell.y : cell.x;
+    int end   = fixed_floor_int(vertical ? goal.y : goal.x);
+    int step  = end > start ? 1 : -1;
+    for (int i = start; i != end;) {
+        i += step;
+        if (!L_MoveSpeed(map, LANE_CLASS, vertical ? cell.x + side : i, vertical ? i : cell.y + side)) {
+            *next = side * (here - axis) > 0 ? here : axis;
+            break;
+        }
+        if (!bend || !queued) {
+            break;
+        }
+    }
+    return candidate;
+}
+#endif
 
 bool P_ReplanUnit(const level_t *map, mobj_t *unit) {
     navpath_t path;
@@ -46,13 +99,29 @@ bool P_SteerTarget(const level_t *map, mobj_t *unit, fixed2_t *target, bool *fin
     }
     while (path->current + 1 < path->count) {
         fixed2_t here = path->points[path->current], next = path->points[path->current + 1];
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* retain a clear final turn, but let a blocked unit take a shortcut */
+        fixed2_t delta = fixed2_sub(here, position);
+        if (P_MobjMoveClass(unit) == 1 && path->count == 2 && !unit->movement.stuck_tics && !unit->movement.replans && (here.x == next.x || here.y == next.y) && delta.x && abs(delta.x) == abs(delta.y)) {
+            break;
+        }
+#endif
         bool near = fixed2_distance_squared64(position, here) < FIXED_LIT_64(0.3 * 0.3);
         /* Skip a corner only when the next leg clears terrain, even when near
          * the waypoint. Throttle the long-leg checks, but check every tic near
          * a bend so the group can turn as soon as its discs fit. */
         bool cut = (near || ((uint32_t)leveltime + unit->id) % 2 == 0) &&
                    P_NavLineClear(map, P_MobjMoveClass(unit), position, next, radius);
-        if (!cut) break;
+        if (!cut) {
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* a building can close the next segment after this waypoint was reached.
+             * moving zero units to the same point would never enter the stuck timer */
+            if (fixed2_equal(position, here) && (++unit->movement.replans > MAX_REPLANS || !P_ReplanUnit(map, unit))) {
+                return false;
+            }
+#endif
+            break;
+        }
         ++path->current;
     }
     *final = path->current + 1 >= path->count && path->complete;
@@ -61,7 +130,14 @@ bool P_SteerTarget(const level_t *map, mobj_t *unit, fixed2_t *target, bool *fin
      * still clear and replan the moment it is not, instead of grinding against a wall. */
     if (((uint32_t)leveltime + unit->id) % 4 == 0 &&
         !P_NavLineClear(map, P_MobjMoveClass(unit), position, *target, radius)) {
-        if (!P_ReplanUnit(map, unit)) return false;
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (radius >= FIXED_ONE / 2 && ++unit->movement.replans > MAX_REPLANS) {
+            return false;
+        }
+#endif
+        if (!P_ReplanUnit(map, unit)) {
+            return false;
+        }
         path->current = 0;
         *final = path->count == 1 && path->complete;
         *target = *final ? unit->movement.goal : path->points[0];
@@ -78,11 +154,24 @@ static fixed2_t mobj_xy(const mobj_t *unit) {
 fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
     fixed2_t position = mobj_xy(unit), bend = {0, 0};
     fixed_t radius = P_MobjRadius(unit);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* a candidate fits inside look ahead and need sideways. The sum
+     * bounds either world axis for any normalized heading. */
+    w2_scan_t scan;
+    W2_Nearby(&scan, position, 2 * (radius + W2_MaxRadius() + FIXED_LIT(0.1)) + FIXED_LIT(1.2), 0, thinkercap.next);
+    for (thinker_t *th; (th = W2_Next(&scan));) {
+#else
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+#endif
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
-        if (other == unit || !ground_mover(other) || P_HarvesterDocked(other) ||
+        if (other == unit || !mover(other, false) || P_HarvesterDocked(other) ||
             P_HarvesterSharingVent(other)) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (unit->w2.march == W2_FOLLOW && unit->target == other) {
+            continue;
+        }
+#endif
         fixed2_t rel = fixed2_sub(mobj_xy(other), position);
         fixed_t need = radius + P_MobjRadius(other) + FIXED_LIT(0.1);
         fixed_t look = need + FIXED_LIT(1.2);
@@ -99,6 +188,12 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
         fixed2_t perp = { -direction.y, direction.x };
         bend = fixed2_add(bend, fixed2_scale(perp, fixed_mul32(side, push)));
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool tight = radius >= FIXED_ONE / 2 && P_MobjMoveClass(unit) == LANE_CLASS;
+    if (tight && !bend.x && !bend.y) {
+        return direction;
+    }
+#endif
     fixed2_t steered = fixed2_add(direction, fixed2_scale(bend, FIXED_LIT(1.5)));
     fixed_t length = fixed2_length(steered);
     if (length < FIXED_LIT(0.001)) return direction;
@@ -114,6 +209,20 @@ fixed2_t P_SteerAvoid(const mobj_t *unit, fixed2_t direction, fixed_t step) {
                                            (fixed3_t){ fixed_mul32(steered.x, step),
                                                        fixed_mul32(steered.y, step), 0 });
     fixed2_t from = fixed3_xy(unit->core.position);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* a one-cell lane has no lateral clearance. A sidestep that fits this tic
+     * can still force the next plan back to the same cell centre forever. */
+    const navpath_t *path = &unit->movement.path;
+    if (tight && !fixed2_equal(fixed3_xy(candidate), lane_step(&level, unit, fixed3_xy(candidate), false))) {
+        return direction;
+    }
+    if (tight && path->current < path->count) {
+        fixed2_t next = path->points[path->current];
+        if (fixed2_distance_squared64(from, next) <= FIXED_LIT_64(4.0) && !P_NavLineClear(&level, P_MobjMoveClass(unit), fixed3_xy(candidate), next, radius)) {
+            return direction;
+        }
+    }
+#endif
     return P_MapCircleWalkable(&level, P_MobjMoveClass(unit), fixed3_xy(candidate),
                                radius, &from) ? steered : direction;
 }
@@ -150,18 +259,59 @@ bool P_SteerProgress(const level_t *map, mobj_t *unit, bool moved) {
 }
 
 void P_SeparateUnits(const level_t *map) {
+    if (gameinfo && gameinfo->cell_route && map->native_data) {
+        return;
+    }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_BeginScan();
+    fixed_t reach = 2 * W2_MaxRadius();
+#endif
     for (int iter = 0; iter < 3; ++iter) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        int slot = -1;
+#endif
         for (thinker_t *tha = thinkercap.next; tha != &thinkercap; tha = tha->next) {
             mobj_t *a = (mobj_t *)tha;
-            if (!ground_mover(a)) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+            ++slot;
+            bool airborne = (a->traits & MF_FLY) != 0;
+#else
+            bool airborne = false;
+#endif
+            if (!mover(a, airborne)) {
+                continue;
+            }
+#ifdef RTS_MODULE_WARCRAFT_2
+            w2_scan_t scan;
+            W2_Nearby(&scan, mobj_xy(a), reach, slot + 1, tha->next);
+            for (thinker_t *thb; (thb = W2_Next(&scan));) {
+#else
             for (thinker_t *thb = tha->next; thb != &thinkercap; thb = thb->next) {
+#endif
                 mobj_t *b = (mobj_t *)thb;
-                if (!ground_mover(b)) continue;
-                fixed_t min_dist = P_MobjRadius(a) + P_MobjRadius(b);
-                fixed2_t a_position = mobj_xy(a), b_position = mobj_xy(b);
-                fixed2_t delta = fixed2_sub(b_position, a_position);
+                if (!mover(b, airborne)) {
+                    continue;
+                }
+                fixed_t  min_dist   = P_MobjRadius(a) + P_MobjRadius(b);
+                fixed2_t a_position = mobj_xy(a);
+                fixed2_t b_position = mobj_xy(b);
+                fixed2_t delta      = fixed2_sub(b_position, a_position);
+#ifdef RTS_MODULE_WARCRAFT_2
+                /* flyers can stop short of their reserved goal to attack.
+                 * Separate their square footprints along the shorter push. */
+                if (airborne && a->info && b->info) {
+                    min_dist = (a->info->footprint.w + b->info->footprint.w) * (FIXED_ONE / 2);
+                    if (abs(delta.x) >= abs(delta.y)) {
+                        delta.y = 0;
+                    } else {
+                        delta.x = 0;
+                    }
+                }
+#endif
                 int64_t dist2 = fixed2_length_squared64(delta); /* 32.32 */
-                if (dist2 >= (int64_t)min_dist * min_dist) continue;
+                if (dist2 >= (int64_t)min_dist * min_dist) {
+                    continue;
+                }
                 fixed_t dist = fixed2_length(delta);
                 if (dist < FIXED_LIT(0.0001) + 1) {
                     /* Coincident: separate along a deterministic pseudo-random heading. */
@@ -171,8 +321,9 @@ void P_SeparateUnits(const level_t *map) {
                     dist = FIXED_ONE;
                 }
                 bool docked_a = P_HarvesterDocked(a), docked_b = P_HarvesterDocked(b);
-                if (docked_a && docked_b) continue;
-                if (P_HarvesterSharingVent(a) || P_HarvesterSharingVent(b)) continue;
+                if ((docked_a && docked_b) || P_HarvesterSharingVent(a) || P_HarvesterSharingVent(b)) {
+                    continue;
+                }
                 /* Whoever is going somewhere keeps most of its ground. */
                 bool moving_a = P_HasMoveOrder(a), moving_b = P_HasMoveOrder(b);
                 fixed_t share_a = moving_a == moving_b ? FIXED_LIT(0.5) :
@@ -191,21 +342,49 @@ void P_SeparateUnits(const level_t *map) {
                 fixed_t weight_b = docked_b ? 0 : (docked_a ? FIXED_ONE : FIXED_ONE - share_a);
                 fixed2_t separated_a = fixed2_sub(a_position, fixed2_scale(unit_push, weight_a));
                 fixed2_t separated_b = fixed2_add(b_position, fixed2_scale(unit_push, weight_b));
-                if (weight_a > 0 && P_CheckPosition(map, a, separated_a)) {
+#ifdef LANE_CLASS
+                bool queued = moving_a && moving_b && fixed2_equal(a->movement.goal, b->movement.goal);
+#ifdef RTS_MODULE_DARK_COLONY
+                bool same_order = a->movement.order_id && a->movement.order_id == b->movement.order_id;
+                if (moving_a && moving_b && (queued || same_order)) {
+                    separated_a = lane_step(map, a, separated_a, true);
+                    separated_b = lane_step(map, b, separated_b, true);
+                }
+#else
+                if (moving_a) {
+                    separated_a = lane_step(map, a, separated_a, queued);
+                }
+                if (moving_b) {
+                    separated_b = lane_step(map, b, separated_b, queued);
+                }
+#endif
+#endif
+                if (weight_a > 0 && (airborne || P_CheckPosition(map, a, separated_a))) {
                     fixed3_t before = a->core.position;
                     a->core.position = (fixed3_t){ separated_a.x, separated_a.y, before.z };
                     P_ClampToLevel(map, a);
                     a->core.momentum = fixed3_add(a->core.momentum,
                         fixed3_planar_displacement(before, a->core.position));
+#ifdef RTS_MODULE_WARCRAFT_2
+                    /* the push can bring later neighbours into reach mid-pass */
+                    W2_Relink(slot, tha);
+                    W2_Nearby(&scan, mobj_xy(a), reach, scan.slot + 1, thb->next);
+#endif
                 }
-                if (weight_b > 0 && P_CheckPosition(map, b, separated_b)) {
+                if (weight_b > 0 && (airborne || P_CheckPosition(map, b, separated_b))) {
                     fixed3_t before = b->core.position;
                     b->core.position = (fixed3_t){ separated_b.x, separated_b.y, before.z };
                     P_ClampToLevel(map, b);
                     b->core.momentum = fixed3_add(b->core.momentum,
                         fixed3_planar_displacement(before, b->core.position));
+#ifdef RTS_MODULE_WARCRAFT_2
+                    W2_Relink(scan.slot, thb);
+#endif
                 }
             }
         }
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_EndScan();
+#endif
 }

@@ -224,9 +224,118 @@ static bool patch_unit(const rulepatch_t *e) {
     case W2_UNIT_PIERCING:
         return R_PatchSet(&unit->damage, unit->damage + v - unit->w2.piercing_damage) &&
                R_PatchSet(&unit->w2.piercing_damage, v);
-    case W2_UNIT_POINTS: return R_PatchSet(&unit->w2.points, v);
+    case W2_UNIT_POINTS:      return R_PatchSet(&unit->w2.points, v);
+    case W2_UNIT_AI_RANGE:    return R_PatchSet(&unit->w2.reaction_range.computer, v);
+    case W2_UNIT_HUMAN_RANGE: return R_PatchSet(&unit->w2.reaction_range.person, v);
+    case W2_UNIT_PRIORITY:    return R_PatchSet(&unit->w2.priority, v);
+    case W2_UNIT_REPAIR:      return R_PatchSet(&unit->w2.annoyance, v);
+    case W2_UNIT_TARGETS:     return R_PatchSet(&unit->w2.target_mask, v);
     }
     return false;
+}
+
+/* CD mission masks, indexed by the same human/orc pair as the PUD and briefing */
+typedef struct {
+    uint32_t units;
+    uint32_t upgrades;
+    uint32_t spells;
+} campaign_rules_t;
+
+static const campaign_rules_t campaign_rules[W2_LAST_LEVEL][2] = {
+    {{0x04030003, 0x00000, 0x000000}, {0x04030003, 0x00000, 0x000000}},
+    {{0x04070013, 0x00001, 0x000000}, {0x04070013, 0x00001, 0x000000}},
+    {{0x440700d3, 0x00003, 0x000000}, {0x440700d3, 0x00003, 0x000000}},
+    {{0x466701d3, 0x00143, 0x000000}, {0x466701d3, 0x00143, 0x000000}},
+    {{0x6ee709d7, 0x01157, 0x000000}, {0x6ee709d7, 0x01157, 0x000000}},
+    {{0x6eef09df, 0xf317f, 0x000000}, {0x00000000, 0x00000, 0x000000}},
+    {{0x6eef0bdf, 0xf33ff, 0x000000}, {0x6eef09df, 0xf317f, 0x000000}},
+    {{0x7fef2bdf, 0xf33ff, 0x100003}, {0x6eef0bdf, 0xf33ff, 0x000000}},
+    {{0x00000000, 0x00000, 0x100003}, {0x7fef2bdf, 0xf33ff, 0x100c00}},
+    {{0x7fef2bdf, 0xf33ff, 0x10000b}, {0x7fef6bdf, 0xf33ff, 0x140c00}},
+    {{0x7fff6bff, 0xf33ff, 0x10005b}, {0x7fff6bff, 0xf33ff, 0x152c00}},
+    /* allow Polymorph and Blizzard at Crestfall as in Wargus level12h_c.sms */
+    {{0x7fff6fff, 0xf33ff, 0x1003db}, {0x7fff6fff, 0xf33ff, 0x15ac00}},
+    {{0x7fffffff, 0xf33ff, 0x1003db}, {0x7fffffff, 0xf33ff, 0x1fac00}},
+    {{0x7fffffff, 0xf33ff, 0x1003db}, {0x7fffffff, 0xf33ff, 0x1fac00}},
+    {{0x00000100, 0xf3fff, 0x1ffffe}, {0x7fff7fff, 0xf3fff, 0x1fffff}},
+    {{0x3fff7fff, 0xf3fff, 0x1fffff}, {0x7fff7fff, 0xf3fff, 0x1fffff}},
+    {{0x7fffffff, 0xf3fff, 0x1fffff}, {0x7fff7fff, 0xf3fff, 0x1fffff}},
+    {{0x7fffffff, 0xf3fff, 0x1fffff}, {0x7fff7fff, 0xf3fff, 0x1fffff}},
+    {{0x7fff7fff, 0xf3fff, 0x1fffff}, {0x7fff3fff, 0xf3fff, 0x1fffff}},
+    {{0x7fffffff, 0xf3fff, 0x1fffff}, {0x7fffffff, 0xf3fff, 0x1fffff}},
+    {{0x444500c2, 0xe3fff, 0x1ffefe}, {0x7fffffff, 0xf3fff, 0x1fffff}},
+    {{0x7fffffff, 0xf3fff, 0x1fffff}, {0x7fffffff, 0xf3fff, 0x1fffff}},
+    {{0x7fffffff, 0xf3fff, 0x1fffff}, {0x7ffff91f, 0xf3c3f, 0x1c7fff}},
+    {{0x7fffffff, 0xf3fff, 0x1fffff}, {0x7fffffff, 0xf3fff, 0x1fffff}},
+    {{0x7ffffbff, 0xf3fff, 0x1fffff}, {0x7fffffff, 0xf3fff, 0x1fffff}},
+    {{0x7fffffff, 0xf3fff, 0x1fffff}, {0x7fffffff, 0xf3fff, 0x1fffff}}
+};
+
+static bool campaign_banned(w2_campaign_t campaign, const StaticProductDefinition *product) {
+    const campaign_rules_t *rules = &campaign_rules[campaign.number - 1][campaign.orc];
+    int                     type  = product->product_type;
+    if (!W2_Legacy()) {
+        bool upgrade = product->product_class == RTS_PRODUCT_UPGRADE;
+        if (campaign.number > W2_CAMPAIGN_LEVELS) {
+            /* the expansion starts with DefineAllowNormal*Units and then
+             * removes individual products, independently of their makers */
+            int episode = campaign.number - W2_CAMPAIGN_LEVELS;
+            if (campaign.orc) {
+                return !upgrade && episode >= 2 && episode <= 5 && (type == MT_DRAGON || type == MT_DRAGON_ROOST);
+            }
+            switch (episode) {
+            case 1:
+                if (!upgrade) {
+                    return type != MT_HUMAN_TRANSPORT;
+                }
+                return type != W2_UPGRADE_ARROW1 && type != W2_UPGRADE_ARROW2 && type != W2_UPGRADE_PALADIN && type != W2_UPGRADE_HUMAN_CANNON1 && type != W2_UPGRADE_HUMAN_CANNON2 && type != W2_UPGRADE_HUMAN_SHIP_ARMOR1 && type != W2_UPGRADE_HUMAN_SHIP_ARMOR2;
+            case 2:
+                return !upgrade && (type == MT_GRYPHON_AVIARY || type == MT_HUMAN_SHIPYARD);
+            case 5:
+                return !upgrade && (type == MT_GRYPHON_RIDER || type == MT_GRYPHON_AVIARY);
+            case 7:
+                return upgrade ? type == W2_UPGRADE_RANGER : type == MT_KEEP || type == MT_HUMAN_BARRACKS || type == MT_HUMAN_BLACKSMITH || type == MT_HUMAN_WATCH_TOWER || type == MT_HUMAN_FOUNDRY;
+            default:
+                return false;
+            }
+        }
+        if (!upgrade && campaign.number == 4 && (type == MT_HUMAN_CANNON_TOWER || type == MT_ORC_CANNON_TOWER)) {
+            return true;
+        }
+        if (!campaign.orc && campaign.number == 9) {
+            return true;
+        }
+        if (campaign.orc && campaign.number == 6) {
+            rules = &campaign_rules[5][0];
+        }
+        if (upgrade && campaign.orc && campaign.number == 7) {
+            rules = &campaign_rules[6][0];
+        }
+        if (upgrade && campaign.orc && campaign.number == 12) {
+            rules = &campaign_rules[12][1];
+        }
+    }
+    if (product->product_class == RTS_PRODUCT_UPGRADE) {
+        /* UGRD effect bits in open-rts upgrade order */
+        static const uint8_t bits[W2_UPGRADE_COUNT] = {
+            0, 2, 3, 2, 3, 0, 1, 0, 1, 4, 5, 4, 5, 12, 13, 12, 13, 6, 7, 6, 7, 8, 9, 8, 9,
+            16, 16, 20, 20, 17, 17, 18, 18, 19, 19, 1, 3, 4, 6, 7, 8, 9, 11, 18, 13, 15, 16, 17, 19
+        };
+        if (type <= 0 || type >= W2_UPGRADE_COUNT) {
+            return true;
+        }
+        bool spell = type >= W2_UPGRADE_HEALING || type == W2_UPGRADE_PALADIN || type == W2_UPGRADE_OGRE_MAGE;
+        return !((spell ? rules->spells : rules->upgrades) & (1u << bits[type]));
+    }
+    /* the paired races share a button predicate. Tower conversions follow their base. */
+    static const uint8_t bits[] = {
+        [0]  =  0, [1]  =  1, [2]  =  2, [3]  =  3, [4]  =  4, [5]  =  5, [6]  =  3, [7]  = 14, [9]  =  4,
+        [13] =  6, [14] =  8, [15] =  7, [16] =  9, [19] = 10, [20] = 11, [21] = 12,
+        [29] = 16, [30] = 17, [31] = 24, [32] = 25, [33] = 19, [34] = 23, [35] = 15, [36] = 30,
+        [37] = 26, [38] = 18, [39] = 21, [40] = 20, [41] = 29, [42] = 22, [43] = 30, [44] = 27,
+        [45] = 28, [48] = 25, [49] = 25
+    };
+    return type <= 0 || type > MT_ORC_CANNON_TOWER || !(rules->units & (1u << bits[(type - 1) / 2]));
 }
 
 /* ALOW: what a map bans per player. Zero is allowed; a patch sets one. */
@@ -234,6 +343,10 @@ static int banned_unit[8][32], banned_upgrade[8][W2_UPGRADE_COUNT];
 
 bool W2_Banned(int owner, const StaticProductDefinition *product) {
     if (!product || owner < 0 || owner >= 8) return false;
+    const w2_mission_t *mission = level.mission;
+    if (!netgame && owner == consoleplayer && mission && mission->campaign.number > 0 && mission->campaign.number <= W2_LAST_LEVEL && campaign_banned(mission->campaign, product)) {
+        return true;
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE)
         return product->product_type > 0 && product->product_type < W2_UPGRADE_COUNT &&
                banned_upgrade[owner][product->product_type];

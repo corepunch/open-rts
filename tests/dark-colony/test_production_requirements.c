@@ -231,7 +231,8 @@ static int verify_model_construction_gate(void) {
         if (level.player_resources[0][0] != money - product->cost)
             return rts_fail("production", "charge for module construction");
         finished = false;
-        for (int tick = 0; tick < 300; ++tick) {
+        // up to 51 turns clearing the previous ship, 52 approaching and 83 installing
+        for (int tick = 0; tick < 13 * RTS_TICRATE; ++tick) {
             if (!rts_tick(model, &snapshot))
                 return rts_fail("production", "tick module construction");
             index = rts_find_unit(&snapshot, 0, actor_id);
@@ -254,7 +255,7 @@ int main(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {
         .data_root = "data/DCOLONY",
-        .map_path = "SCENARIO/HUMAN/HUMAN02.MAP",
+        .map_path = "SCENARIO/HUMAN/HUMAN12.MAP",
     };
     if (!model || !rts_game_model_load(model, &config))
         return rts_fail("production", "load Dark Colony product table");

@@ -219,7 +219,7 @@ static int assert_dark_colony_products(RtsGameModel *model) {
     if (!exo) return fail("product table includes Exo Center");
     if (strcmp(exo->label, "Exo-Ctr") != 0 || exo->cost != 2000 ||
         exo->icon_frame != 129 || exo->product_class != RTS_PRODUCT_BUILDING ||
-        exo->product_type != 16 || !exo->available) {
+        exo->product_type != 16 || exo->available) {
         return fail("Exo Center metadata and availability match original data");
     }
 
@@ -258,8 +258,8 @@ static int assert_dark_colony_ui_script(const RtsRenderSnapshot *snapshot) {
         return fail("snapshot includes model-generated UI script");
     if (!strstr(snapshot->ui_script, "ui dark-colony 1\n"))
         return fail("UI script has version header");
-    if (!strstr(snapshot->ui_script, "x 516 y 92 btn 206 enabled 1 pic 129\n"))
-        return fail("UI script includes enabled Exo Center button callback");
+    if (!strstr(snapshot->ui_script, "x 516 y 92 btn 206 enabled 0 pic 129\n"))
+        return fail("Human01 disables DEPEND row zero in its campaign UI");
     if (!strstr(snapshot->ui_script, "x 524 y 126 text \"Exo-Ctr 2000\"\n"))
         return fail("UI script includes Exo Center text");
     if (!strstr(snapshot->ui_script, "x 552 y 92 btn 80 enabled 0 pic 20\n"))
@@ -295,8 +295,11 @@ static int assert_human01(RtsGameModel *model) {
         &snapshot, 0, MT_TROOPER);
     /* HUMAN01.SCN places 30 enemy Greys; HUMAN01.TRO delivers the player force. */
     if (initial_trooper_count != 0 ||
-        snapshot_count_units_with_owner_and_type(&snapshot, 1, MT_GREY) != 30)
-        return fail("Human01 starts with 30 enemy Greys and awaits player reinforcements");
+        snapshot_count_units_with_owner_and_type(&snapshot, 2, MT_GREY) != 15 ||
+        snapshot_count_units_with_owner_and_type(&snapshot, 3, MT_GREY) != 12 ||
+        snapshot_count_units_with_owner_and_type(&snapshot, 4, MT_GREY) != 3) {
+        return fail("Human01 separates all three Gray forces before player reinforcements");
+    }
     if (snapshot.units[0].sprite_name[0] == '\0') {
         return fail("Human01 snapshot unit has render sprite reference");
     }
@@ -319,7 +322,9 @@ static int assert_human01(RtsGameModel *model) {
             saw_dropship = true;
         int troopers = snapshot_count_units_with_owner_and_type(
             &snapshot, 0, MT_TROOPER);
-        if (troopers == initial_trooper_count + 5) saw_delivery = true;
+        if (troopers == initial_trooper_count + 4 && snapshot_count_units_with_owner_and_type(&snapshot, 0, MT_HUMAN_COMMANDER) == 1) {
+            saw_delivery = true;
+        }
     }
     if (!saw_dropship) return fail("Human01 reinforcement spawns a visible Dropship");
     if (!saw_delivery) return fail("Human01 opening reinforcement supplies four Troopers and the commander");
@@ -376,7 +381,7 @@ static int assert_human02(RtsGameModel *model) {
     for (int i = 0; i < snapshot.unit_count; ++i) {
         if (snapshot.units[i].type_id == MT_GREY) {
             /* A living SCN actor can now be hidden by player fog. */
-            if (snapshot.units[i].owner != 1 ||
+            if (snapshot.units[i].owner != 2 ||
                 snapshot.units[i].hp <= 0 || strcmp(snapshot.units[i].sprite_name, "GRAY"))
                 return fail("Human02 Greys are active; negative SCN health selects defaults");
             grey_count++;
@@ -421,17 +426,21 @@ static int assert_human02(RtsGameModel *model) {
     }
     if (snapshot_count_units_with_owner_and_type(&snapshot, 0, MT_BEACON) != 1)
         return fail("Human02 beacon is an ordinary FIN-animated mobj");
-        bool saw_dropship = false;
-        for (int tick = 0; tick < 45 && !saw_dropship; ++tick) {
-            if (!rts_tick(model, &snapshot)) return fail("tick Human02 Dropship reinforcement");
-            for (int i = 0; i < snapshot.unit_count; ++i) {
-                if (snapshot.units[i].type_id == MT_DROPSHIP) {
-                    saw_dropship = true;
-                    break;
-                }
+    bool saw_dropship = false;
+    for (int tick = 0; tick < 45 && !saw_dropship; ++tick) {
+        if (!rts_tick(model, &snapshot)) {
+            return fail("tick Human02 Dropship reinforcement");
+        }
+        for (int i = 0; i < snapshot.unit_count; ++i) {
+            if (snapshot.units[i].type_id == MT_DROPSHIP) {
+                saw_dropship = true;
+                break;
             }
         }
-        if (!saw_dropship) return fail("Human02 reinforcement spawns a visible Dropship effect");
+    }
+    if (!saw_dropship) {
+        return fail("Human02 reinforcement spawns a visible Dropship effect");
+    }
     RtsProductDefinition products[32];
     int product_count = rts_game_model_products(model, products, 32);
     const RtsProductDefinition *barracks = find_product(products, product_count, 80);
@@ -515,11 +524,11 @@ static int assert_human03_city_slots(RtsGameModel *model) {
                                       (ivec2_t){ 0, -32 })) {
         return fail("Human03 DC city AISlot is the player city base");
     }
-    if (snapshot_count_units_with_owner_and_type(&snapshot, 1, MT_ALIEN_MINDHIVE) != 1 ||
-        snapshot_count_units_with_owner_and_type(&snapshot, 1, MT_ALIEN_WARHIVE) != 1 ||
-        snapshot_count_units_with_owner_and_type(&snapshot, 1, MT_ALIEN_BRDRHIVE) != 1 ||
-        snapshot_count_units_with_owner_and_type(&snapshot, 1, MT_ALIEN_MINDHIVE2) != 0 ||
-        snapshot_count_units_with_owner_and_type(&snapshot, 1, MT_ALIEN_RSCHIVE) != 0 ||
+    if (snapshot_count_units_with_owner_and_type(&snapshot, 2, MT_ALIEN_MINDHIVE) != 1 ||
+        snapshot_count_units_with_owner_and_type(&snapshot, 2, MT_ALIEN_WARHIVE) != 1 ||
+        snapshot_count_units_with_owner_and_type(&snapshot, 2, MT_ALIEN_BRDRHIVE) != 1 ||
+        snapshot_count_units_with_owner_and_type(&snapshot, 2, MT_ALIEN_MINDHIVE2) != 0 ||
+        snapshot_count_units_with_owner_and_type(&snapshot, 2, MT_ALIEN_RSCHIVE) != 0 ||
         snapshot_count_units_with_sprite(&snapshot, "ALIEN1") != 0 ||
         snapshot_count_units_with_sprite(&snapshot, "ALBU") != 3) {
         return fail("Human03 alien city slots use native ALBU building art");

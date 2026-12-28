@@ -5,7 +5,7 @@
 
 int main(void) {
     RtsGameModelConfig config = {
-        .data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN02.MAP",
+        .data_root = "data/DCOLONY", .map_path = "SCENARIO/HUMAN/HUMAN12.MAP",
     };
     RtsGameModel *first = rts_game_model_create();
     RtsGameModel *second = rts_game_model_create();

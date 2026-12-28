@@ -244,6 +244,18 @@ static int terrain_classes(void) {
     CHECK(L_MoveSpeed(&level, C_FOOT, 29, 5) == 0 && L_MoveSpeed(&level, C_HOVER, 29, 5) == 100);
     CHECK(!P_NavReachable(&level, C_FOOT, (ivec2_t){5, 5}, (ivec2_t){29, 5}));
 
+    /* an optional array can disappear and return between searches */
+    uint8_t *effects = level.cell_effect;
+    ivec2_t  start   = {5, 5};
+    ivec2_t  finish  = {6, 5};
+    effects[L_Index(&level, finish.x, finish.y)] = 3;
+    CHECK(!P_NavReachable(&level, C_FOOT, start, finish));
+    level.cell_effect = NULL;
+    CHECK(P_NavReachable(&level, C_FOOT, start, finish));
+    CHECK(P_NavReachable(&level, C_FOOT, start, finish));
+    level.cell_effect = effects;
+    CHECK(!P_NavReachable(&level, C_FOOT, start, finish));
+
     /* Cost scales with speed: swamp (25%) is worth a detour, a road (200%) is worth a longer walk. */
     terrain_level(60, 30);
     paint(20, 0, 40, 14, T_SWAMP);      /* a swamp directly between start and goal */

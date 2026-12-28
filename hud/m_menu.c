@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 
 #include <ctype.h>
 #include <string.h>
@@ -7,7 +8,7 @@ static char message[256];
 
 void M_StartMessage(const char *text) {
     snprintf(message, sizeof(message), "%s", text);
-    SDL_StopTextInput();
+    I_StopTextInput();
 }
 
 void M_StopMessage(void) {
@@ -128,10 +129,10 @@ void M_MenuEdit(menu_t *menu, menuitem_t *item) {
     if (item) {
         menu->editing = item;
         menu->itemOn = (int)(item - menu->items);
-        SDL_StartTextInput();
+        I_StartTextInput();
     } else if (menu->editing) {
         menu->editing = NULL;
-        SDL_StopTextInput();
+        I_StopTextInput();
     }
 }
 
@@ -179,11 +180,9 @@ static void type_text(menu_t *menu, menuitem_t *item, const char *text, bool era
     if (erase) {
         if (length) item->text[length - 1] = '\0';
     } else if (text) {
-        for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
-            if (*p < 32 || *p >= 127 || (int)length >= limit) continue;
-            item->text[length++] = (char)*p;
+        if (length < (size_t)limit) {
+            G_EncodeText(item->text + length, (size_t)limit - length + 1, text);
         }
-        item->text[length] = '\0';
     }
     call_routine(menu, item, MA_CHANGE);
 }
@@ -323,9 +322,17 @@ static void activate(menu_t *menu, menuitem_t *item) {
 /* A hotkey works on an enabled item even while it is not shown. */
 static bool hotkey(menu_t *menu, const SDL_Event *event) {
     if (event->key.repeat || (event->key.keysym.mod & (KMOD_CTRL | KMOD_ALT))) return false;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (!menu->modal && (event->key.keysym.mod & KMOD_SHIFT) && event->key.keysym.sym >= SDLK_0 && event->key.keysym.sym <= SDLK_9) {
+        return false;
+    }
+#endif
     for (int i = 0; i < menu->numitems; ++i) {
         menuitem_t *item = &menu->items[i];
         if (!item->enabled || !item->hotkey || item->hotkey != event->key.keysym.sym) continue;
+        if (item->shift_hotkey && !(event->key.keysym.mod & KMOD_SHIFT)) {
+            continue;
+        }
         press_key(menu, item, event->key.keysym.sym);
         return true;
     }
@@ -464,10 +471,31 @@ static bool mouse(menu_t *menu, const app_t *app, const SDL_Event *event) {
     bool left = event->button.button == SDL_BUTTON_LEFT;
     if (!menu->modal && menu->target && down && event->button.button == SDL_BUTTON_RIGHT) {
         menu->held = NULL;
-        cancel(menu);
+        if (menu->target->confirm_target) {
+            menuitem_t *target = menu->target;
+            M_MenuTarget(menu, NULL);
+            call_routine(menu, target, MA_SECONDARY);
+        } else {
+            cancel(menu);
+        }
         return true;
     }
-    /* The world under a waiting item takes its click, and the release. */
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* the next release belongs to the targeting click, even over the HUD */
+    if (!menu->modal && left && menu->lifted) {
+        menu->lifted = false;
+        if (!down) {
+            return true;
+        }
+    }
+    if (!menu->modal && left && down && menu->target && hit && hit->kind == MI_MINIMAP) {
+        menuitem_t *item = menu->target;
+        menu->target = NULL;
+        menu->lifted = true;
+        call_routine(menu, item, MA_TARGET);
+        return true;
+    }
+#endif
     if (!menu->modal && left && !visible_at(menu, menu->cursor)) {
         if (!down && menu->lifted) {
             menu->lifted = false;
@@ -545,6 +573,12 @@ static bool wheel(menu_t *menu, int delta) {
 bool M_MenuResponder(menu_t *menu, app_t *app, const SDL_Event *event) {
     menu->app = app;
     if (menu->refresh) menu->refresh(menu);
+    if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_FOCUS_LOST && menu->target && menu->target->confirm_target) {
+        menu->held    = NULL;
+        menu->keyheld = NULL;
+        menu->lifted  = false;
+        cancel(menu);
+    }
     if (menu->modal && message[0]) {
         menu->held = NULL;
         if ((event->type == SDL_KEYDOWN && !event->key.repeat &&
@@ -574,9 +608,9 @@ bool M_MenuResponder(menu_t *menu, app_t *app, const SDL_Event *event) {
     /* The keyboard types into the focused field and nowhere else. */
     const menuitem_t *focus = focused(menu);
     bool typing = item_live(focus) && focus->kind == MI_TEXTFIELD;
-    if (typing != (SDL_IsTextInputActive() == SDL_TRUE)) {
-        if (typing) SDL_StartTextInput();
-        else SDL_StopTextInput();
+    if (typing != (I_IsTextInputActive() == SDL_TRUE)) {
+        if (typing) I_StartTextInput();
+        else I_StopTextInput();
     }
     return true;
 }
@@ -704,9 +738,32 @@ static ivec2_t text_origin(const menuitem_t *item, irect_t rect, isize2_t text) 
     return at;
 }
 
+static void draw_small_prose(irect_t box, const char *text, uint32_t ink) {
+    int columns = box.w / 6;
+    for (int y = box.y; *text && columns > 0 && y + 7 <= box.y + box.h; y += 12) {
+        char line[256];
+        size_t count = strcspn(text, "\n");
+        if (count > (size_t)columns) {
+            count = (size_t)columns;
+            while (count && text[count] != ' ') --count;
+            if (!count) count = (size_t)columns;
+        }
+        if (count >= sizeof(line)) count = sizeof(line) - 1;
+        memcpy(line, text, count);
+        line[count] = '\0';
+        V_DrawSmallText((irect_t){box.x, y, box.w, 7}, line, ink, V_DrawSize());
+        text += count;
+        while (*text == ' ' || *text == '\n') ++text;
+    }
+}
+
 static void draw_text(const menuitem_t *item, menustate_t state, irect_t rect, bool caret) {
     const bitmapfont_t *font = state_font(item, state);
     if (!font) {
+        if (item->prose) {
+            draw_small_prose(rect, item->prose, item->ink ? item->ink : 0xffdce6dcu);
+            return;
+        }
         if (!item->text[0]) return;
         ivec2_t at = text_origin(item, rect, (isize2_t){(int)strlen(item->text) * 6, 7});
         V_DrawSmallText((irect_t){at.x, at.y, rect.w - item->inset.x, 7}, item->text,
@@ -750,9 +807,13 @@ static void draw_text(const menuitem_t *item, menustate_t state, irect_t rect, b
         V_DrawText((ivec2_t){at.x + V_TextWidth(font, prefix), at.y}, font, letter,
                    text_remap(item, font, state, item->hotkey_ink, key_tint));
     }
-    /* Engine behaviour: the field being edited ends in an underscore. */
-    if (caret && font->glyph_index['_'] >= 0)
-        V_DrawText((ivec2_t){at.x + V_TextWidth(font, item->text), at.y}, font, "_", remap);
+    if (caret) {
+        char cursor[2];
+        G_EncodeText(cursor, sizeof(cursor), "_");
+        if (cursor[0] && font->glyph_index[(unsigned char)cursor[0]] >= 0) {
+            V_DrawText((ivec2_t){at.x + V_TextWidth(font, item->text), at.y}, font, cursor, remap);
+        }
+    }
 }
 
 static void draw_list(const menu_t *menu, const menuitem_t *item, irect_t rect) {
@@ -773,10 +834,14 @@ static void draw_list(const menu_t *menu, const menuitem_t *item, irect_t rect) 
             irect_t line = {rect.x, rect.y + i * item->row_height, rect.w, item->row_height};
             M_MenuDrawPicture(item, state, line);
             if (selected && item->color) V_FillRect(line, V_NearestIndex(item->color));
-            if (font && item->row)
-                V_DrawText(ivec2_add((ivec2_t){line.x, line.y}, item->inset), font,
-                           item->row(item, row), text_remap(item, font, state,
-                           item->look[state].ink ? item->look[state].ink : item->ink, tint));
+            if (!item->row) continue;
+            uint32_t ink = item->look[state].ink ? item->look[state].ink : item->ink;
+            ivec2_t at = ivec2_add((ivec2_t){line.x, line.y}, item->inset);
+            if (font)
+                V_DrawText(at, font, item->row(item, row), text_remap(item, font, state, ink, tint));
+            else if (!item->ownerdraw)
+                V_DrawSmallText((irect_t){at.x, at.y, line.w - item->inset.x, 7},
+                                item->row(item, row), ink ? ink : 0xffdce6dcu, V_DrawSize());
         }
     }
     if (item->ownerdraw) item->ownerdraw(menu, item, rect);
@@ -887,23 +952,7 @@ static void draw_message(void) {
     V_DrawRectOutline(box, V_NearestIndex(0xffdce6dcu));
     V_DrawSmallText((irect_t){box.x + 12, box.y + 12, box.w - 24, 7},
                     "NETWORK GAME ENDED", 0xffdce6dcu, space);
-    int columns = (box.w - 24) / 6;
-    const char *text = message;
-    for (int y = box.y + 36; *text && columns > 0 && y < box.y + box.h - 28; y += 12) {
-        char line[256];
-        size_t count = strcspn(text, "\n");
-        if (count > (size_t)columns) {
-            count = (size_t)columns;
-            while (count && text[count] != ' ') --count;
-            if (!count) count = (size_t)columns;
-        }
-        if (count >= sizeof(line)) count = sizeof(line) - 1;
-        memcpy(line, text, count);
-        line[count] = '\0';
-        V_DrawSmallText((irect_t){box.x + 12, y, box.w - 24, 7}, line, 0xffdce6dcu, space);
-        text += count;
-        while (*text == ' ' || *text == '\n') ++text;
-    }
+    draw_small_prose((irect_t){box.x + 12, box.y + 36, box.w - 24, box.h - 58}, message, 0xffdce6dcu);
     V_DrawSmallText((irect_t){box.x + 12, box.y + box.h - 19, box.w - 24, 7},
                     "ENTER / ESC / CLICK TO CONTINUE", 0xffdce6dcu, space);
 }

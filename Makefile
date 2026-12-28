@@ -9,6 +9,7 @@ CC ?= cc
 AR ?= ar
 PKG_CONFIG ?= pkg-config
 CMAKE ?= cmake
+PLATFORM ?= sdl
 
 RF_FONT_SOURCES := $(sort $(shell find tools/rf_font -name '*.c'))
 RF_TERRAIN_SOURCES := $(sort $(shell find tools/rf_terrain -name '*.c'))
@@ -38,7 +39,9 @@ ifeq ($(NATIVE_WORLD),1)
 CPPFLAGS += -DRTS_NATIVE_WORLD
 endif
 DEPFLAGS = -MMD -MP
-ifneq ($(filter-out android opend2k-build opend2k opend2k-check,$(or $(MAKECMDGOALS),all)),)
+ifeq ($(PLATFORM),embedded)
+SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2 2>/dev/null || echo -Ithird_party/SDL/include)
+else ifneq ($(filter-out android opend2k-build opend2k opend2k-check,$(or $(MAKECMDGOALS),all)),)
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2)
 SDL_LIBS := $(shell $(PKG_CONFIG) --libs sdl2)
 endif
@@ -48,6 +51,38 @@ build/rf_terrain: $(RF_TERRAIN_SOURCES)
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) $^ $(SDL_LIBS) -lm -o $@
 
 BUILD_DIR := build
+# A separate output tree prevents switching MOVIES from reusing objects
+# compiled without the optional decoder (or vice versa).
+RTS_MOVIES ?= $(MOVIES)
+RTS_MOVIES_FFMPEG ?= $(MOVIES_FFMPEG)
+ifeq ($(RTS_MOVIES_FFMPEG),1)
+BUILD_DIR := build/movies-ffmpeg
+MOVIE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libavformat libavcodec libavutil)
+MOVIE_LIBS ?= $(shell $(PKG_CONFIG) --libs libavformat libavcodec libavutil)
+DC_MOVIE_FLAGS := -DRTS_MOVIES -DRTS_MOVIES_FFMPEG $(MOVIE_CFLAGS)
+DC_MOVIE_LIBS := $(MOVIE_LIBS)
+else ifeq ($(RTS_MOVIES),1)
+BUILD_DIR := build/movies
+DC_MOVIE_FLAGS := -DRTS_MOVIES
+PVDEC := third_party/pvdec
+MOVIE_CPP := interface/movie/builtin.cpp $(sort $(wildcard $(PVDEC)/src/*.cpp))
+DC_MOVIE_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/codec/%.o,$(MOVIE_CPP))
+
+$(BUILD_DIR)/codec/%.o: %.cpp Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter-out -std=%,$(CFLAGS)) -std=c++17 -fno-exceptions -fno-rtti -fPIC $(DEPFLAGS) \
+	    -DRTS_MOVIES -Iinterface/movie/compat -I$(PVDEC)/include -I$(PVDEC)/src -c $< -o $@
+-include $(DC_MOVIE_OBJS:.o=.d)
+endif
+ifneq ($(filter 1,$(RTS_MOVIES) $(RTS_MOVIES_FFMPEG)),)
+SMK_FLAGS := -DRTS_SMACKER
+VBC_FLAGS := -DRTS_VBC
+VQA_FLAGS := -DRTS_VQA
+else
+# StarCraft also uses Smacker for menu sprites. The movie reader includes
+# the decoder directly when cutscenes are enabled.
+SC_GLUE_SOURCES := $(sort $(shell find third_party/libsmacker -name '*.c'))
+endif
 BIN_DIR   := $(BUILD_DIR)/bin
 
 ANIM_EXTRACT_TARGET    := $(BUILD_DIR)/anim_extract
@@ -81,7 +116,7 @@ DR_GAME_SOURCES   := $(sort $(shell find games/dark-reign  -name '*.c'))
 DC_GAME_SOURCES   := $(sort $(shell find games/dark-colony -name '*.c'))
 SL_GAME_SOURCES   := $(sort $(shell find games/7legion     -name '*.c'))
 KKND_GAME_SOURCES := $(sort $(shell find games/kknd        -name '*.c'))
-SC_GAME_SOURCES   := $(sort $(shell find games/starcraft third_party/libsmacker -name '*.c'))
+SC_GAME_SOURCES   := $(sort $(shell find games/starcraft -name '*.c')) $(SC_GLUE_SOURCES)
 W2_GAME_SOURCES   := $(sort $(shell find games/warcraft-2   -name '*.c'))
 Z_GAME_SOURCES    := $(sort $(shell find games/z            -name '*.c'))
 RF_GAME_SOURCES   := $(sort $(shell find games/rustfront    -name '*.c'))
@@ -121,19 +156,42 @@ $(TEST_RUNNER): $(TEST_RUNNER_SOURCES)
 # $(2) = game-specific source list
 # $(3) = game directory name (e.g. DarkColony)
 # $(4) = game-specific preprocessor flags
+# $(5) = optional decoder objects
+# $(6) = optional decoder libraries for SDL executables
 
+ifeq ($(PLATFORM),embedded)
+EMBED_SOURCES := $(sort $(shell find platform/embedded -name '*.c'))
+define GAME_TARGET
+EMBED_GAMES += $(1)
+EMBED_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/embedded/$(1)/%.o,$$(ENGINE_SOURCES) $$(EMBED_SOURCES) $(2)) $(5)
+.PHONY: $(1)
+$(1): $(BUILD_DIR)/lib/libopen-rts-$(1).a
+
+# Resolve each game's strong overrides of weak engine hooks before archiving.
+$(BUILD_DIR)/lib/libopen-rts-$(1).a: $$(EMBED_OBJS_$(1))
+	@mkdir -p $$(dir $$@)
+	$(CC) $(CFLAGS) -r -nostdlib $$^ -o $(BUILD_DIR)/embedded/$(1).o
+	$(AR) rcs $$@ $(BUILD_DIR)/embedded/$(1).o
+
+$(BUILD_DIR)/embedded/$(1)/%.o: %.c Makefile
+	@mkdir -p $$(dir $$@)
+	$(CC) $(CPPFLAGS) -DRTS_EMBEDDED $(4) -I./games/$(3) $(CFLAGS) -fPIC $(DEPFLAGS) $(SDL_CFLAGS) -c $$< -o $$@
+
+-include $$(EMBED_OBJS_$(1):.o=.d)
+endef
+else ifeq ($(PLATFORM),sdl)
 define GAME_TARGET
 
 ALL_SRCS_$(1) := $$(ENGINE_SOURCES) $(2)
-ALL_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/$(1)/%.o,$$(ALL_SRCS_$(1)))
+ALL_OBJS_$(1) := $$(patsubst %.c,$(BUILD_DIR)/$(1)/%.o,$$(ALL_SRCS_$(1))) $(5)
 ALL_DEPS_$(1) := $$(ALL_OBJS_$(1):.o=.d)
 
 $(BIN_DIR)/$(1): $$(ALL_OBJS_$(1)) | $(BIN_DIR)
-	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
+	$(CC) $$^ -o $$@ $(SDL_LIBS) $(6) -lm
 
 $(BIN_DIR)/cinematic-$(1): $$(CINEMATIC_SOURCES) $$(filter-out $(BUILD_DIR)/$(1)/driver/d_main.o,$$(ALL_OBJS_$(1)))
 	@mkdir -p $$(dir $$@)
-	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(SDL_CFLAGS) $$$$($(PKG_CONFIG) --cflags freetype2) $$^ -o $$@ $(SDL_LIBS) $$$$($(PKG_CONFIG) --libs freetype2) -lm
+	$(CC) $(CPPFLAGS) $(4) -I./games/$(3) $(CFLAGS) $(SDL_CFLAGS) $$$$($(PKG_CONFIG) --cflags freetype2) $$^ -o $$@ $(SDL_LIBS) $(6) $$$$($(PKG_CONFIG) --libs freetype2) -lm
 
 $(BUILD_DIR)/$(1)/%.o: %.c Makefile
 	@mkdir -p $$(dir $$@)
@@ -143,15 +201,39 @@ $(BUILD_DIR)/$(1)/%.o: %.c Makefile
 endef
 
 CINEMATIC_SOURCES := $(sort $(shell find tools/cinematic -name '*.c'))
+else
+$(error PLATFORM must be sdl or embedded)
+endif
 
-$(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY))
-$(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN))
+$(eval $(call GAME_TARGET,dark-colony,$(DC_GAME_SOURCES),dark-colony,-DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS),$(DC_MOVIE_OBJS),$(DC_MOVIE_LIBS)))
+$(eval $(call GAME_TARGET,dark-reign,$(DR_GAME_SOURCES),dark-reign,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN $(SMK_FLAGS)))
 $(eval $(call GAME_TARGET,7legion,$(SL_GAME_SOURCES),7legion,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_7LEGION))
-$(eval $(call GAME_TARGET,kknd,$(KKND_GAME_SOURCES),kknd,-DRTS_WORLD_Y_UP=0))
-$(eval $(call GAME_TARGET,warcraft-2,$(W2_GAME_SOURCES),warcraft-2,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_WARCRAFT_2))
+$(eval $(call GAME_TARGET,kknd,$(KKND_GAME_SOURCES),kknd,-DRTS_WORLD_Y_UP=0 $(VBC_FLAGS)))
+$(eval $(call GAME_TARGET,warcraft-2,$(W2_GAME_SOURCES),warcraft-2,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_WARCRAFT_2 $(SMK_FLAGS)))
 $(eval $(call GAME_TARGET,z,$(Z_GAME_SOURCES),z,-DRTS_WORLD_Y_UP=0))
 $(eval $(call GAME_TARGET,rustfront,$(RF_GAME_SOURCES),rustfront,-DRTS_WORLD_Y_UP=0))
-$(eval $(call GAME_TARGET,dune2000,$(D2K_GAME_SOURCES),dune2000,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DUNE2000))
+$(eval $(call GAME_TARGET,dune2000,$(D2K_GAME_SOURCES),dune2000,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_DUNE2000 $(VQA_FLAGS)))
+$(eval $(call GAME_TARGET,starcraft,$(SC_GAME_SOURCES),starcraft,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT $(SMK_FLAGS)))
+
+ifeq ($(PLATFORM),embedded)
+all: $(EMBED_GAMES)
+ifeq ($(RTS_MOVIES)$(filter 1,$(RTS_MOVIES_FFMPEG)),1)
+.PHONY: dc-compare
+dc-compare: $(BUILD_DIR)/dc-compare
+$(BUILD_DIR)/dc-compare: tools/dc_compare.c $(BUILD_DIR)/lib/libopen-rts-dark-colony.a
+	$(CC) $(CPPFLAGS) -DRTS_EMBEDDED -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS) -Igames/dark-colony $(CFLAGS) $(SDL_CFLAGS) $^ $(or $(SDL_LIBS),$(shell $(PKG_CONFIG) --libs sdl2)) $(DC_MOVIE_LIBS) -lm -o $@
+EMBED_MOVIE_TEST_SOURCES := $(sort $(shell find tests/embedded/movie -name '*.c'))
+.PHONY: test-embedded-movie
+test-embedded-movie: $(BUILD_DIR)/test-embedded-movie
+	$<
+$(BUILD_DIR)/test-embedded-movie: $(EMBED_MOVIE_TEST_SOURCES) $(BUILD_DIR)/lib/libopen-rts-dark-colony.a
+	$(CC) $(CPPFLAGS) -DRTS_EMBEDDED -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY $(DC_MOVIE_FLAGS) -Igames/dark-colony -Iinterface $(CFLAGS) $(SDL_CFLAGS) $^ $(or $(SDL_LIBS),$(shell $(PKG_CONFIG) --libs sdl2)) $(DC_MOVIE_LIBS) -lm -o $@
+endif
+help:
+	@echo "make PLATFORM=embedded [$(EMBED_GAMES)]"
+clean:
+	rm -rf $(BUILD_DIR)/embedded $(addprefix $(BUILD_DIR)/lib/libopen-rts-,$(addsuffix .a,$(EMBED_GAMES)))
+else
 
 # Rustfront's art is generated, not retail data: this rebuilds every sprite, icon, effect and
 # 8-bit sheet from the Scener prefabs (needs scener, python3 with Pillow and xmllint; see
@@ -170,8 +252,6 @@ rustfront-art:
 rustfront-audio:
 	python3 games/rustfront/art/sfx.py
 	$(MAKE) $(BIN_DIR)/rustfront
-
-$(eval $(call GAME_TARGET,starcraft,$(SC_GAME_SOURCES),starcraft,-DRTS_WORLD_Y_UP=0 -DRTS_GAME_STARCRAFT))
 
 all: $(BIN_DIR)/starcraft $(BIN_DIR)/dark-colony $(BIN_DIR)/dark-reign $(BIN_DIR)/7legion $(BIN_DIR)/kknd $(BIN_DIR)/warcraft-2 $(BIN_DIR)/z $(BIN_DIR)/rustfront $(BIN_DIR)/dune2000
 
@@ -207,7 +287,7 @@ $(BIN_DIR)/tests/$(1)/%: $(BUILD_DIR)/model-test-$(1)/tests/shared/%.o $$($(1)_T
 	@mkdir -p $$(dir $$@)
 	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
 test-$(1): $(TEST_RUNNER) $$(filter-out %/test_ai_skirmish %/test_ai $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu)
-	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $$(filter-out %/test_ai_skirmish %/test_ai %/test_balance $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu@--quick) $(if $(filter rustfront,$(1)),$(BIN_DIR)/tests/rustfront/test_balance@--quick)
+	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $$(filter-out %/test_ai_skirmish %/test_ai %/test_balance $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu %/test_campaign) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick) $(if $(filter rustfront,$(1)),$(BIN_DIR)/tests/rustfront/test_balance@--quick)
 -include $$($(1)_TEST_OBJS:.o=.d) $$($(1)_TEST_ENGINE_OBJS:.o=.d)
 endef
 
@@ -219,11 +299,26 @@ $(eval $(call MODEL_TESTS_FOR_GAME,warcraft-2,$(W2_GAME_SOURCES),-DRTS_WORLD_Y_U
 $(eval $(call MODEL_TESTS_FOR_GAME,z,$(Z_GAME_SOURCES),-DRTS_WORLD_Y_UP=0,$(Z_SHARED_TEST_SOURCES)))
 $(eval $(call MODEL_TESTS_FOR_GAME,rustfront,$(RF_GAME_SOURCES),-DRTS_WORLD_Y_UP=0,$(RF_SHARED_TEST_SOURCES)))
 
+# allow external test drivers to run each case with an isolated user directory
+.PHONY: warcraft-2-checks
+warcraft-2-checks: $(BIN_DIR)/warcraft-2 $(warcraft-2_TEST_BINS)
+	@printf '%s\n' $(notdir $(warcraft-2_TEST_BINS)) > $(BIN_DIR)/tests/warcraft-2/tests.list
+
 # Rustfront's campaign played for real by a bot, one mission a case (games/rustfront/docs/CAMPAIGN.md).
 RF_CAMPAIGN_MISSIONS := $(foreach f,directorate clans concord,$(foreach n,1 2 3 4 5,$(f)-$(n)))
 .PHONY: test-rustfront-campaign
 test-rustfront-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/rustfront/test_campaign_clans
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(foreach m,$(RF_CAMPAIGN_MISSIONS),$(BIN_DIR)/tests/rustfront/test_campaign_clans@--play=$(m))
+
+# play campaign missions with ordinary orders, one process per route
+DC_CAMPAIGN_MISSIONS := HUMAN03 HUMAN04 HUMAN05 HUMAN07 HUMAN08 HUMAN09 HUMAN10 HUMAN12 HUMAN13 HUMAN15 ALIEN03 ALIEN04 ALIEN06 ALIEN07 ALIEN08 ALIEN10 ALIEN11 ALIEN12 ALIEN13 ALIEN15 AERO01 AERO02 AERO03 AERO04 AERO05 AERO06 AERO07 AERO08 COUN01 COUN02 COUN03 COUN05 COUN06 COUN07 COUN08
+.PHONY: test-dark-colony-continuity
+test-dark-colony-continuity: $(TEST_RUNNER) $(BIN_DIR)/tests/dark-colony/test_campaign
+	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(foreach s,HUMAN ALIEN HTRAIN ATRAIN AERO COUN,$(BIN_DIR)/tests/dark-colony/test_campaign@--series=$(s))
+
+.PHONY: test-dark-colony-campaign
+test-dark-colony-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/dark-colony/test_campaign
+	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(BIN_DIR)/tests/dark-colony/test_campaign $(foreach m,$(DC_CAMPAIGN_MISSIONS),$(BIN_DIR)/tests/dark-colony/test_campaign@--play=$(m).MAP)
 
 # The graphics lifecycle suite links the real SDL interface; model suites do not.
 VIDEO_TEST_SOURCES := $(sort $(shell find tests/video interface -name '*.c'))
@@ -232,15 +327,11 @@ $(BIN_DIR)/test_video_lifecycle: $(VIDEO_TEST_OBJS) $(dark-colony_TEST_ENGINE_OB
 	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
 # ── DC layout test ───────────────────────────────────────────────────────────
-DC_LAYOUT_TEST_OBJ := $(BUILD_DIR)/dc-test/$(DC_LAYOUT_TEST_SOURCE:.c=.o)
-DC_LAYOUT_DC_INFO_OBJ := $(BUILD_DIR)/dc-test/games/dark-colony/info.o
+DC_LAYOUT_TEST_OBJ := $(BUILD_DIR)/model-test-dark-colony/$(DC_LAYOUT_TEST_SOURCE:.c=.o)
+-include $(DC_LAYOUT_TEST_OBJ:.o=.d)
 
-$(BUILD_DIR)/dc-test/%.o: %.c Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY -I./games/dark-colony $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $< -o $@
-
-$(DC_LAYOUT_TEST_TARGET): $(DC_LAYOUT_TEST_OBJ) $(DC_LAYOUT_DC_INFO_OBJ) | $(BIN_DIR)
-	$(CC) $^ -o $@ -lm
+$(DC_LAYOUT_TEST_TARGET): $(DC_LAYOUT_TEST_OBJ) $(dark-colony_TEST_ENGINE_OBJS) | $(BIN_DIR)
+	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
 test-layout: $(TEST_RUNNER) $(DC_LAYOUT_TEST_TARGET)
 	$(TEST_RUNNER) -j 1 -t $(TEST_BUDGET) $(DC_LAYOUT_TEST_TARGET)
@@ -464,7 +555,7 @@ $(BIN_DIR)/test_network: $(NETWORK_TEST_OBJS) $(dark-colony_TEST_ENGINE_OBJS) | 
 	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
 .PHONY: test-network
-NETWORK_TEST_CASES := $(addprefix $(BIN_DIR)/test_network@,--commands --session --lan-discovery \
+NETWORK_TEST_CASES := $(addprefix $(BIN_DIR)/test_network@,--commands --session --lan-discovery --handoff \
     $(addprefix --mode-,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14))
 QUICK_NETWORK_TEST_CASES := $(addprefix $(BIN_DIR)/test_network@,--commands --session --lan-discovery \
     $(addprefix --mode-,3 4 6 12))
@@ -492,6 +583,7 @@ help:
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Build:"
+	@echo "  make PLATFORM=embedded [game]  - static libraries for embedded hosts"
 	@echo "  all                  Build all seven game binaries (default)"
 	@echo "  android              Build Android debug APKs (requires SDK and JDK)"
 	@echo "  clean                Remove build directory"
@@ -641,9 +733,9 @@ QUICK_TEST_BINS := $(filter-out %/test_ai_skirmish %/test_ai_factions %/test_men
     $(filter-out %/test_ai,$(z_TEST_BINS)) $(rustfront_TEST_BINS) $(BIN_DIR)/tests/dark-colony/test_menu \
     $(BIN_DIR)/test_network $(BIN_DIR)/test_model_commands_dark-colony \
     $(BIN_DIR)/test_model_commands_dark-reign $(DC_LAYOUT_TEST_TARGET)
-QUICK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network $(BIN_DIR)/tests/dark-colony/test_menu,$(QUICK_TEST_BINS)) \
-    $(BIN_DIR)/tests/dark-colony/test_menu@--quick $(QUICK_NETWORK_TEST_CASES)
-SOAK_TEST_BINS := $(BIN_DIR)/tests/dark-colony/test_ai_skirmish \
+QUICK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network $(BIN_DIR)/tests/dark-colony/test_menu $(BIN_DIR)/tests/dark-colony/test_campaign,$(QUICK_TEST_BINS)) \
+    $(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick $(QUICK_NETWORK_TEST_CASES)
+SOAK_TEST_BINS := $(BIN_DIR)/tests/dark-colony/test_ai_skirmish $(BIN_DIR)/tests/dark-colony/test_campaign \
     $(BIN_DIR)/tests/dark-colony/test_ai_factions $(BIN_DIR)/tests/dark-colony/test_menu \
     $(BIN_DIR)/tests/starcraft/test_ai $(BIN_DIR)/tests/warcraft-2/test_ai \
     $(BIN_DIR)/tests/warcraft-2/test_ai_game $(BIN_DIR)/tests/z/test_ai $(BIN_DIR)/test_network
@@ -652,3 +744,4 @@ test: check-ifdefs test-info-gen test-loaders $(TEST_RUNNER) $(QUICK_TEST_BINS) 
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(QUICK_TEST_CASES)
 test-soak: $(TEST_RUNNER) $(SOAK_TEST_BINS) starcraft-maps
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(SOAK_TEST_CASES)
+endif

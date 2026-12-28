@@ -4,7 +4,24 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef RTS_MODULE_WARCRAFT_2
+static const char magic[] = "ORTSDEMO2";
+static bool       legacy, playing;
+
+bool W2_Playback(void) {
+    return playing;
+}
+
+bool W2_Legacy(void)            {
+    return legacy;
+}
+
+void W2_SetLegacy(bool enabled) {
+    legacy = enabled;
+}
+#else
 static const char magic[] = "ORTSDEMO1";
+#endif
 enum { DEMO_MAX_NOTE = 512 };
 demofile_t *demorecording;
 
@@ -44,6 +61,9 @@ bool G_BeginRecording(demofile_t *demo, const char *path, const char *map, bool 
         fputc(RTS_TICRATE, demo->file) != EOF && fputc(scene, demo->file) != EOF &&
         put_uint(demo->file, (uint32_t)game_speed) && put_uint(demo->file, signature) &&
         put_uint(demo->file, (uint32_t)runtime) && put_uint(demo->file, (uint32_t)length) &&
+#ifdef RTS_MODULE_WARCRAFT_2
+        fwrite(&level.w2_match.setup, sizeof(level.w2_match.setup), 1, demo->file) == 1 &&
+#endif
         fwrite(map, 1, length, demo->file) == length) return true;
     G_CloseDemo(demo);
     return false;
@@ -57,17 +77,34 @@ bool G_OpenDemo(demofile_t *demo, const char *path) {
     uint32_t length, runtime, speed;
     size_t id = strlen(g_game_id) + 1;
     if (fread(header, 1, sizeof(header), demo->file) != sizeof(header) ||
-        memcmp(header, magic, sizeof(magic)) || id > sizeof(game) ||
+#ifdef RTS_MODULE_WARCRAFT_2
+        (memcmp(header, magic, sizeof(magic)) && memcmp(header, "ORTSDEMO1", sizeof(magic))) ||
+#else
+        memcmp(header, magic, sizeof(magic)) ||
+#endif
+        id > sizeof(game) ||
         fread(game, 1, id, demo->file) != id || memcmp(game, g_game_id, id) ||
         fgetc(demo->file) != RTS_TICRATE) goto invalid;
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool       old   = header[sizeof(magic) - 2] == '1';
+    w2_setup_t setup = {0};
+#endif
     int scene = fgetc(demo->file);
     if ((scene != 0 && scene != 1) || !get_uint(demo->file, &speed) || speed < 10 || speed > 200 ||
         !get_uint(demo->file, &demo->signature) || !get_uint(demo->file, &runtime) ||
         runtime > INT32_MAX || !get_uint(demo->file, &length) ||
+#ifdef RTS_MODULE_WARCRAFT_2
+        (!old && (fread(&setup, sizeof(setup), 1, demo->file) != 1 || !W2_ValidSetup(&setup))) ||
+#endif
         length < 2 || length > sizeof(demo->map) ||
         fread(demo->map, 1, length, demo->file) != length ||
         memchr(demo->map, 0, length) != demo->map + length - 1 ||
         !next_record(demo)) goto invalid;
+#ifdef RTS_MODULE_WARCRAFT_2
+    playing = true;
+    W2_SetLegacy(old);
+    W2_Configure(old ? NULL : &setup);
+#endif
     demo->scene = scene != 0;
     demo->runtime = (int)runtime;
     demo->speed = (int)speed;
@@ -206,6 +243,14 @@ bool G_EndRecording(demofile_t *demo, int tic) {
 }
 
 void G_CloseDemo(demofile_t *demo) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (demo->file && demo != demorecording) {
+        playing = false;
+        W2_SetLegacy(false);
+        W2_Configure(NULL);
+        W2_SetCampaign(0, false);
+    }
+#endif
     if (demo->file) fclose(demo->file);
     *demo = (demofile_t){0};
 }

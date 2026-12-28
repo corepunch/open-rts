@@ -1,6 +1,13 @@
 # Dark Colony development status
 
-Updated September 9, 2026. This is a navigation and verification handoff;
+For the December 19 edition checks, campaign coverage, remaining AI
+differences and the movie timing boundary, start with the
+[reproduction notes](DC_EXE_FINDINGS.md#edition-comparison-and-reproduction-2026-12-19)
+and [campaign setup](DC_COUNCIL_WARS.md#computer-opponents-and-campaign-continuity).
+The [single-controller update](DC_EXE_FINDINGS.md#krusty-field-orders-and-mission-checks-2026-12-19)
+supersedes the earlier campaign strategy and route counts.
+
+Earlier snapshot from September 9, 2026. This is a navigation and verification handoff;
 [detailed native evidence](DC_EXE_FINDINGS.md) remains authoritative. Earlier
 reports of a failing Human01 initial-Trooper assertion are superseded by the
 final September 9 section of that report.

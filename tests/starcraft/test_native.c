@@ -3,6 +3,7 @@
 #include "info.h"
 #include "sc_local.h"
 #include <stdlib.h>
+#include <unistd.h>
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"line %d: %s\n",__LINE__,#c);return 1;}}while(0)
 static const char *root="data/STARCRAFT";
 static int font_colors(const bitmapfont_t *font,const char *path) {
@@ -113,6 +114,15 @@ int main(void) {
     CHECK(G_ControlPanel(&app,false)==front);M_MenuDrawer(front);CHECK(save("/private/tmp/starcraft-main-menu.bmp"));
     menuitem_t *start=M_MenuFind(front,3);CHECK(start&&start->routine);
     start->routine(front,start,MA_ACTIVATE);CHECK(menuactive&&!menumap&&currentmenu!=front);
+    const bool combined = access("data/STARCRAFT/native/rez/glugamemode.bin", R_OK) == 0;
+    if(combined) {
+        menuitem_t *original  = M_MenuFind(currentmenu, 6);
+        menuitem_t *expansion = M_MenuFind(currentmenu, 7);
+        CHECK(original && original->routine && !strcmp(original->text, "Original"));
+        CHECK(expansion && expansion->routine && !strcmp(expansion->text, "Expansion"));
+        original->routine(currentmenu, original, MA_ACTIVATE);
+    }
+    CHECK(M_MenuFind(currentmenu, 8));
     CHECK(!font_colors(M_MenuFind(currentmenu,8)->font,"data/STARCRAFT/native/glue/palnl/tfont.pcx"));
     CHECK(M_MenuFind(currentmenu,-1)&&M_MenuFind(currentmenu,-2)&&M_MenuFind(currentmenu,-3));
     M_MenuDrawer(currentmenu);CHECK(save("/private/tmp/starcraft-registry.bmp"));
@@ -140,7 +150,7 @@ int main(void) {
         int road=-1;for(int i=0;i<maps->rows;i++)if(!strcmp(maps->row(maps,i),"(2)road war.scm"))road=i;
         CHECK(road>=0);
         custom->itemOn=(int)(maps-custom->items);
-        SDL_Event key={.type=SDL_KEYDOWN};key.key.keysym.sym=SDLK_DOWN;
+        SDL_Event key = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_DOWN}};
         for(int i=0;i<road;i++)CHECK(M_MenuResponder(custom,&app,&key));
         CHECK(maps->value==road&&!strcmp(M_MenuFind(custom,7)->text,"Road War"));
         CHECK(!strcmp(M_MenuFind(custom,37)->text,"Computer Slots:")&&!strcmp(M_MenuFind(custom,137)->text,"1"));
@@ -161,15 +171,28 @@ int main(void) {
         next=M_MenuFind(custom,12);next->routine(custom,next,MA_ACTIVATE);
         CHECK(!menuactive&&menumap&&strstr(menumap,"road war"));
         menumap=NULL;M_SetupNextMenu(campaign);
-        /* Each race has its own briefing screen and palette; Start's planet
-         * no longer reaches over Cancel. */
-        next=M_MenuFind(campaign,8);next->routine(campaign,next,MA_ACTIVATE);
-        CHECK(currentmenu!=campaign&&M_MenuFind(currentmenu,1));
-        CHECK(!font_colors(M_MenuFind(currentmenu,65525)->font,"data/STARCRAFT/native/glue/palrz/tfont.pcx"));
-        M_MenuDrawer(currentmenu);CHECK(save("/private/tmp/starcraft-briefing-zerg.bmp"));
-        currentmenu->escape(currentmenu);CHECK(currentmenu==campaign);
+        /* open the first Zerg and Terran missions through the retail dialogs */
+        for(int race = 8; race >= 7; --race) {
+            next = M_MenuFind(campaign, race);
+            CHECK(next && next->routine);
+            next->routine(campaign, next, MA_ACTIVATE);
+            if(combined) {
+                next = M_MenuFind(currentmenu, 6);
+                CHECK(next && next->kind == MI_LIST && next->routine && next->row && next->rows > 0 && next->value == 0);
+                CHECK(!strncmp(next->row(next, 0), race == 8 ? "tutorial " : "terran01 ", 9));
+                next->routine(currentmenu, next, MA_ACTIVATE);
+            }
+            CHECK(currentmenu != campaign && M_MenuFind(currentmenu, 13) && M_MenuFind(currentmenu, 65525));
+            if(race == 8) {
+                CHECK(M_MenuFind(currentmenu, 1));
+                CHECK(!font_colors(M_MenuFind(currentmenu, 65525)->font, "data/STARCRAFT/native/glue/palrz/tfont.pcx"));
+                M_MenuDrawer(currentmenu);
+                CHECK(save("/private/tmp/starcraft-briefing-zerg.bmp"));
+                currentmenu->escape(currentmenu);
+                CHECK(currentmenu == campaign);
+            }
+        }
     }
-    next=M_MenuFind(currentmenu,7);CHECK(next&&next->routine);next->routine(currentmenu,next,MA_ACTIVATE);
     CHECK(M_MenuFind(currentmenu,65525)->prose&&strstr(M_MenuFind(currentmenu,65525)->prose,"Train 10 Marines"));
     M_MenuDrawer(currentmenu);CHECK(save("/private/tmp/starcraft-briefing.bmp"));
     {
@@ -205,7 +228,9 @@ int main(void) {
     CHECK(M_MenuFind(currentmenu,65535)&&!strcmp(M_MenuFind(currentmenu,65535)->text,"Create"));
     M_MenuDrawer(currentmenu);CHECK(save("/private/tmp/starcraft-create.bmp"));
     next=M_MenuFind(currentmenu,5);CHECK(next&&next->kind==MI_LIST);
-    CHECK(next->rows==57&&next->row&&!next->prose);
+    /* the combined map pack has 206 scenarios, five in the campaign folder */
+    const int expected_maps = access("data/STARCRAFT/maps/broodwar", R_OK) == 0 ? 201 : 57;
+    CHECK(next->rows == expected_maps && next->row && !next->prose);
     CHECK(next->row_height==next->font->line_h&&next->rect.h/next->row_height==6);
     CHECK(ivec2_equal(next->inset,(ivec2_t){0,0}));
     {
@@ -241,7 +266,7 @@ int main(void) {
         mouse.type=SDL_MOUSEBUTTONUP;CHECK(M_MenuResponder(currentmenu,&app,&mouse));
         CHECK(next->first_row==next->rows-next->rect.h/next->row_height&&next->value==0);
         currentmenu->itemOn=(int)(next-currentmenu->items);
-        SDL_Event home={.type=SDL_KEYDOWN};home.key.keysym.sym=SDLK_HOME;
+        SDL_Event home = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_HOME}};
         CHECK(M_MenuResponder(currentmenu,&app,&home)&&next->first_row==0);
         int road=-1;
         for(int i=0;i<next->rows;i++) {
@@ -251,7 +276,7 @@ int main(void) {
         }
         CHECK(road>=0);
         currentmenu->itemOn=(int)(next-currentmenu->items);
-        SDL_Event arrow={.type=SDL_KEYDOWN};arrow.key.keysym.sym=SDLK_DOWN;
+        SDL_Event arrow = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_DOWN}};
         for(int i=0;i<road;i++)CHECK(M_MenuResponder(currentmenu,&app,&arrow));
         CHECK(next->value==road&&road>=next->first_row&&road<next->first_row+next->rect.h/next->row_height);
         CHECK(!strcmp(M_MenuFind(currentmenu,7)->text,"Road War"));

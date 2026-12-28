@@ -348,7 +348,29 @@ make dark-reign
 build/bin/dark-reign data/REIGN/dark scenario/FIXED/M01F/M01F.SCN ucfcnst0.spr
 ```
 
+### Optional game media
+
+See [movie and audio support](docs/MEDIA.md) for per-game formats, menu
+controls, configuration, library notices and tested disc layouts.
+
 ### Dark Colony
+
+Pan with WASD or the arrow keys. Use Shift+M for Move Only, Shift+A
+for Move & Attack, Shift+S to stop and Shift+W to start marking a patrol.
+Confirm with Enter, right-click or another click on the first or last
+point. Escape cancels the draft. A single destination is a one-way order.
+
+An optional [combined installation with The Council Wars](docs/DC_COUNCIL_WARS.md)
+adds the Human and Gray expansion campaigns. With both games installed,
+`make test-dark-colony-campaign TEST_JOBS=8` exercises all 30 base
+missions, 14 tutorials and 16 expansion missions through victory. The
+tests use map knowledge and issue ordinary orders. See [coverage and
+limits](docs/DC_EXE_FINDINGS.md#campaign-coverage-with-ordinary-orders)
+for the separate debrief checks and remaining differences in the AI.
+
+Build with `make MOVIES=1 build/movies/bin/dark-colony` to play supported
+[AVI cutscenes](docs/DC_COUNCIL_WARS.md#movies) using the bundled CPU
+decoders. FFmpeg is an optional alternative. The default build omits movies.
 
 Dark Colony is very close to completion. We've played several sessions with
 friends over LAN and had a great time.
@@ -420,12 +442,113 @@ make warcraft-2
 build/bin/warcraft-2 --map SOME.PUD
 ```
 
-Campaign victory objectives are implemented only for the first Human and Orc
-missions. Later objectives, campaign restrictions and complete result statistics
-remain unfinished. Formats and limits: [docs/WAR2_DATA.md](docs/WAR2_DATA.md),
-[docs/WAR2_EXE_FINDINGS.md](docs/WAR2_EXE_FINDINGS.md). The current
-[completeness audit](docs/BLIZZARD_COMPLETENESS_AUDIT.md) compares both Blizzard
-games against Wargus and Stargus and lists the remaining work.
+Both races have objectives for the 14 original and 12 Beyond the Dark Portal
+missions. The CD build supplies the base restrictions, in-game messages
+and score labels. Crestfall also permits Polymorph and Blizzard. Its Wargus
+objective counts Orc shipyards, refineries and transports. In the final Orc
+mission the last enemy tanker or scout still counts as an opponent.
+New games use the Wargus unit and research defaults. Explicit PUD
+patches still take priority. AIPL selects the computer program unless
+the host or solo player chooses another strategy. Saves retain program
+positions and counters. The campaign browser offers five difficulty
+levels, free mission selection, Continue and personal best scores.
+Training, research and building upgrades use the Stratagus action clock.
+Training charges for each queued unit immediately. Only units in play
+consume food. When a completed unit is waiting for food, select the
+building to see the warning. Finish a farm to release the unit, or
+cancel the order for a full refund.
+See [campaign checks and limits](docs/WAR2_PORTAL.md) and
+[executable findings](docs/WAR2_EXE_FINDINGS.md) for what has been verified.
+Run `test_campaign data/WAR2 --soak` for opening simulations and save checks.
+Run `test_match --opening` for a two-process UDP match from one worker to
+surrender and `test_match --supply` for a paid queue waiting on a farm.
+Run `test_match --allies` for a two-player test of deliberate attacks on
+friendly targets and buildings. Allow several minutes and set
+`SDL_VIDEODRIVER=dummy` for tests.
+
+#### Reproduce orders and network problems
+
+`make warcraft-2-checks` builds the game and writes a list of the current
+test binaries to `build/bin/tests/warcraft-2/tests.list`. Run the following
+from a working directory containing `data/WAR2`. The catalog also audits
+100 unit types and 19 spell definitions if `reference/wargus` is present.
+
+```sh
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+tests=build/bin/tests/warcraft-2
+"$tests/test_catalog"
+"$tests/test_orders"
+"$tests/test_transport"
+"$tests/test_random_orders" --seed 42 --orders 5000 --output build/orders.json --demo build/orders.ortsdemo
+build/bin/warcraft-2 --nosound --demo-check build/orders.ortsdemo
+"$tests/test_campaign" --play 26h 145000
+"$tests/test_stress" --players 4 --units 500 --ticks 300 --seed 571 --delay 0 --loss 0 --outage 0
+"$tests/test_stress" --players 4 --units 500 --ticks 300 --seed 571 --delay 50 --loss 10 --outage 2500
+```
+
+The seeded test sets up an EARS beach encounter and checks every tic
+against a second simulation interrupted by save and restore. On failure
+it tries up to 32 deletions of command blocks while retaining the failing
+condition. Keep the seed and order count alongside the demo. Demo playback
+checks commands, while repeating the seeded test also checks the restores.
+
+Compare the last confirmed hashes of both UDP runs. The stress fixture
+starts 2, 4 or 8 local processes on 3VS5.PUD. The number of fighters is
+the total across all seats. Delay is in milliseconds per direction. Loss
+is in percent and also enables duplicate packets. The optional
+`--endurance` raises the health of seven in eight fighters to keep the
+battle active. At 200 percent game speed, 216000 tics take at least one
+hour. The driver reports tics per second and peak resident memory per
+player. The native stress test runs without graphics.
+
+#### Naval scenarios and replays
+
+To focus on the two naval missions, run the following from the repository root
+after building the Warcraft II test binaries.
+
+```sh
+env SDL_VIDEODRIVER=dummy build/bin/tests/warcraft-2/test_campaign data/WAR2 --fleet
+env SDL_VIDEODRIVER=dummy build/bin/tests/warcraft-2/test_obj_human --fleet
+```
+
+In an offline game you can address archived maps by name. For example,
+`build/bin/warcraft-2 --map campaign-level12h.pud` starts Crestfall and
+`--map campaign-level14o.pud` starts The Fall of Lordaeron. Add
+`--record-demo match.ortsdemo` to record orders. Run the same binary with
+`--play-demo match.ortsdemo` to watch or `--demo-check match.ortsdemo`
+to check the final tic and consistency hash. Each player supplies the
+matching game data. A loose PUD of the same name takes priority.
+
+The single-player menu can also record new games. Replays lists up to
+64 recordings in the save directory. ORTSDEMO2 includes the launch
+settings. Opening ORTSDEMO1 selects the earlier rules and consistency
+checks until playback ends. Both formats need the matching map and
+archive files.
+
+| Control | Action |
+| --- | --- |
+| Drag across troops and buildings | Select only the troops, including workers |
+| Drag across buildings alone | Select a single building or a group of barracks of the same type |
+| Ctrl + A | Select your visible mobile units |
+| Shift + order | Append a task for each unit in the selection |
+| Alt + Shift + placement | Place another construction site |
+| Double-click or Ctrl + click | Select visible units of the same type |
+| Ctrl + digit, Shift + digit, digit | Store, extend or recall a group |
+| Wheel over portraits or click the page strip | Browse nine portraits at a time without reducing the group |
+| Right-click with a production building selected | Set a rally order for recruits |
+| Ctrl + repair or eligible spell button | Toggle automatic use |
+| X on an air scout | Explore |
+| A, then left-click a friendly unit or building | Order an explicit attack on that target |
+| Esc on a construction site | Cancel construction and recover 75 percent of its cost |
+| D on a demolition squad or sappers | Detonate at the current position, damaging nearby friendly units too |
+| Alt + I, Space | Find an idle worker or jump to the last alert |
+| Shift + F2 through F4, then F2 through F4 | Store and recall camera positions |
+| Ctrl + T, Alt + C | Track or center the selected units |
+| F9, Enter, Shift + Enter | Diplomacy, general chat, team chat in LAN |
+
+See [LAN setup and recovery](docs/NETWORK.md#warcraft-ii-lobby-and-match-controls).
+The flying machine and zeppelin scout. Each naval transport carries six
+land units.
 
 ### StarCraft
 
@@ -498,6 +621,14 @@ make starcraft
 ```
 
 `make run` and `make mission-1` / `make mission-2` start Dark Reign.
+
+### Embedding in another application
+
+`make PLATFORM=embedded rustfront` produces `build/lib/libopen-rts-rustfront.a`.
+Omit the game ID to build one library per title. The host supplies input,
+timing, indexed video output and optional stereo audio and UDP callbacks.
+See the [C interface](include/rts_embed.h) and [host example](docs/EMBEDDING.md).
+The default desktop and Android builds still use SDL.
 
 ### Android
 
@@ -594,9 +725,14 @@ Host and join are engine commands. Both processes need the same build and the
 same retail data. The host chooses the map and the slots.
 
 ```sh
-build/bin/dark-colony --host --map SCENARIO/MPLAYER/D2PLAY01.MAP
-build/bin/dark-colony --join 192.168.1.10
+build/bin/dark-colony --player-name Alex --host --map SCENARIO/MPLAYER/D2PLAY01.MAP
+build/bin/dark-colony --player-name Sam --join 192.168.1.10
 ```
+
+Set `OPEN_RTS_PLAYER_NAME` for a default name across games. The command-line
+option takes precedence. Embedded hosts can also supply `--player-name` through
+`RtsConfig.argv`. Dark Colony lets both players edit their names on its LAN
+screen. The host name appears in the list of available games.
 
 `127.0.0.1` runs two windows on one machine. `J2PLAY01.MAP` is human versus
 human. `--players 4` with `SCENARIO/MPLAYER/J4PLAY01.MAP` is four players.

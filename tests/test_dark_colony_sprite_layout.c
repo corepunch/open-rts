@@ -511,22 +511,6 @@ static int assert_trooper_sequence_frame_layout(void) {
     return 0;
 }
 
-void A_Look(mobj_t *unit) { (void)unit; }
-void A_Chase(mobj_t *unit) { (void)unit; }
-void A_DC_MuzzleFlash(mobj_t *unit) { (void)unit; }
-void A_Attack(mobj_t *unit) { (void)unit; }
-const uint32_t dc_random_table[256] = {0};
-void A_Explode(mobj_t *unit) { (void)unit; }
-void A_Deploy(mobj_t *unit) { (void)unit; }
-void A_DC_ArtilleryExplode(mobj_t *unit) { (void)unit; }
-void A_DC_ReaperDeath(mobj_t *unit) { (void)unit; }
-void A_DC_Arrive(mobj_t *unit) { (void)unit; }
-void A_DC_BuildingStand(mobj_t *unit) { (void)unit; }
-void A_DC_ProductionReady(mobj_t *unit) { (void)unit; }
-void A_DC_Vent(mobj_t *unit) { (void)unit; }
-void A_DC_Drop(mobj_t *unit) { (void)unit; }
-void DC_DrawUnitOverlays(const unitoverlaycontext_t *ctx) { (void)ctx; }
-
 static int assert_reaper_move_timing(void) {
     static const int expected_tics[] = {4, 3, 3, 4, 1, 3, 3, 1};
     const state_t *run = &states[S_REAP_RUN1];
@@ -582,9 +566,25 @@ static int assert_exploiter_16_direction_states(void) {
 }
 
 static int assert_generated_mobj_table_coverage(void) {
-    if (game_info.mobj_type_count != NUMMOBJTYPES ||
-        game_info.mobjinfo != mobjinfo) {
-        return fail("generated mobj metadata covers every declared Dark Colony type");
+    /* the saved type ranges include two groups of expansion-only objects */
+    if (game_info.mobjinfo != mobjinfo || MT_SCOUT_BOMB + 1 != MT_VATO || game_info.mobj_type_count != NUMMOBJTYPES || game_info.sprite_count != NUMSPRITES || game_info.state_count != NUM_DC_STATES) {
+        return fail("base game object, sprite and state boundaries");
+    }
+    for (int type = MT_VATO; type < NUMMOBJTYPES; ++type) {
+        int state = mobjinfo[type].spawnstate;
+        if ((type >= MT_HUMAN_COMMANDER && type < MT_SNAK) || type > MT_CARD) {
+            if (state <= S_NULL || state >= NUM_DC_STATES || states[state].sprite >= NUMSPRITES) {
+                return fail("scenario actor without a base sprite");
+            }
+            continue;
+        }
+        if (type < MT_HUMAN_COMMANDER ? state < NUMSTATES || state >= NUM_COUNCIL_STATES : state < NUM_DC_V2_STATES || state >= NUM_DC_STATES) {
+            return fail("Council Wars object without expansion spawn state");
+        }
+        int sprite = states[state].sprite;
+        if (sprite < NUMSPRITES || sprite >= NUM_COUNCIL_SPRITES || !sprnames[sprite] || !sprnames[sprite][0]) {
+            return fail("Council Wars spawn state without expansion sprite");
+        }
     }
     return 0;
 }

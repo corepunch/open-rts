@@ -461,6 +461,27 @@ The existing reference checkouts were inspected without changing their pins:
   remains the engine reference. Campaign/script equivalence and full gameplay
   cannot be inferred from passing loader, menu or opening-build tests.
 
+### Warcraft II production and early campaign goals (2026-12-16)
+
+- [Wargus setup](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/stratagus.lua)
+  enables the training queue and sets per-player limits of 200 units,
+  200 buildings and 400 combined. The [Human](https://github.com/Wargus/wargus/tree/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/human)
+  and [Orc](https://github.com/Wargus/wargus/tree/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/orc)
+  level 01 and 03 triggers count faction-specific buildings. Both third
+  missions require a shipyard alongside the four platforms.
+- [Stratagus orders](https://github.com/Wargus/stratagus/tree/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action)
+  in `command.cpp`, `action_train.cpp`, `action_research.cpp` and
+  `action_upgradeto.cpp` establish the charge, refund, completion checks
+  and delay between increments at normal speed.
+  [Player limits](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/stratagus/player.cpp#L1024-L1049)
+  and [unit creation](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/unit/unit.cpp#L702)
+  distinguish current demand from pending orders.
+
+These are behavioral references for independent C implementations.
+The [CD comparison](docs/WAR2_EXE_FINDINGS.md#production-and-campaign-reference-rules-2026-12-16)
+records timing and gameplay differences. No Wargus or Stratagus files
+are required to play.
+
 ### Warcraft II single-player campaign entry (2026-10-07)
 
 Blizzard's [Battle.net Edition manual, printed page 6](https://downloads.war2.ru/war2/Info%20%26%20Media%20content/Documents/War2BNE_Manual_EN.pdf)
@@ -588,6 +609,37 @@ plugin-specific behavior.
     comparison and independently document any conclusions derived from it.
 
 ## Dark Colony
+
+- Local player-supplied media, identified by SHA-256. The UK CD image
+  (`747d0120ece93a67282c5a6829ed7d855266baa4bcd5ccbe9cb13d81738f9efa`),
+  Council Wars NRG (`26459340e3b10f610420eed71ee37955cd911c7dfd8ec261f7a84d98f347246a`)
+  and ReBuild 09.07.24 Inno archive
+  (`ada2483027d483ca3aeda83a5348cc8178b11d6df383a6e155d0de240f53d454`)
+  provided the [edition comparison](docs/DC_EXE_FINDINGS.md#edition-comparison-and-reproduction-2026-12-19).
+  Only the original retail programs were launched for observation. ReBuild
+  was read as an archive. All commercial data stays outside this repository.
+
+- The supplied English `EXPENG/ENGEXP.EXE` (SHA-256
+  `2b07ba0d2c4f1ce47102efa289751354ddadd71c047ad26a463643a15e5fcb92`)
+  supplied live world turns in Wine. The companion `EXP/EXP.EXE` below
+  supplied symbol addresses. The player-supplied CW animation comparison
+  against 7ffd4f95 provided the AERO01 sample pairs and test formations.
+  Separate captures used the unchanged executable with local scenario copies.
+  See [combat and visibility evidence](docs/DC_EXE_FINDINGS.md#combat-and-visibility-on-the-fin-clock-2026-12-19).
+
+- Local Russian installation `DC.EXE` (SHA-256 `1d626eb67245aafe4f3bdb76f5ae806715db780472b97a3e6458b7a340810161`), its `README.TXT`, and the English Council Wars disc `EXPENG/EXP/EXP.EXE` (`9491f0ab90232d4ef8c17bd8c3b93b67af62210dee726df83a3b4db6bcacc7f9`).
+  The local Ghidra export with Watcom symbols was checked against instructions,
+  resource tables, SCN records and TRO/MTG pairs. See
+  [combined campaign evidence and commands](docs/DC_EXE_FINDINGS.md#combined-campaigns-combat-and-multiplayer-2026-12-18)
+  for addresses, data hashes, observations in Wine and unresolved behavior.
+
+- [PacketVideo MPEG-4 decoder from the Android Open Source Project](https://android.googlesource.com/platform/frameworks/av/+/e2f098935447ca4945946de5cb69db843fe3f003/media/module/codecs/m4v_h263/dec/)
+  supplies the MPEG-4 Part 2 decoder under Apache-2.0. The `include`, `src`,
+  `MODULE_LICENSE_APACHE2` and `NOTICE` entries at that revision are in
+  `third_party/pvdec`. The standalone build uses a separate compatibility
+  header in `interface/movie/compat` for Android logging. Its C++ wrapper
+  feeds one AVI packet per VOP and checks the output geometry.
+  See [the verified AVI profiles](docs/DC_COUNCIL_WARS.md#movies).
 
 - Retail fog and environment clock: local `data/DCOLONY/DC.EXE`, SHA-256
   `008052f5bc7fadfbf3809187256b000dd0115aaef1ab4fd0a9c26dfe93661f5a`.
@@ -2928,3 +2980,153 @@ assumptions, intentional differences and remaining gaps are preserved in
   Gradle 8.11.1, JDK 17, SDK/build tools 35. The Android build pins NDK
   28.0.13004108 and CMake 3.22.1. NDK r28 produces 16 KB aligned native
   libraries by default; see [Android page-size guidance](https://developer.android.com/guide/practices/page-sizes).
+
+## Game audio and video
+
+These small libraries are included unchanged. The adjacent LICENSE files
+collect the notices embedded in the source files.
+
+- [dr_mp3](https://github.com/mackron/dr_libs/blob/dfbebc36e7a17a0f9511798c1bd77d96f0e74413/dr_mp3.h)
+  decodes the MP3 tracks in Warcraft II and KKnD. [License](third_party/dr_libs/LICENSE).
+- [stb_vorbis](https://github.com/nothings/stb/blob/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_vorbis.c)
+  decodes Dark Reign music. [License](third_party/stb/LICENSE).
+- [TinyMidiLoader](https://github.com/schellingb/TinySoundFont/blob/a3621a19c6504885cd9583e6e26c35bc954fc8ec/tml.h)
+  reads Z's MIDI events. [License](third_party/tml/LICENSE).
+- [opl.h](https://github.com/mattiasgustavsson/libs/blob/bd058c1f228c2ccf9eb015f2bbf796e5c124a581/opl.h)
+  synthesizes those events. Includes ymfm and DOSMid components.
+  [Licenses](third_party/opl/LICENSE).
+
+The [VQA overview](https://multimedia.cx/vqa_overview.htm) and
+[SIFF format notes](https://wiki.multimedia.cx/index.php/SIFF) provided
+chunk names and format context. Movie data and PCM captures were checked
+against the installed FFmpeg executable. The [streaming notes](docs/MEDIA.md)
+describe the Smacker cases in the tested files. No FFmpeg dependency is
+required for these formats.
+
+The [OpenD2K reference](https://github.com/OpenD2K/opend2k/tree/3442f92642d1c95e8de5d60d63c8e602cb837edb)
+informed the interpretation of multiplayer markers and TECHPOS.BIN.
+The [KKnD manual](https://www.bestoldgames.net/download/games/kknd/kknd-dos-manual.pdf#page=35)
+describes the mobile base. [KKnD setup](docs/KKND_CD.md) distinguishes
+the starting rules used here from evidence in the level files.
+[Wargus](https://github.com/Wargus/wargus/tree/cde1a0718a0058cc651ecd56ff8149fc39f624e9)
+provided an independent check of the Warcraft II campaign resource slots
+and the Dragon sprite shared by Deathwing.
+
+### Warcraft II naval campaigns and spell targets (2026-12-16)
+
+The following pinned sources describe the rules used to compare Human 12
+and Orc 14 with the CD implementation. The game still loads the player's
+archives and uses the existing C simulation.
+
+- [The Battle at Crestfall](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/human/level12h_c.sms#L15-L46)
+  supplies the three port targets, the owner and the allowed research.
+  [The Fall of Lordaeron](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/campaigns/orc/level14o_c.sms#L15-L20)
+  uses [opponent counting](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/game/trigger.cpp#L303-L314).
+  The [player counters](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/stratagus/script_player.cpp#L1011-L1028)
+  distinguish the total from the per-type count changed at
+  [construction start](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_build.cpp#L337)
+  and [completion](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_built.cpp#L153).
+- [Spell definitions](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/spells.lua),
+  [cursor targeting](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/ui/mouse.cpp#L1435-L1468),
+  [adjusting vitals](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/spell/spell_adjustvital.cpp),
+  [area bombardment](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/spell/spell_areabombardment.cpp)
+  and [Flame Shield](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/missile/missile_flameshield.cpp#L47-L102)
+  explain target selection, costs, volleys and the passenger's container.
+  [Human](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/human/anim.lua#L368-L382) and
+  [Orc](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/anim.lua#L322-L336) transport steps already
+  use the minimum [animation wait](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/animation/animation_wait.cpp#L43-L56).
+- [Transport clicks](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/ui/mouse.cpp#L145-L199) and
+  [boarding orders](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_board.cpp#L155-L222) pair a ship
+  with a passenger. [Terrain harvesting](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/action/action_resource.cpp#L397-L430)
+  retries from the worker on an unreachable route. The
+  [air movement mask](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/unit/unittype.cpp#L609-L657) separates
+  airborne occupants from buildings and ships. Open RTS uses its own
+  navigation regions and fixed-point movement to implement these rules.
+
+### Warcraft II production notices (2026-12-18)
+
+[Wargus UI settings](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/ui.lua#L272)
+set the display interval to five seconds.
+[Stratagus message handling](https://github.com/Wargus/stratagus/blob/3d87c93f7fd8c0b62ee1be5df0a6d9efc72ca6cc/src/ui/mainscr.cpp#L769-L780)
+converts it to milliseconds. Open RTS uses this interval for local
+production notices. The status bar gives hovered prices priority and
+derives a blocked delivery reason from the current queue.
+
+### Warcraft II transport capacity (2026-12-18)
+
+The Wargus [human transport](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/human/units.lua#L537-L565)
+and [orc transport](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/units.lua#L514-L542)
+each carry six land units. The [Gnomish Flying Machine](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/human/units.lua#L657-L683)
+and [Goblin Zeppelin](https://github.com/Wargus/wargus/blob/cde1a0718a0058cc651ecd56ff8149fc39f624e9/scripts/orc/units.lua#L692-L718)
+have no passenger capacity. `test_transport` exercises both fleets
+through the same boarding and unloading commands players use.
+
+### Warcraft II controls and unit orders (2026-12-18)
+
+- [Wargus keyboard help](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/menus/help.lua#L31-L46)
+  and [selection and construction tips](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/menus/help.lua#L93-L107)
+  describe the camera, groups, waypoints and repeated placement. Open RTS uses
+  Shift+digit to add selected units to a group, following that help text.
+  [Stratagus group handling](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/interface.cpp#L566-L604)
+  uses Ctrl+Shift+digit for that action. Both shortcuts work here.
+- [Minimap targeting](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1624-L1646),
+  [right clicks](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1767-L1782)
+  and [type selection](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L2126-L2159)
+  inform the input handlers. The nine-portrait pages and hover timers
+  are local presentation choices. Paging keeps the entire selection.
+- [Order admission](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/command.cpp#L95-L109)
+  limits each unit to 127 tasks including the active one.
+  [Exploration](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/action_explore.cpp#L55-L72)
+  samples destinations using synchronized randomness and player exploration.
+  [Human](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/human/buttons.lua#L137-L140)
+  and [orc](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/orc/buttons.lua#L143-L146)
+  scout buttons assign X to this order.
+- [Rally buttons](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/human/buttons.lua#L383-L408)
+  and [training completion](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/action_train.cpp#L237-L257)
+  describe the first task for new recruits. [Cancellation](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1820-L1833)
+  identifies both the training slot and unit type.
+  [Automatic actions](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/botpanel.cpp#L1137-L1187)
+  use Ctrl on spell and repair buttons. [Attack notifications](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L2684-L2716)
+  inform the two-second alert interval. Open RTS throttles local alerts
+  together to avoid a burst of messages from a large formation.
+
+- [Rectangle selection](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/stratagus/selection.cpp#L595-L622)
+  gives mobile units priority over buildings. [Shift selection](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L2148-L2161)
+  keeps those categories separate. [Human barracks](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/human/units.lua#L872-L891)
+  and [orc barracks](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/orc/units.lua#L970-L989)
+  opt into same-type rectangle selection. Open RTS applies this rule to
+  groups as well, so moving a group cannot change a production rally order.
+
+Run `test_orders` with the Warcraft II assets for input, save and replay checks.
+
+### Warcraft II diplomacy, spell targeting and timing (2026-12-18)
+
+- [Diplomacy choices](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/menus/diplomacy.lua#L71-L115)
+  and [Stratagus player masks](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/stratagus/player.cpp#L1445-L1474)
+  distinguish allied, enemy, neutral and both bits set. Vision has a
+  separate direction.
+- [Wargus revelation settings](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/stratagus.lua#L185-L187),
+  the [timer](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L1340-L1351)
+  and [minimap visibility](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L1678-L1693)
+  govern the markers after the last hall falls. [Beginning a replacement](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/action/action_build.cpp#L315-L320)
+  ends the effect.
+- [Spell definitions](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/spells.lua),
+  [distance between unit footprints](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L3098-L3142)
+  and the [Holy Vision exception](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/campaigns/human-exp/levelx07h_c.sms#L127)
+  inform the spell tests. The original Eye cast at the caster's coordinates
+  starts exploration. The demolisher targets its own position.
+- A running Wargus and Stratagus comparison used a cleared section of
+  EARS.PUD. The farm cost 500 gold at cycle 43 and completed at 643.
+  Adjacent footman and grunt hits were 25 cycles apart. Open RTS tests
+  cover the 600-cycle build and 25-cycle attack periods. The two engines
+  still use different random damage sequences.
+
+### Warcraft II explored buildings and intentional attacks
+
+- [Wargus neutral mine](https://github.com/Wargus/wargus/blob/24672aed09c5732f555fad4d52f24ce6f050ae32/scripts/units.lua#L262-L279)
+  enables VisibleUnderFog and a yellow minimap color. [Stratagus visibility](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/unit/unit.cpp#L1678-L1742)
+  and [minimap rendering](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/map/minimap.cpp#L307-L326)
+  retain the last observed structure until its removal has been observed.
+- [Explicit attack targeting](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L1288-L1292)
+  accepts a compatible target other than the attacker. [Default orders](https://github.com/Wargus/stratagus/blob/f9e030b2c7d22c5b5289d957d4e8ffb55dff5135/src/ui/mouse.cpp#L341-L353)
+  check hostility separately.

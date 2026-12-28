@@ -13,25 +13,14 @@
 #include <limits.h>
 
 void P_AddResource(level_t *map, int owner, int resource, int amount) {
+#ifdef RTS_MODULE_DARK_COLONY
+    if (!resource) {
+        DC_RecordIncome(map, owner, amount);
+    }
+#endif
     int *slot = &map->player_resources[owner][resource];
     int64_t value = (int64_t)*slot + amount;
     *slot = value < 0 ? 0 : value > INT_MAX ? INT_MAX : (int)value;
-}
-
-bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
-    if (!a || !b) return false;
-#ifdef RTS_MODULE_DARK_COLONY
-    if (level.native_data && a->team < 8 && b->team < 8 && level.peace[a->team]) {
-        if (a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL) return false;
-        return (level.peace[a->team] & (UINT32_C(0x40000000) >> b->team)) != 0;
-    }
-#endif
-    if (!netgame && !level.player_teams) return P_AreAllegiancesAllied(a->allegiance, b->allegiance);
-    if (a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL)
-        return false;
-    const uint32_t *allies = G_AllianceMasks(&level);
-    return a->owner == b->owner || (a->team < 8 && b->team < 8 &&
-        (allies[a->team] & (UINT32_C(0x40000000) >> b->team)));
 }
 
 mobj_t *P_MobjById(uint32_t id) {
@@ -133,10 +122,6 @@ static fixed_t mobj_attack_range(const mobj_t *unit, const mobj_t *target) {
     (void)target;
     return W2_AttackRange(unit);
 #endif
-#ifdef RTS_MODULE_DARK_COLONY
-    if (unit && (unit->type_id == MT_THUNDERBOLT || unit->type_id == MT_ATRIL))
-        return unit->info->attack.range + DC_WeaponLevel(unit) * 2 * FIXED_ONE;
-#endif
     if (!unit || !unit->info) return 0;
     const weapondef_t *air = &unit->info->air_attack,
         *weapon = target ? P_MobjWeapon(unit, target) :
@@ -160,9 +145,6 @@ static bool mobj_armed(const mobj_t *unit) {
 }
 
 static int weapon_cooldown_ms(const mobj_t *unit, const weapondef_t *weapon) {
-#ifdef RTS_MODULE_DARK_COLONY
-    if (unit && unit->type_id == MT_ATRIL && DC_WeaponLevel(unit)) return 150 * 66;
-#endif
     return weapon->cooldown_ms > 0 ? G_WeaponCooldown(unit, weapon, weapon->cooldown_ms) : weapon->cooldown_ms;
 }
 
@@ -367,6 +349,11 @@ static void apply_state_visuals(const gameinfo_t *game_info, mobjcore_t *mobj,
     if (!game_info || !mobj || !state) return;
     mobj->sprite_id = state->sprite;
     mobj->frame = state->frame + mobj->state_frame;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (state->steps) {
+        mobj->frame = state->steps[mobj->state_frame].row;
+    }
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     /* setflipstate pins the flip and setfldirect pins the facing; every other
      * state follows the sprite frame and the angle the unit is turning to. */
@@ -408,8 +395,12 @@ bool P_SetMobjStateFrame(mobj_t *unit, int state_id, int frame) {
         }
         const state_t *state = &game_info->states[state_id];
         if (frame >= P_StateFrames(state)) {
-            state_id = state->nextstate;
+#ifdef RTS_MODULE_WARCRAFT_2
+            frame = state->nextstate == state_id ? state->repeat : 0;
+#else
             frame = 0;
+#endif
+            state_id = state->nextstate;
             ++guard;
             continue;
         }
@@ -417,7 +408,9 @@ bool P_SetMobjStateFrame(mobj_t *unit, int state_id, int frame) {
         unit->core.state_frame = frame;
         unit->core.tics = P_StateTics(state, frame);
 #ifdef RTS_MODULE_WARCRAFT_2
-        if (unit->core.tics > 0) {
+        if (state->steps) {
+            unit->core.tics = W2_StepWait(unit, &state->steps[frame]);
+        } else if (unit->core.tics > 0) {
             if (unit->w2.buffs[W2_BUFF_SLOW]) unit->core.tics *= 2;
             if (unit->w2.buffs[W2_BUFF_HASTE] && unit->core.tics > 1) unit->core.tics /= 2;
         }
@@ -455,7 +448,17 @@ bool P_TickMobjState(mobj_t *unit) {
     if (unit->core.state_id <= 0) return false;
     if (unit->core.tics > 0) unit->core.tics--;
     if (unit->core.tics != 0) return true;
-    return P_SetMobjStateFrame(unit, unit->core.state_id, unit->core.state_frame + 1);
+    int id = unit->core.state_id;
+    if (!P_SetMobjStateFrame(unit, id, unit->core.state_frame + 1)) {
+        return false;
+    }
+#ifdef RTS_MODULE_WARCRAFT_2
+    const state_t *state = &states[id];
+    if (unit->core.state_id == id && !unit->core.state_frame && state->steps && (state->steps[0].flags & W2_STEP_KEEP)) {
+        unit->core.frame = state->steps[state->count - 1].row;
+    }
+#endif
+    return true;
 }
 
 production_t *P_EnsureMobjProduction(mobj_t *unit) {
@@ -501,7 +504,7 @@ mobj_t *P_SpawnMobj(fixed3_t position, uint16_t type) {
     mobj->type_id = type;
     mobj->id = ++level.next_mobj_id;
 #ifdef RTS_MODULE_DARK_COLONY
-    mobj->ability_charge = 64; /* DC.EXE object +0x0a at creation. */
+    mobj->ability_charge = DC_INITIAL_CHARGE; /* DC.EXE object +0x0a at creation. */
 #endif
     P_ApplyActorTypeDefaults(mobj, mobj_type(type));
     P_InitMobj(gameinfo, mobj);
@@ -556,23 +559,6 @@ static angle_t angle_from_map_vector_fixed(const level_t *map, fixed_t dx, fixed
     return angle_from_screen_vector_fixed(dx, dy);
 }
 
-#ifdef RTS_MODULE_WARCRAFT_2
-static fixed2_t snap_move_direction_45(fixed2_t direction) {
-    const fixed_t diagonal_threshold = FIXED_LIT(0.41421356237);
-    const fixed_t diagonal = FIXED_LIT(0.70710678118);
-    fixed_t ax = direction.x < 0 ? -direction.x : direction.x;
-    fixed_t ay = direction.y < 0 ? -direction.y : direction.y;
-    fixed_t sx = direction.x < 0 ? -1 : 1, sy = direction.y < 0 ? -1 : 1;
-    if (ax == 0) return (fixed2_t){0, sy * FIXED_ONE};
-    if (ay == 0) return (fixed2_t){sx * FIXED_ONE, 0};
-    /* Within 22.5 degrees of an axis (tan 22.5 = 0.414) it walks the axis. */
-    if (ay < fixed_mul32(ax, diagonal_threshold)) return (fixed2_t){sx * FIXED_ONE, 0};
-    if (ax < fixed_mul32(ay, diagonal_threshold)) return (fixed2_t){0, sy * FIXED_ONE};
-    return (fixed2_t){sx * diagonal, sy * diagonal};
-}
-
-#endif
-
 void P_AngleToVec(angle_t angle, fixed_t *dx, fixed_t *dy) {
     angle_to_screen_vector_fixed(angle, dx, dy);
 }
@@ -587,12 +573,31 @@ static bool P_CanDamage(const mobj_t *attacker, const mobj_t *victim) {
     uint8_t reach = weapon ? weapon->targets : 0;
     if (reach && !(reach & ((victim->traits & MF_FLY) ? MOBJ_TARGET_AIR : MOBJ_TARGET_GROUND)))
         return false;
+#ifdef RTS_MODULE_DARK_COLONY
+    if (weapon && !weapon->projectile_type && !DC_DirectFactor(attacker, victim)) {
+        return false;
+    }
+#endif
     const mobjtype_t *shot = weapon ? mobj_type(weapon->projectile_type) : NULL;
     if (!shot) return true;
-    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    unsigned armor = G_ArmorClass(victim);
     return !shot->blast.damage_factors || armor >= (unsigned)shot->blast.armor_classes ||
            shot->blast.damage_factors[armor] != 0;
 }
+
+#ifdef RTS_MODULE_WARCRAFT_2
+/* only the issuing player's sight is authoritative, also on a remote peer */
+bool W2_CanForceAttack(const mobj_t *unit, const mobj_t *target) {
+    if (!unit || !(unit->traits & MF_ATTACK) || W2_UnderConstruction(unit)) {
+        return false;
+    }
+    return target && unit != target && !target->remove && target->hp > 0 && (target->traits & MF_SELECTABLE) && !(target->traits & (MF_NOBLOCKMAP | MF_MISSILE)) && P_IsAlly(unit, target) && P_VisibleTo(unit, target) && P_CanDamage(unit, target);
+}
+
+bool W2_AttackGoal(const mobj_t *unit, const mobj_t *target)     {
+    return unit->w2.march == W2_FORCE_ATTACK ? W2_CanForceAttack(unit, target) : P_CanTarget(unit, target);
+}
+#endif
 
 bool P_CanTarget(const mobj_t *attacker, const mobj_t *victim) {
     if (!attacker || !victim || attacker == victim || victim->remove || victim->hp <= 0 ||
@@ -606,7 +611,11 @@ bool P_CanTarget(const mobj_t *attacker, const mobj_t *victim) {
                                          (attacker->traits & MF_REPAIR)) &&
             (!gameinfo || !gameinfo->can_target || gameinfo->can_target(attacker, victim));
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool hostile = W2_Hostile(attacker, victim);
+#else
     bool hostile = !P_IsAlly(attacker, victim);
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     if (attacker->sc.queue.active == TC_ATTACK && attacker->sc.queue.forced &&
         attacker->sc.queue.target == victim->id && attacker->sc.queue.target_owner == victim->owner)
@@ -638,8 +647,11 @@ irect_t P_MobjCells(const mobj_t *unit) {
  * the centre distance that the other games tune their weapons by. */
 static bool within_attack_range(const mobj_t *attacker, const mobj_t *target, fixed_t range) {
 #ifdef RTS_MODULE_WARCRAFT_2
-    if (W2_Distance(attacker, target) < mobjinfo[attacker->type_id].w2.min_attack_range) return false;
-#endif
+    return W2_InAttackRange(attacker, target, fixed_floor_int(range));
+#else
+    if (gameinfo && gameinfo->within_range) {
+        return gameinfo->within_range(attacker, target, range);
+    }
     const weapondef_t *weapon = P_MobjWeapon(attacker, target);
     fixed_t least = weapon ? weapon->min_range : 0;
 #ifdef RTS_MODULE_STARCRAFT
@@ -663,6 +675,7 @@ static bool within_attack_range(const mobj_t *attacker, const mobj_t *target, fi
     int64_t d2 = fixed2_distance_squared64(fixed3_xy(target->core.position),
                                            fixed3_xy(attacker->core.position));
     return d2 <= fixed_sq64(range) && d2 >= fixed_sq64(least);
+#endif
 }
 
 bool P_InAttackRange(const mobj_t *attacker, const mobj_t *target) {
@@ -670,11 +683,15 @@ bool P_InAttackRange(const mobj_t *attacker, const mobj_t *target) {
     return within_attack_range(attacker, target, mobj_attack_range(attacker, target));
 }
 
+static bool target_visible(const mobj_t *unit, const mobj_t *target) {
+    return gameinfo && gameinfo->target_visible ? gameinfo->target_visible(unit, target) : P_VisibleTo(unit, target);
+}
+
 /* The attacker's target if it is in reach, else the nearest enemy that
  * is. A mobile attacker whose target only got out of reach keeps it, to
  * chase, rather than turning on whatever else comes into reach on the
  * way: then this is NULL and `chasing` is set. */
-static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
+static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool react) {
     *chasing = false;
 #ifdef RTS_MODULE_STARCRAFT
     const production_t *production = attacker ? attacker->production : NULL;
@@ -701,16 +718,28 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
         return NULL;
     mobj_t *target = attacker->attack.target;
     if (target && !target->remove && target->hp > 0 &&
-        P_VisibleTo(attacker, target) &&
+        target_visible(attacker, target) &&
         !(target->traits & (MF_NOBLOCKMAP | MF_MISSILE)) &&
+#ifdef RTS_MODULE_WARCRAFT_2
+        W2_AttackGoal(attacker, target)) {
+#else
         P_CanTarget(attacker, target)) {
+#endif
         if (within_attack_range(attacker, target, mobj_attack_range(attacker, target))) return target;
-        if (attacker->traits & MF_MOBILE) {
+        if ((attacker->traits & MF_MOBILE)
+#ifdef RTS_MODULE_WARCRAFT_2
+            && !attacker->w2.stand_ground
+#endif
+        ) {
             *chasing = true;
             return NULL;
         }
     }
     if (attacker->traits & MF_NOAUTOTARGET) return NULL;
+#ifdef RTS_MODULE_WARCRAFT_2
+    return W2_AcquireTarget(attacker, react);
+#else
+    (void)react;
 #ifdef RTS_MODULE_STARCRAFT
     /* OpenBW unit_target_acquisition_range: cloaked Ghosts do not seek a
      * new target except on Hold. Explicit/provoked targets were checked above. */
@@ -732,7 +761,7 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
             (candidate->traits & (MF_NOBLOCKMAP | MF_MISSILE)) ||
             candidate->allegiance == ALLEGIANCE_NEUTRAL ||
             !P_CanTarget(attacker, candidate) ||
-            !P_VisibleTo(attacker, candidate) ||
+            !target_visible(attacker, candidate) ||
             !within_attack_range(attacker, candidate, mobj_attack_range(attacker, candidate))) continue;
         int64_t dist2 = fixed2_distance_squared64(
             fixed3_xy(candidate->core.position),
@@ -740,30 +769,46 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing) {
         if (!target || dist2 < best2) { best2 = dist2; target = candidate; }
     }
     return target;
+#endif
 }
 
 mobj_t *P_AttackTarget(const mobj_t *attacker) {
     bool chasing;
-    return find_attack_target(attacker, &chasing);
+    return find_attack_target(attacker, &chasing, false);
 }
 
 /* Doom's damage source wakes the victim and becomes its target. Keep an
  * existing live enemy so repeated hits do not restart its pursuit. */
 void P_ProvokeMobj(mobj_t *target, mobj_t *source) {
+    if (gameinfo && gameinfo->can_retaliate && !gameinfo->can_retaliate(target)) {
+        return;
+    }
+#ifdef RTS_MODULE_WARCRAFT_2
+    if ((target->move_only && target->w2.march != W2_ADVANCE && P_HasMoveOrder(target)) || target->harvest.phase != HARVEST_PHASE_NONE || target->w2.repair.target || target->w2.build_phase || target->w2.cast.spell || target->w2.ground.active || !P_CanTarget(target, source)) {
+        return;
+    }
+#endif
 #ifdef RTS_MODULE_STARCRAFT
     if (target->sc.order.kind == SC_ORDER_REPAIR || target->sc.order.kind == SC_ORDER_FOLLOW ||
         (target->move_only && P_HasMoveOrder(target))) return;
 #endif
     mobj_t *enemy = target->attack.target;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if ((target->traits & MF_ATTACK) && !source->remove && (!enemy || enemy->remove || enemy->hp <= 0 || (target->w2.march != W2_FORCE_ATTACK && !W2_Hostile(target, enemy)))) {
+        target->attack.target = source;
+    }
+#else
     if ((target->traits & MF_ATTACK) && source && source != target &&
         !source->remove && source->hp > 0 && !P_IsAlly(target, source) &&
         (!enemy || enemy->remove || enemy->hp <= 0 || P_IsAlly(target, enemy)))
         target->attack.target = source;
+#endif
 }
 
 void P_DamageMobj(mobj_t *target, mobj_t *source, int damage) {
     if (!target || target->remove || target->hp <= 0 || damage <= 0) return;
 #ifdef RTS_MODULE_WARCRAFT_2
+    W2_AlertDefenders(target, source);
     if (target->w2.buffs[W2_BUFF_ARMOR] ||
         (mobjinfo[target->type_id].w2.attributes & W2_INDESTRUCTIBLE)) return;
 #endif
@@ -776,6 +821,11 @@ void P_DamageMobj(mobj_t *target, mobj_t *source, int damage) {
 #endif
     if (target->info && target->info->damage_action) target->info->damage_action(target);
     G_UnitDamaged(target, source, old_hp);
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (target->owner == consoleplayer && source && W2_Hostile(target, source)) {
+        W2_LastEvent(target);
+    }
+#endif
     if (target->owner == consoleplayer && source && source->owner != consoleplayer)
         S_ActorSound(target, SE_ATTACKED);
     if (target->hp > 0) {
@@ -800,6 +850,9 @@ void P_DamageMobj(mobj_t *target, mobj_t *source, int damage) {
     target->core.momentum = fixed3_zero();
     S_StopSound(target);
     S_ActorSound(target, SE_DEATH);
+    if (gameinfo && gameinfo->corpse_ticker && gameinfo->corpse_ticker(target, true)) {
+        return;
+    }
     if (gameinfo && target->type_id > 0 &&
         target->type_id < gameinfo->mobj_type_count) {
         int deathstate = gameinfo->mobjinfo[target->type_id].deathstate;
@@ -832,8 +885,10 @@ mobj_t *P_SpawnMissile(mobj_t *source, mobj_t *target, uint16_t type) {
     missile->allegiance = source->allegiance;
     missile->missile.damage = missile_info->damage;
 #ifdef RTS_MODULE_DARK_COLONY
+    if (source->info && type == source->info->attack.projectile_type) {
+        missile->missile.damage = weapon_damage(source, &source->info->attack);
+    }
     if (type == MT_SCOUT_BOMB && DC_WeaponLevel(source)) {
-        missile->missile.damage += 25 * DC_WeaponLevel(source);
         missile->traits |= MF_RENDERABLE;
         P_SetMobjState(missile, S_SPIKE_BULLET1);
     }
@@ -875,6 +930,11 @@ mobj_t *P_SpawnMissile(mobj_t *source, mobj_t *target, uint16_t type) {
 
 void P_ExplodeMissile(mobj_t *missile) {
     if (!missile || missile->remove) return;
+#ifdef RTS_MODULE_DARK_COLONY
+    if (DC_SecondaryImpact(missile)) {
+        return;
+    }
+#endif
     missile->core.momentum = fixed3_zero();
     if (!gameinfo || !gameinfo->mobjinfo || missile->type_id >= gameinfo->mobj_type_count) {
         P_RemoveMobj(missile);
@@ -889,7 +949,7 @@ void P_ExplodeMissile(mobj_t *missile) {
 
 static int missile_damage(const mobj_t *missile, const mobj_t *victim) {
     const blastdef_t *blast = missile->info ? &missile->info->blast : NULL;
-    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    unsigned armor = G_ArmorClass(victim);
     int factor = blast && blast->damage_factors && armor < (unsigned)blast->armor_classes
                ? blast->damage_factors[armor] : 256;
     return (missile->missile.damage * factor) >> 8;
@@ -901,16 +961,18 @@ void A_Explode(mobj_t *actor) {
     if (!blast->weights || blast->size <= 0) return;
     ivec2_t center = fixed2_cell(fixed3_xy(actor->core.position));
 #ifdef RTS_MODULE_DARK_COLONY
-    for (int y = 0; y < blast->size; ++y) {
-        for (int x = 0; x < blast->size; ++x) {
+    for (int x = 0; x < blast->size; ++x) {
+        for (int y = 0; y < blast->size; ++y) {
             ivec2_t cell = ivec2_add(center, (ivec2_t){x - blast->size/2, y - blast->size/2});
             mobj_t *victim = DC_Occupant(cell, false, false);
             if (!victim) victim = DC_Occupant(cell, false, true);
             if (!victim) continue;
             int weight = blast->weights[y * blast->size + x] * 256 / 100;
-            if (victim->owner == actor->owner) weight /= 4;
+            if (victim->team == actor->team) {
+                weight /= 4;
+            }
             int damage = missile_damage(actor, victim) * weight >> 8;
-            P_DamageMobj(victim, actor->target, DC_DefendedDamage(victim, damage));
+            DC_BlastHit(victim, actor, damage);
         }
     }
 #else
@@ -934,6 +996,14 @@ void A_Explode(mobj_t *actor) {
 /* A type that stands still by nature (a sieged tank) may deploy back; a
  * mobile one only while it still moves, so a deploy in progress holds. */
 bool P_Deploy(mobj_t *actor) {
+#ifdef RTS_MODULE_DARK_COLONY
+    if (actor && !actor->remove && actor->hp > 0 && actor->info && DC_UseAbility(actor)) {
+        return true;
+    }
+    if (!DC_CanDeploy(actor)) {
+        return false;
+    }
+#endif
     if (!actor || actor->remove || actor->hp <= 0 || !actor->info ||
         !actor->info->deploy.state || !actor->info->deploy.type ||
         actor->core.state_id == actor->info->deploy.state ||
@@ -962,13 +1032,14 @@ void A_Deploy(mobj_t *actor) {
  * table, then the game's rules (upgrades, armor, damage type, shields). */
 static int weapon_hit(mobj_t *attacker, const weapondef_t *weapon, mobj_t *victim, int divisor) {
     int damage = weapon_damage(attacker, weapon);
-    unsigned armor = victim->info ? victim->info->armor_class : 0;
+    unsigned armor = G_ArmorClass(victim);
     if (armor < 3 && weapon->versus[armor]) damage = weapon->versus[armor];
     if (gameinfo->hit_damage && damage > 0) damage = gameinfo->hit_damage(attacker, weapon, victim, damage, divisor);
     else damage /= divisor;
 #ifdef RTS_MODULE_DARK_COLONY
-    /* The immediate fallback stands in for a native direct-impact shot. */
-    damage = DC_DefendedDamage(victim, damage);
+    /* DC.EXE 0x43df4c applies class, impact and armor in sequence */
+    damage = (int)(((int64_t)damage * DC_DirectFactor(attacker, victim)) >> 8);
+    damage = DC_DefendedDamage(victim, DC_ImpactDamage(attacker, damage));
     if (damage > 0) damage = DC_DaylightDamage(attacker, damage);
 #endif
     return damage;
@@ -1045,7 +1116,7 @@ bool P_Attack(mobj_t *attacker) {
     /* State actions must recheck range: the target can move during windup.
      * One that only got out of reach stays the target, to be chased. */
     bool chasing;
-    mobj_t *target = find_attack_target(attacker, &chasing);
+    mobj_t *target = find_attack_target(attacker, &chasing, false);
     if (!target) {
         if (!chasing) attacker->attack.target = NULL;
         return false;
@@ -1115,6 +1186,9 @@ void A_Attack(mobj_t *unit) {
 }
 
 void A_Look(mobj_t *unit) {
+    if (unit && gameinfo && gameinfo->can_look && !gameinfo->can_look(unit)) {
+        return;
+    }
 #ifdef RTS_MODULE_WARCRAFT_2
     if (unit && (unit->w2.cast.spell || unit->w2.repair.target)) return;
 #endif
@@ -1128,13 +1202,23 @@ void A_Look(mobj_t *unit) {
             P_SetMobjState(unit, state);
         return;
     }
-    mobj_t *target = P_AttackTarget(unit);
+    bool    chasing;
+    mobj_t *target = find_attack_target(unit, &chasing, true);
     if (!target) return;
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (!P_InAttackRange(unit, target)) {
+        unit->attack.target = target;
+        return;
+    }
+#endif
     if (gameinfo->attack_blocked && gameinfo->attack_blocked(unit, target)) return;
     unit->attack.target = target;
-    fixed2_t delta = fixed2_sub(fixed3_xy(target->core.position),
-                                fixed3_xy(unit->core.position));
-    angle_t desired = angle_from_map_vector_fixed(&level, delta.x, delta.y);
+#ifdef RTS_MODULE_WARCRAFT_2
+    angle_t desired = W2_AttackAngle(unit, target, true);
+#else
+    fixed2_t delta   = fixed2_sub(fixed3_xy(target->core.position), fixed3_xy(unit->core.position));
+    angle_t  desired = angle_from_map_vector_fixed(&level, delta.x, delta.y);
+#endif
     if (has_turret(unit)) {
         /* The ticker turns the turret; fire once it is on the target. */
         if (angle_distance(desired, turret_angle(unit)) >= ANG45 / 8u) return;
@@ -1143,6 +1227,11 @@ void A_Look(mobj_t *unit) {
     } else unit->core.angle = desired;
     int attack_state = gameinfo->mobjinfo[unit->type_id].missilestate;
     if (attack_state != gameinfo->null_state) P_SetMobjState(unit, attack_state);
+#ifdef RTS_MODULE_DARK_COLONY
+    else if (unit->type_id >= MT_VATO) {
+        P_Attack(unit);
+    }
+#endif
     else if ((unit->traits & MF_FLY) && unit->info->attack.projectile_type)
         P_Attack(unit); /* Native bombers have no FIRE animation. */
 }
@@ -1193,6 +1282,9 @@ static bool missile_hits_mobj(const mobj_t *missile, const mobj_t *candidate,
 }
 
 static mobj_t *missile_collision(const mobj_t *missile, fixed2_t start, fixed2_t end) {
+    if (gameinfo && gameinfo->missile_hit) {
+        return gameinfo->missile_hit(missile);
+    }
     mobj_t *hit = NULL;
     fixed_t nearest = 2 * FIXED_ONE;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -1206,13 +1298,17 @@ static mobj_t *missile_collision(const mobj_t *missile, fixed2_t start, fixed2_t
     return hit;
 }
 
-static void tick_missile(mobj_t *missile) {
+static void tick_missile(mobj_t *missile, bool substep) {
     if (!missile || missile->remove) return;
 
     const missiledef_t *flight = missile->info ? &missile->info->missile : NULL;
     if (flight && (flight->period_ms > 0 || flight->timed)) {
         int period = flight->period_ms > 0 ? flight->period_ms * RTS_TICRATE : 1000;
-        missile->missile.clock += 1000;
+        if (substep) {
+            missile->missile.clock = period;
+        } else {
+            missile->missile.clock += 1000;
+        }
         while (missile->missile.clock >= period) {
             missile->missile.clock -= period;
             if (missile->missile.wait > 0) { missile->missile.wait--; continue; }
@@ -1254,8 +1350,8 @@ static void tick_missile(mobj_t *missile) {
                 if (hit) {
                     int damage = missile_damage(missile, hit);
 #ifdef RTS_MODULE_DARK_COLONY
-                    damage = DC_DaylightDamage(missile->target,
-                                               DC_DefendedDamage(hit, damage));
+                    damage = DC_DaylightDamage(missile->target, DC_DefendedDamage(hit, DC_ImpactDamage(missile->target, damage)));
+                    missile->core.position = hit->core.position;
 #endif
                     P_DamageMobj(hit, missile->target, damage);
                     P_ExplodeMissile(missile);
@@ -1267,7 +1363,9 @@ static void tick_missile(mobj_t *missile) {
                 return;
             }
         }
-        if (missile->missile.age) P_TickMobjState(missile);
+        if (!substep && missile->missile.age) {
+            P_TickMobjState(missile);
+        }
         return;
     }
 
@@ -1293,6 +1391,24 @@ static void tick_missile(mobj_t *missile) {
                                                    missile->core.momentum);
     }
     P_TickMobjState(missile);
+}
+
+// simultaneous salvos are linked newest first. Update each projectile
+// once per pass so an impact can affect the following collision tests.
+void        P_RunMissiles(unsigned steps)                {
+    for (unsigned i = 0; i < steps; ++i) {
+        bool active = false;
+        for (thinker_t *p = thinkercap.prev; p && p != &thinkercap; p = p->prev) {
+            mobj_t *shot = (mobj_t *)p;
+            if (p->function == P_MobjThinker && !shot->remove && (shot->traits & MF_MISSILE)) {
+                tick_missile(shot, true);
+                active = true;
+            }
+        }
+        if (!active) {
+            break;
+        }
+    }
 }
 
 bool P_HasMoveOrder(const mobj_t *unit) {
@@ -1488,11 +1604,14 @@ static bool update_unit_harvest(level_t *map,
     }
     if (unit->harvest.phase == HARVEST_PHASE_TURNING) {
         claim_vent(vent, unit);
+        if (unit->harvest.timer_ms > 0 && G_GameMining(map, unit, vent)) {
+            return true;
+        }
         fixed2_t att_delta = fixed2_sub(
             vent->attachment, fixed3_xy(unit->core.position));
         if (animated_transfer) {
             if (!turn_unit_toward(unit, unit->info->harvest.dock_angle, dt_ms)) return true;
-        } else if (fixed2_length_squared64(att_delta) > FIXED_LIT_64(0.000001)) {
+        } else if (!(game_info && game_info->cell_route && map->native_data) && fixed2_length_squared64(att_delta) > FIXED_LIT_64(0.000001)) {
             angle_t desired = angle_from_map_vector_fixed(map, att_delta.x, att_delta.y);
             if (!turn_unit_toward(unit, desired, dt_ms)) return false;
             unit->core.angle = desired;
@@ -1577,12 +1696,16 @@ static bool update_unit_harvest(level_t *map,
         return true;
     }
     claim_vent(vent, unit);
-    if (!P_HarvesterWorksOutside(unit, vent) && P_CheckPosition(map, unit, vent->attachment))
+    if (!(game_info && game_info->cell_route && map->native_data) && !P_HarvesterWorksOutside(unit, vent) && P_CheckPosition(map, unit, vent->attachment)) {
         unit->core.position = fixed3_from_fixed2(vent->attachment, unit->core.position.z);
+    }
     if (unit->harvest.phase != HARVEST_PHASE_MINING &&
         unit->harvest.phase != HARVEST_PHASE_TURNING) {
         unit->harvest.phase = HARVEST_PHASE_TURNING;
         unit->movement.turn_timer_ms = RTS_TURN_STEP_MS;
+    }
+    if (G_GameMining(map, unit, vent)) {
+        return true;
     }
     int interval = unit->info->harvest.resources[unit->harvest.resource_type].interval_ms;
     if (interval > 0 && unit->harvest.phase != HARVEST_PHASE_MINING) return true;
@@ -1637,12 +1760,18 @@ static void tick_actor(mobj_t *u) {
     W2_UpgradeUnit(u);
     W2_TickSpells(u);
     W2_TickGroundAttack(u);
-    if (u->hp > 0 && u->hp < u->max_hp && leveltime % (2 * RTS_TICRATE) == 0 &&
-        (u->type_id == MT_AXETHROWER || u->type_id == MT_BERSERKER || u->type_id == MT_ZULJIN) &&
-        W2_HasResearch(u->owner, W2_UPGRADE_REGENERATION)) ++u->hp;
 #endif
     if (u->hp > 0 && P_TickTransport(u)) return;
+#ifdef RTS_MODULE_DARK_COLONY
+    // the FIN clock releases the extractor at the end of its folding strip
+    if (u->hp > 0 && u->harvest.phase == HARVEST_PHASE_RETRACTING) {
+        return;
+    }
+#endif
     if (u->core.state_id <= 0) P_InitMobj(game_info, u);
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool next_frame = u->core.tics == 1;
+#endif
     P_TickMobjState(u);
     if (u->remove || u->hp <= 0) return;
     if (game_info && game_info->mobj_ticker) {
@@ -1687,27 +1816,30 @@ static void tick_actor(mobj_t *u) {
             enemy && !enemy->remove && enemy->hp > 0 &&
 #ifdef RTS_MODULE_STARCRAFT
             P_CanTarget(u, enemy) &&
+#elif defined(RTS_MODULE_WARCRAFT_2)
+            (u->w2.march == W2_FORCE_ATTACK || W2_Hostile(u, enemy)) &&
 #else
             !P_IsAlly(u, enemy) &&
 #endif
             P_VisibleTo(u, enemy)) {
-            fixed2_t goal = fixed3_xy(enemy->core.position);
+            fixed2_t goal = G_AttackApproach(u, enemy, fixed3_xy(enemy->core.position));
             if (!within_attack_range(u, enemy, mobj_attack_range(u, enemy)) &&
                 (!moving || !ivec2_equal(fixed2_cell(u->movement.goal), fixed2_cell(goal))))
                 moving = P_MoveUnitTo(map, u, goal);
         }
         if (in_attack) moving = false;
-        if (moving && !in_attack && !autonomous_attack(u)) {
+        if (moving && !in_attack && !autonomous_attack(u) && (!game_info || !game_info->can_look || game_info->can_look(u))) {
             mobj_t *target = P_AttackTarget(u);
             if (target) {
                 u->attack.target = target;
-                fixed2_t target_delta = fixed2_sub(
-                    fixed3_xy(target->core.position),
-                    fixed3_xy(u->core.position));
-                if (!has_turret(u))
-                    u->core.angle = angle_from_map_vector_fixed(map,
-                                                     target_delta.x,
-                                                     target_delta.y);
+                if (!has_turret(u)) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                    u->core.angle = W2_AttackAngle(u, target, true);
+#else
+                    fixed2_t delta = fixed2_sub(fixed3_xy(target->core.position), fixed3_xy(u->core.position));
+                    u->core.angle = angle_from_map_vector_fixed(map, delta.x, delta.y);
+#endif
+                }
                 P_ClearMove(u);
                 u->movement.order_id = 0;
                 u->movement.order_arrived = false;
@@ -1718,9 +1850,13 @@ static void tick_actor(mobj_t *u) {
     fixed2_t move_target = u->movement.goal;
     bool final = true;
     if (u->movement.plan_pending) moving = false; /* Waiting in the planning queue. */
-    if (moving && !(u->traits & MF_FLY) && !P_SteerTarget(map, u, &move_target, &final)) {
+    if (moving && !(u->traits & MF_FLY) && !(game_info && game_info->cell_route && map->native_data) && !P_SteerTarget(map, u, &move_target, &final)) {
         P_ClearMove(u);
         u->movement.order_arrived = false;
+        moving = false;
+    }
+    bool travel = false;
+    if (moving && game_info && game_info->move_step && game_info->move_step(u, move_target, final, &travel)) {
         moving = false;
     }
     if (moving) {
@@ -1732,7 +1868,17 @@ static void tick_actor(mobj_t *u) {
                 !turn_unit_toward(u, desired, dt_ms)) moving = false;
         }
     }
-    if (moving) {
+    fixed_t step = FIXED_STEP_PER_TIC(u->speed);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* movement opcodes run once on entry. A wait keeps the current walk
+     * pose and must not advance the crowd planner's stuck counter. */
+    const state_t *walk = &states[mobjinfo[u->type_id].seestate];
+    if (moving && walk->steps) {
+        const state_t *pose = &states[u->core.state_id];
+        step = next_frame && pose->group == W2_GROUP_WALK && pose->steps ? pose->steps[u->core.state_frame].pixels * (FIXED_ONE / TILE_W) : 0;
+    }
+#endif
+    if (moving && step > 0) {
         fixed2_t position = fixed3_xy(u->core.position);
         fixed2_t target = move_target;
         fixed2_t delta = fixed2_sub(target, position);
@@ -1745,12 +1891,22 @@ static void tick_actor(mobj_t *u) {
             moving = false;
         } else {
             bool flying = u->traits & MF_FLY;
-            fixed_t step = FIXED_STEP_PER_TIC(u->speed);
             if (!flying && P_MobjMoveClass(u)) { /* Terrain slows or speeds the class (swamp 25%, road 200%). */
                 ivec2_t under = fixed2_cell(fixed3_xy(u->core.position));
                 int percent = L_MoveSpeed(map, P_MobjMoveClass(u), under.x, under.y);
                 step = (fixed_t)(((int64_t)step * (percent > 0 ? percent : 100)) / 100);
             }
+#ifdef RTS_MODULE_WARCRAFT_2
+            /* retain the exact axial step. Normalising a diagonal and
+             * multiplying back otherwise loses a fraction of a pixel per tic. */
+            fixed_t axis = 0;
+            if ((walk->steps || P_MobjMoveClass(u) == 1) && abs(delta.x) == abs(delta.y)) {
+                if (walk->steps) {
+                    axis = step;
+                }
+                step = fixed_hypot32(step, step);
+            }
+#endif
             if (dist <= step || dist < FIXED_LIT(0.001)) {
                 if (dist >= FIXED_LIT(0.001))
                     u->core.angle = angle_from_map_vector_fixed(map, delta.x, delta.y);
@@ -1771,16 +1927,16 @@ static void tick_actor(mobj_t *u) {
                  * facing it would make the next tic turn back in place. */
                 fixed2_t heading = direction;
                 if (!flying) direction = P_SteerAvoid(u, direction, step);
-                fixed2_t steered = direction;
-#ifdef RTS_MODULE_WARCRAFT_2
-                direction = heading = snap_move_direction_45(direction);
-#endif
                 u->core.angle = angle_from_map_vector_fixed(map, heading.x, heading.y);
+                fixed2_t displacement = fixed2_scale(direction, step);
+#ifdef RTS_MODULE_WARCRAFT_2
+                if (axis && fixed2_equal(direction, heading)) {
+                    displacement.x = delta.x > 0 ? axis : -axis;
+                    displacement.y = delta.y > 0 ? axis : -axis;
+                }
+#endif
                 fixed3_t before = u->core.position;
-                bool moved = move_unit_if_walkable_fixed(u, fixed2_scale(direction, step));
-                /* A snapped heading can run into a door jamb the steered one clears. */
-                if (!moved && !flying && (steered.x != direction.x || steered.y != direction.y))
-                    moved = move_unit_if_walkable_fixed(u, fixed2_scale(steered, step));
+                bool     moved  = move_unit_if_walkable_fixed(u, displacement);
                 if (moved && !flying) {
                     fixed3_t travelled = fixed3_planar_displacement(before, u->core.position);
                     fixed_t made = fixed_hypot32(travelled.x, travelled.y);
@@ -1797,6 +1953,7 @@ static void tick_actor(mobj_t *u) {
         }
     }
 
+    moving |= travel;
     if (update_unit_harvest(map, u, dt_ms, game_info)) {
         moving = false;
         u->core.momentum = fixed3_zero();
@@ -1832,11 +1989,18 @@ static void tick_actor(mobj_t *u) {
 
 void P_MobjThinker(mobj_t *mobj) {
     if (mobj->remove) { P_RemoveMobj(mobj); return; }
+    if (mobj->hp <= 0 && gameinfo && gameinfo->corpse_ticker && gameinfo->corpse_ticker(mobj, false)) {
+        return;
+    }
 #ifdef RTS_MODULE_WARCRAFT_2
     if (mobj->type_id == MT_W2_EFFECT) { P_TickMobjState(mobj); return; }
 #endif
     if (mobj->traits & MF_MISSILE) {
-        tick_missile(mobj);
+        if (!gameinfo || !gameinfo->missile_steps) {
+            tick_missile(mobj, false);
+        } else if (mobj->missile.age) {
+            P_TickMobjState(mobj);
+        }
         return;
     }
     tick_actor(mobj);

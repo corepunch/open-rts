@@ -1,6 +1,8 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "dark-colony.h"
+#include "dc_local.h"
+#include "i_platform.h"
 #include "info.h"
 #include "gamestat.h"
 
@@ -20,6 +22,7 @@ enum {
 
 /* MAINE text fields: in_text 79 (the pointer's label above Build), 148 (the
  * message strip), 234 (days, set by 0x437824) and scount 75 (money). */
+enum { PREVIOUS_MESSAGE = 147, NEXT_MESSAGE = 149 };
 enum { FIELD_LABEL, FIELD_MESSAGE, FIELD_DAYS, FIELD_MONEY, NUMFIELDS };
 static const int field_ids[NUMFIELDS] = {79, 148, 234, 75};
 static const int field_items[NUMFIELDS] = {LABEL, MESSAGE, DAYS, STATUS};
@@ -34,21 +37,51 @@ typedef struct {
 typedef StaticProductDefinition ProductButton;
 
 typedef struct {
-    menuitem_t items[NUMITEMS];
-    menu_t menu;
-    char labels[NUMCONTROLS][40]; /* textmsg: shown while the pointer is on the control */
-    hudfield_t fields[NUMFIELDS];
-    bitmapfont_t font;
-    spritesheet_t background;
-    int tab;
-    bool allies;
-    uint8_t recipients;
-    waypoints_t waypoints;
-    const mobj_t *selected;
-    bool product_mode;
+    menuitem_t     items[NUMITEMS];
+    menu_t         menu;
+    char           labels[NUMCONTROLS][40]; /* textmsg: shown while the pointer is on the control */
+    hudfield_t     fields[NUMFIELDS];
+    bitmapfont_t   font;
+    spritesheet_t  background;
+    int            tab;
+    bool           allies;
+    uint8_t        recipients;
+    waypoints_t    waypoints;
+    controlgroup_t patrol;
+    const mobj_t  *selected;
+    bool           product_mode;
+    uint32_t       inspected;
+    uint32_t       pointed;
 } dc_hud_t;
 
 static dc_hud_t *hud;
+
+static bool deployed(const mobj_t *unit)                                                              {
+    return (unit->traits & MF_TURRET) || unit->native_type_id == DC_TYPE_EXPLOITER_DEPLOYED || unit->native_type_id == DC_TYPE_BROZAAR_DEPLOYED;
+}
+
+void        DC_Inspect(const mobj_t *unit)                                                            {
+    if (hud) {
+        hud->inspected = unit && unit->owner != consoleplayer ? unit->id : 0;
+    }
+}
+
+void        DC_PointAt(const app_t *app, mobj_t *const *units, int count, const spritecache_t *cache) {
+    if (!hud || hud->menu.app != app) {
+        return;
+    }
+    hud->pointed = 0;
+    if (!app->dragging_select && irect_contains(G_WorldViewport(app), app->mouse)) {
+        int pick = R_PickUnit(app, &level, units, count, NULL, cache, gameinfo, app->mouse.x, app->mouse.y, -1);
+        if (pick >= 0 && (deployed(units[pick]) || (units[pick]->owner != consoleplayer && DC_ModuleSlot(units[pick]->type_id) >= 0))) {
+            hud->pointed = units[pick]->id;
+        }
+    }
+}
+
+bool        DC_Highlighted(const mobj_t *unit)                                                        {
+    return hud && unit->id && unit->id == (hud->pointed ? hud->pointed : hud->inspected);
+}
 
 static menuitem_t *control(dc_hud_t *h, int id) {
     return &h->items[FIRST_CONTROL + id];
@@ -118,20 +151,20 @@ static int dc_available_products(mobj_t *const *units, int unit_count, int tab,
 static const char *dc_selected_building_label(const mobj_t *selected) {
     if (!selected) return "";
     switch (selected->type_id) {
-    case MT_EXCOPOD: return "Exo-Ctr";
-    case MT_BRRKPOD: return "Barracks";
-    case MT_ROBOPOD: return "Robo-Ftr";
-    case MT_ROBOPOD2: return "Robo-Ftr+";
-    case MT_SCNCPOD: return "Sci-Pod";
-    case MT_SCNCPOD2: return "Sci-Pod+";
-    case MT_RSCHPOD: return "Rsch-Bay";
-    case MT_ALIEN_MINDHIVE: return "Mind-Hive";
-    case MT_ALIEN_WARHIVE: return "War. Fold";
-    case MT_ALIEN_BRDRHIVE: return "Gene-Sac";
-    case MT_ALIEN_BRDRHIVE2: return "Gene-Upgrd";
-    case MT_ALIEN_MINDHIVE2: return "Breed-Pod";
-    case MT_ALIEN_MINDHIVE3: return "Pod-Upgrd";
-    case MT_ALIEN_RSCHIVE: return "Neur-Hive";
+    case MT_EXCOPOD:         return DC_Caption("Exo-Ctr",    "ЭКЗО-ЦЕНТР");
+    case MT_BRRKPOD:         return DC_Caption("Barracks",   "КАЗАРМА");
+    case MT_ROBOPOD:         return DC_Caption("Robo-Ftr",   "РОБОЗАВОД");
+    case MT_ROBOPOD2:        return DC_Caption("Robo-Ftr+",  "РОБОЗАВОД+");
+    case MT_SCNCPOD:         return DC_Caption("Sci-Pod",    "ЛАБОРАТОРИЯ");
+    case MT_SCNCPOD2:        return DC_Caption("Sci-Pod+",   "ЛАБОРАТОРИЯ+");
+    case MT_RSCHPOD:         return DC_Caption("Rsch-Bay",   "ИССЛЕДОВАНИЯ");
+    case MT_ALIEN_MINDHIVE:  return DC_Caption("Mind-Hive",  "УЛЕЙ РАЗУМА");
+    case MT_ALIEN_WARHIVE:   return DC_Caption("War. Fold",  "БОЕВОЙ УЛЕЙ");
+    case MT_ALIEN_BRDRHIVE:  return DC_Caption("Gene-Sac",   "ГЕННЫЙ МЕШОК");
+    case MT_ALIEN_BRDRHIVE2: return DC_Caption("Gene-Upgrd", "ГЕННЫЙ МЕШОК+");
+    case MT_ALIEN_MINDHIVE2: return DC_Caption("Breed-Pod",  "ИНКУБАТОР");
+    case MT_ALIEN_MINDHIVE3: return DC_Caption("Pod-Upgrd",  "ИНКУБАТОР+");
+    case MT_ALIEN_RSCHIVE:   return DC_Caption("Neur-Hive",  "НЕЙРОУЛЕЙ");
     default: return "";
     }
 }
@@ -146,13 +179,16 @@ static int dc_commands(mobj_t *const *units, int count, int ids[6]) {
         if (!P_MobjIsSelected(actor) || actor->owner != consoleplayer || actor->remove ||
             actor->hp <= 0 || actor->native_type_id >= GAMESTAT_UNIT_COUNT) continue;
         const DcGamestatUnit *type = &dc_gamestat_units[actor->native_type_id];
-        unsigned flags = type->values[27]; /* DC type +0x104. */
-        if (!(flags & 0x80) || ((flags & 0x40) && actor->ability_charge > 32) || actor->ability_charge == 255) {
+        unsigned flags = type->values[DC_COLUMN_PRIMARY]; /* DC type +0x104. */
+        if (!(flags & 0x80) || ((flags & 0x40) && actor->ability_charge > DC_INSPIRATION_COST) || actor->ability_charge == DC_MAX_CHARGE) {
             int ability = flags & 0x3f;
             if (ability) first = !first || first == ability ? ability : 7;
         }
-        flags = type->values[28]; /* DC type +0x108. */
-        if (!(flags & 0x80) || actor->ability_charge == 255) {
+        flags = type->values[DC_COLUMN_SECONDARY]; /* DC type +0x108. */
+        if ((actor->native_type_id == DC_TYPE_SARGE || actor->native_type_id == DC_TYPE_GORREM) && (actor->ability_charge != DC_MAX_CHARGE || DC_WeaponLevel(actor) != 2)) {
+            continue;
+        }
+        if (!(flags & 0x80) || actor->ability_charge == DC_MAX_CHARGE) {
             int ability = flags & 0x3f;
             if (ability) second = !second || second == ability ? ability : 5;
         }
@@ -165,14 +201,38 @@ static int dc_commands(mobj_t *const *units, int count, int ids[6]) {
 
 /* ── routines ───────────────────────────────────────────────────────────── */
 
-/* Returns whether the route still waits for points: a refused order keeps
- * them for another try. */
-static bool finish_waypoints(dc_hud_t *h) {
-    h->waypoints.mode = WP_LOOP;
-    if (h->waypoints.count && !G_PathOrder(hudview.units, hudview.unit_count, &h->waypoints))
-        return true;
-    h->waypoints = (waypoints_t){0};
-    return false;
+// keep the recipients stable while the player is marking points
+static bool patrol_selection(dc_hud_t *h, bool begin) {
+    int count = 0;
+    for (int i = 0; i < hudview.unit_count; ++i) {
+        const mobj_t *unit = hudview.units[i];
+        if (!P_MobjIsSelected(unit) || unit->owner != consoleplayer || unit->remove || unit->hp <= 0 || !(unit->traits & MF_MOBILE) || !G_UnitCommandable(unit)) {
+            continue;
+        }
+        if (count == MAXCOMMANDUNITS) {
+            return false;
+        }
+        if (begin) {
+            h->patrol.ids[count] = unit->id;
+        } else if (count >= h->patrol.count || h->patrol.ids[count] != unit->id) {
+            return false;
+        }
+        ++count;
+    }
+    if (begin) {
+        h->patrol.count = count;
+    }
+    return count && count == h->patrol.count;
+}
+
+static void finish_waypoints(dc_hud_t *h, bool submit) {
+    if (submit && h->waypoints.count && patrol_selection(h, false)) {
+        h->waypoints.mode = WP_LOOP;
+        G_PathOrder(hudview.units, hudview.unit_count, &h->waypoints);
+    }
+    h->waypoints    = (waypoints_t){0};
+    h->patrol.count = 0;
+    M_MenuTarget(&h->menu, NULL);
 }
 
 static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
@@ -181,22 +241,35 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     if (action == MA_TARGET) {
         /* Waypoints: seven at most; clicking the first or last again ends
          * the route. Other orders keep waiting until the right button. */
-        if (id == 36) {
+        if ((id >= 143 && id <= 146) || id == 197 || id == 198) {
             cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
-            int count = h->waypoints.count;
-            if (count == 7 || (count && (ivec2_equal(cell, h->waypoints.points[0]) ||
-                                         ivec2_equal(cell, h->waypoints.points[count - 1])))) {
-                if (!finish_waypoints(h)) return;
-            } else h->waypoints.points[h->waypoints.count++] = cell;
+            if (L_Contains(&level, cell.x, cell.y) && G_SelectedTiccmd(id == 146 ? TC_ATTACK_GROUND : TC_SPELL, hudview.units, hudview.unit_count, fixed2_cell_center(cell), id == 146 ? 0 : (uint32_t)id)) {
+                return;
+            }
+        } else if (id == 36) {
+            cell_t cell = R_ScreenToMapGrid(menu->app, &level, menu->cursor.x, menu->cursor.y);
+            int    count = h->waypoints.count;
+            if (!L_Contains(&level, cell.x, cell.y)) {
+                finish_waypoints(h, false);
+                return;
+            }
+            if (count == 7 || (count && (ivec2_equal(cell, h->waypoints.points[0]) || ivec2_equal(cell, h->waypoints.points[count - 1])))) {
+                finish_waypoints(h, true);
+                return;
+            }
+            h->waypoints.points[h->waypoints.count++] = cell;
         }
         M_MenuTarget(menu, item);
         return;
     }
-    if (action == MA_CANCEL) {
-        if (id == 36 && finish_waypoints(h)) M_MenuTarget(menu, item);
+    if (id == 36 && (action == MA_CANCEL || action == MA_SECONDARY)) {
+        finish_waypoints(h, action == MA_SECONDARY);
         return;
     }
     if (action != MA_ACTIVATE) return;
+    if (menu->target == control(h, 36)) {
+        finish_waypoints(h, false);
+    }
     if (id == 204) {
         ticcmd_t chat = {.order = TC_CHAT, .target = h->recipients | (1u << consoleplayer)};
         snprintf(chat.text, sizeof(chat.text), "%s", item->text);
@@ -210,9 +283,18 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
         M_MenuTarget(menu, NULL);
         break;
     case 19: G_QueueTiccmd(&(ticcmd_t){.order = TC_SUBMIT}); break;
+    case 36:
+        if (patrol_selection(h, true)) {
+            M_MenuTarget(menu, item);
+        }
+        break;
     case 62: DC_OpenQuitDialog(menu->app); break;
     case 64: DC_OpenOptionsDialog(menu->app); break;
     case 63: DC_OpenSave(menu->app); break;
+    case PREVIOUS_MESSAGE:
+    case NEXT_MESSAGE:
+        DC_Message(I_GetTicks(), id == PREVIOUS_MESSAGE ? -1 : 1, NULL);
+        break;
     case 151: h->allies = true; break;
     case 202: DC_OpenObjectives(menu->app); break;
     case 196: G_QueueTiccmd(&(ticcmd_t){.order = TC_PAUSE}); break;
@@ -222,7 +304,7 @@ static void command(menu_t *menu, menuitem_t *item, menuaction_t action) {
     case 33: case 35:
         G_SelectedTiccmd(TC_MODE, hudview.units, hudview.unit_count, (fixed2_t){0}, id == 33);
         break;
-    case 139: case 140: case 37:
+    case 139: case 140: case 141: case 142: case 37:
         G_SelectedTiccmd(TC_DEPLOY, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
         break;
     default:
@@ -250,13 +332,15 @@ static void enter(menu_t *menu, menuitem_t *item, menuaction_t action) {
     dc_hud_t *h = menu->owner;
     if (action != MA_ACTIVATE) return;
     menuitem_t *chat = control(h, 204);
-    if (h->allies || (menu->keymod & KMOD_SHIFT)) {
+    if (menu->target == control(h, 36)) {
+        finish_waypoints(h, true);
+    } else if (h->allies || (menu->keymod & KMOD_SHIFT)) {
         chat->visible = chat->enabled = true;
         chat->text[0] = '\0';
         M_MenuEdit(menu, chat);
-    } else if (menu->target == control(h, 36)) {
-        if (!finish_waypoints(h)) M_MenuTarget(menu, NULL);
-    } else G_SelectedTiccmd(TC_DEPLOY, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
+    } else {
+        G_SelectedTiccmd(TC_DEPLOY, hudview.units, hudview.unit_count, (fixed2_t){0}, 0);
+    }
 }
 
 /* A left click reserves one of the product; a right click gives one back.
@@ -274,8 +358,27 @@ static void purchase(menu_t *menu, menuitem_t *item, menuaction_t action) {
 
 /* ── drawing ────────────────────────────────────────────────────────────── */
 
-static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *units, int unit_count,
-                               irect_t rect) {
+// EXP Compute_Overhead_Map 0x45177e uses the brightest team ramp
+// entry except for color five. Resources and research sites use white.
+static void minimap_marker(const level_t *map, irect_t clip, fixed3_t position, unsigned type, unsigned team)      {
+    enum { FIRST_RAMP = 96, RAMP_LENGTH = 6, SPECIAL_COLOR = 5, SPECIAL_INDEX = 67 };
+    ivec2_t cell = fixed2_cell(fixed3_xy(position));
+    if (!L_Contains(map, cell.x, cell.y)) {
+        return;
+    }
+    int color = DC_TeamColor(team);
+    int index = color == SPECIAL_COLOR ? SPECIAL_INDEX : FIRST_RAMP + color * RAMP_LENGTH;
+    if (type == MT_VENT || type == MT_RESEARCH_SITE) {
+        index = V_NearestIndex(0xffffffffu);
+    } else if (team >= DC_PLAYER_COUNT) {
+        return;
+    }
+    int x = (cell.x * clip.w + map->width / 2) / map->width;
+    int y = (L_ScreenY(map, cell.y) * clip.h + map->height / 2) / map->height;
+    V_DrawPoint((ivec2_t){clip.x + SDL_min(x, clip.w - 1), clip.y + SDL_min(y, clip.h - 1)}, index);
+}
+
+static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *units, int unit_count, irect_t rect) {
     if (!app || !map || map->width <= 0 || map->height <= 0) return;
     dc_ui_fill(rect, 0xff040809u);
     irect_t clip = { rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6 };
@@ -290,23 +393,16 @@ static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *un
         }
     }
     R_DrawMinimapFog(map, clip);
-    for (int i = 0; i < map->resource_vent_count; ++i) {
-        const resourcevent_t *vent = &map->resource_vents[i];
-        if (!P_SightBrightness(map, vent->cell)) continue;
-        int x = clip.x + vent->cell.x * clip.w / map->width;
-        int y = clip.y + (int)(L_ScreenY(map, vent->cell.y) * clip.h / map->height);
-        irect_t dot = { x - 1, y - 1, 3, 3 };
-        dc_ui_fill(dot, vent->active ? 0xff59e2b8u : 0xff445654u);
+    const sightmemory_t *images = NULL;
+    int                  count  = P_SightMemory(&images);
+    for (int i = 0; i < count; ++i) {
+        minimap_marker(map, clip, images[i].core.position, images[i].type_id, images[i].team);
     }
     for (int i = 0; i < unit_count; ++i) {
-        fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
-        if (!P_VisibleToPlayer(units[i]) || units[i]->remove ||
-            position.x < 0.0f || position.y < 0.0f) continue;
-        int x = clip.x + (int)(position.x * (float)clip.w / (float)map->width);
-        int y = clip.y + (int)(L_ScreenYF(map, position.y) *
-                                (float)clip.h / (float)map->height);
-        irect_t dot = { x - 1, y - 1, 2, 2 };
-        dc_ui_fill(dot, units[i]->owner == consoleplayer ? 0xffdad687u : 0xffcc4448u);
+        const mobj_t *unit = units[i];
+        if (P_VisibleToPlayer(unit) && !DC_IsEffect(unit)) {
+            minimap_marker(map, clip, unit->core.position, unit->type_id, unit->team);
+        }
     }
     int world_right = G_WorldViewportWidth(app);
     cell_t tl = R_ScreenToGrid(app, 0, 0);
@@ -323,14 +419,34 @@ static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *un
 }
 
 /* 0x4097f8: the click area is (519,7), 96x84; the picture sits 3 pixels in. */
-static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r) {
+static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r)                                    {
     (void)item;
     dc_ui_draw_minimap(menu->app, &level, hudview.units, hudview.unit_count,
                        (irect_t){r.x + 3, r.y, r.w - 4, r.h - 4});
 }
 
+// the two darkest cyan shades mark unlit segments in MFONTO7 and MAINBUT
+static void clear_unlit_segments(spritesheet_t *sheet, int first)                                                  {
+    enum { SEGMENT_OFF = 142, SEGMENT_DIM = 143, DIGITS = 10 };
+    if (!sheet->lumps || !sheet->cells || first < 0 || first > sheet->numlumps - DIGITS) {
+        return;
+    }
+    for (int digit = first; digit < first + DIGITS; ++digit) {
+        irect_t  r      = sheet->cells[digit].rect;
+        uint8_t *pixels = sheet->lumps[digit].indices;
+        if (!pixels) {
+            continue;
+        }
+        for (size_t i = 0; i < (size_t)r.w * r.h; ++i) {
+            if (pixels[i] == SEGMENT_OFF || pixels[i] == SEGMENT_DIM) {
+                pixels[i] = 0;
+            }
+        }
+    }
+}
+
 /* The money (scount 75: right-aligned digit pictures) and the day dial. */
-static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect) {
+static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect)                                  {
     (void)item; (void)rect;
     const dc_hud_t *h = menu->owner;
     const spritecache_t *images = hudview.sprites ? hudview.sprites->ui : NULL;
@@ -368,7 +484,7 @@ static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect
 
 /* Show the controls of the open tab and of the selection, and the text of
  * the label, message and day fields. */
-static void refresh(menu_t *menu) {
+static void refresh(menu_t *menu)                                                                                  {
     static const int options[] = {62, 63, 64, 151, 196, 202};
     dc_hud_t *h = menu->owner;
     mobj_t *const *units = hudview.units;
@@ -376,6 +492,10 @@ static void refresh(menu_t *menu) {
     const ProductButton *products[16] = {0};
     int product_count = dc_available_products(units, unit_count, h->tab, products);
     h->selected = dc_first_selected_unit(units, unit_count);
+    if (menu->target == control(h, 36) && !patrol_selection(h, false)) {
+        finish_waypoints(h, false);
+        menu->lifted = false;
+    }
     h->product_mode = h->tab == 1 || (h->tab == 0 &&
         (!h->selected || dc_selected_unit_is_player_building(h->selected)));
     for (int id = 3; id < NUMCONTROLS; ++id) control(h, id)->visible = false;
@@ -406,7 +526,7 @@ static void refresh(menu_t *menu) {
             control(h, base + 2)->value = !!(h->recipients & (1u << player));
             for (int state = 0; state < MS_STATES; ++state)
                 control(h, base + 5)->look[state].palette = 16 * 8 +
-                    (level.player_teams ? level.player_colors[player] : player);
+                    DC_TeamColor(player);
         }
     } else if (h->tab == 2) {
         for (int i = 0; i < 6; ++i) control(h, options[i])->visible = true;
@@ -428,40 +548,76 @@ static void refresh(menu_t *menu) {
         int count = dc_commands(units, unit_count, ids);
         for (int i = 0; i < count; ++i) control(h, ids[i])->visible = true;
     }
+    const dc_history_t *history = DC_History();
+    if (history && history->count) {
+        control(h, PREVIOUS_MESSAGE)->visible = true;
+        control(h, NEXT_MESSAGE)->visible     = true;
+    }
     /* A hotkey works whether or not its control is on the open tab. */
     for (int id = 0; id < NUMCONTROLS; ++id) {
         menuitem_t *item = control(h, id);
         item->enabled = item->kind != MI_STATIC && (item->visible || item->hotkey);
     }
-    /* The level's image cache owns the button sheet. */
-    const spritesheet_t *buttons = hudview.sprites ?
-        R_CacheLookup(hudview.sprites->ui, "INTRFACE/MAINBUT.SPR") : NULL;
-    if (buttons)
-        for (int id = 0; id < NUMCONTROLS; ++id) control(h, id)->sheet = buttons;
+    // prepare the ten scount pictures once when binding the level's button sheet
+    spritecache_t  *images  = hudview.sprites ? hudview.sprites->ui : NULL;
+    cachedsprite_t *buttons = images ? R_CacheFind(images, "INTRFACE/MAINBUT.SPR") : NULL;
+    if (buttons && control(h, 0)->sheet != &buttons->sprite) {
+        clear_unlit_segments(&buttons->sprite, h->fields[FIELD_MONEY].picture);
+        for (int id = 0; id < NUMCONTROLS; ++id) {
+            control(h, id)->sheet = &buttons->sprite;
+        }
+    }
 
     /* in_text 79, above Build: the control last under the pointer, until
      * the pointer moves, else what the selected building is doing. */
     char *label = h->items[LABEL].text;
     const menuitem_t *hover = menu->itemOn >= 0 ? &menu->items[menu->itemOn] : NULL;
     label[0] = '\0';
-    if (hover && hover->tooltip && *hover->tooltip) {
+    if (menu->target == control(h, 36)) {
+        snprintf(label, 40, "SHIFT+W  %d/7", h->waypoints.count);
+    } else if (hover && hover->tooltip && *hover->tooltip) {
         snprintf(label, 40, "%s", hover->tooltip);
     } else if (h->product_mode) {
         const production_t *making = h->selected ? h->selected->production : NULL;
         if (making && making->queue_count > 0 && making->time_ms > 0) {
             int percent = (making->time_ms - making->time_left_ms) * 100 / making->time_ms;
-            snprintf(label, 40, "Training x%d %d%%", making->queue_count,
-                     percent < 0 ? 0 : percent > 100 ? 100 : percent);
+            snprintf(label, 40, "%s%d %d%%", DC_Caption("Training x", "СБОРКА X"), making->queue_count, SDL_clamp(percent, 0, 100));
         } else {
             snprintf(label, 40, "%s", dc_selected_building_label(h->selected));
         }
     }
-    /* in_text 148, the strip under the world: the newest HUD message. */
-    const hudtext_t *messages = hudview.messages;
-    char *message = h->items[MESSAGE].text;
-    if (messages && messages->count > 0)
-        snprintf(message, 62, "%s", messages->messages[messages->count - 1].text);
-    else message[0] = '\0';
+    /* in_text 148 shares the strip with transient order feedback */
+    const hudtext_t  *messages = hudview.messages;
+    const HudMessage *last     = messages && messages->count ? &messages->messages[messages->count - 1] : NULL;
+    menuitem_t       *strip    = &h->items[MESSAGE];
+    int               palette  = h->fields[FIELD_MESSAGE].palette;
+    const char       *notice   = last && last->ttl_ms >= 0 ? last->text : DC_Message(I_GetTicks(), 0, &palette);
+    if (menu->target == control(h, 36)) {
+        notice = DC_Caption("Patrol - Enter or right click to finish, Esc to cancel", "ПАТРУЛЬ - ENTER ИЛИ ПКМ ДЛЯ ЗАВЕРШЕНИЯ, ESC ДЛЯ ОТМЕНЫ");
+    } else {
+        const mobj_t *inspect = h->inspected ? P_MobjById(h->inspected) : NULL;
+        if (!inspect || inspect->hp <= 0 || !P_VisibleToPlayer(inspect)) {
+            h->inspected = 0;
+            inspect      = NULL;
+        }
+        const mobj_t *unit = h->pointed ? P_MobjById(h->pointed) : inspect;
+        if (!unit && h->selected && deployed(h->selected) && !notice) {
+            unit = h->selected;
+        }
+        if (unit && unit->hp > 0 && unit->max_hp > 0 && P_VisibleToPlayer(unit)) {
+            int vent = unit->harvest.target;
+            if (unit->harvest.phase == HARVEST_PHASE_MINING && (unsigned)vent < (unsigned)level.resource_vent_count) {
+                notice = M_va("%s %d/%d   %s %d", DC_Caption("HP", "ЗДОРОВЬЕ"), unit->hp, unit->max_hp, DC_Caption("P7", "П7"), level.resource_vents[vent].amount);
+            } else {
+                notice = M_va("%s %d/%d", DC_Caption("HP", "ЗДОРОВЬЕ"), unit->hp, unit->max_hp);
+            }
+            palette = h->fields[FIELD_MESSAGE].palette;
+        }
+    }
+    snprintf(strip->text, 62, "%.61s", notice ? notice : last ? last->text : "");
+    for (int state = 0; state < MS_STATES; ++state) {
+        strip->look[state].palette = palette;
+    }
     /* in_text 234: days since the start, set by 0x437824. */
     uint64_t clock = (uint64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
     int days = level.daylight.duration > 0 ?
@@ -471,7 +627,7 @@ static void refresh(menu_t *menu) {
 
 /* The font draws through PALETTE.RMP's (intensity*8+remap) maps, like
  * MAINBUT, and its colours are matched into the level's palette. */
-static bool load_font(dc_hud_t *h, const char *data_root) {
+static bool load_font(dc_hud_t *h, const char *data_root)                                                          {
     blob_t rmp;
     if (!HU_LoadFont(data_root, &h->font) ||
         !W_ReadFile(M_va("%s/PALETTE.RMP", data_root), &rmp)) return false;
@@ -483,16 +639,18 @@ static bool load_font(dc_hud_t *h, const char *data_root) {
     W_FreeFile(&rmp);
     if (!maps) return false;
     free(h->font.sprite.palette_maps);
-    h->font.sprite.palette_maps = maps;
+    h->font.sprite.palette_maps      = maps;
     h->font.sprite.palette_map_count = 256;
-    h->font.own_palette = true;
+    h->font.own_palette              = true;
+    clear_unlit_segments(&h->font.sprite, h->font.glyph_index['0']);
     return true;
 }
 
-static bool load_script(dc_hud_t *h, const char *data_root) {
+static bool load_script(dc_hud_t *h, const char *data_root)                                                        {
     char path[1024], line[512];
+    h->fields[FIELD_MONEY].picture = -1;
     M_PathJoin(path, sizeof(path), data_root, "INTRFACE/MAINE");
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(DC_AssetPath(path), "r");
     if (!file) return false;
     int bright_pushed = 0, bright_highlight = 0;
     /* The brightness lines may follow a control that uses them. */
@@ -560,13 +718,13 @@ static bool load_script(dc_hud_t *h, const char *data_root) {
         }
         menuitem_t *item = control(h, id);
         *item = (menuitem_t){
-            .kind = picture || text ? MI_STATIC : check ? MI_CHECK : MI_BUTTON,
-            .id = id,
-            .rect = rect,
-            .anchor = anchor_at(rect),
+            .kind    = picture || text ? MI_STATIC : check ? MI_CHECK : MI_BUTTON,
+            .id      = id,
+            .rect    = rect,
+            .anchor  = anchor_at(rect),
             .routine = count ? purchase : command,
-            .font = &h->font,
-            .ink = text ? 0 : 0xffe7c25eu,
+            .font    = &h->font,
+            .ink     = text ? 0 : count ? 0xffffffffu : 0xffe7c25eu,
             .tooltip = description >= 0 && description < NUMCONTROLS ? h->labels[description] : NULL,
         };
         frames[id].normal = text ? -1 : normal;
@@ -638,8 +796,13 @@ menu_t *G_InitHUD(app_t *app, const char *data_root) {
         {150, SDLK_s}, {33, SDLK_m}, {35, SDLK_a}, {36, SDLK_w}, {19, SDLK_SPACE}, {196, SDLK_t},
         {62, SDLK_q}, {63, SDLK_F11}, {64, SDLK_o}, {202, SDLK_j},
     };
-    for (size_t i = 0; i < sizeof(hotkeys) / sizeof(*hotkeys); ++i)
-        control(h, hotkeys[i].id)->hotkey = hotkeys[i].key;
+    for (size_t i = 0; i < sizeof(hotkeys) / sizeof(*hotkeys); ++i) {
+        int         id   = hotkeys[i].id;
+        menuitem_t *item = control(h, id);
+        item->hotkey         = hotkeys[i].key;
+        item->shift_hotkey   = id == 150 || id == 33 || id == 35 || id == 36;
+        item->confirm_target = id == 36;
+    }
     /* Move Only and Move & Attack are one choice; units start in the second. */
     control(h, 33)->group = control(h, 35)->group = 1;
     control(h, 35)->value = 1;

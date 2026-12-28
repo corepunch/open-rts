@@ -31,13 +31,25 @@ static int play(int race) {
     const faction_t *faction = &g_ruleset.factions[race];
     CHECK(R_OwnerFaction(&level, 1) == faction);
     int purchases = 0, foreign = 0, doctrine_buys = 0;
-    for (int t = 0; t < 30 * 60 * 10; ++t) {
+    // the retail second worker follows ten combat units. Check each owner
+    // slot and the opening order as well as sustained purchases on both sides.
+    for (int t = 0; t < RTS_TICRATE * 60 * 16; ++t) {
         CHECK(rts_tick(model, NULL));
         RtsGameEvent skip;
         while (rts_game_model_poll_event(model, &skip)) {}
         AiEvent event;
         while (P_AiPollEvent(ai, &event)) {
             if (event.type != AI_EVENT_PURCHASE || event.owner != 1) continue;
+            int clock  = (t + 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+            int before = t * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+            CHECK(clock != before && (clock == 4 || clock % 32 == 8));
+            if (!purchases) {
+                CHECK(clock == 4 && event.value == (race ? DC_UI_BROZAAR : DC_UI_EXPLOITER));
+            } else if (purchases == 1) {
+                CHECK(event.value == (race ? DC_UI_WARFOLD : DC_UI_BARRACKS));
+            } else if (purchases == 2) {
+                CHECK(event.value == (race ? DC_UI_GRAY : DC_UI_TROOPER));
+            }
             ++purchases;
             foreign += !in_faction(faction, event.value);
             for (int i = 0; i < faction->doctrine.roster_count; ++i)

@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@ int game_speed = 100; /* Percent, as DC.EXE's Options dialog: 10..200. */
 static struct { uint64_t time, scaled; } speedclock;
 
 static uint64_t scaled_time(void) {
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     if (now >= speedclock.time)
         speedclock.scaled += (now - speedclock.time) * (uint64_t)game_speed;
     speedclock.time = now;
@@ -44,7 +45,11 @@ static uint64_t gametime, oldentertics;
 static uint64_t lastreceived[MAXNETNODES];
 static int skiptics, frameon, frameskip[4], oldnettics;
 
+#ifdef RTS_ROLLBACK
+enum { RESENDCOUNT = 10, NETVERSION = 10 };
+#else
 enum { RESENDCOUNT = 10, NETVERSION = 7 };
+#endif
 
 static uint64_t I_GetTime(void) {
     return scaled_time() * RTS_TICRATE / 100 / 1000 / (uint64_t)ticdup;
@@ -57,8 +62,11 @@ int ExpandTics(int low) {
     return (maketic & ~255) + low;
 }
 
+enum { NET_HANDOFF = 1 };
+static uint32_t replaced;
+
 bool D_PlayerIsHuman(int owner) {
-    return netgame ? owner >= 0 && owner < doomcom->numplayers : owner == consoleplayer;
+    return netgame ? owner >= 0 && owner < doomcom->numplayers && !(replaced & (1u << owner)) : owner == consoleplayer;
 }
 
 static void HSendPacket(int node, uint32_t flags) {
@@ -107,16 +115,19 @@ enum { RS_WORDS = 240, RS_WINDOW = 24, RS_MAX = 3, RS_TIMEOUT_MS = 20000, RS_MAX
 typedef enum { RS_IDLE, RS_WAIT, RS_SEND, RS_RECV } rsstate_t;
 static struct {
     const netresync_t *handlers;
-    rsstate_t state;
-    bool want_snapshot;
-    uint32_t id, done_id; /* Session being repaired; last one this peer completed. */
-    uint8_t *blob;        /* Authority: the save. Receiver: the save so far. */
-    size_t size;
-    int chunks, base, cursor, have_count;
-    uint32_t crc;
-    bool acked[MAXNETNODES];
-    bool *have;
-    uint64_t started, last_request;
+    rsstate_t          state;
+    bool               want_snapshot;
+    uint32_t           pending;
+    uint32_t           roster;
+    int                handoffs;
+    uint32_t           id, done_id; /* Session being repaired; last one this peer completed. */
+    uint8_t           *blob;        /* Authority: the save. Receiver: the save so far. */
+    size_t             size;
+    int                chunks, base, cursor, have_count;
+    uint32_t           crc;
+    bool               acked[MAXNETNODES];
+    bool              *have;
+    uint64_t           started, last_request;
 } rs;
 int netresyncs;
 
@@ -140,6 +151,25 @@ static void resync_free(void) {
 
 /* Restart lockstep from tic `base` with every ring empty. */
 static void reset_to_tic(int base, uint32_t epoch) {
+#ifdef RTS_ROLLBACK
+    D_PreserveInputs(base);
+    D_ClearHistory(base);
+#endif
+    /* the new history starts here. Neither late commands nor local
+     * prediction can cross an accepted ownership change. */
+    if (rs.roster != replaced) {
+        ++rs.handoffs;
+        for (int p = 1; p < doomcom->numplayers; ++p) {
+            uint32_t bit = 1u << p;
+            if ((rs.roster & bit) && !(replaced & bit)) {
+                playeringame[p]              = false;
+                nodeingame[nodeforplayer[p]] = false;
+                replaced                    |= bit;
+                gameinfo->player_left(p);
+                printf("Computer took over player %d at tic %d.\n", p + 1, base);
+            }
+        }
+    }
     net_epoch = epoch;
     gametic = base * ticdup;
     maketic = base;
@@ -151,7 +181,7 @@ static void reset_to_tic(int base, uint32_t epoch) {
     memset(remoteresend, 0, sizeof(remoteresend));
     memset(frameskip, 0, sizeof(frameskip));
     skiptics = frameon = oldnettics = 0;
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     for (int n = 0; n < MAXNETNODES; ++n) {
         nettics[n] = resendto[n] = base;
         lastreceived[n] = now;
@@ -170,6 +200,7 @@ static void send_resync(int node, int kind, uint32_t id, int index) {
         c->product = rs.chunks;
         c->consistancy = rs.crc;
         c->subsystems[0] = (uint32_t)rs.base;
+        c->subsystems[1] = rs.roster;
         size_t from = (size_t)index * RS_WORDS * 4;
         unsigned words = 0;
         for (; words < RS_WORDS && from + 4 * words < rs.size; ++words) {
@@ -194,23 +225,35 @@ static void snapshot_failed(const char *why) {
 /* A desync was found (or announced by the authority). */
 static bool begin_resync(void) {
     if (rs.state != RS_IDLE) return true;
-    if (!rs.handlers || netresyncs >= RS_MAX) return false;
+    if (!rs.handlers || (!rs.pending && rs.roster == replaced && netresyncs - rs.handoffs >= RS_MAX)) {
+        return false;
+    }
     rs.state = RS_WAIT;
     rs.want_snapshot = authority_player() == consoleplayer;
-    rs.started = SDL_GetTicks64();
+    rs.started = I_GetTicks64();
     rs.last_request = 0;
-    printf("Player %d: game state diverged, resynchronizing from player %d's save.\n",
-           consoleplayer + 1, authority_player() + 1);
+    if (!rs.pending && rs.roster == replaced) {
+        printf("Player %d: game state diverged, resynchronizing from player %d's save.\n",
+               consoleplayer + 1, authority_player() + 1);
+    }
     return true;
 }
 
 static void take_snapshot(void) {
     rs.want_snapshot = false;
     resync_free();
+#ifdef RTS_ROLLBACK
+    if (!D_RestoreConfirmed(rs.handlers)) {
+        snapshot_failed("cannot restore confirmed history");
+        return;
+    }
+#endif
     void *saved = NULL;
     if (!rs.handlers->save(&saved, &rs.size) || !saved || !rs.size ||
         rs.size > RS_MAX_BYTES) { free(saved); rs.size = 0; snapshot_failed("cannot save the game"); return; }
-    rs.blob = saved;
+    rs.roster  = replaced | rs.pending;
+    rs.pending = 0;
+    rs.blob    = saved;
     rs.id = rs.done_id + 1;
     rs.base = gametic / ticdup;
     rs.chunks = (int)((rs.size + 4 * RS_WORDS - 1) / (4 * RS_WORDS));
@@ -218,7 +261,7 @@ static void take_snapshot(void) {
     rs.cursor = 0;
     memset(rs.acked, 0, sizeof(rs.acked));
     rs.state = RS_SEND;
-    rs.started = SDL_GetTicks64();
+    rs.started = I_GetTicks64();
 }
 
 static void finish_send(void) {
@@ -239,12 +282,22 @@ static void receive_chunk(const ticcmd_t *c, int node) {
         if (id == rs.done_id) send_resync(node, RS_ACK, id, 0);
         return;
     }
-    if (!begin_resync() && rs.state == RS_IDLE) return;
+    uint32_t roster = c->subsystems[1];
+    if (roster && (!gameinfo || !gameinfo->player_left || (roster >> doomcom->numplayers) || (roster & (1u | (1u << consoleplayer))))) {
+        return;
+    }
+    if ((replaced & ~roster) || (rs.state == RS_RECV && (rs.id != id || rs.roster != roster))) {
+        return;
+    }
     size_t size = c->target;
     int chunks = c->product;
     if (!size || size > RS_MAX_BYTES || chunks != (int)((size + 4 * RS_WORDS - 1) / (4 * RS_WORDS)) ||
         index < 0 || index >= chunks || c->count > RS_WORDS ||
         (size_t)index * RS_WORDS * 4 + c->count * 4 < (index == chunks - 1 ? size : 0)) return;
+    rs.roster = roster;
+    if (!begin_resync()) {
+        return;
+    }
     if (rs.state != RS_RECV || rs.id != id) {
         resync_free();
         rs.blob = calloc(1, size + 4 * RS_WORDS);
@@ -293,7 +346,7 @@ static void resync_packet(int node, int player) {
 /* Called from NetUpdate: returns true while the game must stay frozen. */
 static bool resync_update(void) {
     if (rs.state == RS_IDLE) return false;
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     if (now - rs.started > RS_TIMEOUT_MS) {
         snapshot_failed("timed out");
         return true;
@@ -301,7 +354,9 @@ static bool resync_update(void) {
     if (rs.state == RS_SEND) {
         bool all = true;
         for (int node = 1; node < doomcom->numnodes; ++node) {
-            if (!nodeingame[node] || rs.acked[node]) continue;
+            if (!nodeingame[node] || rs.acked[node] || ((rs.roster | rs.pending) & (1u << playerfornode[node]))) {
+                continue;
+            }
             all = false;
             for (int i = 0; i < RS_WINDOW; ++i)
                 send_resync(node, RS_CHUNK, rs.id, (rs.cursor + i) % rs.chunks);
@@ -315,6 +370,18 @@ static bool resync_update(void) {
     return rs.state != RS_IDLE;
 }
 
+/* only the authority chooses the handoff boundary. Other peers wait
+ * for its roster in the reliable snapshot, even if they missed EXIT. */
+static bool takeover(int player) {
+    if (!player || !netready || !rs.handlers || !gameinfo || !gameinfo->player_left) {
+        return false;
+    }
+    if (!consoleplayer && !(rs.roster & (1u << player))) {
+        rs.pending |= 1u << player;
+    }
+    return true;
+}
+
 static void GetPackets(void) {
     for (int packets = 0; packets < 64 && HGetPacket(); ++packets) {
         int node = doomcom->remotenode;
@@ -323,7 +390,10 @@ static void GetPackets(void) {
             snprintf(neterror, sizeof(neterror), "Network player numbers or peer order disagree (node %d, player %d)", node, player + 1);
             return;
         }
-        lastreceived[node] = SDL_GetTicks64();
+        if (replaced & (1u << player)) {
+            continue;
+        }
+        lastreceived[node] = I_GetTicks64();
         if (netbuffer->checksum & NCMD_KILL) {
             snprintf(neterror, sizeof(neterror), "Network game killed by player %d", player + 1);
             return;
@@ -348,6 +418,9 @@ static void GetPackets(void) {
         }
         if (!gotsetup[node] || !nodeingame[node]) continue;
         if (netbuffer->checksum & NCMD_RESYNC) { resync_packet(node, player); continue; }
+        if ((netbuffer->checksum & NCMD_EXIT) && takeover(player)) {
+            continue;
+        }
         if (rs.state != RS_IDLE) continue; /* Tic traffic of the timeline being replaced. */
         gotcommands[node] = true;
         if (netbuffer->checksum & NCMD_EXIT) {
@@ -359,6 +432,14 @@ static void GetPackets(void) {
             printf("Player %d left the game.\n", player + 1);
             continue;
         }
+#ifdef RTS_ROLLBACK
+        if (netgame) {
+            if (netbuffer->checksum & NCMD_RETRANSMIT) {
+                D_ReceiveInputs(node, player);
+            }
+            continue;
+        }
+#endif
         int start = ExpandTics(netbuffer->starttic);
         int end = start + netbuffer->numtics;
         if (resendcount[node] <= 0 && (netbuffer->checksum & NCMD_RETRANSMIT)) {
@@ -406,11 +487,18 @@ void D_CheckNetGame(uint32_t signature) {
     consistency_floor = 0;
     net_epoch = 0;
     netdesync = (struct netdesync_s){0};
-    netresyncs = 0;
+    netresyncs  = 0;
+    replaced    = 0;
+    rs.pending  = 0;
+    rs.roster   = 0;
+    rs.handoffs = 0;
+#ifdef RTS_ROLLBACK
+    D_ClearHistory(0);
+#endif
     resync_free();
     rs.state = RS_IDLE; rs.done_id = 0; rs.id = 0; rs.want_snapshot = false;
     G_ClearTiccmds();
-    startsignature = signature;
+    startsignature = gameinfo && gameinfo->player_left ? G_HashValue(signature, NET_HANDOFF) : signature;
     reboundpacket = false;
     gotsetup[0] = true;
     netready = !netgame;
@@ -431,7 +519,7 @@ void D_CheckNetGame(uint32_t signature) {
         }
     }
     gametime = oldentertics = I_GetTime();
-    for (int n = 0; n < doomcom->numnodes; ++n) lastreceived[n] = SDL_GetTicks64();
+    for (int n = 0; n < doomcom->numnodes; ++n) lastreceived[n] = I_GetTicks64();
     if (netgame) printf("Synchronizing player %d of %d...\n", consoleplayer + 1, doomcom->numplayers);
 }
 
@@ -440,7 +528,10 @@ void NetUpdate(void) {
     GetPackets();
     if (netgame) {
         for (int node = 1; node < doomcom->numnodes; ++node) {
-            if (nodeingame[node] && SDL_GetTicks64() - lastreceived[node] >= 30000) {
+            if (nodeingame[node] && I_GetTicks64() - lastreceived[node] >= 30000) {
+                if (takeover(playerfornode[node])) {
+                    continue;
+                }
                 snprintf(neterror, sizeof(neterror), "Network timed out waiting for player %d", playerfornode[node] + 1);
                 return;
             }
@@ -461,7 +552,22 @@ void NetUpdate(void) {
         printf("Network game synchronized.\n");
         newtics = 1;
     }
+#ifdef RTS_ROLLBACK
+    if (rs.pending && rs.state == RS_IDLE) {
+        begin_resync();
+    }
+    if (rs.want_snapshot) {
+        take_snapshot();
+    }
+#endif
     if (resync_update()) return;
+#ifdef RTS_ROLLBACK
+    if (netgame) {
+        D_ExchangeInputs(newtics);
+        GetPackets();
+        return;
+    }
+#endif
     if (newtics <= 0 || neterror[0]) return;
     int skip = skiptics < newtics ? skiptics : newtics;
     newtics -= skip; skiptics -= skip;
@@ -497,6 +603,11 @@ int TryRunTics(void) {
     oldentertics = now;
     NetUpdate();
     if (!netready || neterror[0]) return 0;
+#ifdef RTS_ROLLBACK
+    if (netgame) {
+        return rs.state == RS_IDLE ? D_PredictTics(rs.handlers) : 0;
+    }
+#endif
     int lowtic = maketic;
     for (int node = 0; node < doomcom->numnodes; ++node)
         if (nodeingame[node] && nettics[node] < lowtic) lowtic = nettics[node];
@@ -529,10 +640,14 @@ static uint32_t fold_consistency(const uint32_t parts[CONSISTENCY_COUNT]) {
     return hash;
 }
 
-/* The slot's hash describes the state at tic - BACKUPTICS: that is where the
- * peers first differed, not the tic that noticed. */
+/* lockstep checks a fixed-size ring, prediction reports an explicit sample */
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+void D_ReportDesync(int player, int tic, int detected, const ticcmd_t *theirs, const uint32_t ours[CONSISTENCY_COUNT]) {
+    netdesync = (struct netdesync_s){ .tic = tic * ticdup, .detected = detected, .player = player };
+#else
 static void report_desync(int player, int tic, const ticcmd_t *theirs, const uint32_t ours[CONSISTENCY_COUNT]) {
     netdesync = (struct netdesync_s){ .tic = (tic - BACKUPTICS) * ticdup, .detected = tic * ticdup, .player = player };
+#endif
     char list[160] = "";
     for (int i = 0; i < CONSISTENCY_COUNT; ++i) {
         if (theirs->subsystems[i] == ours[i]) continue;
@@ -551,13 +666,28 @@ bool D_RunTiccmds(void) {
         if (rs.want_snapshot) take_snapshot();
         return false;
     }
+#ifdef RTS_ROLLBACK
+    if (netgame) {
+        if (D_Desync()) {
+            if (begin_resync()) {
+                neterror[0] = 0;
+            }
+            return false;
+        }
+        return D_PlayInputs(rs.handlers);
+    }
+#endif
     int tic = gametic / ticdup, slot = tic % BACKUPTICS;
     for (int player = 0; player < doomcom->numplayers; ++player) {
         if (!playeringame[player]) continue;
         if (nettics[nodeforplayer[player]] <= tic) return false;
         if (netgame && tic >= BACKUPTICS && tic >= consistency_floor &&
             netcmds[player][slot].consistancy != consistancy[slot]) {
+#ifdef RTS_ROLLBACK_DIAGNOSTICS
+            D_ReportDesync(player, tic - BACKUPTICS, tic * ticdup, &netcmds[player][slot], consvec[slot]);
+#else
             report_desync(player, tic, &netcmds[player][slot], consvec[slot]);
+#endif
             if (begin_resync()) {
                 neterror[0] = '\0';
                 if (rs.want_snapshot) take_snapshot();
@@ -583,13 +713,17 @@ void D_QuitNetGame(void) {
             *netbuffer = (doomdata_t){ .player = (uint8_t)consoleplayer };
             for (int node = 1; node < doomcom->numnodes; ++node)
                 if (nodeingame[node]) HSendPacket(node, neterror[0] ? NCMD_KILL : NCMD_EXIT);
-            SDL_Delay(1);
+            I_Delay(1);
         }
     }
     resync_free();
     rs.state = RS_IDLE;
+#ifdef RTS_ROLLBACK
+    D_ClearHistory(0);
+#endif
     I_ShutdownNetwork();
     netactive = netgame = netready = false;
+    replaced = 0;
     consoleplayer = 0;
     G_ClearTiccmds();
 }

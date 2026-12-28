@@ -1,18 +1,12 @@
-#define _POSIX_C_SOURCE 200112L
 #include "engine.h"
-#include <arpa/inet.h>
-#include <SDL.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
+#include "i_platform.h"
+#include "i_udp.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
-static int insocket = -1;
-static struct sockaddr_in sendaddress[MAXNETNODES];
+static int32_t insocket = -1;
+static RtsAddress sendaddress[MAXNETNODES];
 static doomcom_t communication;
 doomcom_t *doomcom = &communication;
 
@@ -105,6 +99,15 @@ static size_t encode(uint8_t *wire) {
     wire[4] = packet->retransmitfrom; wire[5] = packet->starttic;
     wire[6] = packet->player; wire[7] = packet->numtics;
     size_t size = 8;
+#ifdef RTS_ROLLBACK
+    if (packet->checksum & NCMD_RETRANSMIT) {
+        put32(wire + 8,  packet->first);
+        put32(wire + 12, packet->ack);
+        put32(wire + 16, packet->received);
+        put32(wire + 20, packet->hash_tic);
+        size = 24;
+    }
+#endif
     for (int i = 0; i < packet->numtics; ++i) {
         size += G_EncodeTiccmd(wire + size, &packet->cmds[i]);
     }
@@ -118,6 +121,18 @@ static bool decode(const uint8_t *wire, size_t size) {
     doomdata_t packet = { .checksum = get32(wire), .retransmitfrom = wire[4],
         .starttic = wire[5], .player = wire[6], .numtics = wire[7] };
     size_t offset = 8;
+#ifdef RTS_ROLLBACK
+    if (packet.checksum & NCMD_RETRANSMIT) {
+        if (size < 24 || packet.numtics != 1 || (packet.checksum & ~(NCMD_RETRANSMIT | NCMD_CHECKSUM))) {
+            return false;
+        }
+        packet.first    = get32(wire + 8);
+        packet.ack      = get32(wire + 12);
+        packet.received = get32(wire + 16);
+        packet.hash_tic = get32(wire + 20);
+        offset          = 24;
+    }
+#endif
     for (int i = 0; i < packet.numtics; ++i) {
         size_t used = G_DecodeTiccmd(wire + offset, size - offset, &packet.cmds[i]);
         if (!used) return false;
@@ -131,18 +146,27 @@ static bool decode(const uint8_t *wire, size_t size) {
 
 /* Session discovery is separate from Doom's tic protocol. The host relays
  * addressed tic packets so joiners only need one reachable UDP endpoint. */
-enum { SESSION_MAGIC = 0x4f525453, SESSION_VERSION = 8,
+enum { SESSION_MAGIC = 0x4f525453,
+#ifdef RTS_ROLLBACK
+       SESSION_VERSION = 11,
+#else
+       SESSION_VERSION = 9,
+#endif
        JOIN = 1, WELCOME, REJECT, DATA, DISCOVER, OFFER, LEAVE, LOBBY,
        GAME_LENGTH = 32, MAP_LENGTH = 512,
        SETUP_LENGTH = 64, CHOICE_LENGTH = 8, CHAT_LENGTH = NETCHAT_LENGTH, CHAT_LINES = 32,
        CHAT_QUEUE = 4,
-       /* JOIN: game, choice size and bytes, last chat line seen, outgoing
-        * chat sequence number and text (empty when none is pending). */
-       JOIN_SIZE = 8 + GAME_LENGTH + 1 + CHOICE_LENGTH + 8 + CHAT_LENGTH,
-       /* LOBBY: roster, setup, map, acknowledged chat sequence, then one
-        * log line (id 0: none) after the one the joiner has seen. */
-       LOBBY_SIZE = 10 + SETUP_LENGTH + MAP_LENGTH + 8 + CHAT_LENGTH,
-       WELCOME_SIZE = 10 + GAME_LENGTH + MAP_LENGTH + 1 + SETUP_LENGTH + 1 };
+       /* join carries one name. Both replies carry the host's roster, even
+        * when the last player joins just as the host starts the match. */
+       ROSTER_SIZE = MAXPLAYERS * NET_NAME_SIZE,
+       JOIN_SIZE = 8 + GAME_LENGTH + 1 + CHOICE_LENGTH + 8 + CHAT_LENGTH + NET_NAME_SIZE,
+       /* lobby sends the next unread chat line (id 0 means none)
+        * after the setup, map and chat acknowledgement, before the names. */
+       LOBBY_SIZE = 10 + SETUP_LENGTH + MAP_LENGTH + 8 + CHAT_LENGTH + ROSTER_SIZE,
+       WELCOME_SIZE = 10 + GAME_LENGTH + MAP_LENGTH + 1 + SETUP_LENGTH + ROSTER_SIZE + 1 };
+char        player_name_utf8[65];
+static char local_name[NET_NAME_SIZE];
+static char player_names[MAXPLAYERS][NET_NAME_SIZE];
 static bool hosting, joining, session_received;
 static int joined;
 static char session_game[GAME_LENGTH], session_map[MAP_LENGTH];
@@ -172,14 +196,50 @@ static int numgames;
 
 bool I_NetJoining(void) { return joining; }
 
-static bool same_address(const struct sockaddr_in *a, const struct sockaddr_in *b) {
-    return a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port;
+static void copy_name(char *out, const char *name) {
+    size_t n = 0;
+    memset(out, 0, NET_NAME_SIZE);
+    for (size_t i = 0; i < NET_NAME_SIZE - 1 && name[i]; ++i) {
+        if ((unsigned char)name[i] >= 32 && (n || name[i] != ' ')) {
+            out[n++] = name[i];
+        }
+    }
+    while (n && out[n - 1] == ' ') {
+        out[--n] = '\0';
+    }
 }
 
-static void send_wire(const uint8_t *wire, size_t size, const struct sockaddr_in *to) {
-    if (sendto(insocket, wire, size, 0, (const struct sockaddr *)to, sizeof(*to)) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
-        snprintf(neterror, sizeof(neterror), "Network send: %s", strerror(errno));
+const char *G_PlayerName(void)                     {
+    static char name[NET_NAME_SIZE];
+    char        encoded[NET_NAME_SIZE];
+    G_EncodeText(encoded, sizeof(encoded), player_name_utf8);
+    copy_name(name, encoded);
+    return name;
+}
+
+void        I_SetNetName(const char *name)         {
+    copy_name(local_name, name ? name : G_PlayerName());
+    if (hosting) {
+        memcpy(player_names[0], local_name, NET_NAME_SIZE);
+    }
+}
+
+const char *I_NetPlayerName(int player)            {
+    return player >= 0 && player < MAXPLAYERS ? player_names[player] : "";
+}
+
+static void read_roster(const uint8_t *names)      {
+    for (int i = 0; i < MAXPLAYERS; ++i) {
+        copy_name(player_names[i], (const char *)names + i * NET_NAME_SIZE);
+    }
+}
+
+static bool same_address(const RtsAddress *a, const RtsAddress *b) {
+    return a->ipv4 == b->ipv4 && a->port == b->port;
+}
+
+static void send_wire(const uint8_t *wire, size_t size, const RtsAddress *to) {
+    if (insocket >= 0) I_UdpSend(insocket, to, wire, (uint32_t)size);
 }
 
 static void session_header(uint8_t *wire, int kind, int player, int players) {
@@ -188,29 +248,33 @@ static void session_header(uint8_t *wire, int kind, int player, int players) {
     wire[6] = (uint8_t)player; wire[7] = (uint8_t)players;
 }
 
-static void reject_join(const struct sockaddr_in *to, const char *reason) {
+static void reject_join(const RtsAddress *to, const char *reason) {
     uint8_t wire[264] = {0};
     session_header(wire, REJECT, 0, 0);
     snprintf((char *)wire + 8, sizeof(wire) - 8, "%s", reason);
     send_wire(wire, sizeof(wire), to);
 }
 
-/* Later joiners move down one slot; their choices move with them. */
+/* fill the gap with the last joiner, including their name and choices. */
 static void remove_joiner(int node) {
-    sendaddress[node] = sendaddress[joined];
-    joined_time[node] = joined_time[joined];
-    memcpy(session_choice[node], session_choice[joined], CHOICE_LENGTH);
-    session_choice_size[node] = session_choice_size[joined];
-    chat_ack[node] = chat_ack[joined];
+    if (node != joined) {
+        sendaddress[node]         = sendaddress[joined];
+        joined_time[node]         = joined_time[joined];
+        session_choice_size[node] = session_choice_size[joined];
+        chat_ack[node]            = chat_ack[joined];
+        memcpy(session_choice[node], session_choice[joined], CHOICE_LENGTH);
+        memcpy(player_names[node],   player_names[joined],   NET_NAME_SIZE);
+    }
+    memset(player_names[joined], 0, NET_NAME_SIZE);
     --joined;
 }
 
 static void append_chat(const char *line) {
-    snprintf(chat_log[chat_total++ % CHAT_LINES], CHAT_LENGTH, "%s", line);
+    snprintf(chat_log[chat_total++ % CHAT_LINES], CHAT_LENGTH, "%.*s", CHAT_LENGTH - 1, line);
 }
 
 /* Returns a logical Doom node for DATA, or -1 for handled session traffic. */
-static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *from) {
+static int session_packet(uint8_t *wire, size_t size, const RtsAddress *from) {
     if (size < 8 || get32(wire) != SESSION_MAGIC) return -1;
     if (wire[4] == SESSION_VERSION && wire[5] == DISCOVER && hosting &&
         session_started && !session_launched && size == 8 + GAME_LENGTH &&
@@ -232,7 +296,9 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
         memchr(wire + 8 + GAME_LENGTH, 0, sizeof(session_name)) &&
         memchr(wire + 8 + GAME_LENGTH + sizeof(session_name), 0, MAP_LENGTH)) {
         char address[64];
-        snprintf(address, sizeof(address), "%s:%u", inet_ntoa(from->sin_addr), ntohs(from->sin_port));
+        snprintf(address, sizeof(address), "%u.%u.%u.%u:%u", from->ipv4 >> 24,
+                 (from->ipv4 >> 16) & 255, (from->ipv4 >> 8) & 255, from->ipv4 & 255,
+                 (unsigned)from->port);
         uint64_t id = (uint64_t)get32(wire + size - 8) << 32 | get32(wire + size - 4);
         if (!id) return -1;
         int i = 0;
@@ -241,7 +307,7 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
         /* Keep the first reachable endpoint when several host NICs reply. */
         if (i < numgames) strcpy(address, games[i].address);
         if (i == numgames) ++numgames;
-        games[i] = (netgame_t){.players = wire[6], .capacity = wire[7], .id = id, .seen = SDL_GetTicks64()};
+        games[i] = (netgame_t){.players = wire[6], .capacity = wire[7], .id = id, .seen = I_GetTicks64()};
         strcpy(games[i].address, address);
         strcpy(games[i].name, (char *)wire + 8 + GAME_LENGTH);
         strcpy(games[i].map, (char *)wire + 8 + GAME_LENGTH + sizeof(session_name));
@@ -262,13 +328,14 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
                     reject_join(from, "Server is full; late joining is not supported"); return -1;
                 }
                 sendaddress[node] = *from;
+                copy_name(player_names[node], (const char *)wire + JOIN_SIZE - NET_NAME_SIZE);
                 session_choice_size[node] = 0;
                 chat_ack[node] = 0;
                 ++joined;
                 printf("Player %d joined (%d/%d).\n", node + 1, joined + 1, doomcom->numplayers);
                 fflush(stdout);
             }
-            joined_time[node] = SDL_GetTicks64();
+            joined_time[node] = I_GetTicks64();
             /* Command-line hosts start as soon as the roster is full. */
             if (!menu_session && joined == doomcom->numplayers - 1) session_launched = true;
             if (!session_launched) {
@@ -298,6 +365,7 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
                     put32(line + 4, next);
                     memcpy(line + 8, chat_log[(next - 1) % CHAT_LINES], CHAT_LENGTH);
                 }
+                memcpy(reply + LOBBY_SIZE - ROSTER_SIZE, player_names, ROSTER_SIZE);
                 send_wire(reply, sizeof(reply), from);
                 return -1;
             }
@@ -310,6 +378,7 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
             memcpy(reply + 10 + GAME_LENGTH, session_map, MAP_LENGTH);
             reply[10 + GAME_LENGTH + MAP_LENGTH] = (uint8_t)session_setup_size;
             memcpy(reply + 11 + GAME_LENGTH + MAP_LENGTH, session_setup, SETUP_LENGTH);
+            memcpy(reply + WELCOME_SIZE - 1 - ROSTER_SIZE, player_names, ROSTER_SIZE);
             reply[WELCOME_SIZE - 1] = (uint8_t)game_speed;
             send_wire(reply, sizeof(reply), from);
             return -1;
@@ -323,7 +392,7 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
     if (wire[4] != SESSION_VERSION) return -1;
     if (joining && !session_received && wire[5] == REJECT && size > 8 &&
         memchr(wire + 8, 0, size - 8)) {
-        snprintf(neterror, sizeof(neterror), "%s", (char *)wire + 8);
+        snprintf(neterror, sizeof(neterror), "%.*s", (int)sizeof(neterror) - 1, (char *)wire + 8);
         return -1;
     }
     if (joining && !session_received && wire[5] == LOBBY) {
@@ -348,10 +417,11 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
             session_retry = 0; /* More lines may follow. */
         }
         lobby_players = wire[8];
+        read_roster(wire + LOBBY_SIZE - ROSTER_SIZE);
         session_setup_size = wire[9];
         memcpy(session_setup, wire + 10, SETUP_LENGTH);
         session_lobby = true;
-        session_time = SDL_GetTicks64(); /* The startup timeout counts host silence. */
+        session_time = I_GetTicks64(); /* The startup timeout counts host silence. */
         return -1;
     }
     if (joining && !session_received && wire[5] == WELCOME) {
@@ -368,6 +438,7 @@ static int session_packet(uint8_t *wire, size_t size, const struct sockaddr_in *
         doomcom->numplayers = doomcom->numnodes = wire[7];
         doomcom->ticdup = wire[8]; doomcom->extratics = wire[9];
         D_SetGameSpeed(wire[WELCOME_SIZE - 1]);
+        read_roster(wire + WELCOME_SIZE - 1 - ROSTER_SIZE);
         session_received = true;
         return -1;
     }
@@ -398,11 +469,12 @@ static bool begin_session(const char *game, const char *map) {
         return false;
     }
     strcpy(session_game, game);
+    I_SetNetName(NULL);
     strcpy(session_map, map);
     snprintf(session_name, sizeof(session_name), "%s", game);
     session_started = true;
-    session_time = SDL_GetTicks64();
-    session_id = SDL_GetPerformanceCounter() ^ ((uint64_t)getpid() << 32);
+    session_time = I_GetTicks64();
+    session_id = I_UdpSessionId(insocket);
     if (!session_id) session_id = 1;
     session_retry = 0;
     return true;
@@ -417,13 +489,14 @@ bool I_NetMenuSession(void) { return menu_session; }
 
 int I_PollNetGame(char *map, size_t capacity) {
     if (neterror[0]) return -1;
-    uint64_t now = SDL_GetTicks64();
+    uint64_t now = I_GetTicks64();
     if (joining && !session_received && now >= session_retry) {
         uint8_t wire[JOIN_SIZE] = {0};
         session_header(wire, JOIN, 0, 0);
         memcpy(wire + 8, session_game, GAME_LENGTH);
         wire[8 + GAME_LENGTH] = (uint8_t)session_choice_size[0];
         memcpy(wire + 9 + GAME_LENGTH, session_choice[0], CHOICE_LENGTH);
+        memcpy(wire + JOIN_SIZE - NET_NAME_SIZE, local_name, NET_NAME_SIZE);
         uint8_t *chat = wire + 9 + GAME_LENGTH + CHOICE_LENGTH;
         put32(chat, chat_total);
         if (chat_queued) {
@@ -451,7 +524,7 @@ int I_PollNetGame(char *map, size_t capacity) {
         session_ready = true;
         return 1;
     }
-    now = SDL_GetTicks64(); /* A LOBBY just received may have advanced session_time. */
+    now = I_GetTicks64(); /* A LOBBY just received may have advanced session_time. */
     if (session_started && !(hosting && menu_session) && now - session_time >= 60000) {
         snprintf(neterror, sizeof(neterror), "Network startup timed out waiting for %s", hosting ? "players" : "host");
         return -1;
@@ -477,9 +550,9 @@ bool I_StartNetGame(const char *game, char *map, size_t capacity) {
     fflush(stdout);
     while (!neterror[0]) {
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        while (I_PollEvent(&event)) {
             if (event.type == SDL_QUIT || (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)) {
-                if (event.type == SDL_QUIT) SDL_PushEvent(&event);
+                if (event.type == SDL_QUIT) I_PushEvent(&event);
                 snprintf(neterror, sizeof(neterror), "Network startup cancelled"); return false;
             }
         }
@@ -492,7 +565,7 @@ bool I_StartNetGame(const char *game, char *map, size_t capacity) {
             fflush(stdout);
             return true;
         }
-        SDL_Delay(10);
+        I_Delay(10);
     }
     return false;
 }
@@ -528,6 +601,7 @@ bool I_InitNetwork(int *argc, char **argv) {
     discovery_retry = 0;
     session_name[0] = '\0';
     joined = 0;
+    memset(player_names, 0, sizeof(player_names));
     memset(sendaddress, 0, sizeof(sendaddress));
     memset(session_game, 0, sizeof(session_game));
     memset(session_map, 0, sizeof(session_map));
@@ -572,35 +646,31 @@ bool I_InitNetwork(int *argc, char **argv) {
     *argc = output; argv[output] = NULL;
     if (players_set && !hosting) goto usage;
     if (!netgame) return true;
+#ifdef RTS_EMBEDDED
+    if (!rts_host || !rts_host->network) {
+        netgame = hosting = joining = false;
+        snprintf(neterror, sizeof(neterror), "Networking is unavailable in this host");
+        return false;
+    }
+#endif
     if (!hosting && (!hostcount || doomcom->consoleplayer > hostcount)) goto usage;
     doomcom->numplayers = doomcom->numnodes = hosting ? players : hostcount + 1;
     for (int i = 0; i < hostcount; ++i) {
-        char host[256], service[16];
+        char host[256];
         if (strlen(hosts[i]) >= sizeof(host)) goto usage;
         strcpy(host, hosts[i][0] == '.' ? hosts[i] + 1 : hosts[i]);
         char *colon = strrchr(host, ':');
         int remoteport = joining ? default_port() : port;
         if (colon) { *colon++ = '\0'; if (!number(colon, 1, 65535, &remoteport)) goto usage; }
-        snprintf(service, sizeof(service), "%d", remoteport);
-        struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM }, *result;
-        int error = getaddrinfo(host, service, &hints, &result);
-        if (error) { snprintf(neterror, sizeof(neterror), "Resolve %.120s: %s", host, gai_strerror(error)); return false; }
-        sendaddress[i + 1] = *(struct sockaddr_in *)result->ai_addr;
-        freeaddrinfo(result);
+        RtsAddress *address = &sendaddress[i + 1];
+        address->port = (uint16_t)remoteport;
+        if (!I_UdpResolve(host, false, &address->ipv4)) return false;
         for (int j = 1; j <= i; ++j)
-            if (sendaddress[j].sin_addr.s_addr == sendaddress[i + 1].sin_addr.s_addr &&
-                sendaddress[j].sin_port == sendaddress[i + 1].sin_port) goto usage;
+            if (same_address(&sendaddress[j], address)) goto usage;
     }
-    insocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (joining && !port_set) port = 0; /* OS-assigned client port permits same-machine play. */
-    struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(port),
-                                .sin_addr.s_addr = htonl(INADDR_ANY) };
-    if (insocket < 0 || bind(insocket, (struct sockaddr *)&local, sizeof(local)) < 0 ||
-        fcntl(insocket, F_SETFL, O_NONBLOCK) < 0) {
-        snprintf(neterror, sizeof(neterror), "Network socket: %s", strerror(errno));
-        I_ShutdownNetwork(); return false;
-    }
-    return true;
+    insocket = I_UdpOpen((uint16_t)port);
+    return insocket >= 0;
 usage:
     snprintf(neterror, sizeof(neterror), "Usage: --host [--players 2..%d] [--port 5029] | --join host[:port] | --net <1..%d> <peer[:port]> ...; --dup 1..9 --extratic",
              MAXPLAYERS, MAXPLAYERS);
@@ -688,9 +758,9 @@ bool I_OpenNetBrowser(const char *game) {
     if (!I_JoinNetGame(game, "255.255.255.255")) return false;
     joining = session_started = netgame = menu_session = false;
     browsing = true;
-    int enable = 1;
-    if (setsockopt(insocket, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable)) < 0) {
-        snprintf(neterror, sizeof(neterror), "LAN discovery: %s", strerror(errno));
+    if (!I_UdpBroadcast(insocket)) {
+        I_ShutdownNetwork();
+        browsing = false;
         return false;
     }
     I_QueryNetGames(NULL);
@@ -702,30 +772,30 @@ void I_QueryNetGames(const char *address) {
     uint8_t wire[8 + GAME_LENGTH] = {0};
     session_header(wire, DISCOVER, 0, 0);
     memcpy(wire + 8, session_game, GAME_LENGTH);
-    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(default_port())};
+    RtsAddress to = { .ipv4 = UINT32_MAX, .port = (uint16_t)default_port() };
     if (address) {
         char host[64];
         if (strlen(address) >= sizeof(host)) return;
         strcpy(host, address);
         char *colon = strchr(host, ':');
-        int port = default_port();
+        int port = to.port;
         if (colon) { *colon++ = '\0'; if (!number(colon, 1, 65535, &port)) return; }
-        to.sin_port = htons(port);
-        if (inet_pton(AF_INET, host, &to.sin_addr) != 1) return;
-        send_wire(wire, sizeof(wire), &to);
-    } else {
-        to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
-        send_wire(wire, sizeof(wire), &to);
+        to.port = (uint16_t)port;
+        if (!I_UdpResolve(host, true, &to.ipv4)) return;
     }
-    discovery_retry = SDL_GetTicks64() + 1000;
+    send_wire(wire, sizeof(wire), &to);
+    discovery_retry = I_GetTicks64() + 1000;
 }
 
 const netgame_t *I_NetGames(int *count) {
     if (browsing) {
-        uint64_t now = SDL_GetTicks64();
+        uint64_t now = I_GetTicks64();
         if (now >= discovery_retry) I_QueryNetGames(NULL);
         doomcom->command = CMD_GET;
         I_NetCmd();
+        /* An OFFER received above may have a later timestamp than the
+         * start of this poll. Use the same clock after recording offers. */
+        now = I_GetTicks64();
         for (int i = 0; i < numgames; ) {
             if (now - games[i].seen > 3000) {
                 memmove(&games[i], &games[i + 1], (size_t)(--numgames - i) * sizeof(*games));
@@ -765,16 +835,12 @@ void I_NetCmd(void) {
         return;
     }
     doomcom->remotenode = -1;
+    if (insocket < 0) return;
     /* Bound work so unrelated traffic cannot starve input and rendering. */
     for (int attempt = 0; attempt < 64; ++attempt) {
-        struct sockaddr_in from;
-        socklen_t length = sizeof(from);
-        ssize_t size = recvfrom(insocket, wire, sizeof(wire), 0, (struct sockaddr *)&from, &length);
-        if (size < 0) {
-            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
-                snprintf(neterror, sizeof(neterror), "Network receive: %s", strerror(errno));
-            return;
-        }
+        RtsAddress from;
+        int32_t size = I_UdpReceive(insocket, &from, wire, sizeof(wire));
+        if (!size) return;
         if (hosting || joining || browsing) {
             int node = session_packet(wire, (size_t)size, &from);
             if (node < 0) continue;
@@ -782,8 +848,7 @@ void I_NetCmd(void) {
             return;
         }
         for (int node = 1; node < doomcom->numnodes; ++node) {
-            if (from.sin_addr.s_addr != sendaddress[node].sin_addr.s_addr ||
-                from.sin_port != sendaddress[node].sin_port) continue;
+            if (!same_address(&from, &sendaddress[node])) continue;
             if (!decode(wire, (size_t)size)) break;
             doomcom->remotenode = node; doomcom->datalength = (int)size;
             return;
@@ -792,6 +857,6 @@ void I_NetCmd(void) {
 }
 
 void I_ShutdownNetwork(void) {
-    if (insocket >= 0) close(insocket);
+    if (insocket >= 0) I_UdpClose(insocket);
     insocket = -1;
 }

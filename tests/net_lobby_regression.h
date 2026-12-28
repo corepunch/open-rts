@@ -1,6 +1,6 @@
-/* Two processes drive the actual game menus, then load the negotiated map. */
-#ifndef __NET_LOBBY_REGRESSION__
-#define __NET_LOBBY_REGRESSION__
+/* two processes drive the actual game menus, then load the negotiated map. */
+#ifndef OPEN_RTS_TESTS_NET_LOBBY_REGRESSION_H
+#define OPEN_RTS_TESTS_NET_LOBBY_REGRESSION_H
 #include "t_local.h"
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -16,13 +16,15 @@ enum { LIST = 4, CREATE = 6, JOIN = 2, PLAYERS = 5, READY = 18, RACE = 20, RACE_
 static const char *root = "data/WAR2";
 #endif
 
-static bool click(int id) {
+static bool click(int id)           {
     menuitem_t *item = M_MenuFind(currentmenu, id);
-    if (!item || !item->visible || !item->enabled) return false;
-    irect_t r = M_MenuItemRect(currentmenu, item);
-    SDL_Event e = {.type = SDL_MOUSEBUTTONDOWN};
-    e.button.button = SDL_BUTTON_LEFT;
-    e.button.x = r.x + r.w / 2; e.button.y = r.y + r.h / 2;
+    if(!item || !item->visible || !item->enabled) {
+        return false;
+    }
+    irect_t   r = M_MenuItemRect(currentmenu, item);
+    SDL_Event e = {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT}};
+    e.button.x = r.x + r.w / 2;
+    e.button.y = r.y + r.h / 2;
     M_Responder(&app, &e, false);
     e.type = SDL_MOUSEBUTTONUP;
     M_Responder(&app, &e, false);
@@ -30,23 +32,28 @@ static bool click(int id) {
 }
 
 static bool choose(int id, int row) {
-    if (!click(id) || !currentmenu->dropdown) return false;
-    SDL_Event e = {.type = SDL_KEYDOWN};
-    e.key.keysym.sym = SDLK_HOME; M_Responder(&app, &e, false);
+    if(!click(id) || !currentmenu->dropdown) {
+        return false;
+    }
+    SDL_Event e = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_HOME}};
+    M_Responder(&app, &e, false);
     e.key.keysym.sym = SDLK_DOWN;
-    for (int i = 0; i < row; ++i) M_Responder(&app, &e, false);
-    e.key.keysym.sym = SDLK_RETURN; M_Responder(&app, &e, false);
+    for(int i = 0; i < row; ++i) {
+        M_Responder(&app, &e, false);
+    }
+    e.key.keysym.sym = SDLK_RETURN;
+    M_Responder(&app, &e, false);
     menuitem_t *item = M_MenuFind(currentmenu, id);
     return item && item->value == row && !currentmenu->dropdown;
 }
 
-static int open_browser(bool host) {
+static int  open_browser(bool host) {
     G_InitGame(); P_InitThinkers(); V_AllocScreen(640, 480);
     CHECK(M_Init(&app, root)); M_StartControlPanel(&app);
 #ifdef RTS_GAME_STARCRAFT
     /* The title comes first; Escape goes on to the main menu. */
-    SDL_Event skip = {.type = SDL_KEYDOWN};
-    skip.key.keysym.sym = SDLK_ESCAPE; M_Responder(&app, &skip, false);
+    SDL_Event skip = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_ESCAPE}};
+    M_Responder(&app, &skip, false);
     CHECK(click(4) && click(9));
     (void)host;
 #else
@@ -239,4 +246,4 @@ int main(void) {
     puts("PASS: native multiplayer discovery, map-title server, player count, race, speed, chat, readiness and map launch");
     return 0;
 }
-#endif
+#endif /* OPEN_RTS_TESTS_NET_LOBBY_REGRESSION_H */

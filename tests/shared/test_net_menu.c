@@ -37,7 +37,7 @@ static bool click_text(app_t *app, const char *text) {
 }
 
 static void escape(app_t *app) {
-    SDL_Event event = {.type = SDL_KEYDOWN};
+    SDL_Event event = {.key = {.type = SDL_KEYDOWN}};
     event.key.keysym.sym = SDLK_ESCAPE;
     M_Responder(app, &event, false);
 }

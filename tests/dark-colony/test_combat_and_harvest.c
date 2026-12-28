@@ -70,7 +70,7 @@ static int assert_attack_lifecycle(void) {
     if (!saw_hit_effect) return fail("attack did not spawn a visible hit/blood effect");
 
     bool died = false;
-    for (int tries = 0; tries < 400 && !died; ++tries) {
+    for (int tries = 0; tries < 60 * RTS_TICRATE && !died; ++tries) {
         P_Ticker();
 
         if (units[1]->hp <= 0) died = true;

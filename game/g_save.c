@@ -1,8 +1,19 @@
 #include "engine.h"
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "w2_local.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static inline bool local_checkpoint(void) {
+#ifdef RTS_ROLLBACK
+    return net_checkpoint;
+#else
+    return false;
+#endif
+}
 
 /* Doom p_saveg.c, for every game: archive the thinkers, rebuild their
  * function and info from tables, then link the individually allocated mobjs
@@ -98,22 +109,12 @@ static bool valid_saved_production(const production_t *queue, int width, int hei
     return true;
 }
 
-static bool saved_production_durations_match(const blob_t *file, const save_t *save) {
-    size_t cells = (size_t)save->width * save->height;
-    const uint8_t *records = file->bytes + sizeof(*save) + cells * 5 +
-        (size_t)save->vents * sizeof(resourcevent_t);
-    for (int i = 0; i < save->objects; ++i) {
-        savedmobj_t record;
-        memcpy(&record, records + (size_t)i * sizeof(record), sizeof(record));
-        if (!record.production) continue;
-        const production_t *queue = &record.queue;
-        const StaticProductDefinition *product=G_ModelProductByClassType(
-            NULL, queue->product_class, queue->product_type);
-        if (!product || queue->time_ms != G_ModelProductTrainingTimeMs(product)) return false;
-        for (int j = 1; j < queue->queue_count; ++j) {
-            const productionitem_t *item = &queue->pending[j - 1];
-            product = G_ModelProductByClassType(NULL, item->product_class, item->product_type);
-            if (!product || item->time_ms != G_ModelProductTrainingTimeMs(product)) return false;
+static bool saved_production_durations_match(const production_t *queue) {
+    for (int i = 0; i < queue->queue_count; ++i) {
+        productionitem_t               item    = P_ProductionItem(queue, i);
+        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, item.product_class, item.product_type);
+        if (!product || item.time_ms != G_ModelProductTrainingTimeMs(product)) {
+            return false;
         }
     }
     return true;
@@ -205,6 +206,21 @@ bool G_SaveInfo(const char *path, saveinfo_t *info) {
     return true;
 }
 
+#ifdef RTS_MODULE_WARCRAFT_2
+/* resolve race, starting seat and tileset before the driver binds art */
+bool W2_PrepareSave(const char *path, saveinfo_t *info) {
+    blob_t file;
+    save_t save;
+    if (!read_save(path, &file, &save)) {
+        return false;
+    }
+    *info = save.info;
+    bool ok = W2_PrepareMatch(file.bytes + file.size - save.extra_size, save.extra_size);
+    W_FreeFile(&file);
+    return ok;
+}
+#endif
+
 /* The whole save, header and body, in one allocation the caller frees. */
 bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *app,
                     const AiContext *ai, const hudtext_t *hud) {
@@ -214,14 +230,23 @@ bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
         .random = level.random_index, .next_id = level.next_mobj_id,
-        .next_order = level.next_move_order_id, .extra_size = G_SaveExtraSize(),
+        .next_order = level.next_move_order_id,
+#ifdef RTS_MODULE_WARCRAFT_2
+        .extra_size = W2_MatchSize(),
+#else
+        .extra_size = G_SaveExtraSize(),
+#endif
         .outcome = level.outcome, .sides = level.sides, .foes = level.foes,
         .ai = *ai, .hud = *hud};
     memcpy(save.side_stats, level.side_stats, sizeof(save.side_stats));
     save.ai.game = NULL;
     snprintf(save.info.name, sizeof(save.info.name), "%s", name);
     snprintf(save.info.map, sizeof(save.info.map), "%s", level.map_path);
-    if (!save_signature(level.map_path, &save.signature)) return false;
+    if (!local_checkpoint()) {
+        if (!save_signature(level.map_path, &save.signature)) {
+            return false;
+        }
+    }
     memcpy(save.resources, level.player_resources, sizeof(save.resources));
     memcpy(save.income_scale, level.income_scale, sizeof(save.income_scale));
     memcpy(save.vision, level.sight.allies, sizeof(save.vision));
@@ -253,8 +278,14 @@ bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *
         record.object.production = NULL;
         memcpy(next, &record, sizeof(record)); next += sizeof(record);
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_SaveMatch(next);
+#else
     if (save.extra_size) G_SaveExtra(next);
-    save.checksum = checksum(&save, sizeof(save)) ^ checksum(body, size);
+#endif
+    if (!local_checkpoint()) {
+        save.checksum = checksum(&save, sizeof(save)) ^ checksum(body, size);
+    }
     uint8_t *whole = realloc(body, sizeof(save) + size);
     if (!whole) { free(body); return false; }
     memmove(whole + sizeof(save), whole, size);
@@ -288,15 +319,23 @@ static mobj_t *reference(mobj_t **objects, int count, uint32_t id) {
 bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, hudtext_t *hud) {
     blob_t file = {.bytes = (uint8_t *)data, .size = length};
     save_t save;
-    if (!parse_save(&file, &save)) return false;
+    /* only the private in-process rewind buffer can use this path.
+     * peer snapshots and disk saves always undergo full validation */
+    if (local_checkpoint()) {
+        if (length < sizeof(save)) {
+            return false;
+        }
+        memcpy(&save, data, sizeof(save));
+    } else if (!parse_save(&file, &save)) {
+        return false;
+    }
     bool ok = false;
     size_t cells = (size_t)save.width * save.height;
     const uint8_t *next = file.bytes + sizeof(save) + cells * 5;
     resourcevent_t *vents = save.vents ? malloc((size_t)save.vents * sizeof(*vents)) : NULL;
     mobj_t **objects = calloc((size_t)save.objects + 1, sizeof(*objects));
     if ((save.vents && !vents) || !objects || save.width != level.width ||
-        save.height != level.height || strcmp(save.info.map, level.map_path) ||
-        !saved_production_durations_match(&file, &save)) goto done;
+        save.height != level.height || strcmp(save.info.map, level.map_path)) goto done;
     if (save.vents) memcpy(vents, next, (size_t)save.vents * sizeof(*vents));
     next += (size_t)save.vents * sizeof(*vents);
     for (int i = 0; i < save.objects; ++i) {
@@ -308,6 +347,12 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         objects[i]->info = type_info(objects[i]->type_id);
         objects[i]->thinker.function = record.removed ? NULL : P_MobjThinker;
         if (record.production) {
+#ifdef RTS_MODULE_WARCRAFT_2
+            W2_RestoreQueueClock(&record.queue);
+#endif
+            if (!saved_production_durations_match(&record.queue)) {
+                goto done;
+            }
             objects[i]->production = malloc(sizeof(record.queue));
             if (!objects[i]->production) goto done;
             *objects[i]->production = record.queue;
@@ -321,11 +366,29 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         objects[i]->harvest.base = reference(objects, save.objects, record.base);
     }
     next += (size_t)save.objects * sizeof(savedmobj_t);
+#ifdef RTS_MODULE_WARCRAFT_2
+    bool old_memory = save.extra_size < 4 || memcmp(next, "W2M3", 4);
+    bool old_sight  = old_memory && (save.extra_size < 4 || memcmp(next, "W2M2", 4));
+    if (!W2_LoadMatch(next, save.extra_size)) {
+        goto done;
+    }
+#else
     if (!G_LoadExtra(next, save.extra_size)) goto done;
+#endif
     P_FreeThinkers();
     for (int i = 0; i < save.objects; ++i) P_AddThinker(&objects[i]->thinker);
     memcpy(level.blocked, file.bytes + sizeof(save), cells);
     memcpy(level.sight.cells, file.bytes + sizeof(save) + cells, cells * 4);
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (old_sight && (unsigned)consoleplayer < 8) {
+        for (size_t i = 0; i < cells; ++i) {
+            if (level.sight.cells[i] & SIGHT_EXPLORED) {
+                level.sight.cells[i] |= UINT32_C(0x8000) >> consoleplayer;
+            }
+        }
+    }
+    W2_RefreshExplored();
+#endif
     free(level.resource_vents);
     level.resource_vents = vents; vents = NULL;
     level.resource_vent_count = save.vents;
@@ -341,6 +404,9 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     memcpy(level.player_resources, save.resources, sizeof(save.resources));
     memcpy(level.income_scale, save.income_scale, sizeof(save.income_scale));
     memcpy(level.sight.allies, save.vision, sizeof(save.vision));
+#ifdef RTS_MODULE_WARCRAFT_2
+    w2_refresh_memory(old_memory);
+#endif
     memcpy(level.upgrades, save.upgrades, sizeof(save.upgrades));
     level.outcome = save.outcome;
     level.sides = save.sides;
@@ -349,7 +415,17 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     *ai = save.ai;
     P_AiAttachGame(ai, G_AiInterface());
     *hud = save.hud;
-    G_ClearTiccmds();
+    if (!local_checkpoint()
+#ifdef RTS_ROLLBACK
+        && !G_Resyncing()
+#endif
+    ) {
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* older saves can contain a mixed selection */
+        w2_filter_selection(objects, save.objects, NULL);
+#endif
+        G_ClearTiccmds();
+    }
     ok = true;
 done:
     if (!ok && objects) for (int i = 0; i < save.objects; ++i) {

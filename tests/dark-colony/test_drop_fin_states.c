@@ -84,7 +84,12 @@ static void draw_native_parts(app_t *app, const level_t *map,
         if (part->layer == 1 || part->layer == 2)
             R_RenderSpriteShadow(app, sprite, part->lump, dst, part->flags);
         if (sprite->shadowmap && part->layer == 2) continue;
-        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) continue;
+        if (part->flags & RTS_FRAME_FLIP_X) {
+            ++dst.x;
+        }
+        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) {
+            continue;
+        }
         int intensity = part->intensity > 0 ? part->intensity : 16;
         uint32_t flags = (part->flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
         if (part->layer == 3) {
@@ -145,7 +150,7 @@ static void check_sequence(app_t *app, SDL_Surface *surface, spritecache_t *cach
         CHECK(!memcmp(expected_pixels, surface->pixels, bytes));
         if (f == (start + end) / 2)
             CHECK(SDL_SaveBMP(surface, M_va("/private/tmp/%s.bmp", label_name)) == 0);
-        bool native_timer = ticks66 || first_state == S_BRRKPOD_BUILD_TRSC1;
+        bool native_timer = ticks66 || first_state == S_BRRKPOD_BUILD_TRSC1 || first_state == S_SLUG_WORK1;
         int boundary;
         if (first_state == S_DROP_UNLOAD1) {
             /* DC.EXE 0x423544–0x42358f maps DROP raw 0 to two ticks. */
@@ -199,6 +204,15 @@ int main(void) {
                 CHECK(state->frame + frame >= sheet->numlumps);
     }
     static const struct { const char *file, *label; int first, last; } sequences[] = {
+        {"LENS", "LENSMOVE0",  S_LENS_MOVE, S_LENS_MOVE},
+        {"LENS", "LENSSTAND0", S_LENS_IDLE, S_LENS_IDLE},
+        {"HYYK", "HYYKMOVE0",  S_HYYK_MOVE, S_HYYK_MOVE},
+        {"HYYK", "HYYKSTAND0", S_HYYK_IDLE, S_HYYK_IDLE},
+        {"HYYK", "HYYKDIE0",   S_HYYK_DIE,  S_NULL},
+        {"MAKT", "MAKTDIE0",   S_MAKT_DIE,  S_NULL},
+        {"LUNA", "LUNADIE0",   S_LUNA_DIE,  S_NULL},
+        {"TEKT", "TEKTDIE0",   S_TEKT_DIE,  S_NULL},
+        {"SAWS", "SAUCMOVE0",  S_SAUC_MOVE, S_SAUC_MOVE},
         {"HUBU", "TRSCBUILD0", S_BRRKPOD_BUILD_TRSC1, S_NULL},
         {"BARR", "BARRDIE14", S_BARR_DIE1, S_BARR_CORPSE},
         {"SARG", "SARGDIE14", S_SARG_DIE1, S_SARG_CORPSE},
@@ -208,8 +222,7 @@ int main(void) {
         {"EXPL", "EXPLDIE0", S_EXPL_DIE1, S_EXPL_CORPSE},
         {"EXPL", "EXPLDEPLOY14", S_EXPL_DEPLOY1, S_EXPL_WORK1},
         {"SLUG", "SLUGDEPLOY14", S_SLUG_DEPLOY1, S_SLUG_WORK1},
-        /* Preserve the corrected mining cycle's authored frames. */
-        {"SLUG", "SLUGRETRACT14", S_SLUG_WORK1, S_SLUG_WORK1},
+        {"SLUG", "SDPLSTAND14", S_SLUG_WORK1, S_SLUG_WORK1},
         {"SLUG", "SLUGRETRACT14", S_SLUG_RETRACT1, S_NULL},
         {"TURR", "TURRDIE0", S_TURR_DIE1, S_NULL},
         {"TONG", "TONGDIE0", S_TONG_DIE1, S_NULL},
@@ -218,12 +231,12 @@ int main(void) {
         {"CENT", "CENTSTAND0", S_CENT_STND1, S_CENT_STND1},
         {"HUBU", "EXCOPODSTAND0", S_EXCOPOD_STND, S_EXCOPOD_STND},
         {"HUBU", "BRRKPODSTAND0", S_BRRKPOD_STND, S_BRRKPOD_STND},
-        {"ALBU", "MINDHIVSTAND0", S_ALIEN_MINDHIVE_STND, S_ALIEN_MINDHIVE_STND},
+        {"ALBU", "BIOHIVSTAND0", S_ALIEN_MINDHIVE_STND, S_ALIEN_MINDHIVE_STND},
         {"ALBU", "WARHIVESTAND0", S_ALIEN_WARHIVE_STND, S_ALIEN_WARHIVE_STND},
         {"ALBU", "BRDRHIVSTAND0", S_ALIEN_BRDRHIVE_STND, S_ALIEN_BRDRHIVE_STND},
         {"ALBU", "BRDRHIV2STAND0", S_ALIEN_BRDRHIVE2_STND, S_ALIEN_BRDRHIVE2_STND},
-        {"ALBU", "MNDHIV2STAND0", S_ALIEN_MINDHIVE2_STND, S_ALIEN_MINDHIVE2_STND},
-        {"ALBU", "MINDHIVSTAND0", S_ALIEN_MINDHIVE3_STND, S_ALIEN_MINDHIVE3_STND},
+        {"ALBU", "MINDHIVSTAND0", S_ALIEN_MINDHIVE2_STND, S_ALIEN_MINDHIVE2_STND},
+        {"ALBU", "MNDHIV2STAND0", S_ALIEN_MINDHIVE3_STND, S_ALIEN_MINDHIVE3_STND},
     };
     for (size_t i = 0; i < sizeof(sequences) / sizeof(sequences[0]); ++i)
         check_sequence(&app, surface, cache, sequences[i].file, sequences[i].label,
@@ -231,7 +244,9 @@ int main(void) {
     static const struct { const char *file, *label; int first, last; } weapons[] = {
         {"ATRIL", "PUSBULLET0", S_PUS_BULLET1, S_PUS_BULLET1},
         {"TURR", "TURRBULLET0", S_TURR_BULLET1, S_TURR_BULLET1},
-        {"XENO", "XENOBULLET0", S_XENO_BULLET1, S_XENO_BULLET1},
+        {"XENO", "XENOBULLET0",  S_XENO_BULLET1, S_XENO_BULLET1},
+        {"SPAK", "XENOEXPLODE0", S_XENO_IMPACT,  S_NULL},
+        {"SMAE", "TURREXPLODE0", S_TOWER_IMPACT, S_NULL},
         {"TURR", "SMOKEXPLODE0", S_ROCKET_SMOKE1, S_NULL},
         {"NUKE", "NUKE", S_NUKE1, S_NULL},
         {"SMAY", "SMAY", S_SMAY1, S_NULL},

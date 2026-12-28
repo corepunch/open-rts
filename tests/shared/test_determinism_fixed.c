@@ -128,7 +128,8 @@ static uint32_t scripted_run(int type, uint32_t *consistency) {
  * unit tables behind G_Consistency() differ. */
 #if defined(RTS_GAME_DARK_COLONY)
 #define EXPECTED_SIM_HASH UINT32_C(0x249064d2)
-#define EXPECTED_CONSISTENCY UINT32_C(0x0b562278)
+/* includes the Dark Colony scenario digest and commander record */
+#define EXPECTED_CONSISTENCY UINT32_C(0x0a5901d1)
 #elif defined(RTS_GAME_DARK_REIGN)
 #define EXPECTED_SIM_HASH UINT32_C(0x8a8dadfb)
 #define EXPECTED_CONSISTENCY UINT32_C(0x31db3fce)
@@ -136,8 +137,10 @@ static uint32_t scripted_run(int type, uint32_t *consistency) {
 #define EXPECTED_SIM_HASH UINT32_C(0x8a8dadfb)
 #define EXPECTED_CONSISTENCY UINT32_C(0x99dd8746)
 #elif defined(RTS_GAME_WARCRAFT_2)
-#define EXPECTED_SIM_HASH UINT32_C(0xeb2089f0)
-#define EXPECTED_CONSISTENCY UINT32_C(0x6d75e618)
+/* the sprite uses eight rotations, path following retains the full heading */
+#define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
+/* new games hash per-player diplomacy, sight grants and match settings */
+#define EXPECTED_CONSISTENCY UINT32_C(0xb0e5605f)
 #else /* KKnD */
 #define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
 #define EXPECTED_CONSISTENCY UINT32_C(0x0502885a)
@@ -157,6 +160,11 @@ static int scripted_sim(void) {
     if (getenv("PRINT_SIM_HASH")) printf("sim hash %08x consistency %08x\n", first, consistency_a);
     CHECK(first == EXPECTED_SIM_HASH);
     CHECK(consistency_a == EXPECTED_CONSISTENCY);
+#ifdef RTS_MODULE_WARCRAFT_2
+    W2_SetLegacy(true);
+    CHECK(scripted_run(type, &consistency_b) == EXPECTED_SIM_HASH && consistency_b == UINT32_C(0x071ece69));
+    W2_SetLegacy(false);
+#endif
     return 0;
 }
 

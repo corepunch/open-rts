@@ -4,8 +4,59 @@
  * one defines it in games/<id>/ and the linker prefers that definition. */
 #define WEAK __attribute__((weak))
 
+/* the default bitmap fonts accept printable ASCII. */
+WEAK void G_EncodeText(char *out, size_t size, const char *utf8) {
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)utf8; *p && n + 1 < size; ++p) {
+        if (*p >= 32 && *p < 127) {
+            out[n++] = (char)*p;
+        }
+    }
+    if (size) {
+        out[n] = '\0';
+    }
+}
+
 WEAK uint32_t G_ConsistencyExtra(uint32_t hash) { return hash; }
 WEAK bool G_GameCommand(int player, const ticcmd_t *cmd) { (void)player; (void)cmd; return false; }
+
+WEAK bool P_IsAlly(const mobj_t *a, const mobj_t *b) {
+    if (!a || !b) {
+        return false;
+    }
+    if (!netgame && !level.player_teams) {
+        return P_AreAllegiancesAllied(a->allegiance, b->allegiance);
+    }
+    if (a->allegiance == ALLEGIANCE_NEUTRAL || b->allegiance == ALLEGIANCE_NEUTRAL) {
+        return false;
+    }
+    const uint32_t *allies = G_AllianceMasks(&level);
+    return a->owner == b->owner || (a->team < MAXPLAYERS && b->team < MAXPLAYERS && (allies[a->team] & (UINT32_C(0x40000000) >> b->team)));
+}
+
+WEAK unsigned G_ArmorClass(const mobj_t *unit) {
+    return unit->info ? unit->info->armor_class : 0;
+}
+
+WEAK fixed2_t G_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal) {
+    (void)unit;
+    (void)target;
+    return goal;
+}
+
+WEAK bool G_NonPlayerSight(const mobj_t *observer, const mobj_t *target) {
+    (void)observer;
+    (void)target;
+    return false;
+}
+
+WEAK bool G_GameMining(level_t *map, mobj_t *unit, resourcevent_t *vent) {
+    (void)map;
+    (void)unit;
+    (void)vent;
+    return false;
+}
+
 WEAK bool G_UnitCommandable(const mobj_t *unit) { (void)unit; return true; }
 WEAK bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units,
                             int count, mobj_t *target) {
@@ -23,6 +74,8 @@ WEAK bool G_GameLoad(const char *path, app_t *app, AiContext *ai, hudtext_t *hud
     return G_LoadGame(path, app, ai, hud);
 }
 WEAK bool G_WorldFrozen(void) { return false; }
+WEAK void G_UpdateMusic(const level_t *map) { (void)map; }
+WEAK void G_StopMusic(void) {}
 WEAK bool G_TakeCameraRequest(fvec2_t *cell) { (void)cell; return false; }
 WEAK void G_FreeLevelData(level_t *map) { (void)map; }
 WEAK bool G_LoadLevelData(const char *root, level_t *map) { (void)root; (void)map; return true; }

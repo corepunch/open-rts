@@ -42,7 +42,7 @@ int main(void) {
         assert(part[0].sprite_name[0] && !part[1].sprite_name[0]);
         const spritecell_t *cell = &sheet.cells[part->lump];
         bool flip = part->flags & RTS_FRAME_FLIP_X;
-        ivec2_t origin = { SIZE / 2 + part->offset.x + (flip ? 0 : cell->displacement.x),
+        ivec2_t origin = { SIZE / 2 + part->offset.x + (flip ? 1 : cell->displacement.x),
                            SIZE / 2 + part->offset.y - cell->rect.h };
         for (int i = 0; i < PIXELS; ++i) expected[i] = clear;
         for (int y = 0; y < cell->rect.h; ++y)

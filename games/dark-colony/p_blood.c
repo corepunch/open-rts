@@ -1,4 +1,4 @@
-#include "dark-colony.h"
+#include "dc_local.h"
 #include "engine.h"
 #include "info.h"
 #include "gamestat.h"
@@ -219,8 +219,32 @@ static const struct { const char *name; int state; } blood_labels[] = {
 
 /* 0x4385a8 / 0x438df2: exact type-prefix lookup in the common FIN label
  * namespace, probing even numeric facings and packing only families A-G. */
-int P_DC_BloodStates(uint16_t native_type, int out[7]) {
-    if (native_type >= GAMESTAT_UNIT_COUNT) return 0;
+int  P_DC_BloodStates(uint16_t native_type, int out[7]) {
+    if (native_type >= GAMESTAT_UNIT_COUNT) {
+        if (!DC_CouncilActor(native_type)) {
+            return 0;
+        }
+        static const struct {
+            uint16_t first;
+            uint16_t count;
+        } groups[DC_TYPE_COUNCIL_COUNT - DC_TYPE_VATO] = {
+            [DC_TYPE_VATO        - DC_TYPE_VATO] = {S_VATO_BLOOD, 5},
+            [DC_TYPE_URUR        - DC_TYPE_VATO] = {S_URUR_BLOOD, 1},
+            [DC_TYPE_PIMP        - DC_TYPE_VATO] = {S_PIMP_BLOOD, 7},
+            [DC_TYPE_SCID        - DC_TYPE_VATO] = {S_SCID_BLOOD, 1},
+            [DC_TYPE_SNAKE       - DC_TYPE_VATO] = {S_SNAK_BLOOD, 7},
+            [DC_TYPE_PROTOTYPE_A - DC_TYPE_VATO] = {S_CARA_BLOOD, 4},
+            [DC_TYPE_PROTOTYPE_B - DC_TYPE_VATO] = {S_CARB_BLOOD, 4},
+            [DC_TYPE_PROTOTYPE_C - DC_TYPE_VATO] = {S_CARC_BLOOD, 4},
+            [DC_TYPE_PROTOTYPE_D - DC_TYPE_VATO] = {S_CARD_BLOOD, 4},
+            [DC_TYPE_TRANSMITTER - DC_TYPE_VATO] = {S_SCID_BLOOD, 1},
+        };
+        unsigned slot = native_type - DC_TYPE_VATO;
+        for (int i = 0; i < groups[slot].count; ++i) {
+            out[i] = groups[slot].first + i;
+        }
+        return groups[slot].count;
+    }
     int count = 0;
     for (char family = 'A'; family <= 'G'; ++family) {
         int state = S_NULL;
@@ -236,13 +260,29 @@ int P_DC_BloodStates(uint16_t native_type, int out[7]) {
     return count;
 }
 
-void A_DC_Damage(mobj_t *target) {
-    A_DC_BuildingStand(target);
-    if (P_MobjIsHidden(target)) return;
+// EXP do_unit 0x422a6b keeps one pending hit at +0xc7. Draw the
+// next variant only when the previous overlay's last frame has ended.
+void DC_TickBlood(mobj_t *target)                       {
+    dc_special_t *s = &target->special;
+    if (s->blood_wait) {
+        --s->blood_wait;
+        return;
+    }
+    if (!s->blood_pending) {
+        return;
+    }
+    s->blood_pending = 0;
     int variants[7];
     int count = P_DC_BloodStates(target->native_type_id, variants);
-    if (!count) return;
+    if (!count || P_MobjIsHidden(target)) {
+        return;
+    }
     int first = variants[P_DC_Random() % count];
+    int delay = 0;
+    for (int i = 1; i < P_StateFrames(&states[first]); ++i) {
+        delay += P_StateTics(&states[first], i);
+    }
+    s->blood_wait = (delay * 1000 + WORLD_CLOCK_MS * RTS_TICRATE / 2) / (WORLD_CLOCK_MS * RTS_TICRATE);
     mobj_t *blood = P_SpawnMobj(target->core.position, MT_BLOOD);
     if (!blood) return;
     blood->core.angle = target->core.angle;
@@ -251,4 +291,18 @@ void A_DC_Damage(mobj_t *target) {
     /* 0x423c34 resets frame/timer to zero; 0x423dd0 advances to +1
      * before loading the first delay. A one-frame label ends immediately. */
     P_SetMobjStateFrame(blood, first, 1);
+}
+
+void A_DC_Damage(mobj_t *target)                        {
+    A_DC_BuildingStand(target);
+    if (P_MobjIsHidden(target) || DC_DROP_FLIGHT(target) || DC_IsEffect(target)) {
+        return;
+    }
+    // EXP missile_do_damage 0x45ab18 uses the signed post-hit HP.
+    // A fatal hit ending at -256 can therefore leave this byte zero.
+    int pending = target->special.blood_pending;
+    target->special.blood_pending = level.native_data && target->hp < UINT8_MAX - pending ? (uint8_t)(pending - (uint8_t)target->hp) : UINT8_MAX;
+    if (!level.native_data) {
+        DC_TickBlood(target);
+    }
 }

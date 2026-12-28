@@ -112,7 +112,12 @@ int main(void) {
     CHECK(!walk("data/STARCRAFT/native","rez",false,true));
     CHECK(!walk("data/STARCRAFT/install","rez",true,true));
     CHECK(!fclose(catalog));
-    CHECK(images==331&&groups==44&&movies==53&&dialogs==76&&controls==1049&&maximum==79);
+    CHECK(groups == 44 && maximum == 79);
+    if(access("data/STARCRAFT/native/rez/glugamemode.bin", R_OK) == 0) {
+        CHECK(images == 360 && movies == 60 && dialogs == 78 && controls == 1064);
+    } else {
+        CHECK(images == 331 && movies == 53 && dialogs == 76 && controls == 1049);
+    }
     /* Rejection before video allocation used to assert in smk_close. */
     blob_t truncated={0};spritesheet_t sheet={0};uint32_t *palettes=NULL;unsigned ms=0;
     CHECK(W_ReadFile("data/STARCRAFT/install/glue/palcs/arrow.smk",&truncated));

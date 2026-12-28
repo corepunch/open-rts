@@ -17,8 +17,8 @@ int main(void) {
     spritesheet_t sheet;
     CHECK(DC_LoadFIN("data/DCOLONY/ANIMATE/REAP.FIN", &fin));
     CHECK(load_dark_colony_sprite("data/DCOLONY/ANIMATE/REAP.FIN", &sheet, NULL));
-    /* Freeze the preexisting direction choice, including ties. This is an
-     * engine compatibility check, not a claim about retail selection. */
+    /* EXP 0x422ac2 rounds to even slots. The search pattern at
+     * 0x49ef74 resolves the four sparse FIN directions, including ties. */
     static const int suffixes[16] = { 2,14,14,14,14,10,10,10,10,6,6,6,6,2,2,2 };
     for (int direction = 0; direction < 16; ++direction) {
         char name[32];

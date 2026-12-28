@@ -5,12 +5,27 @@
 #include <string.h>
 #include <unistd.h>
 uint32_t sc_palette[256];
+/* The combined installation keeps differing Brood War files separately.
+ * The retail expansion CHKs start with TYPE RAWB, unlike the base maps. */
+static bool expansion_map(void) {
+    const sc_mission_t *mission = level.mission;
+    if (!mission || mission->file.size < 12) return false;
+    const uint8_t *data = mission->file.bytes;
+    return !memcmp(data,"TYPE",4) && read_u32_le(data + 4) == 4 && !memcmp(data + 8,"RAWB",4);
+}
+
 void sc_asset_path(char *path,size_t size,const char *root,const char *name) {
-    snprintf(path,size,"%s/native/%s",root,name);
-    for(char *p=path+strlen(root)+1;*p;p++) { if(*p=='\\') *p='/'; *p=(char)tolower((unsigned char)*p); }
-    if(access(path,R_OK)==0)return;
-    snprintf(path,size,"%s/install/%s",root,name);
-    for(char *p=path+strlen(root)+1;*p;p++) { if(*p=='\\') *p='/'; *p=(char)tolower((unsigned char)*p); }
+    static const char *const dirs[] = {"broodwar/native", "broodwar/install", "native", "install"};
+    for (int i = expansion_map() ? 0 : 2; i < 4; ++i) {
+        int n = snprintf(path,size,"%s/%s/%s",root,dirs[i],name);
+        if (n < 0 || (size_t)n >= size) continue;
+        for (char *p = path + strlen(root) + 1; *p; ++p) {
+            if (*p == '\\') *p = '/';
+            *p = (char)tolower((unsigned char)*p);
+        }
+        if (i == 3 || !access(path,R_OK)) return;
+    }
+    if (size) *path = 0;
 }
 bool sc_read(const char *root,const char *name,blob_t *out) {
     char path[2048];sc_asset_path(path,sizeof(path),root,name);

@@ -1,14 +1,16 @@
 # Network play
 
 Build with `make`. All game binaries use the same engine-provided command-line
-flow. The host plays as player 1 and relays UDP traffic; every machine runs the
-full lock-step simulation. This is a listen server, not a dedicated server.
+flow. The host plays as player 1 and relays UDP traffic. Every machine
+simulates the full game. Warcraft II can predict two seconds of play
+while waiting for missing inputs. Other games use lockstep.
 
 Dark Colony also exposes this flow under **MULTI PLAYER WAR** in its native
-main menu. Select **ACT AS SERVER**, enter a session name, choose a map, and
-click the third/fourth player-type controls to reserve two to four LAN slots.
-**CREATE** advertises the session and waits without blocking the menu; the
-button then becomes **READY**. The match starts once every reserved slot has
+main menu. Edit the player name on the LAN screen. Select **ACT AS SERVER**,
+choose a map and use the third and fourth player-type controls to reserve
+two to four LAN slots. Open seats are available for guests. **CREATE** opens
+the socket and advertises the host name and map. The button then becomes
+**READY**. The match starts once every reserved slot has
 connected and every player, host included, is ready.
 
 Other players select **CONNECT TO SERVER** to browse LAN games. Select a row
@@ -20,7 +22,8 @@ exactly like the host path `0x405600`, so both reach the shared MULTI lobby
 `0x40fb20`. There each player toggles only their own race gadget (DC.EXE sends
 proto.c message `'f'`, `0x41e650`); slot types, map and options stay
 host-only (`0x410a53` asserts `ss->player_number==0`). The lobby shows the
-host's map and the current setup, and marks the joiner's own slot "You".
+host's map, the current setup and each connected player's name. The local
+slot is marked "You".
 
 Each player's **READY** button (control 133) toggles their own ready check;
 checks 16–23 show every slot's state. DC.EXE sends these as message `'h'`
@@ -36,7 +39,7 @@ in the input line (control 25) and press Enter. As in DC.EXE (message `'e'`,
 the last 32 lines and relays them to every joiner in order. Host cancellation releases waiting clients, and cancelled
 joins release their reserved slot. Browsing sends UDP broadcasts to port 5029;
 unanswered offers expire after three seconds. Direct connection works when
-broadcasts are unavailable. The host configures the session name, player count,
+broadcasts are unavailable. The host configures the player count,
 map, colors, teams and options; each player picks their own race.
 
 For Dark Colony, start a two-player game with a human host and an alien joiner:
@@ -75,16 +78,22 @@ The same options work in `build/bin/dark-reign`, `build/bin/7legion` and
 `build/bin/kknd`; choose a map appropriate to that game. The executable selects
 the game. A client running a different game is rejected.
 
-The setup protocol version is 3; the session protocol version is 7. JOIN
+Warcraft II uses setup protocol 10 and session protocol 11. The other
+modules use setup protocol 7 and session protocol 9. JOIN
 retries carry up to 8 opaque bytes of the joiner's own lobby choice
 (`I_SetNetChoice`; the host reads it with `I_NetChoice`), the id of the last
 chat line received and at most one outgoing chat line with a sequence number.
+The final 17 bytes hold the joiner's name in the game's single-byte font
+encoding, with space for a terminating zero. LOBBY ends with eight such
+fields in player order. WELCOME includes the same roster before the final
+speed byte, including for command-line sessions that skip the lobby.
+When a player leaves, the last player's name moves with their seat.
 Until a menu host calls `I_LaunchNetGame`, it answers each JOIN with LOBBY
 (slot, roster size, setup, map, the acknowledged chat sequence and the next
 log line) instead of WELCOME. A joiner re-sends immediately while lines
 remain, so chat arrives in order without a separate retransmit timer. Dark
-Colony's 48-byte setup is four bytes per slot (race, type, color, team), eight
-option bytes, then each slot's ready flag. Command-line hosts still launch as soon as the
+Colony's 56-byte setup is four bytes per slot (race, type, color, team), sixteen
+option bytes (eight used), then each slot's ready flag. Command-line hosts still launch as soon as the
 roster is full. WELCOME carries the host's lobby settings as launched and its
 game speed. A menu host's lobby does not time out; a joiner's 60-second
 timeout counts host silence. Tic commands encode all three fixed-point position
@@ -98,6 +107,88 @@ x/y cells. Counts 1..8, modes 0..2 and the complete packet span are validated;
 simulation validates every cell before installing any route. Ordinary commands
 retain their 32-byte base and used unit IDs. Route cursor, direction and points
 participate in the deterministic world checksum; local drafts/saved lists do not.
+
+## Warcraft II lobby and match controls
+
+The host sets resources, starting units, fog, initial map knowledge,
+difficulty, computer count and computer strategy. A map supplies the
+available start slots. The strategy selector picks a map, land, sea, air
+or passive program for the computer players. A shared team number grants
+mutual alliance and sight at launch. Solo leaves both unset between players.
+The host can change speed during play through a synchronized command.
+
+Use F9 for diplomacy. Each row sets your relation to the other player
+and separately grants that player your vision. An alliance can be
+one-sided. The fourth option sets both ally and enemy flags, as in
+Stratagus. Use Enter for chat and Shift+Enter to address allies. The
+recipient mask controls display. All peers receive the command, so team
+chat has no confidentiality guarantee.
+
+Setup version 10 distinguishes a deliberate attack on a friendly target
+from attack-move and a target that became friendly after the click.
+The sender marks explicit attacks in TC_ATTACK.product. The receiver
+still checks the issuer, ownership, sight and weapon compatibility.
+Use the same module version on every machine.
+
+After losing a previously held main building, a player has 30 seconds
+of simulation time to start a replacement. After that, visible unit types
+are marked on the minimap until rebuilding starts. This gives no extra
+targeting range or sight of the surrounding terrain.
+
+## Warcraft II recovery over UDP
+
+Use the same module and game data on every machine. The normal LAN
+driver advances at the chosen game speed while a remote order is late.
+It assumes that the other player issued no new order. Units keep working,
+fighting or walking. The oldest gap limits prediction to two real seconds
+and two seconds of game progress at that speed. This permits 60 tics at
+100% or 120 at 200%. After that the HUD shows a waiting message. The
+camera and input queue remain active. The 30-second disconnect timeout
+still applies.
+
+Each input carries its absolute command number, the first missing number,
+a selective acknowledgement bitmap for the next 32 commands and the
+number of a confirmed pre-command state sample. The four fields use
+big-endian 32-bit words following the eight-byte packet header. The
+retransmission flag identifies these packets. The old byte fields at
+offsets 4 and 5 give the part count and zero-based part index. Each part
+has at most 224 unit IDs. The receiver acknowledges the complete command
+only after assembling every part. The sender repeats a recent input,
+repairs gaps and retries unacknowledged inputs using measured round-trip
+time. The 256-entry command history is independent of the datagram size.
+
+A matching prediction needs no replay. A late order rewinds to a private
+memory checkpoint preceding the changed input. The driver runs the same
+simulation loop with recorded inputs in player order, without rendering
+intermediate frames or playing sounds twice. Orders can change where
+units appear after recovery. The result screen waits for confirmation.
+A confirmed checksum mismatch still invokes the shared save-based repair
+protocol under a fresh epoch. Local checkpoints stay in memory and never
+replace disk saves. Save blobs from peers retain their normal validation.
+
+The snapshot stores the explored cells of all eight players in bits
+8 through 15 of each sight word. Restore rebuilds the renderer's local
+bit from the receiving player's mask. The local camera, selection and
+unsent commands survive. Commands sent for the discarded part of the
+timeline are restored in front of unsent input. The first command to
+keep is the checkpoint number. Previously delivered chat is skipped.
+Run `test_session` to exercise this boundary and independent sight grants.
+
+A local W2M3 save or rollback checkpoint carries a compact list of the
+structures the viewer last saw. A shared repair uses W2M2 and retains
+the receiver's observations on explored tiles. Only seeing the site
+again can remove an outdated building marker. Older saves can recover
+mines on explored terrain but have no history of enemy structures.
+
+The model API and manual command duplication with `--dup` greater than 1
+use the same delivery protocol and wait for complete inputs. The
+interactive driver and `--net-check` exercise prediction at the default
+`--dup 1`. The latter reports predicted and replayed tics, rollbacks
+and full resyncs. Run `tests/warcraft-2/test_rollback` from the build's
+binary directory with the usual data tree in the working directory.
+It compares normal and delayed worlds at both speeds, including a
+two-second burst in reverse order, a split command across the ring wrap,
+and a deliberately incorrect confirmed sample.
 
 ## Options and requirements
 
@@ -131,7 +222,7 @@ client leaves its units idle; remaining players continue. The host must remain
 running: leaving ends the hosted game. Debug resource/spawn cheats are disabled.
 
 Interactive session rejection, setup mismatch, timeout, host departure and
-consistency failure return to the main menu with a dismissible message. The
+unrecoverable consistency failure return to the main menu with a dismissible message. The
 driver releases the level, thinkers, mission, HUD and asset caches, then closes
 the transport and resets it to one offline player. Enter, Escape or a click
 dismisses the message without activating a menu item. A new campaign or LAN
@@ -179,7 +270,7 @@ and `--net` are mutually exclusive.
 The reference is `reference/DOOM/{d_net.c,d_net.h,i_net.c,d_ticcmd.h,g_game.c}`.
 Its source provenance and hashes are recorded in [REFERENCES.md](../REFERENCES.md).
 
-The implementation retains:
+The original lockstep path retains the following features.
 
 - `doomcom`/`netbuffer`, `CMD_SEND`/`CMD_GET`, OS transport separation, and the
   local-node rebound packet;
@@ -242,10 +333,9 @@ Concrete adaptations for this engine:
   busy-waiting and calling Doom's menu ticker. The driver applies commands,
   runs the existing simulation, increments `gametic`, and calls `NetUpdate`.
 
-This is **not wire-compatible with Doom executables**: RTS orders cannot fit
-Doom's FPS movement/button command. It preserves Doom's logical peer lockstep
-with an optional host relay, not client/server snapshots, prediction, rollback, late joining,
-matchmaking or NAT traversal. The existing pathing and collision code still
+RTS orders cannot fit the Doom movement and button command, so the two
+protocols are incompatible. The original path keeps Doom's peer lockstep
+with an optional host relay. Warcraft II extends this path as described above. The existing pathing and collision code still
 uses floats at planar boundaries; cross-architecture floating-point identity
 has not been established. Use matching builds/platforms. No claim is made
 that different native asset installations will stay synchronized merely

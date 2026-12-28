@@ -8,8 +8,11 @@ enum {
     Z_WORLDS = 5,     /* desert, arctic, city, volcano, jungle */
     Z_NEUTRAL = 4,    /* Team of a territory nobody holds. */
     Z_MAX_TERRITORIES = 64,
-    Z_MAX_FORTS = 2,
+    Z_MAX_FORTS = 4,
     Z_LEVELS = 51,    /* LEVELS.DAT entries */
+    Z_LEVEL_BYTES = 240,
+    Z_EXP_LEVELS = 97, /* Last installed WinZ map is 96. */
+    Z_EXP_SLOTS = 160, /* LEVELS.EXP also reserves slots for editor maps. */
     Z_MAX_GROUPS = 12, /* Starting groups per level, LEVELS.DAT +0x55 */
     Z_MAX_PLACED = 26, /* CPUPLRnn.DAT +0x792, ZED.EXE 0x9d985. */
     Z_CLIFF_BLOCKS = 20, Z_CLIFF_BYTES = 138,
@@ -94,6 +97,7 @@ typedef struct {
     char root[1024], dir[1024];
     char objects[16], buildings[16], robots[16]; /* LEVELS.DAT file names. */
     int number;                      /* LEVELS.DAT entry */
+    bool expansion;                  /* WinZ start tables and map layout */
     int world;                       /* LEVELS.DAT +0x6e */
     uint8_t flag_players;            /* Native 0x103d7f, fixed at match start. */
     int production_speed;            /* CPUPLR +0x8a2, ZED.EXE 0x103d81. */
@@ -121,6 +125,8 @@ typedef struct {
 } zmap_t;
 
 bool Z_LoadLevel(const char *map_path, level_t *out);
+bool Z_IsExpansionCatalog(const blob_t *levels);
+extern const soundinfo_t z_soundinfo;
 int Z_LoadThings(void);
 int Z_TeamAt(const zmap_t *map, ivec2_t pixel);
 /* Give a thing to team 0..3, or Z_NEUTRAL for nobody (owner 7). */

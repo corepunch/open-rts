@@ -1,5 +1,5 @@
-#ifndef __INFO__
-#define __INFO__
+#ifndef OPEN_RTS_GAMES_WARCRAFT_2_INFO_H
+#define OPEN_RTS_GAMES_WARCRAFT_2_INFO_H
 
 #include "engine.h"
 #include "warcraft-2.h"
@@ -222,13 +222,15 @@ typedef enum {
 #define W2_EFFECT_SPRITE (W2_TYPE_COUNT + 7)
 #define W2_TANK_FULL_SPRITE (W2_EFFECT_SPRITE + W2_FX_COUNT)
 #define W2_NAVAL_SITE_SPRITE (W2_TANK_FULL_SPRITE + 2)
-#define W2_SPRITE_COUNT (W2_NAVAL_SITE_SPRITE + 8)
+#define W2_CORPSE_SPRITE (W2_NAVAL_SITE_SPRITE + 8)
+#define W2_SPRITE_COUNT (W2_CORPSE_SPRITE + 1)
 #define W2_WORK_STATE(pud) (1 + W2_TYPE_COUNT * 2 + ((pud) - 2) * 8)
 #define W2_WAIT_STATE(pud) (W2_WORK_STATE(pud) + 7)
 #define W2_CARRY_STATE(variant) (1 + W2_TYPE_COUNT * 2 + 16 + (variant) * 2)
 /* Per type: attack windup, hit and recovery, then fall, rest and decay. */
 #define W2_ATTACK_STATE(pud) (1 + W2_TYPE_COUNT * 2 + 16 + 8 + (pud) * 6)
 #define W2_DEATH_STATE(pud) (W2_ATTACK_STATE(pud) + 3)
+#define W2_CORPSE_STATE(pud) (W2_DEATH_STATE(pud) + 1)
 /* Per structure: the Wargus construction stages (site, framework, the
  * type's own half-built frame). */
 #define W2_BUILD_STATE(pud) (1 + W2_TYPE_COUNT * 2 + 16 + 8 + W2_TYPE_COUNT * 6 + (pud) * 3)
@@ -286,4 +288,4 @@ enum {
     W2_UI_COUNT
 };
 
-#endif
+#endif /* OPEN_RTS_GAMES_WARCRAFT_2_INFO_H */

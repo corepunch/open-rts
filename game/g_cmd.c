@@ -1,7 +1,16 @@
 #include "engine.h"
+#include "i_platform.h"
+#ifdef RTS_MODULE_DARK_COLONY
+#include "dark-colony.h"
+#endif
 #include <limits.h>
 
+#ifdef RTS_ROLLBACK
+/* make room ahead of the normal input queue for a discarded network epoch */
+enum { MAXPENDINGCOMMANDS = 64 + 256 };
+#else
 enum { MAXPENDINGCOMMANDS = 64 };
+#endif
 static ticcmd_t pending[MAXPENDINGCOMMANDS];
 static unsigned commandhead, commandcount;
 bool paused;
@@ -18,13 +27,27 @@ bool G_QueueTiccmd(const ticcmd_t *cmd) {
     if (cmd->order == TC_PATH && (cmd->path.count < 1 || cmd->path.count > MAXWAYPOINTS ||
                                  (unsigned)cmd->path.mode > WP_ONCE)) return false;
     if (!netactive) { G_RunTiccmd(consoleplayer, cmd); return true; }
+#ifdef RTS_ROLLBACK
+    if (commandcount >= 64) {
+#else
     if (commandcount == MAXPENDINGCOMMANDS) {
+#endif
         fprintf(stderr, "Order queue full; order was not accepted.\n");
         return false;
     }
     pending[(commandhead + commandcount++) % MAXPENDINGCOMMANDS] = *cmd;
     return true;
 }
+
+#ifdef RTS_ROLLBACK
+void G_PrependOrder(const ticcmd_t *cmd) {
+    if (commandcount < MAXPENDINGCOMMANDS) {
+        commandhead = (commandhead + MAXPENDINGCOMMANDS - 1) % MAXPENDINGCOMMANDS;
+        pending[commandhead] = *cmd;
+        ++commandcount;
+    }
+}
+#endif
 
 void G_BuildTiccmd(ticcmd_t *cmd) {
     *cmd = (ticcmd_t){0};
@@ -38,13 +61,13 @@ void G_BuildTiccmd(ticcmd_t *cmd) {
 static bool selected_command(ticcmd_t *cmd, mobj_t *const *units, int count) {
 #ifdef RTS_ORDER_MODIFIERS
     if ((cmd->order == TC_ORDER || cmd->order == TC_MOVE) && !cmd->target) {
-        SDL_Keymod mods = SDL_GetModState();
+        SDL_Keymod mods = I_GetModState();
         if (mods & KMOD_ALT) cmd->order = TC_MOVE;
         else if (mods & KMOD_CTRL) cmd->order = TC_ORDER;
     }
 #endif
 #ifdef RTS_QUEUED_ORDERS
-    cmd->queued = (SDL_GetModState() & KMOD_SHIFT) != 0;
+    cmd->queued = (I_GetModState() & KMOD_SHIFT) != 0;
 #endif
     for (int i = 0; i < count; ++i) {
         const mobj_t *unit = units[i];
@@ -53,6 +76,16 @@ static bool selected_command(ticcmd_t *cmd, mobj_t *const *units, int count) {
             fprintf(stderr, "Too many units in one order (maximum %d).\n", MAXCOMMANDUNITS);
             return false;
         }
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* distinguish an intentional allied click from a normal attack
+         * whose target changed sides while the command was in flight */
+        if (!cmd->count && cmd->order == TC_ATTACK && cmd->target) {
+            const mobj_t *target = P_MobjById(cmd->target);
+            if (target && P_IsAlly(unit, target) && !W2_Hostile(unit, target)) {
+                cmd->product = W2_FORCE_ATTACK;
+            }
+        }
+#endif
         cmd->units[cmd->count++] = unit->id;
     }
     if (!cmd->count || !G_QueueTiccmd(cmd)) return false;
@@ -90,6 +123,9 @@ bool G_ConstructOrder(mobj_t *builder, int type, ivec2_t cell) {
     if (!builder || builder->owner != consoleplayer || type < 0) return false;
     ticcmd_t cmd = { .order = TC_CONSTRUCT, .product = type, .count = 1, .units = { builder->id },
                      .position = fixed3_from_fixed2(fixed2_cell_center(cell), 0) };
+#ifdef RTS_MODULE_WARCRAFT_2
+    cmd.queued = (I_GetModState() & KMOD_SHIFT) != 0;
+#endif
     return G_QueueTiccmd(&cmd);
 }
 
@@ -112,8 +148,14 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
     if (cmd->order == TC_CHAT) {
         if (cmd->text[0] && memchr(cmd->text, 0, sizeof(cmd->text)) &&
             (cmd->target & (1u << consoleplayer))) {
-            char message[256];
-            snprintf(message, sizeof(message), "Player %d: %s", player + 1, cmd->text);
+            char        message[256];
+            char        fallback[NET_NAME_SIZE];
+            const char *name = I_NetPlayerName(player);
+            if (!name[0]) {
+                G_EncodeText(fallback, sizeof(fallback), M_va("Player %d", player + 1));
+                name = fallback;
+            }
+            snprintf(message, sizeof(message), "%s: %s", name, cmd->text);
             HU_PushMessage(&chat_text, message, 10000);
         }
         return;
@@ -122,6 +164,11 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
         if (!netgame || player == 0) D_SetGameSpeed(cmd->product);
         return;
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (W2_ChangeRelation(player, cmd) || W2_HandleOrder(player, cmd)) {
+        return;
+    }
+#endif
     if (G_GameCommand(player, cmd)) return;
     mobj_t *units[MAXCOMMANDUNITS], *target = NULL;
     int count = 0;
@@ -135,6 +182,11 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
         if (!G_UnitCommandable(unit)) continue;
         for (unsigned i = 0; i < cmd->count; ++i) {
             if (unit->id != cmd->units[i]) continue;
+#ifdef RTS_MODULE_DARK_COLONY
+            if (DC_ExtractorOrder(unit, cmd)) {
+                break;
+            }
+#endif
             units[count++] = unit;
             break;
         }
@@ -174,6 +226,12 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
                 actor->waypoints = cmd->path;
                 actor->waypoints.current = 0;
                 actor->waypoints.backwards = false;
+#ifdef RTS_MODULE_DARK_COLONY
+                DC_PreparePatrol(actor);
+                if (!actor->waypoints.count) {
+                    continue;
+                }
+#endif
             } else {
                 if (!cmd->target) actor->waypoints = (waypoints_t){.mode = WP_LOOP};
                 if (actor->waypoints.count < MAXWAYPOINTS)
@@ -247,6 +305,12 @@ void G_RunTiccmd(int player, const ticcmd_t *cmd) {
 }
 
 uint32_t G_HashValue(uint32_t hash, uint32_t value) {
+#ifdef RTS_ROLLBACK
+    /* four zero bytes multiply the accumulator by the fourth power of the FNV prime */
+    if (!value) {
+        return hash * (UINT32_C(16777619) * UINT32_C(16777619) * UINT32_C(16777619) * UINT32_C(16777619));
+    }
+#endif
     for (int i = 0; i < 4; ++i) { hash = (hash ^ (value & 255)) * UINT32_C(16777619); value >>= 8; }
     return hash;
 }
@@ -258,7 +322,7 @@ const char *const g_consistency_names[CONSISTENCY_COUNT] = {
 
 /* Doom samples mo->x or rndindex. Hash every mobj and the RTS economy, one
  * subsystem at a time so a mismatch can say where it started; local
- * selection, fog exploration, render caches and pointers are excluded. */
+ * selection, the displayed fog bit, render caches and pointers are excluded. */
 void G_ConsistencyVector(uint32_t out[CONSISTENCY_COUNT]) {
     uint32_t hash;
 #define BEGIN() hash = UINT32_C(2166136261)
@@ -283,7 +347,16 @@ void G_ConsistencyVector(uint32_t out[CONSISTENCY_COUNT]) {
     BEGIN();
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *u = (mobj_t *)th;
-        HASH(u->id); HASH(u->type_id); HASH(u->owner); HASH(u->team); HASH(u->allegiance);
+        HASH(u->id); HASH(u->type_id); HASH(u->owner); HASH(u->team);
+        int allegiance = u->allegiance;
+#ifdef RTS_LOCAL_ALLEGIANCE
+        /* A local player's friendly/enemy tint changes with consoleplayer.
+         * Hash the view from seat zero while preserving neutral and allied
+         * states and the authoritative owner and team on every peer. */
+        if (netgame && (allegiance == ALLEGIANCE_PLAYER || allegiance == ALLEGIANCE_ENEMY))
+            allegiance = u->owner == 0 ? ALLEGIANCE_PLAYER : ALLEGIANCE_ENEMY;
+#endif
+        HASH(allegiance);
         HASH(u->core.position.x); HASH(u->core.position.y); HASH(u->core.position.z);
         HASH(u->core.momentum.x); HASH(u->core.momentum.y); HASH(u->core.momentum.z);
         HASH(u->missile.clock); HASH(u->missile.age); HASH(u->missile.duration);

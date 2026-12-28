@@ -173,7 +173,7 @@ static int mage(void) {
     caster->w2.mana = 255;
     mobj_t *friend = spawn(MT_FOOTMAN, 13, 10, 1);
     tactics(1);
-    CHECK(!caster->w2.cast.spell); /* A friend in range of both Blizzard and Fireball. */
+    CHECK(!caster->w2.cast.spell); /* both area spells would hit a friend */
     P_RemoveMobj(friend);
     tick(1);
     tactics(1);
@@ -282,6 +282,42 @@ static int death_knight(void) {
     return 0;
 }
 
+static int support_spells(void) {
+    field(32);
+    mobj_t *mage = spawn(MT_MAGE,            4,  4, 1);
+    mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, 8,  4, 1);
+    W2_ApplyUpgrade(1, W2_UPGRADE_INVISIBILITY);
+    mage->w2.mana = 255;
+    tactics(1);
+    CHECK(mage->w2.cast.spell == W2_SPELL_INVISIBILITY && mage->w2.cast.target == ship->id);
+    tick(20);
+    CHECK(ship->w2.buffs[W2_BUFF_INVISIBLE]);
+
+    field(32);
+    mobj_t *caster = spawn(MT_DEATH_KNIGHT,  5,  5, 1);
+    mobj_t *guard  = spawn(MT_GRUNT,         6,  5, 1);
+    mobj_t *enemy  = spawn(MT_FOOTMAN,      10,  5, 0);
+    W2_ApplyUpgrade(1, W2_UPGRADE_UNHOLY_ARMOR);
+    caster->w2.mana      = 255;
+    guard->attack.target = enemy;
+    tactics(1);
+    CHECK(caster->w2.cast.spell == W2_SPELL_UNHOLY_ARMOR && caster->w2.cast.target == guard->id);
+    tick(20);
+    CHECK(guard->w2.buffs[W2_BUFF_ARMOR]);
+
+    field(32);
+    caster = spawn(MT_DEATH_KNIGHT, 5, 5, 1);
+    enemy  = spawn(MT_FOOTMAN,      7, 5, 0);
+    caster->w2.mana = 255;
+    W2_ApplyUpgrade(1, W2_UPGRADE_RAISE_DEAD);
+    P_DamageMobj(enemy, NULL, enemy->hp);
+    tactics(1);
+    CHECK(caster->w2.cast.spell == W2_SPELL_RAISE_DEAD);
+    tick(20);
+    CHECK(count_type(1, MT_SKELETON) == 1);
+    return 0;
+}
+
 /* Campaign heroes are not thrown into waves: they stay home. */
 static int heroes(void) {
     field(32);
@@ -289,10 +325,15 @@ static int heroes(void) {
     mobj_t *footman = spawn(MT_FOOTMAN, 5, 4, 1);
     mobj_t *hall = spawn(MT_GREAT_HALL, 24, 24, 0);
     CHECK(mobjinfo[MT_LOTHAR].w2.attributes & W2_HERO);
-    mobj_t *wave[] = {hero, footman};
-    CHECK(G_AiInterface()->dispatch(&level, 1, wave, 2, hall));
+    mobj_t *guard = spawn(MT_ARCHER, 14, 14, 1);
+    guard->w2.guard_post = 1 + L_Index(&level, 12, 14);
+    mobj_t *wave[] = {hero, footman, guard};
+    CHECK(G_AiInterface()->dispatch(&level, 1, wave, 3, hall));
     CHECK(P_HasMoveOrder(footman) && footman->attack.target == hall);
     CHECK(!P_HasMoveOrder(hero) && !hero->attack.target);
+    CHECK(!P_HasMoveOrder(guard) && !guard->attack.target && G_AiInterface()->is_busy(guard));
+    tactics(1);
+    CHECK(P_HasMoveOrder(guard) && fixed2_equal(guard->movement.goal, FIXED2_LIT(12.5, 14.5)));
     return 0;
 }
 
@@ -387,7 +428,7 @@ static int ladder(void) {
     CHECK(W2_HasResearch(2, W2_UPGRADE_SWORD2) && W2_HasResearch(2, W2_UPGRADE_HUMAN_SHIELD2));
     CHECK(W2_HasResearch(2, W2_UPGRADE_RANGER));
     CHECK(stats->upgrades >= 5 && stats->waves >= 2);
-    CHECK(count_type(2, MT_HUMAN_GUARD_TOWER) + count_type(2, MT_HUMAN_CANNON_TOWER) >= 1);
+    CHECK(count_type(2, MT_HUMAN_GUARD_TOWER) && count_type(2, MT_HUMAN_CANNON_TOWER));
     rts_game_model_destroy(model);
     return 0;
 }
@@ -414,17 +455,18 @@ static int navy(void) {
 /* The DRAGON air script: dragons behind towers, sent over the water. */
 static int air(void) {
     sortie_t sortie;
+    /* Hard retains the original force size and attack interval */
+    W2_SetDifficulty(3);
     RtsGameModel *model = play("DRAGON.PUD", 25, 0, 2, 5, &sortie);
     CHECK(model);
+    CHECK(W2_Difficulty() == 3);
     const AiStats *stats = P_AiStats(rts_game_model_ai(model), 2);
     census(2, stats);
     if (getenv("AI_TRACE")) printf("  flyers out %d\n", sortie.flyers_out);
     CHECK(count_type(2, MT_DRAGON) >= 3 && sortie.flyers_out >= 3);
-    /* A caster's research comes with the ladder: the death knights' spells, or
-     * the ogre mages the tech path unlocks first (which one the doctrine fields
-     * most depends on which building the tech path raises first). */
-    CHECK(W2_HasResearch(2, W2_UPGRADE_DEATH_AND_DECAY) || W2_HasResearch(2, W2_UPGRADE_HASTE) ||
-          W2_HasResearch(2, W2_UPGRADE_OGRE_MAGE));
+    /* CD profile 26 orders three roosts and no research tokens */
+    CHECK(W2_AiScript(&level, 2) == W2_AI_AIR && count_type(2, MT_DRAGON_ROOST) == 3);
+    CHECK(stats->waves && stats->upgrades == 0 && !W2_HasResearch(2, W2_UPGRADE_OGRE_MAGE));
     rts_game_model_destroy(model);
     return 0;
 }
@@ -436,6 +478,7 @@ int main(void) {
     RTS_RUN(basic_spells());
     RTS_RUN(mage());
     RTS_RUN(death_knight());
+    RTS_RUN(support_spells());
     RTS_RUN(heroes());
     RTS_RUN(scripts());
     RTS_RUN(ladder());

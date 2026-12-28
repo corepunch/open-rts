@@ -10,11 +10,12 @@
  * ends it) or a control byte starts with the hotkey byte, which is dropped:
  * the menus keep their own keys and use only the span to highlight. */
 
-enum { MAX_ENTRIES = 128, MAX_STRINGS = 96 };
+enum { MAX_ENTRIES = 128 };
 
 static w2_archive_t archives[2];
-static struct { int count; const uint8_t *text[MAX_STRINGS]; } dialogs[2][MAX_ENTRIES];
 static w2_blob_t blobs[2][MAX_ENTRIES];
+static bool portal;
+static const uint8_t *raw_string(int resource, int index);
 
 bool w2_strings_load(const char *root) {
     w2_strings_free();
@@ -26,14 +27,24 @@ bool w2_strings_load(const char *root) {
         w2_strings_free();
         return false;
     }
+    /* Both expansion languages have eight campaign captions, 117 entries
+     * in the combined objectives and titles table and 24 more briefings. */
+    portal = archives[0].count == 127 && raw_string(4006, 7) && raw_string(4054, 116) &&
+             read_u16_le(blobs[0][54].data) == 117 && raw_string(4099, 0) && raw_string(4122, 0);
     return true;
 }
 
+bool w2_expansion_strings(void) { return portal; }
+
+bool w2_speech_blob(int entry, w2_blob_t *out) {
+    return out && w2_archive_extract(&archives[1], entry, out);
+}
+
 void w2_strings_free(void) {
+    portal = false;
     for (int bank = 0; bank < 2; ++bank) {
         for (int e = 0; e < MAX_ENTRIES; ++e) {
             w2_blob_free(&blobs[bank][e]);
-            dialogs[bank][e].count = 0;
         }
         w2_archive_close(&archives[bank]);
     }
@@ -42,22 +53,27 @@ void w2_strings_free(void) {
 static const uint8_t *raw_string(int resource, int index) {
     int bank = resource / 1000 == 4 ? 0 : resource / 1000 == 2 ? 1 : -1;
     int entry = resource % 1000;
-    if (bank < 0 || entry < 0 || entry >= MAX_ENTRIES || index < 0) return NULL;
-    w2_blob_t *blob = &blobs[bank][entry];
-    if (!blob->data) {
-        if (!w2_archive_extract(&archives[bank], entry, blob) || blob->size < 2) return NULL;
-        const uint8_t *data = blob->data;
-        int count = read_u16_le(data);
-        if (count > MAX_STRINGS || blob->size < 2 + (size_t)count * 2) return NULL;
-        for (int i = 0; i < count; ++i) {
-            size_t at = read_u16_le(data + 2 + i * 2);
-            if (at >= blob->size || !memchr(data + at, 0, blob->size - at)) break;
-            dialogs[bank][entry].text[i] = data + at;
-            ++dialogs[bank][entry].count;
-        }
+    if (bank < 0 || entry < 0 || entry >= MAX_ENTRIES || index < 0) {
+        return NULL;
     }
-    if (index >= dialogs[bank][entry].count) return NULL;
-    return dialogs[bank][entry].text[index];
+    w2_blob_t *blob = &blobs[bank][entry];
+    if (!blob->data && !w2_archive_extract(&archives[bank], entry, blob)) {
+        return NULL;
+    }
+    /* the game messages table is much larger than the individual dialogs */
+    if (blob->size < 2) {
+        return NULL;
+    }
+    unsigned count  = read_u16_le(blob->data);
+    size_t   header = 2 + count * 2;
+    if ((unsigned)index >= count || header > blob->size) {
+        return NULL;
+    }
+    size_t at = read_u16_le(blob->data + 2 + index * 2);
+    if (at < header || at >= blob->size || !memchr(blob->data + at, 0, blob->size - at)) {
+        return NULL;
+    }
+    return blob->data + at;
 }
 
 /* Drop the leading hotkey byte and the 0x04..0x01 highlight. A tab becomes
@@ -86,12 +102,18 @@ static size_t copy_string(const uint8_t *s, char *out, size_t size, int *mark_at
     return n;
 }
 
+/* The STR_* constants refer to the original tables. Serialized REZDAT
+ * dialogs already reference the correct resource and bypass this mapping. */
+static int table_resource(int entry) {
+    return 4000 + entry + (portal && entry >= STR_SETUP && entry <= STR_SCENARIOS);
+}
+
 bool w2_label(int entry, int index, w2_text_t *out) {
     if (entry < 0 || entry >= MAX_ENTRIES) {
         memset(out, 0, sizeof(*out));
         return false;
     }
-    return w2_resource_label(4000 + entry, index, out);
+    return w2_resource_label(table_resource(entry), index, out);
 }
 
 bool w2_resource_label(int resource, int index, w2_text_t *out) {
@@ -105,7 +127,7 @@ size_t w2_label_copy(int entry, int index, char *out, size_t size) {
         if (out && size) out[0] = '\0';
         return 0;
     }
-    return copy_string(raw_string(4000 + entry, index), out, size, NULL, NULL);
+    return copy_string(raw_string(table_resource(entry), index), out, size, NULL, NULL);
 }
 
 /* Several strings of one entry as one text, a line each. */

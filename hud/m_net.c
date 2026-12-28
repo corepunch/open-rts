@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -254,12 +255,14 @@ void M_NetToggleReady(void) {
 
 bool M_NetChat(const char *text) {
     if (!text || !text[0] || (!waiting && !hosting)) return false;
-    char speaker[32];
-    const char *who = play.chat_name ? play.chat_name() : NULL;
-    if (!who || !who[0]) who = hosting ? "Host" : M_va("Player %d", local_slot() + 1);
-    snprintf(speaker, sizeof(speaker), "%s", who);
+    char        fallback[NET_NAME_SIZE];
+    const char *who = I_NetPlayerName(local_slot());
+    if (!who[0]) {
+        G_EncodeText(fallback, sizeof(fallback), hosting ? "Host" : M_va("Player %d", local_slot() + 1));
+        who = fallback;
+    }
     char line[NETCHAT_LENGTH];
-    snprintf(line, sizeof(line), "%s: %s", speaker, text);
+    snprintf(line, sizeof(line), "%s: %s", who, text);
     return I_SendNetChat(line);
 }
 
@@ -289,6 +292,9 @@ bool M_NetHost(const char *title, const char *path, int count) {
         waiting = hosting = browsing = in_lobby = false;
         if (I_NetMenuSession()) I_CancelNetGame();
         return false;
+    }
+    if (play.chat_name) {
+        I_SetNetName(play.chat_name());
     }
     hosting = waiting = in_lobby = true;
     browsing = false;
@@ -321,6 +327,9 @@ bool M_NetJoinAddress(const char *where) {
         if (I_NetMenuSession()) I_CancelNetGame();
         return false;
     }
+    if (play.chat_name) {
+        I_SetNetName(play.chat_name());
+    }
     waiting = true;
     return true;
 }
@@ -350,7 +359,7 @@ void M_NetStop(void) {
     if (waiting || hosting || browsing || I_NetMenuSession()) I_CancelNetGame();
     waiting = hosting = browsing = in_lobby = false;
     picked = choice_dirty = false;
-    SDL_StopTextInput();
+    I_StopTextInput();
 }
 
 static void finish_launch(void) {
@@ -360,7 +369,7 @@ static void finish_launch(void) {
         launch_race[i] = launch_races && i < doomcom->numplayers ? seat[i].race : -1;
     if (play.commit) play.commit();
     menumap = launch_map;
-    SDL_StopTextInput();
+    I_StopTextInput();
     waiting = hosting = in_lobby = false;
 }
 
@@ -559,6 +568,12 @@ static void stock_prepare_seats(void) {
     for (int i = 0; i < MAXPLAYERS; ++i)
         seat[i] = (netseat_t){.race = n > 0 ? (uint8_t)(i % n) : 0, .type = 1,
                               .color = (uint8_t)i, .team = (uint8_t)i};
+#ifdef RTS_MODULE_WARCRAFT_2
+    options[4] = 1;
+    for (int i = 0; i < MAXPLAYERS; ++i) {
+        seat[i].team = 0;
+    }
+#endif
     if (n > 0 && ui.slot_race && selected_map >= 0)
         for (int i = 0; i < players && i < MAXPLAYERS; ++i) {
             int authored = ui.slot_race(selected_map, i);
@@ -628,13 +643,41 @@ static void build_host(void) {
 }
 
 static void seat_name(char *out, size_t size, int slot) {
-    int joined = I_NetPlayerCount();
-    if (slot >= joined) snprintf(out, size, "%s", word(NETTEXT_OPEN));
-    else if (slot == local_slot()) snprintf(out, size, "%s", word(NETTEXT_YOU));
-    else snprintf(out, size, "Player %d", slot + 1);
+    const char *name = I_NetPlayerName(slot);
+    if (slot >= I_NetPlayerCount()) {
+        name = word(NETTEXT_OPEN);
+    } else if (!name[0]) {
+        name = slot == local_slot() ? word(NETTEXT_YOU) : M_va("Player %d", slot + 1);
+    }
+    snprintf(out, size, "%s", name);
 }
 
+#ifdef RTS_MODULE_WARCRAFT_2
+enum { ID_TEAM = 30, ID_RULE = 40, RULES = 7 };
+static const uint8_t choices[RULES] = {4, 2, 2, 3, 5, 9, 5};
+
+static const char *match_row(const menuitem_t *item, int row) {
+    return W2_OptionText(item->id < ID_RULE ? -1 : item->id == ID_RULE + 6 ? 8 : item->id - ID_RULE, row);
+}
+
+static void        paint_rules(void) {
+    for (int i = 0; i < net_menu.numitems; ++i) {
+        menuitem_t *item = &items[i];
+        if (item->id < ID_TEAM || item->id >= ID_RULE + RULES || item->row != match_row) {
+            continue;
+        }
+        int value = item->id >= ID_RULE ? options[item->id - ID_RULE] : seat[item->id - ID_TEAM].team;
+        item->value   = value >= 0 && value < item->rows ? value : 0;
+        item->enabled = hosting && !seat[0].ready;
+        snprintf(item->text, sizeof(item->text), "%s", item->row(item, item->value));
+    }
+}
+#endif
+
 static void paint_lobby(void) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    paint_rules();
+#endif
     int seats = doomcom ? doomcom->numplayers : 0;
     if (seats > MAXPLAYERS) seats = MAXPLAYERS;
     for (int i = 0; i < seats; ++i) {
@@ -671,18 +714,33 @@ static void build_lobby(void) {
     if (hosting && ui.map_title && selected_map >= 0 && ui.map_title(selected_map))
         shown = ui.map_title(selected_map);
     label((irect_t){x, y + 4, BOX_W, 22}, shown && shown[0] ? shown : word(NETTEXT_TITLE), MALIGN_CENTER);
+#ifdef RTS_MODULE_WARCRAFT_2
+    int row_h = 20, rows_y = 28;
+#else
     int row_h = 22, rows_y = 28;
+#endif
     for (int i = 0; i < MAXPLAYERS; ++i) name_item[i] = race_item[i] = -1;
     if (race_count() > 0) {
         for (int i = 0; i < seats; ++i) {
             name_item[i] = net_menu.numitems;
             label((irect_t){x + 16, y + rows_y + i * row_h, 140, row_h}, "", MALIGN_LEFT);
             race_item[i] = net_menu.numitems;
+#ifdef RTS_MODULE_WARCRAFT_2
+            dropdown(ID_RACE + i, (irect_t){x + 160, y + rows_y + i * row_h, 83, row_h - 2}, 0, race_row,  race_count(), seat[i].race);
+            dropdown(ID_TEAM + i, (irect_t){x + 247, y + rows_y + i * row_h, 89, row_h - 2}, 0, match_row, 9,            seat[i].team);
+#else
             dropdown(ID_RACE + i, (irect_t){x + 164, y + rows_y + i * row_h, 168, row_h - 2}, 0,
                      race_row, race_count(), seat[i].race);
+#endif
         }
         rows_y += seats * row_h;
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    for (int i = 0; i < RULES - 1; ++i) {
+        dropdown(ID_RULE + i, (irect_t){x + 16 + (i % 3) * 108, y + rows_y + (i / 3) * 20, 104, 18}, 0, match_row, choices[i], options[i]);
+    }
+    rows_y += 40;
+#endif
     int buttons_y = BOX_H - 34;
     int field_y = buttons_y - 48;
     int log_y = rows_y + 4;
@@ -703,6 +761,9 @@ static void build_lobby(void) {
     if (race_count() > 0) {
         button(ID_READY, (irect_t){x + 16, y + buttons_y, 106, 28}, word(NETTEXT_START), SDLK_s);
         ready_item = net_menu.numitems - 1;
+#ifdef RTS_MODULE_WARCRAFT_2
+        dropdown(ID_RULE + 6, (irect_t){x + 126, y + buttons_y + 4, 100, 20}, 0, match_row, choices[6], options[6]);
+#endif
         button(ID_CANCEL, (irect_t){x + 230, y + buttons_y, 106, 28}, word(NETTEXT_CANCEL), SDLK_ESCAPE);
     } else if (hosting) {
         button(ID_START, (irect_t){x + 48, y + buttons_y, 106, 28}, word(NETTEXT_START), SDLK_RETURN);
@@ -852,6 +913,18 @@ static void routine(menu_t *menu, menuitem_t *item, menuaction_t action) {
         }
         return;
     }
+#ifdef RTS_MODULE_WARCRAFT_2
+    if (action == MA_CHANGE && page == PAGE_LOBBY && item->row == match_row && hosting && !seat[0].ready) {
+        if (item->id >= ID_RULE) {
+            options[item->id - ID_RULE] = item->value;
+        } else {
+            seat[item->id - ID_TEAM].team = item->value;
+        }
+        publish();
+        paint_lobby();
+        return;
+    }
+#endif
     if (action == MA_CHANGE && item->id == ID_PLAYERS) {
         int cap = player_cap();
         int next = item->value + 2;

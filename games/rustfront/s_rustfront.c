@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 #include "info.h"
 #include "rustfront.h"
 
@@ -294,7 +295,7 @@ static void work_sites(void) {
 
 static void rf_ticker(const app_t *app, const level_t *map) {
     (void)app;
-    uint32_t now = SDL_GetTicks();
+    uint32_t now = I_GetTicks();
     if (!map) {
         /* The front end: its theme, and no battlefield behind it. */
         S_StopChannel(wind_handle);

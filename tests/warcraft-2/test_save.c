@@ -13,26 +13,116 @@ static mobj_t *by_id(uint32_t id) {
     return NULL;
 }
 
-int main(void) {
+static int programs(void) {
+    w2_mission_t *mission = level.mission;
+    CHECK(mission && mission->scripts.signature && mission->scripts.player[2].pc && !mission->scripts.player[consoleplayer].pc);
+    w2_scripts_t initial = mission->scripts;
+    uint32_t     clean   = G_Consistency();
+    size_t       size    = G_SaveExtraSize();
+    uint8_t     *data    = malloc(size);
+    CHECK(data && size > sizeof(initial));
+    mission->scripts.player[2].vars[W2_AI_WORKERS] = 9;
+    CHECK(G_Consistency() != clean);
+    mission->scripts.player[2].wait = 4321;
+    mission->progress.countdown     = 157;
+    G_SaveExtra(data);
+    size_t tail = size - sizeof(initial);
+    mission->progress.countdown = 0;
+    CHECK(G_LoadExtra(data, tail) && G_Consistency() == clean && mission->progress.countdown == 157);
+    CHECK(!memcmp(&mission->scripts, &initial, sizeof(initial)));
+    data[tail] ^= 1;
+    CHECK(!G_LoadExtra(data, size) && G_Consistency() == clean);
+    data[tail] ^= 1;
+    CHECK(G_LoadExtra(data, size) && mission->scripts.player[2].wait == 4321);
+    w2_scripts_t bad = mission->scripts;
+    bad.player[2].pc = 0;
+    CHECK(!w2_scripts_restore(&bad));
+    bad.player[2].pc = UINT16_MAX;
+    CHECK(!w2_scripts_restore(&bad));
+    CHECK(G_LoadExtra(data, tail) && !memcmp(&mission->scripts, &initial, sizeof(initial)));
+    /* accept a pre-timer snapshot with the AI block directly after the map */
+    size_t old = tail - sizeof(mission->progress);
+    memmove(data + old, data + tail, sizeof(initial));
+    CHECK(G_LoadExtra(data, old + sizeof(initial)));
+    CHECK(mission->progress.countdown == 2 && mission->scripts.player[2].wait == 4321);
+    CHECK(G_LoadExtra(data, old) && mission->progress.countdown == 2);
+    free(data);
+    return 0;
+}
+
+/* restore both sides of a felled tree. A save without the REGM block
+ * must reconstruct changes from the original map and saved tile plane. */
+static int regions(void) {
+    w2_pud_t *pud = level.native_data;
+    CHECK(pud && pud->regions && pud->initial_regions);
+    app_t      app    = {.win = {640, 480}};
+    AiContext  ai     = {0};
+    hudtext_t  hud    = {0};
+    void      *backup = NULL;
+    size_t     length = 0;
+    P_AiInit(&ai);
+    P_AiAttachGame(&ai, G_AiInterface());
+    CHECK(G_SaveGameBlob(&backup, &length, "Original terrain", &app, &ai, &hud));
+    size_t   count    = (size_t)level.width * level.height;
+    size_t   bytes    = 4 + count * sizeof(*pud->regions);
+    size_t   size     = G_SaveExtraSize();
+    size_t   offset   = size - sizeof(w2_progress_t) - sizeof(w2_scripts_t) - bytes;
+    uint8_t *before   = malloc(size);
+    uint8_t *after    = malloc(size);
+    uint32_t original = G_ConsistencyExtra(0);
+    CHECK(before && after && offset < size);
+    G_SaveExtra(before);
+    CHECK(!memcmp(before + offset, "REGM", 4));
+    int tree = -1;
+    for (int i = 1; i < (int)count; ++i) {
+        if (i % level.width && pud->regions[i] == 0xfffe && level.cell_terrain[i] == 2 && pud->regions[i - 1] == 0x4000) {
+            tree = i;
+            break;
+        }
+    }
+    CHECK(tree >= 0);
+    w2_remove_tree(L_Cell(&level, tree));
+    CHECK(pud->regions[tree] == 0x4000 && pud->initial_regions[tree] == 0xfffe);
+    G_SaveExtra(after);
+    uint32_t cleared = G_ConsistencyExtra(0);
+    CHECK(cleared != original);
+    CHECK(!G_LoadExtra(after, offset + bytes - 1) && G_ConsistencyExtra(0) == cleared);
+    CHECK(G_LoadExtra(before, size) && pud->regions[tree] == 0xfffe && G_ConsistencyExtra(0) == original);
+    CHECK(G_LoadExtra(after, size) && pud->regions[tree] == 0x4000 && G_ConsistencyExtra(0) == cleared);
+    CHECK(G_LoadExtra(before, size));
+    memmove(after + offset, after + offset + bytes, size - offset - bytes);
+    CHECK(G_LoadExtra(after, size - bytes) && pud->regions[tree] == 0x4000);
+    CHECK(G_LoadGameBlob(backup, length, &app, &ai, &hud) && G_ConsistencyExtra(0) == original);
+    free(backup);
+    free(after);
+    free(before);
+    return 0;
+}
+
+int        main(void) {
     mkdir("build/test-user", 0777);
     G_InitGame();
     P_InitThinkers();
     CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level));
+    CHECK(G_LoadLevelData(g_game_default_root, &level));
     CHECK(P_LoadThings(NULL) == 64);
     CHECK(P_InitSight());
+    RTS_RUN(programs());
+    RTS_RUN(regions());
     mobjlist_t list = P_ListMobjs();
     CHECK(list.count == 64);
     mobj_t *first = list.items[0], *other = list.items[1];
     uint32_t first_id = first->id, other_id = other->id;
     fixed3_t at = first->core.position;
-    first->hp = 17;
-    first->target = other;
-    first->w2.mana = 123;
+    first->hp                      = 17;
+    first->target                  = other;
+    first->w2.mana                 = 123;
+    first->w2.recovery             = 31;
     first->w2.buffs[W2_BUFF_HASTE] = 456;
-    first->w2.cast.spell = W2_SPELL_HASTE;
-    first->w2.cast.target = other->id;
-    first->w2.repair.target = other->id;
-    first->transport.carrier = other->id;
+    first->w2.cast.spell           = W2_SPELL_HASTE;
+    first->w2.cast.target          = other->id;
+    first->w2.repair.target        = other->id;
+    first->transport.carrier       = other->id;
     level.w2_research[consoleplayer] = UINT64_C(1) << W2_UPGRADE_DEATH_AND_DECAY;
     level.player_resources[consoleplayer][0] = 1234;
     level.w2_tally[consoleplayer] = (w2_tally_t){.units = 4, .buildings = 2, .resources = {900, 450, 70},
@@ -104,12 +194,124 @@ int main(void) {
           W2_Tally(consoleplayer)->resources[0] == 900 && W2_Tally(consoleplayer)->resources[1] == 450 &&
           W2_Tally(consoleplayer)->resources[2] == 70 && W2_Tally(consoleplayer)->kills == 3 &&
           W2_Tally(consoleplayer)->razings == 1 && W2_Tally(consoleplayer)->score == 640);
-    CHECK(first->w2.mana == 123 && first->w2.buffs[W2_BUFF_HASTE] == 456);
+    CHECK(first->w2.mana == 123 && first->w2.recovery == 31 && first->w2.buffs[W2_BUFF_HASTE] == 456);
     CHECK(first->w2.cast.spell == W2_SPELL_HASTE && first->w2.cast.target == other_id);
     CHECK(first->w2.repair.target == other_id && first->transport.carrier == other_id);
     CHECK(W2_HasResearch(consoleplayer, W2_UPGRADE_DEATH_AND_DECAY));
     shot = by_id(shot_id);
     CHECK(shot && shot->target == first && shot->w2.fx.subject == other_id && shot->w2.fx.basic == 12);
+
+    /* resume both a saved CD pixel trace and a current point-to-point arrow */
+    for (int legacy = 1; legacy >= 0; --legacy) {
+        mobj_t *archer = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0), MT_ARCHER);
+        mobj_t *grunt  = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(18.5, 12.5), 0), MT_GRUNT);
+        W2_SetLegacy(legacy);
+        CHECK(archer && grunt && w2_fire_projectile(archer, grunt, 0));
+        W2_SetLegacy(false);
+        uint32_t grunt_id = grunt->id;
+        int      elapsed  = legacy ? 6 : 2;
+        int      impact   = legacy ? 13 : 5;
+        shot    = (mobj_t *)thinkercap.prev;
+        shot_id = shot->id;
+        for (int i = 0; i < elapsed; ++i) {
+            CHECK(P_TickMobjState(shot));
+        }
+        CHECK(legacy ? shot->missile.age == 60 : shot->w2.fx.age == 2);
+        CHECK(G_SaveGame(path, "In flight", &app, &ai, &hud));
+        for (int run = 0; run < 2; ++run) {
+            if (run) {
+                CHECK(G_LoadGame(path, &app, &ai, &hud));
+                shot  = by_id(shot_id);
+                grunt = by_id(grunt_id);
+                CHECK(shot && grunt && (legacy ? shot->missile.age == 60 : shot->w2.fx.age == 2));
+            }
+            for (int i = elapsed; i < impact - 1; ++i) {
+                CHECK(P_TickMobjState(shot));
+            }
+            CHECK(!P_TickMobjState(shot) && grunt->hp < grunt->max_hp);
+            if (!run) {
+                dice = G_Consistency();
+            } else {
+                CHECK(G_Consistency() == dice);
+            }
+        }
+    }
+
+    /* follow and defend use the saved actor reference in separate
+     * orders. Restore the leader by ID after clearing the escort. */
+    mobj_t *escort = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0), MT_FOOTMAN);
+    mobj_t *leader = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(19.5, 16.5), 0), MT_KNIGHT);
+    CHECK(escort && leader);
+    uint32_t escort_id = escort->id;
+    uint32_t leader_id = leader->id;
+    ticcmd_t follow    = {.order = TC_ORDER, .count = 1, .units = {escort_id}, .target = leader_id, .position = leader->core.position};
+    G_RunTiccmd(escort->owner, &follow);
+    CHECK(escort->w2.march == W2_FOLLOW && escort->target == leader);
+    uint32_t escort_state = G_Consistency();
+    CHECK(G_SaveGame(path, "Escort", &app, &ai, &hud));
+    G_RunTiccmd(escort->owner, &(ticcmd_t){.order = TC_STOP, .count = 1, .units = {escort_id}});
+    CHECK(!escort->target && !escort->w2.march);
+    CHECK(G_LoadGame(path, &app, &ai, &hud) && G_Consistency() == escort_state);
+    escort = by_id(escort_id);
+    leader = by_id(leader_id);
+    CHECK(escort && leader && escort->target == leader && escort->w2.march == W2_FOLLOW);
+
+    /* boarding order differs from allocation order. Restore the selected
+     * passenger, its slot, and a pending unload with its carrier. */
+    mobj_t *ship = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(20, 17), 0), MT_HUMAN_TRANSPORT);
+    CHECK(ship);
+    escort->core.position = leader->core.position;
+    CHECK(W2_BoardOrder(leader, ship) && P_TickTransport(leader));
+    CHECK(W2_BoardOrder(escort, ship) && P_TickTransport(escort));
+    CHECK(!escort->w2.march && !escort->target);
+    ship->transport.unloading  = true;
+    ship->transport.unload_one = leader_id;
+    uint32_t ship_id    = ship->id;
+    uint32_t ship_state = G_Consistency();
+    uint32_t seats[2]   = {0};
+    CHECK(G_SaveGame(path, "Passengers", &app, &ai, &hud));
+    leader->w2.seat = 0;
+    CHECK(ship_state != G_Consistency());
+    CHECK(G_LoadGame(path, &app, &ai, &hud) && G_Consistency() == ship_state);
+    ship = by_id(ship_id);
+    CHECK(ship && ship->transport.unloading && ship->transport.unload_one == leader_id);
+    CHECK(W2_PassengerIds(ship, seats, 2) == 2 && seats[0] == leader_id && seats[1] == escort_id);
+
+    /* preserve the remaining fraction in an old half-complete queue.
+     * A duration from neither timing model still fails validation. */
+    mobj_t *barracks = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14, 14), 0), MT_HUMAN_BARRACKS);
+    CHECK(barracks);
+    uint32_t      id    = barracks->id;
+    production_t *queue = P_EnsureMobjProduction(barracks);
+    CHECK(queue);
+    queue->product_class = RTS_PRODUCT_UNIT;
+    queue->product_type  = MT_FOOTMAN;
+    queue->actor_id      = MT_FOOTMAN;
+    queue->queue_count   = 2;
+    queue->time_ms       = 12000;
+    queue->time_left_ms  = 6000;
+    queue->pending[0]    = (productionitem_t){MT_FOOTMAN, RTS_PRODUCT_UNIT, MT_FOOTMAN, 12000};
+    CHECK(G_SaveGame(path, "Earlier build", &app, &ai, &hud) && G_LoadGame(path, &app, &ai, &hud));
+    queue = by_id(id)->production;
+    CHECK(queue && queue->time_ms == 355 * RTS_TICK_MS && queue->time_left_ms == (queue->time_ms + 1) / 2);
+    CHECK(queue->pending[0].time_ms == queue->time_ms);
+    queue->time_ms            = 613 * RTS_TICK_MS;
+    queue->time_left_ms       = queue->time_ms / 3;
+    queue->pending[0].time_ms = queue->time_ms;
+    CHECK(G_SaveGame(path, "CD clock", &app, &ai, &hud) && G_LoadGame(path, &app, &ai, &hud));
+    queue = by_id(id)->production;
+    CHECK(queue && queue->time_ms == 355 * RTS_TICK_MS && queue->time_left_ms == queue->time_ms / 3);
+    CHECK(queue->pending[0].time_ms == queue->time_ms);
+    queue->time_left_ms = 0;
+    uint32_t waiting = G_Consistency();
+    CHECK(G_SaveGame(path, "Waiting for food", &app, &ai, &hud));
+    CHECK(W2_CancelProduction(by_id(id)) && queue->queue_count == 1);
+    CHECK(G_LoadGame(path, &app, &ai, &hud) && G_Consistency() == waiting);
+    queue = by_id(id)->production;
+    CHECK(queue && queue->queue_count == 2 && !queue->time_left_ms && !queue->blocked);
+    queue->pending[0].time_ms = 11999;
+    CHECK(G_SaveGame(path, "Unknown duration", &app, &ai, &hud));
+    CHECK(!G_LoadGame(path, &app, &ai, &hud) && by_id(id)->production == queue);
 
     /* A damaged file is refused rather than misread. */
     FILE *file = fopen(path, "r+b");

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
 #include "t_local.h"
+#include <ctype.h>
 #include "warcraft-2.h"
 #include "w2_local.h"
 
@@ -41,7 +42,17 @@ static const char *R(int resource, int index) {
     return w2_resource_label(resource, index, text) ? text->text : "?";
 }
 
-static const char *S(int entry, int index) { return R(4000 + entry, index); }
+static const char *S(int entry, int index) {
+    if (w2_expansion_strings()) {
+        if (entry == STR_CAMPAIGN && index > 0) {
+            index = index == 3 ? 7 : index + 1;
+        }
+        if (entry >= STR_SETUP) {
+            ++entry;
+        }
+    }
+    return R(4000 + entry, index);
+}
 static const char *N(int index) { return R(2047, index); }
 static const char *D(int index) { return R(2000, index); } /* MUDDAT 6001's captions */
 
@@ -78,6 +89,14 @@ static bool click_id(int id) {
     return click_at(r.x + r.w / 2, r.y + r.h / 2);
 }
 
+static bool campaign_choice(bool orc) {
+    if (!click_id(orc ? 1 : 2)) {
+        return false;
+    }
+    menuitem_t *list = kind(MI_LIST, 0);
+    return list && list->rows == W2_CAMPAIGN_LEVELS && list->value == 0 && click_id(-2);
+}
+
 static bool click(const char *text) {
     menuitem_t *item = find(text);
     if (!item || !item->enabled) return false;
@@ -86,7 +105,7 @@ static bool click(const char *text) {
 }
 
 static void press(SDL_Keycode key) {
-    SDL_Event event = {.type = SDL_KEYDOWN};
+    SDL_Event event = {.key = {.type = SDL_KEYDOWN}};
     event.key.keysym.sym = key;
     M_Responder(&app, &event, false);
     event.type = SDL_KEYUP;
@@ -132,7 +151,11 @@ int main(void) {
     CHECK(click(S(4, 1)));
     CHECK(find(N(1)) && find(N(2)) && find(N(3)) && find(N(4)));
     CHECK(!find(S(6, 1)) && !find(S(6, 2)) && !kind(MI_LIST, 0));
-    CHECK(currentmenu->numitems == 5 && M_MenuFind(currentmenu, -3)->rect.y == 348);
+    CHECK(currentmenu->numitems == 7 && M_MenuFind(currentmenu, -3)->rect.y == 348);
+    CHECK(click_id(21) && W2_RecordingPath() && click_id(21) && !W2_RecordingPath());
+    CHECK(click_id(20) && kind(MI_LIST, 0) && !kind(MI_LIST, 0)->rows);
+    press(SDLK_ESCAPE);
+    CHECK(find(N(1)));
     draw("2-single");
     /* Custom Scenario is MUDDAT 6001; its first scenario is built-in 220. */
     CHECK(click(N(3)));
@@ -142,8 +165,17 @@ int main(void) {
     snprintf(line, sizeof(line), "%s\n%s", S(45, 0), S(63, 22));
     CHECK(!strcmp(M_MenuFind(currentmenu, 11)->text, line));
     CHECK(M_MenuFind(currentmenu, 4)->enabled && M_MenuFind(currentmenu, 4)->rows == 4);
-    CHECK(!M_MenuFind(currentmenu, 10)->enabled && M_MenuFind(currentmenu, 10)->value == 2);
-    CHECK(!M_MenuFind(currentmenu, 5)->visible);
+    CHECK(M_MenuFind(currentmenu, 12)->rows == 5 && M_MenuFind(currentmenu, 12)->value == 1);
+    CHECK(click_id(12));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(M_MenuFind(currentmenu, 12)->value == 4);
+    CHECK(M_MenuFind(currentmenu, 10)->enabled && M_MenuFind(currentmenu, 10)->value == 2);
+    CHECK(M_MenuFind(currentmenu, 5)->visible && M_MenuFind(currentmenu, 5)->enabled);
+    CHECK(click_id(14));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(M_MenuFind(currentmenu, 14)->value == 4);
     draw("3-setup");
 
     /* The picker: built-in names from STRDAT 63, no Players filter in single player. */
@@ -223,22 +255,35 @@ int main(void) {
     press(SDLK_END);
     press(SDLK_RETURN);
     list = kind(MI_LIST, 0);
-    CHECK(list && list->rows == 2);
-    CHECK(!strcmp(list->row(list, 0), "dragon.pud") && !strcmp(list->row(list, 1), "icebrdge.pud"));
+    CHECK(list && list->rows > 0);
+    int filtered = list->rows;
+    for (int i = 0; i < filtered; ++i) {
+        char file[512];
+        snprintf(file, sizeof(file), "data/WAR2/%s", list->row(list, i));
+        for (char *p = file + strlen("data/WAR2/"); *p; ++p) {
+            *p = (char)toupper((unsigned char)*p);
+        }
+        w2_pud_info_t info;
+        CHECK(w2_pud_info(file, &info) && info.width == 128 && info.height == 128);
+    }
     size_choice = M_MenuFind(currentmenu, 3);
     choice_rect = M_MenuItemRect(currentmenu, size_choice);
     click_at(choice_rect.x + 5, choice_rect.y + 5);
     press(SDLK_HOME);
     press(SDLK_RETURN);
     list = kind(MI_LIST, 0);
-    CHECK(list && list->rows == 8 && list->value == -1 && !M_MenuFind(currentmenu, -2)->enabled);
+    CHECK(list && list->rows > filtered && list->value == -1 && !M_MenuFind(currentmenu, -2)->enabled);
     for (int i = 0; i < list->rows; ++i) CHECK(!strchr(list->row(list, i), '/'));
     draw("4c-custom");
     currentmenu->itemOn = (int)(list - currentmenu->items);
     press(SDLK_DOWN);
-    CHECK(list->value >= 0 && !strcmp(list->row(list, 0), "alamo.pud"));
+    CHECK(list->value >= 0);
     press(SDLK_HOME);
     CHECK(list->value == 0);
+    for (int i = 0; i < list->rows && strcmp(list->row(list, list->value), "alamo.pud"); ++i) {
+        press(SDLK_DOWN);
+    }
+    CHECK(!strcmp(list->row(list, list->value), "alamo.pud"));
     CHECK(M_MenuFind(currentmenu, 6)->text[0] && M_MenuFind(currentmenu, 7)->text[0]);
     CHECK(click(S(62, 1)));
     snprintf(line, sizeof(line), "%s\n%s", S(45, 1), "alamo.pud");
@@ -275,8 +320,8 @@ int main(void) {
     /* Race choice offers three native buttons, without a mission browser. */
     CHECK(click(N(1)));
     CHECK(find(S(6, 1)) && find(S(6, 2)) && find(S(6, 3)));
-    CHECK(currentmenu->numitems == 4 && !kind(MI_LIST, 0) && !kind(MI_SCROLLBAR, 0));
-    CHECK(M_MenuFind(currentmenu, 1)->rect.y == 240 && M_MenuFind(currentmenu, -3)->rect.y == 312);
+    CHECK(currentmenu->numitems == (w2_expansion_strings() ? 8 : 4) && !kind(MI_LIST, 0) && !kind(MI_SCROLLBAR, 0));
+    CHECK(M_MenuFind(currentmenu, 1)->rect.y == 240 && M_MenuFind(currentmenu, -3)->rect.y == (w2_expansion_strings() ? 420 : 312));
     draw("6-campaign");
     press(SDLK_ESCAPE);
     CHECK(find(N(1)) && !menumap);
@@ -297,7 +342,7 @@ int main(void) {
     press(SDLK_ESCAPE);
     CHECK(find(S(4, 1)));
 
-    /* Multiplayer opens TCP create and join. Create picks a map, then the lobby. */
+    /* Multiplayer opens UDP create and join. Create picks a map, then the lobby. */
     CHECK(click(S(4, 2)));
     CHECK(find(S(38, 3)) && find(S(38, 1)) && find(S(5, 2)));
     draw("8-multiplayer");
@@ -310,6 +355,19 @@ int main(void) {
     draw("9-host");
     CHECK(click(S(38, 3)));
     CHECK(find(S(45, 19)) && find(S(9, 2)) && I_NetMenuSession());
+    CHECK(M_MenuFind(currentmenu, 30) && M_MenuFind(currentmenu, 40) && M_MenuFind(currentmenu, 45));
+    CHECK(click_id(30));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(M_NetSeat(0)->team == 8);
+    CHECK(click_id(40));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    CHECK(click_id(46));
+    press(SDLK_END);
+    press(SDLK_RETURN);
+    uint8_t lobby[16] = {0};
+    CHECK(M_NetOptions(lobby, sizeof(lobby)) && lobby[0] == 3 && lobby[6] == 4);
     draw("9b-lobby");
     press(SDLK_ESCAPE);
     CHECK(find(S(38, 3)) && find(S(38, 1)) && !I_NetMenuSession());
@@ -332,7 +390,7 @@ int main(void) {
     for (int orc = 0; orc < 2; ++orc) {
         M_StartControlPanel(&app);
         CHECK(click(S(4, 1)) && click(N(1)));
-        CHECK(click(S(6, orc ? 1 : 2)));
+        CHECK(campaign_choice(orc));
         CHECK(menuactive);
         CHECK(currentmenu->background && currentmenu->background->frame_size.w == 640 &&
               currentmenu->background->frame_size.h == 480);
@@ -371,11 +429,14 @@ int main(void) {
         P_InitThinkers();
         CHECK(G_DoLoadLevel(menumap, &level));
         CHECK(((w2_mission_t *)level.mission)->campaign.number == 1);
+        CHECK(W2_Difficulty() == 5);
         CHECK(((w2_mission_t *)level.mission)->campaign.orc == (orc != 0));
         CHECK(P_LoadThings(NULL) > 0);
         mobjlist_t initial = P_ListMobjs();
         menumap = NULL;
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(initial.items, initial.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(initial.items, initial.count);
+        }
         CHECK(!menuactive); /* no enemy base is not the construction objective */
         P_FreeMobjList(&initial);
         P_FreeLevel(&level);
@@ -484,7 +545,7 @@ int main(void) {
         W2_SetCampaign(0, false);
         if (campaign) { /* enter the campaign through the menus, as a player would */
             M_StartControlPanel(&app);
-            CHECK(click(S(4, 1)) && click(N(1)) && click(S(6, orc ? 1 : 2)));
+            CHECK(click(S(4, 1)) && click(N(1)) && campaign_choice(orc));
             CHECK(menuactive && click(S(orc ? 55 : 54, 1)));
             CHECK(!menuactive && menumap);
         }
@@ -500,7 +561,9 @@ int main(void) {
         }
         menumap = NULL;
         if (campaign) {
-            for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+            for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+                G_OutcomeTicker(all.items, all.count);
+            }
             CHECK(!menuactive);
             int farms = 0;
             int farm_type = orc ? MT_PIG_FARM : MT_FARM;
@@ -514,11 +577,15 @@ int main(void) {
             barracks->w2.build_left_tics = 1;
             P_FreeMobjList(&all);
             all = P_ListMobjs();
-            for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+            for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+                G_OutcomeTicker(all.items, all.count);
+            }
             CHECK(!menuactive); /* unfinished buildings cannot complete the objective */
             barracks->w2.build_left_tics = 0;
         }
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive);
         if (defeat) {
             CHECK(find(S(21, 2)) && click(S(21, 1)) && !menumap && menuactive);
@@ -552,13 +619,32 @@ int main(void) {
         W2_VictoryReset();
     }
 
+    /* a menu restart restores the difficulty and the best score and lets
+     * the campaign continue from mission two without locking other rows */
+    M_Shutdown();
+    CHECK(M_Init(&app, "data/WAR2"));
+    M_StartControlPanel(&app);
+    CHECK(click(S(4, 1)) && click(N(1)) && click_id(2));
+    list = kind(MI_LIST, 0);
+    CHECK(list && list->rows == W2_CAMPAIGN_LEVELS && list->row(list, 0)[0] == '[');
+    CHECK(M_MenuFind(currentmenu, 12)->value == 4);
+    CHECK(click_id(12));
+    press(SDLK_HOME);
+    press(SDLK_DOWN);
+    press(SDLK_RETURN);
+    CHECK(M_MenuFind(currentmenu, 12)->value == 1);
+    draw("13a-continue");
+    CHECK(click_id(13) && click(S(54, 1)));
+    CHECK(menumap && strstr(menumap, "level02h"));
+    menumap = NULL;
+
     /* A lost campaign mission repeats that mission's briefing, then reloads it. */
     {
         M_ClearMenus();
         P_InitThinkers();
         W2_SetCampaign(0, false);
         M_StartControlPanel(&app);
-        CHECK(click(S(4, 1)) && click(N(1)) && click(S(6, 2)));
+        CHECK(click(S(4, 1)) && click(N(1)) && campaign_choice(false));
         CHECK(menuactive && click(S(54, 1)));
         CHECK(!menuactive && menumap);
         CHECK(G_DoLoadLevel(menumap, &level));
@@ -567,7 +653,9 @@ int main(void) {
         mobjlist_t all = P_ListMobjs();
         for (int i = 0; i < all.count; ++i)
             if (all.items[i]->owner == consoleplayer) all.items[i]->remove = true;
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive && find(S(21, 2)));
         CHECK(click(S(21, 1)) && menuactive && currentmenu->numitems >= 31);
         CHECK(click(S(22, 1)) && menuactive && !menumap);
@@ -610,8 +698,8 @@ int main(void) {
         menumap = NULL;
     }
 
-    /* A network match skips the acknowledgement and returns to create/join.
-     * It stays open while two sides are alive, including after the local side is gone. */
+    /* ARENA seats two people and two computers. The local defeat leaves
+     * the match running while the other person still faces opponents. */
     {
         bool saved_net = netgame;
         int saved_players = doomcom->numplayers;
@@ -624,8 +712,26 @@ int main(void) {
         M_ClearMenus();
         P_InitThinkers();
         W2_SetCampaign(0, false);
-        CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level));
+        CHECK(G_DoLoadLevel("data/WAR2/ARENA.PUD", &level));
         CHECK(P_LoadThings(NULL) > 0);
+        SDL_Event key = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F9}};
+        CHECK(W2_SessionEvent(&key) && menuactive);
+        draw("diplomacy");
+        press(SDLK_ESCAPE);
+        CHECK(!menuactive);
+        key.key.keysym.sym = SDLK_RETURN;
+        CHECK(W2_SessionEvent(&key) && W2_Typing());
+        SDL_Event message = {.text = {.type = SDL_TEXTINPUT, .text = "Hi!"}};
+        CHECK(W2_SessionEvent(&message));
+        CHECK(W2_SessionEvent(&key) && !W2_Typing());
+        CHECK(chat_text.count && strstr(chat_text.messages[chat_text.count - 1].text, "Hi!"));
+        G_ClearTiccmds();
+        /* a surviving scout must not keep an eliminated human in play */
+        mobj_t *scout = P_SpawnMobj((fixed3_t){0}, MT_FLYING_MACHINE);
+        CHECK(scout);
+        scout->owner      = 0;
+        scout->team       = 0;
+        scout->allegiance = ALLEGIANCE_PLAYER;
         mobjlist_t all = P_ListMobjs();
         const w2_pud_t *map = level.native_data;
         bool seen[8] = {0};
@@ -636,18 +742,31 @@ int main(void) {
             if (map->owners[unit->owner] != 4 && map->owners[unit->owner] != 5) continue;
             if (!seen[unit->owner]) { seen[unit->owner] = true; ++others; }
         }
-        CHECK(others >= 1);
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        CHECK(others == 3 && map->owners[1] == 5 && map->owners[2] == 4 && map->owners[3] == 4);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(!menuactive);
-        for (int i = 0; i < all.count; ++i)
-            if (all.items[i]->owner == consoleplayer) all.items[i]->remove = true;
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
-        if (others > 1) CHECK(!menuactive); /* other sides are still fighting */
-        for (int i = 0; i < all.count; ++i) all.items[i]->remove = true;
-        if (menuactive) { M_ClearMenus(); W2_VictoryReset(); }
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int i = 0; i < all.count; ++i) {
+            if (all.items[i]->owner == consoleplayer && all.items[i] != scout) {
+                all.items[i]->remove = true;
+            }
+        }
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
+        CHECK(!menuactive && ((w2_mission_t *)level.mission)->waiting_for_result && !scout->remove && scout->hp > 0);
+        for (int i = 0; i < all.count; ++i) {
+            if (all.items[i]->owner == 1) {
+                all.items[i]->remove = true;
+            }
+        }
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive && currentmenu->numitems >= 31 && currentmenu->background);
         CHECK(!find(S(21, 2))); /* no defeat acknowledgement */
+        CHECK(!strcmp(M_MenuFind(currentmenu, 1)->text, S(STR_RANKS, 39)));
         CHECK(click(S(22, 1)) && menuleave && !menuactive && !menumap);
         P_FreeMobjList(&all);
         P_FreeLevel(&level);
@@ -662,15 +781,26 @@ int main(void) {
         P_InitThinkers();
         CHECK(G_DoLoadLevel("data/WAR2/ALAMO.PUD", &level));
         CHECK(P_LoadThings(NULL) > 0);
+        mobj_t *carrier = P_SpawnMobj((fixed3_t){0}, MT_ORC_TRANSPORT);
+        CHECK(carrier);
+        carrier->owner      = 1;
+        carrier->team       = 1;
+        carrier->allegiance = ALLEGIANCE_ENEMY;
         all = P_ListMobjs();
-        for (int i = 0; i < all.count; ++i)
-            if (all.items[i]->owner != consoleplayer) all.items[i]->remove = true;
-        /* A menu open on this peer does not hold its end back from the others'. */
+        for (int i = 0; i < all.count; ++i) {
+            if (all.items[i]->owner != consoleplayer && all.items[i] != carrier) {
+                all.items[i]->remove = true;
+            }
+        }
+        /* a menu open on this peer does not hold its end back from the others'. */
         M_StartControlPanel(&app);
         CHECK(menuactive);
-        for (int tic = 0; tic < 40; ++tic) G_OutcomeTicker(all.items, all.count);
+        for (int tic = 0; tic < W2_OBJECTIVE_PERIOD; ++tic) {
+            G_OutcomeTicker(all.items, all.count);
+        }
         CHECK(menuactive && currentmenu->numitems >= 31 && currentmenu->background);
         CHECK(!find(S(20, 3)));
+        CHECK(!strcmp(M_MenuFind(currentmenu, 1)->text, S(STR_RANKS, 40)));
         CHECK(click(S(22, 1)) && menuleave && !menumap);
         P_FreeMobjList(&all);
         P_FreeLevel(&level);

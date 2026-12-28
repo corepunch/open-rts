@@ -2,8 +2,9 @@
 #include "engine.h"
 #include "info.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 
-const char *const sprnames[NUMSPRITES] = {
+const char *const sprnames[NUM_COUNCIL_SPRITES] = {
     "DROP3", "DROP4", "ACAR", "ACOM", "AIRD", "ALBU", "ALIEN1", "ARTILER2",
     "ARTY", "ATRIL", "ATTACK2", "AVII", "BARR", "BBIT", "BEAC", "BEES",
     "BEON", "BIGC", "BITS", "BLAH", "BLAM", "BLAZ", "BLOO", "BOIG", "BRIT",
@@ -27,21 +28,45 @@ const char *const sprnames[NUMSPRITES] = {
     "TROOPER1", "TROOPER2", "TRSC", "TRUK", "TURR", "VCAL", "VCEA", "VENT",
     "VENT2", "WATC", "WEATH", "WINA", "WINB", "WINC", "WIND", "WINE", "WINF",
     "XENO", "YABA", "ZISP", "BURN", "BURN2", "PART2", "PART4", "ROBO", "SAUC2", "SAUC4",
+    "ARTF", "N1", "HAZE", "SAWS",
+    "LIGHT1F", "LIGHT2F", "BLEED2", "BLEED",
+    "VATO", "URUR", "PIMP", "SCID", "HORN", "CARR", "CARB", "SNAK", "PIMPTOWR",
 };
+
+/* a FIN firing sequence represents one attack across several images */
+static void fire_once(mobj_t *unit) {
+    if (!unit->core.state_frame) {
+        A_Attack(unit);
+    }
+}
 
 /* sprite, first logical frame, frames, tics per frame, action, next state, group,
  * then TICS(...) where the frames' durations differ. Logical frames are the
  * SPR cell count plus the native FIN frame. */
-const state_t states[NUMSTATES] = {
+// default FIN frame delays at 19 Hz, converted at cumulative boundaries
+static const int16_t fin_cycle[] = {
+    5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5
+};
+
+// the native guard fires on lock. Only the fallback ticker fires on
+// the shared infantry frame.
+static void infantry_fire(mobj_t *unit) {
+    if (DC_CanLook(unit)) {
+        A_Attack(unit);
+    }
+}
+
+const state_t states[NUM_DC_STATES] = {
     { 0, 0, 0, -1, NULL, S_NULL, 0, NULL },
     /* ALBU */
-    [S_ALIEN_MINDHIVE_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE_STND, 1, NULL },
+    [S_ALIEN_MINDHIVE_STND] = { SPR_ALBU, 30, 2, 8, NULL, S_ALIEN_MINDHIVE_STND, 1, NULL },
     [S_ALIEN_WARHIVE_STND] = { SPR_ALBU, 43, 4, 0, NULL, S_ALIEN_WARHIVE_STND, 1, TICS(5,4,5,5) },
     [S_ALIEN_BRDRHIVE_STND] = { SPR_ALBU, 41, 2, 8, NULL, S_ALIEN_BRDRHIVE_STND, 1, NULL },
     [S_ALIEN_BRDRHIVE2_STND] = { SPR_ALBU, 47, 4, 0, NULL, S_ALIEN_BRDRHIVE2_STND, 1, TICS(8,5,6,9) },
-    [S_ALIEN_MINDHIVE2_STND] = { SPR_ALBU, 35, 2, 8, NULL, S_ALIEN_MINDHIVE2_STND, 1, NULL },
-    [S_ALIEN_MINDHIVE3_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE3_STND, 1, NULL },
-    [S_ALIEN_RSCHIVE_STND] = { SPR_ALBU, 40, 1, -1, NULL, S_ALIEN_RSCHIVE_STND, 1, NULL },
+    [S_ALIEN_MINDHIVE2_STND] = { SPR_ALBU, 33, 2, 8, NULL, S_ALIEN_MINDHIVE2_STND, 1, NULL },
+    [S_ALIEN_MINDHIVE3_STND] = { SPR_ALBU, 35, 2, 8, NULL, S_ALIEN_MINDHIVE3_STND, 1, NULL },
+    // RSCHIVSTAND0 resides in BLEED2.FIN and draws cells from ALBU.SPR.
+    [S_ALIEN_RSCHIVE_STND] = { SPR_BLEED2, 134, 8, 4, NULL, S_ALIEN_RSCHIVE_STND, DC_GROUP_STAND, NULL },
     [S_BIOHIVBLOODA0_26] = { SPR_ALBU, 56, 9, 4, NULL, S_NULL, 0, NULL },
     [S_BIOHIVBLOODB0_35] = { SPR_ALBU, 65, 8, 4, NULL, S_NULL, 0, NULL },
     [S_BIOHIVBLOODC_43] = { SPR_ALBU, 73, 7, 4, NULL, S_NULL, 0, NULL },
@@ -83,7 +108,7 @@ const state_t states[NUMSTATES] = {
     [S_ATRIL_ATK1] = { SPR_ATRIL, 216, 1, 6, A_Attack, S_ATRIL_ATK2, 3, NULL },
     [S_ATRIL_ATK2] = { SPR_ATRIL, 217, 5, 0, NULL, S_ATRIL_STND1, 3, TICS(6,4,4,4,4) },
     [S_ATRIL_DIE1] = { SPR_ATRIL, 269, 9, 0, NULL, S_NULL, 4, TICS(4,4,4,4,73,73,42,42,41) },
-    [S_PUS_BULLET1] = { SPR_ATRIL, 321, 4, 4, NULL, S_PUS_BULLET1, 0, NULL },
+    [S_PUS_BULLET1] = { SPR_ATRIL, 321, 4, 4, A_DC_ProjectileFrame, S_PUS_BULLET1, 0, NULL },
     /* BARR */
     [S_BARR_STND] = { SPR_BARR, 106, 1, 1, A_Look, S_BARR_STND, 1, NULL },
     [S_BARR_RUN1] = { SPR_BARR, 122, 13, 3, A_Chase, S_BARR_RUN1, 2, NULL },
@@ -98,22 +123,27 @@ const state_t states[NUMSTATES] = {
     [S_BARRBLOODE0_172] = { SPR_BARR, 278, 4, 4, NULL, S_NULL, 0, NULL },
     [S_BARR_BULLET] = { SPR_BARR, 282, 1, -1, NULL, S_BARR_BULLET, 0, NULL },
     /* BEAC */
-    [S_BEAC_STAND1] = { SPR_BEAC, 2, 2, 0, NULL, S_BEAC_STAND1, 0, TICS(2,4) },
+    [S_BEAC_STAND1] = { SPR_BEAC, 4, 2, 4, NULL, S_BEAC_STAND1, 0, NULL },
     /* BEON */
     [S_BEON_STND] = { SPR_BEON, 26, 1, -1, NULL, S_BEON_STND, 1, NULL },
     /* ENGI */
     [S_ENGI_STND] = { SPR_ENGI, 29, 1, -1, NULL, S_ENGI_STND, 1, NULL },
-    [S_ENGI_DEPLOY1] = { SPR_ENGI, 87, 33, 0, NULL, S_ENGI_DEPLOYED, 5, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4) },
+    [S_ENGI_DEPLOY1] = { SPR_ENGI, 87, 33, 0, DC_ShowAnimation, S_ENGI_DEPLOYED, DC_GROUP_DEPLOY, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4) },
     [S_ENGI_DEPLOYED] = { SPR_ENGI, 119, 1, 0, A_Deploy, S_NULL, 5, NULL },
     [S_HMINE_STND1] = { SPR_ENGI, 85, 2, 4, NULL, S_HMINE_STND1, 1, NULL },
     [S_HMINE_ATTACK] = { SPR_ENGI, 85, 1, 0, A_Attack, S_HMINE_STND1, 3, NULL },
     [S_MINE_BULLET] = { SPR_ENGI, 85, 1, -1, NULL, S_MINE_BULLET, 0, NULL },
     /* NUKE */
+    [S_TOWER_IMPACT]     = { SPR_SMAE, 21, 15, 0, A_DC_ProjectileFrame, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4) },
+    [S_XENO_IMPACT]      = { SPR_SPAK, 33, 12, 4, A_DC_ProjectileFrame, S_NULL, 0, NULL },
+    [S_SPAK_IMPACT]      = { SPR_SPAK, 21, 12, 0, A_DC_ProjectileFrame, S_NULL, 0, TICS(4,4,2,2,2,2,2,2,2,2,2,2) },
+    [S_GRAY_BULLET]      = { SPR_GRAY, 713, 1, -1, NULL, S_GRAY_BULLET, 0, NULL },
+    [S_UA_BULLET]        = { SPR_TOXX, 1, 8, 0, A_DC_ProjectileFrame, S_UA_BULLET, 0, TICS(2,2,2,2,2,2,2,4) },
     [S_ARTILLERY_IMPACT] = { SPR_NUKE, 21, 1, 0, A_DC_ArtilleryExplode, S_NULL, 0, NULL },
     [S_MINE_IMPACT] = { SPR_NUKE, 21, 1, 0, A_Explode, S_NUKE1, 0, NULL },
-    [S_NUKE1] = { SPR_NUKE, 21, 27, 0, NULL, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4) },
+    [S_NUKE1] = { SPR_NUKE, 21, 27, 0, A_DC_ProjectileFrame, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4) },
     /* GASY */
-    [S_GASY1] = { SPR_GASY, 41, 20, 0, NULL, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4) },
+    [S_GASY1] = { SPR_GASY, 41, 20, 0, A_DC_ProjectileFrame, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4) },
     /* BLOO */
     [S_MNDHIV2BLOODA0_0] = { SPR_BLOO, 69, 10, 4, NULL, S_NULL, 0, NULL },
     [S_MNDHIV2BLOODB0_10] = { SPR_BLOO, 79, 9, 4, NULL, S_NULL, 0, NULL },
@@ -189,6 +219,10 @@ const state_t states[NUMSTATES] = {
     [S_EDPLYBLOODC0_142] = { SPR_EXPL, 192, 5, 4, NULL, S_NULL, 0, NULL },
     /* FILL */
     [S_FILLBLOODA0_48] = { SPR_FILL, 50, 8, 4, NULL, S_NULL, 0, NULL },
+    // FILLDIE0 is the long effect in the shared FUEL bank
+    [S_FUEL_SPENT]  = { SPR_FUEL, 151, 45,  4, NULL, S_STORE_EMPTY, 4, NULL },
+    [S_FILL_SPENT]  = { SPR_FUEL, 226, 43,  4, NULL, S_STORE_EMPTY, 4, NULL },
+    [S_STORE_EMPTY] = { SPR_FUEL,  47,  1, -1, NULL, S_STORE_EMPTY, 4, NULL },
     /* FUEL */
     [S_FUELBLOODA0_28] = { SPR_FUEL, 29, 13, 4, NULL, S_NULL, 0, NULL },
     [S_FUELBLOODB0_40] = { SPR_FUEL, 41, 3, 4, NULL, S_NULL, 0, NULL },
@@ -198,7 +232,7 @@ const state_t states[NUMSTATES] = {
     [S_GRAY_RUN1] = { SPR_GRAY, 308, 7, 3, A_Chase, S_GRAY_RUN8, 2, NULL },
     [S_GRAY_RUN8] = { SPR_GRAY, 314, 1, 3, A_Chase, S_GRAY_RUN1, 2, NULL },
     [S_GRAY_ATK1] = { SPR_GRAY, 370, 2, 2, NULL, S_GRAY_ATK3, 3, NULL },
-    [S_GRAY_ATK3] = { SPR_GRAY, 372, 1, 2, A_Attack, S_GRAY_ATK4, 3, NULL },
+    [S_GRAY_ATK3] = { SPR_GRAY, 372, 1, 2, infantry_fire, S_GRAY_ATK4, 3, NULL },
     [S_GRAY_ATK4] = { SPR_GRAY, 373, 3, 2, NULL, S_GRAY_STND, 3, NULL },
     [S_GRAY_ATK7] = { SPR_GRAY, 376, 1, 2, NULL, S_GRAY_STND, 3, NULL },
     [S_GRAY_ATK8] = { SPR_GRAY, 377, 1, 2, NULL, S_GRAY_STND, 3, NULL },
@@ -278,7 +312,7 @@ const state_t states[NUMSTATES] = {
     [S_REAP_STND] = { SPR_REAP, 108, 1, -1, NULL, S_REAP_STND, 1, NULL },
     [S_REAP_RUN1] = { SPR_REAP, 124, 8, 0, A_Chase, S_REAP_RUN1, 2, TICS(4,3,3,4,1,3,3,1) },
     [S_REAP_ATK1] = { SPR_REAP, 267, 2, 2, NULL, S_REAP_ATK3, 3, NULL },
-    [S_REAP_ATK3] = { SPR_REAP, 269, 1, 2, A_Attack, S_REAP_ATK4, 3, NULL },
+    [S_REAP_ATK3] = { SPR_REAP, 269, 1, 2, infantry_fire, S_REAP_ATK4, 3, NULL },
     [S_REAP_ATK4] = { SPR_REAP, 270, 2, 2, NULL, S_REAP_STND, 3, NULL },
     [S_REAP_DIE_SELECT] = { SPR_REAP, 0, 1, 0, A_DC_ReaperDeath, S_NULL, 4, NULL },
     [S_REAP_DIEA14_1] = { SPR_REAP, 336, 27, 0, NULL, S_REAP_DIEA14_CORPSE, 4, TICS(30,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,76,76,60,76,60,75,60,76) },
@@ -306,7 +340,7 @@ const state_t states[NUMSTATES] = {
     [S_SLOM_STND1] = { SPR_SLOM, 50, 1, 4, A_Look, S_SLOM_STND1, 1, NULL },
     [S_SLOM_RUN1] = { SPR_SLOM, 66, 2, 10, A_Chase, S_SLOM_RUN1, 2, NULL },
     [S_SLOM_DIE1] = { SPR_SLOM, 132, 12, 0, NULL, S_NULL, 4, TICS(4,4,4,4,4,4,4,4,4,4,4,59) },
-    [S_SLOM_DEPLOY1] = { SPR_SLOM, 90, 21, 0, NULL, S_SLOM_DEPLOYED, 5, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4) },
+    [S_SLOM_DEPLOY1] = { SPR_SLOM, 90, 21, 0, DC_ShowAnimation, S_SLOM_DEPLOYED, DC_GROUP_DEPLOY, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4,4,4,4,4) },
     [S_SLOM_DEPLOYED] = { SPR_SLOM, 110, 1, 0, A_Deploy, S_NULL, 5, NULL },
     /* ZISP */
     [S_ZISP_STND1] = { SPR_ZISP, 72, 4, 4, A_Look, S_ZISP_STND1, 1, NULL },
@@ -330,7 +364,7 @@ const state_t states[NUMSTATES] = {
     /* SARG */
     [S_SARG_STND] = { SPR_SARG, 663, 1, 1, A_Look, S_SARG_STND, 1, NULL },
     [S_SARG_RUN1] = { SPR_SARG, 198, 8, 3, A_Chase, S_SARG_RUN1, 2, NULL },
-    [S_SARG_ATK1] = { SPR_SARG, 270, 3, 2, NULL, S_SARG_STND, 3, NULL },
+    [S_SARG_ATK1] = { SPR_SARG, 270, 3, 2, fire_once, S_SARG_STND, 3, NULL },
     [S_SARG_DIE1] = { SPR_SARG, 390, 37, 0, NULL, S_SARG_CORPSE, 4, TICS(9,8,8,10,9,10,9,10,9,10,9,10,9,9,10,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,75,76) },
     [S_SARG_CORPSE] = { SPR_SARG, 426, 1, -1, NULL, S_NULL, 4, NULL },
     [S_SARGBLOODA0_338] = { SPR_SARG, 536, 10, 4, NULL, S_NULL, 0, NULL },
@@ -363,7 +397,7 @@ const state_t states[NUMSTATES] = {
     [S_SLUG_DIE1] = { SPR_SLUG, 161, 9, 0, NULL, S_SLUG_CORPSE, 4, TICS(5,4,5,5,5,12,43,43,42) },
     [S_SLUG_CORPSE] = { SPR_SLUG, 169, 1, -1, NULL, S_NULL, 4, NULL },
     [S_SLUG_DEPLOY1] = { SPR_SLUG, 237, 14, 0, NULL, S_SLUG_WORK1, 5, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4) },
-    [S_SLUG_WORK1] = { SPR_SLUG, 251, 14, 0, NULL, S_SLUG_WORK1, 5, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4) },
+    [S_SLUG_WORK1] = { SPR_SLUG, 195, 4, 4, NULL, S_SLUG_WORK1, 5, NULL },
     [S_SLUG_RETRACT1] = { SPR_SLUG, 251, 14, 0, NULL, S_NULL, 5, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4) },
     [S_SLUGBLOODA0_175] = { SPR_SLUG, 265, 10, 4, NULL, S_NULL, 0, NULL },
     [S_SLUGBLOODB0_185] = { SPR_SLUG, 275, 8, 4, NULL, S_NULL, 0, NULL },
@@ -379,8 +413,8 @@ const state_t states[NUMSTATES] = {
     /* SMAY */
     [S_SCOUT_BOMB] = { SPR_SMAY, 13, 1, -1, NULL, S_SCOUT_BOMB, 0, NULL },
     [S_SCOUT_BOMB_IMPACT] = { SPR_SMAY, 13, 1, 0, A_Explode, S_SMAY1, 0, NULL },
-    [S_SMAY1] = { SPR_SMAY, 13, 13, 0, NULL, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3) },
-    [S_SPIKE_BULLET1] = { SPR_SCGM, 132, 4, 4, NULL, S_SPIKE_BULLET1, 0, NULL },
+    [S_SMAY1] = { SPR_SMAY, 13, 13, 0, A_DC_ProjectileFrame, S_NULL, 0, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3) },
+    [S_SPIKE_BULLET1] = { SPR_SCGM, 132, 4, 4, A_DC_ProjectileFrame, S_SPIKE_BULLET1, 0, NULL },
     /* TONG */
     [S_TONG_STND1] = { SPR_TONG, 10, 18, 0, NULL, S_TONG_STND1, 1, TICS(16,14,13,9,8,6,5,2,1,2,1,2,2,1,2,1,2,1) },
     [S_TONG_DIE1] = { SPR_TONG, 29, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
@@ -390,7 +424,7 @@ const state_t states[NUMSTATES] = {
     [S_TRSC_STND] = { SPR_TRSC, 209, 1, 1, A_Look, S_TRSC_STND, 1, NULL },
     [S_TRSC_RUN1] = { SPR_TRSC, 225, 8, 3, A_Chase, S_TRSC_RUN1, 2, NULL },
     [S_TRSC_ATK1] = { SPR_TRSC, 297, 2, 2, NULL, S_TRSC_ATK3, 3, NULL },
-    [S_TRSC_ATK3] = { SPR_TRSC, 299, 1, 2, A_Attack, S_TRSC_ATK4, 3, NULL },
+    [S_TRSC_ATK3] = { SPR_TRSC, 299, 1, 2, infantry_fire, S_TRSC_ATK4, 3, NULL },
     [S_TRSC_ATK4] = { SPR_TRSC, 300, 3, 2, NULL, S_TRSC_STND, 3, NULL },
     [S_TRSC_DIE1] = { SPR_TRSC, 432, 11, 0, NULL, S_TRSC_CORPSE, 4, TICS(5,4,5,5,5,4,76,76,43,42,43) },
     [S_TRSC_CORPSE] = { SPR_TRSC, 442, 1, -1, NULL, S_NULL, 4, NULL },
@@ -417,9 +451,9 @@ const state_t states[NUMSTATES] = {
     [S_TBLOODD0_228] = { SPR_TURR, 288, 5, 4, NULL, S_NULL, 0, NULL },
     [S_TBLOODE0_233] = { SPR_TURR, 293, 4, 4, NULL, S_NULL, 0, NULL },
     [S_TBLOODF0_237] = { SPR_TURR, 297, 5, 4, NULL, S_NULL, 0, NULL },
-    [S_TURR_BULLET1] = { SPR_TURR, 173, 6, 4, NULL, S_TURR_BULLET1, 0, NULL },
+    [S_TURR_BULLET1] = { SPR_TURR, 173, 6, 4, A_DC_ProjectileFrame, S_TURR_BULLET1, 0, NULL },
     [S_TURR_RUN1] = { SPR_TURR, 76, 2, 4, NULL, S_TURR_RUN1, 2, NULL },
-    [S_TURR_DEPLOY1] = { SPR_TURR, 92, 17, 0, NULL, S_TURR_DEPLOYED, 5, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4) },
+    [S_TURR_DEPLOY1] = { SPR_TURR, 92, 17, 0, DC_ShowAnimation, S_TURR_DEPLOYED, DC_GROUP_DEPLOY, TICS(4,4,4,4,4,4,4,4,4,4,4,4,3,4,4,4,4) },
     [S_TURR_DEPLOYED] = { SPR_TURR, 108, 1, 0, A_Deploy, S_NULL, 5, NULL },
     [S_T_STND1] = { SPR_TURR, 141, 2, 4, NULL, S_T_STND1, 1, NULL },
     [S_T_ATTACK] = { SPR_TURR, 141, 1, 0, A_Attack, S_T_STND1, 3, NULL },
@@ -474,12 +508,120 @@ const state_t states[NUMSTATES] = {
     [S_XENO_STND1] = { SPR_XENO, 114, 1, 4, A_Look, S_XENO_STND1, 1, NULL },
     [S_XENO_RUN1] = { SPR_XENO, 130, 10, 4, A_Chase, S_XENO_RUN1, 2, NULL },
     [S_XENO_DIE1] = { SPR_XENO, 234, 8, 0, NULL, S_NULL, 4, TICS(6,6,6,6,6,59,60,59) },
-    [S_XENO_BULLET1] = { SPR_XENO, 320, 6, 4, NULL, S_XENO_BULLET1, 0, NULL },
-    [S_XENO_DEPLOY1] = { SPR_XENO, 264, 12, 4, NULL, S_XENO_DEPLOYED, 5, NULL },
+    [S_XENO_BULLET1] = { SPR_XENO, 320, 6, 4, A_DC_ProjectileFrame, S_XENO_BULLET1, 0, NULL },
+    [S_XENO_DEPLOY1] = { SPR_XENO, 264, 12, 4, DC_ShowAnimation, S_XENO_DEPLOYED, DC_GROUP_DEPLOY, NULL },
     [S_XENO_DEPLOYED] = { SPR_XENO, 275, 1, 0, A_Deploy, S_NULL, 5, NULL },
     [S_XDEPLOY_STND1] = { SPR_XENO, 288, 2, 4, NULL, S_XDEPLOY_STND1, 1, NULL },
     [S_XDEPLOY_ATTACK] = { SPR_XENO, 289, 1, 0, A_Attack, S_XDEPLOY_STND1, 3, NULL },
     [S_XDEPLOY_DIE1] = { SPR_XENO, 326, 12, 0, NULL, S_NULL, 4, TICS(4,4,4,4,4,4,4,4,4,4,4,73) },
+    /* The Council Wars. See docs/DC_COUNCIL_OBJECTS.md for FIN label ranges. */
+    /* first poses of the original FIN stand and move labels, including
+     * BEEKSTAND2 on the last pair of frames on the BEAC sheet */
+#define POSE(id, sprite, first, group) [S_##id] = { SPR_##sprite, first, 1, -1, NULL, S_##id, group, NULL }
+    POSE(PIMPTOWR_STAND, PIMPTOWR, 1, 1),
+    POSE(CARB_STAND, CARR, 52, 1), POSE(CARB_MOVE, CARR, 116, 2),
+    POSE(CARC_STAND, CARR, 68, 1), POSE(CARC_MOVE, CARR, 132, 2),
+    POSE(CARD_STAND, CARR, 84, 1), POSE(CARD_MOVE, CARR, 148, 2),
+    POSE(GRND_IDLE, GRND, 25, 1), POSE(GRND_MOVE, GRND,   9, 2),
+    POSE(AIRD_IDLE, AIRD, 17, 1), POSE(AIRD_MOVE, AIRD,  25, 2),
+    POSE(DROA_IDLE, DROA, 14, 1), POSE(DROA_MOVE, DROA,  38, 2),
+    POSE(SHRI_IDLE, SHRI, 28, 1), POSE(SHRI_MOVE, SHRI,  68, 2),
+    POSE(SALA_IDLE, SALA, 18, 1),
+    POSE(CRYO_IDLE, CRYO, 26, 1),
+    POSE(FUEL_IDLE, FUEL, 47, 1),
+    POSE(PCFO_STAND, PCFO,  1, 1),
+    [S_SAUC_STAND] = { SPR_SAWS, 475, 4, 0, NULL, S_SAUC_STAND, 1, fin_cycle },
+    [S_ONEF_STAND] = { SPR_LIGHT1F, 0, 26, 0, NULL, S_ONEF_STAND, 1, TICS(5,1,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5) },
+    [S_TWOF_STAND] = { SPR_LIGHT2F, 0, 28, 0, NULL, S_TWOF_STAND, 1, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,2,5,4,5,5,5,4,5,5,5,4,5,5,4) },
+    POSE(FETU_IDLE, FETU,  2, 1),
+    POSE(TORT_IDLE, TORT, 10, 1),
+    POSE(FILL_IDLE, FILL, 26, 1),
+    POSE(BEEK_IDLE, BEAC, 67, 1),
+    POSE(WATC_IDLE, WATC, 13, 1),
+    POSE(CAM_IDLE,  CAMM, 17, 1),
+    [S_LENS_IDLE] = { SPR_LENS,  23,  4, 0, NULL,      S_LENS_IDLE, 1, fin_cycle },
+    [S_LENS_MOVE] = { SPR_LENS,  19,  4, 0, NULL,      S_LENS_MOVE, 2, fin_cycle },
+    [S_MAKT_IDLE] = { SPR_MAKT,  20,  4, 0, NULL,      S_MAKT_IDLE, 1, fin_cycle },
+    [S_MAKT_MOVE] = { SPR_MAKT,  52,  4, 0, NULL,      S_MAKT_MOVE, 2, fin_cycle },
+    [S_LUNA_IDLE] = { SPR_LUNA,  62,  5, 0, NULL,      S_LUNA_IDLE, 1, fin_cycle },
+    [S_LUNA_MOVE] = { SPR_LUNA,  21,  5, 0, NULL,      S_LUNA_MOVE, 2, fin_cycle },
+    [S_HYYK_IDLE] = { SPR_HYYK,  92,  8, 0, NULL,      S_HYYK_IDLE, 1, fin_cycle },
+    [S_HYYK_MOVE] = { SPR_HYYK,  56, 23, 0, NULL,      S_HYYK_MOVE, 2, fin_cycle },
+    [S_TEKT_IDLE] = { SPR_TEKT,  49,  4, 0, NULL,      S_TEKT_IDLE, 1, fin_cycle },
+    [S_TEKT_MOVE] = { SPR_TEKT,   9,  4, 0, NULL,      S_TEKT_MOVE, 2, fin_cycle },
+    [S_TOXX_IDLE] = { SPR_TOXX,   9, 12, 0, A_Look,    S_TOXX_IDLE, 1, fin_cycle },
+    POSE(TOXX_MOVE, TOXX, 21, 2),
+    [S_PORT_IDLE] = { SPR_PORT,   1, 12, 0, A_Look,    S_PORT_IDLE, 1, fin_cycle },
+    POSE(PORT_MOVE, PORT, 13, 2),
+#undef POSE
+    [S_SAUC_MOVE] = { SPR_SAWS, 479,  6, 0, NULL,      S_SAUC_MOVE, 2, fin_cycle },
+    [S_MAKT_DIE]  = { SPR_MAKT, 190, 22, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_LUNA_DIE]  = { SPR_LUNA, 242, 35, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_HYYK_DIE]  = { SPR_HYYK, 196, 42, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_TEKT_DIE]  = { SPR_TEKT, 223, 27, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_TOXX_DIE]  = { SPR_TOXX,  27, 21, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_PORT_DIE]  = { SPR_TOXX,  47, 21, 0, NULL,      S_NULL,      4, fin_cycle },
+    [S_TOXX_FIRE] = { SPR_TOXX,  22,  5, 0, fire_once, S_TOXX_IDLE, 3, fin_cycle },
+    [S_PORT_FIRE] = { SPR_PORT,  14,  6, 0, fire_once, S_PORT_IDLE, 3, fin_cycle },
+    /* ARTF.FIN POOPSTAND0 borrows cells 10..13 of LEFT.SPR */
+    [S_RESEARCH_SITE] = { SPR_ARTF,   0,   4, 0, NULL, S_RESEARCH_SITE, 1, TICS(5,4,5,5) },
+    [S_NAPALM]        = { SPR_N1,   100, 111, 4, NULL, S_NAPALM,        1, NULL },
+    [S_DISEASE]       = { SPR_HAZE,  46, 134, 4, NULL, S_DISEASE,       1, NULL },
+    /* the movement, fire and death ranges start at the FIN label plus the SPR count */
+#define WILD(id, stand, move, frames, t, fire, burst, die, decay, timing) \
+    [S_##id##_STAND] = { SPR_##id, stand, 1,      -1, NULL,     S_##id##_STAND, 1, NULL }, \
+    [S_##id##_MOVE]  = { SPR_##id, move,  frames,  0, NULL,     S_##id##_MOVE,  2, t }, \
+    [S_##id##_FIRE]  = { SPR_##id, fire,  burst,   0, fire_once, S_##id##_STAND, 3, TICS(5,4,5,5,5,4,5) }, \
+    [S_##id##_DIE]   = { SPR_##id, die,   decay,   0, NULL,      S_NULL,         4, timing }
+    WILD(SALY,  80,  96, 10, TICS(2,1,2,1,2,1,2,2,1,2), 176, 5, 216, 11, TICS(5,4,5,5,5,4,5,76,76,76,75)),
+    WILD(AVII, 248, 150,  7, TICS(5,4,5,5,5,4,5),       208, 1, 217,  6, TICS(5,4,5,5,5,4)),
+    WILD(RNAT,  70,  86,  3, TICS(5,4,5),               110, 4, 141, 10, TICS(5,4,5,5,5,4,5,5,5,4)),
+    WILD(SPID,  66,  82,  4, TICS(5,4,5,5),             114, 7, 169,  8, TICS(5,4,5,5,76,76,42,30)),
+    WILD(GRUB,  66,  82,  8, TICS(2,1,2,1,2,1,2,2),     171, 4, 158,  6, TICS(5,4,5,5,5,4)),
+    WILD(SNAK, 224, 225,  8, TICS(5,4,5,5,5,4,5,5),     107, 4, 138, 11, TICS(5,4,5,5,5,4,5,5,5,4,5)),
+#undef WILD
+    /* deploy labels end at a single action. The Maktor descends before opening. */
+    [S_SARG_SIPHON]      = { SPR_SARG, 361,  2,  0, NULL,          S_SARG_SIPHON,      1, TICS(5,4) },
+    [S_PSYC_SIPHON]      = { SPR_PSYC, 444, 12,  0, NULL,          S_PSYC_SIPHON,      1, TICS(5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_LENS_ARM]         = { SPR_LENS,  27,  7,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(5,4,5,5,5,4,5) },
+    [S_MAKT_LOWER]       = { SPR_MAKT,  20,  1, -1, NULL,          S_MAKT_LOWER,       5, NULL },
+    [S_MAKT_ARM]         = { SPR_MAKT, 125, 13,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5) },
+    [S_LUNA_ARM]         = { SPR_LUNA,  95, 24,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(2,1,2,1,2,1,2,2,1,2,1,2,2,1,2,1,2,1,2,2,1,2,1,2) },
+    [S_HYYK_ARM]         = { SPR_HYYK,  28, 11,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(5,4,5,5,5,4,5,5,5,4,5) },
+    [S_TEKT_ARM]         = { SPR_TEKT,  89, 17,  0, NULL,          S_ARTIFACT_RELEASE, 5, TICS(2,1,2,1,2,1,2,2,1,2,1,2,2,1,2,1,2) },
+    [S_ARTIFACT_RELEASE] = { SPR_LENS,  33,  1,  0, A_DC_Artifact, S_NULL,             5, NULL },
+    [S_HYYK_BOUNCE]      = { SPR_HYYK,  39,  8,  0, NULL,          S_HYYK_BOUNCE,      5, TICS(5,4,5,5,5,4,5,5) },
+    [S_LENS_BURST]       = { SPR_LENS, 100, 37,  0, NULL,          S_NULL,             4, TICS(13,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5) },
+    [S_VATO_STAND] = { SPR_VATO, 9, 1, -1, NULL, S_VATO_STAND, 1, NULL },
+    [S_VATO_MOVE] = { SPR_VATO, 133, 1, -1, NULL, S_VATO_MOVE, 2, NULL },
+    [S_VATO_DIE] = { SPR_VATO, 96, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_URUR_STAND] = { SPR_URUR, 70, 7, 0, NULL, S_URUR_STAND, 1, TICS(5,4,5,5,5,4,5) },
+    [S_URUR_MOVE] = { SPR_URUR, 9, 7, 0, NULL, S_URUR_MOVE, 2, TICS(5,4,5,5,5,4,5) },
+    [S_URUR_DIE] = { SPR_VATO, 72, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_PIMP_STAND] = { SPR_PIMP, 4, 3, 0, NULL, S_PIMP_STAND, 1, TICS(5,4,2) },
+    [S_PIMP_DIE] = { SPR_PIMP, 75, 20, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5) },
+    [S_SCID_STAND] = { SPR_SCID, 34, 1, -1, NULL, S_SCID_STAND, 1, NULL },
+    [S_SCID_MOVE] = { SPR_SCID, 22, 1, -1, NULL, S_SCID_MOVE, 2, NULL },
+    [S_SCID_DIE] = { SPR_SCID, 461, 55, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5) },
+    [S_HORN_STAND] = { SPR_HORN, 1, 1, -1, NULL, S_HORN_STAND, 1, NULL },
+    [S_HORN_DIE] = { SPR_HORN, 2, 24, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5) },
+    [S_CARA_STAND] = { SPR_CARR, 36, 1, -1, NULL, S_CARA_STAND, 1, NULL },
+    [S_CARA_MOVE] = { SPR_CARR, 100, 1, -1, NULL, S_CARA_MOVE, 2, NULL },
+#define CAR_DIE(id, first) [S_##id##_DIE] = { SPR_CARB, first, 21, 0, NULL, S_NULL, 4, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4) }
+    CAR_DIE(CARA, 16), CAR_DIE(CARB, 37), CAR_DIE(CARC, 58), CAR_DIE(CARD, 79),
+#undef CAR_DIE
+    // Council Wars BLOODA through G, including CARD's C before E.
+#define BLOOD(sheet, first, count) { SPR_##sheet, first, count, 4, NULL, S_NULL, DC_GROUP_EFFECT, NULL }
+    [S_SCID_BLOOD] = BLOOD(SCID,  66, 10),
+    [S_URUR_BLOOD] = BLOOD(URUR, 123,  4),
+    [S_VATO_BLOOD] = BLOOD(VATO,  92,  4), BLOOD(VATO, 116, 4), BLOOD(VATO, 120, 4), BLOOD(VATO, 124, 4), BLOOD(VATO, 128,  5),
+    [S_PIMP_BLOOD] = BLOOD(PIMP,   7, 10), BLOOD(PIMP,  17, 9), BLOOD(PIMP,  26, 8), BLOOD(PIMP,  34, 9), BLOOD(PIMP,  43, 11), BLOOD(PIMP,  54, 10), BLOOD(PIMP,  64, 11),
+    [S_SNAK_BLOOD] = BLOOD(SNAK, 149, 10), BLOOD(SNAK, 159, 9), BLOOD(SNAK, 168, 8), BLOOD(SNAK, 176, 9), BLOOD(SNAK, 185, 11), BLOOD(SNAK, 196, 10), BLOOD(SNAK, 206, 11),
+    [S_CARA_BLOOD] = BLOOD(CARB,   0,  4), BLOOD(CARB,   4, 4), BLOOD(CARB,   8, 4), BLOOD(CARB,  12, 4),
+    [S_CARB_BLOOD] = BLOOD(CARB, 100,  4), BLOOD(CARB, 104, 4), BLOOD(CARB, 108, 4), BLOOD(CARB, 112, 4),
+    [S_CARC_BLOOD] = BLOOD(CARB, 116,  4), BLOOD(CARB, 120, 4), BLOOD(CARB, 124, 4), BLOOD(CARB, 128, 4),
+    [S_CARD_BLOOD] = BLOOD(CARB, 132,  4), BLOOD(CARB, 136, 4), BLOOD(CARB, 144, 4), BLOOD(CARB, 140, 4),
+#undef BLOOD
 };
 
 const dc_building_sequence_t dc_building_sequences[MT_RSCHPOD - MT_EXCOPOD + 1][3] = {
@@ -574,6 +716,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .spawnstate = S_SARG_STND,
         .spawnhealth = 800,
         .seestate = S_SARG_RUN1,
+        .missilestate = S_SARG_ATK1,
         .deathstate = S_SARG_DIE1,
         .xdeathstate = S_SARG_DIE1,
         .speed = 9,
@@ -582,6 +725,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .mass = 100,
         .flags = MF_SELECTABLE|MF_MOBILE|MF_RENDERABLE,
     },
+    // mob_set_troop 0x4258a3 places flying actors at 600 in 8.8 cells
     { // MT_SCOUT
         .doomednum = 5,
         .spawnstate = S_SCGM_STND,
@@ -593,7 +737,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .radius = 16,
         .height = 32,
         .mass = 100,
-        .spawnz = 50 * FIXED_ONE / 32, /* Match the dropship's 50 px flight altitude. */
+        .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE,
         .flags = MF_SELECTABLE|MF_MOBILE|MF_RENDERABLE|MF_FLY,
     },
     { // MT_ORTU
@@ -606,7 +750,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .radius = 16,
         .height = 32,
         .mass = 100,
-        .spawnz = 50 * FIXED_ONE / 32, /* Match the dropship's 50 px flight altitude. */
+        .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE,
         .flags = MF_SELECTABLE|MF_MOBILE|MF_RENDERABLE|MF_ATTACK|MF_FLY,
     },
     { // MT_SLUG
@@ -667,7 +811,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .height = 32,
         .mass = 100,
         .flags = MF_RENDERABLE|MF_MOBILE|MF_FLY,
-        .spawnz = 50 * FIXED_ONE / 32, /* Requested 50 px altitude; DC cells are 32 px. */
+        .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE,
     },
     { // MT_BLOOD
         .spawnstate = S_NULL,
@@ -680,7 +824,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     { // MT_BEACON
         .spawnstate = S_BEAC_STAND1,
         .spawnhealth = 800,
-        .flags = MF_RENDERABLE|MF_NOBLOCKMAP,
+        .flags = MF_RENDERABLE,
     },
     { // MT_EXCOPOD
         .doomednum = 16,
@@ -776,7 +920,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     { // MT_COMMS_DISH
         .doomednum = 86,
         .spawnstate = S_DISH_STND1,
-        .spawnhealth = 1200,
+        .spawnhealth = 800,
         .flags = MF_SELECTABLE|MF_RENDERABLE,
     },
     { // MT_CITY_TOWER
@@ -818,7 +962,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .radius = 16,
         .height = 32,
         .mass = 100,
-        .spawnz = 50 * FIXED_ONE / 32, /* Match the dropship's 50 px flight altitude. */
+        .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE,
         .flags = MF_SELECTABLE|MF_MOBILE|MF_RENDERABLE|MF_FLY,
     },
     [MT_XENOWORT] = { .doomednum = 9, .spawnhealth = 800,
@@ -847,14 +991,19 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     [MT_ZISP] = { .doomednum = 50, .spawnhealth = 400,
         .spawnstate = S_ZISP_STND1, .seestate = S_ZISP_RUN1, .deathstate = S_ZISP_DIE1,
         .radius = 16, .height = 32, .mass = 100,
-        .spawnz = 50 * FIXED_ONE / 32,
+        .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE,
         .flags = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE | MF_FLY },
     [MT_PUS_BOMB] = { .spawnstate = S_PUS_BULLET1, .spawnhealth = 1,
         .deathstate = S_ARTILLERY_IMPACT, .damage = 250,
         .flags = MF_RENDERABLE | MF_MISSILE },
-    [MT_TOWER_ROCKET] = { .spawnstate = S_TURR_BULLET1, .spawnhealth = 1,
+    [MT_INFANTRY_ROUND] = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  100, .flags = MF_MISSILE },
+    [MT_MELEE_ROUND]    = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  100, .flags = MF_MISSILE },
+    [MT_SARGE_ROUND]    = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  200, .flags = MF_MISSILE },
+    [MT_GORREM_ROUND]   = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1, .damage =  200, .flags = MF_MISSILE, .deathstate = S_SPAK_IMPACT },
+    [MT_UA_ROUND]       = { .spawnstate = S_UA_BULLET,  .spawnhealth = 1, .damage = 2000, .flags = MF_MISSILE | MF_RENDERABLE },
+    [MT_TOWER_ROCKET] = { .spawnstate = S_TURR_BULLET1, .spawnhealth = 1, .deathstate = S_TOWER_IMPACT,
         .damage = 100, .radius = 4, .flags = MF_RENDERABLE | MF_MISSILE },
-    [MT_XENO_BOLT] = { .spawnstate = S_XENO_BULLET1, .spawnhealth = 1,
+    [MT_XENO_BOLT]    = { .spawnstate = S_XENO_BULLET1, .spawnhealth = 1, .deathstate = S_XENO_IMPACT,
         .damage = 100, .radius = 4, .flags = MF_RENDERABLE | MF_MISSILE },
     [MT_MINE_BLAST] = { .spawnstate = S_MINE_BULLET, .spawnhealth = 1,
         .deathstate = S_MINE_IMPACT, .damage = 1300, .flags = MF_MISSILE },
@@ -876,6 +1025,63 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .flags = MF_SELECTABLE | MF_RENDERABLE | MF_ATTACK | MF_LANDMINE },
     [MT_SCOUT_BOMB] = { .spawnstate = S_SCOUT_BOMB, .spawnhealth = 1,
         .deathstate = S_SCOUT_BOMB_IMPACT, .damage = 100, .flags = MF_MISSILE },
+    [MT_HUMAN_COMMANDER] = { .spawnstate = S_TRSC_STND, .seestate = S_TRSC_RUN1, .missilestate = S_TRSC_ATK1, .deathstate = S_TRSC_DIE1 },
+    [MT_GRAY_COMMANDER]  = { .spawnstate = S_GRAY_STND, .seestate = S_GRAY_RUN1, .missilestate = S_GRAY_ATK1, .deathstate = S_GRAY_DIE1 },
+    [MT_GRND]            = { .spawnstate = S_GRND_IDLE, .seestate = S_GRND_MOVE },
+    [MT_DROA]            = { .spawnstate = S_DROA_IDLE, .seestate = S_DROA_MOVE },
+    [MT_SALA]            = { .spawnstate = S_SALA_IDLE },
+    [MT_CRYO]            = { .spawnstate = S_CRYO_IDLE },
+    [MT_FUEL]            = { .spawnstate = S_FUEL_IDLE },
+    [MT_FUEL_500]        = { .spawnstate = S_FUEL_IDLE },
+    [MT_ENERGY_5000]     = { .spawnstate = S_FILL_IDLE },
+    [MT_ENERGY_10000]    = { .spawnstate = S_FILL_IDLE },
+    [MT_ONEF]            = { .spawnstate = S_ONEF_STAND },
+    [MT_TWOF]            = { .spawnstate = S_TWOF_STAND },
+    [MT_PCFO]            = { .spawnstate = S_PCFO_STAND },
+    [MT_SAUCER]          = { .spawnstate = S_SAUC_STAND, .seestate = S_SAUC_MOVE, .spawnz = 2 * DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE },
+    [MT_RSCHIV2]         = { .spawnstate = S_ALIEN_RSCHIVE_STND },
+    [MT_NODE2]           = { .spawnstate = S_RNAT_STAND, .missilestate = S_RNAT_FIRE, .deathstate = S_RNAT_DIE },
+    [MT_NODE3]           = { .spawnstate = S_ATRIL_STND1, .seestate = S_ATRIL_RUN1, .deathstate = S_ATRIL_DIE1 },
+    [MT_CARRY_ALL]       = { .spawnstate = S_ATRIL_STND1, .seestate = S_ATRIL_RUN1, .deathstate = S_ATRIL_DIE1 },
+    [MT_GRAY_CARRY_ALL]  = { .spawnstate = S_ATRIL_STND1, .seestate = S_ATRIL_RUN1, .deathstate = S_ATRIL_DIE1 },
+    [MT_ESCORT]          = { .spawnstate = S_ATRIL_STND1, .seestate = S_ATRIL_RUN1, .deathstate = S_ATRIL_DIE1 },
+    [MT_FUEL_DEPOT]      = { .spawnstate = S_FUEL_IDLE },
+    [MT_FETU]            = { .spawnstate = S_FETU_IDLE },
+    [MT_TORT]            = { .spawnstate = S_TORT_IDLE },
+    [MT_FILL]            = { .spawnstate = S_FILL_IDLE },
+    [MT_BEEK]            = { .spawnstate = S_BEEK_IDLE },
+    [MT_WATC]            = { .spawnstate = S_WATC_IDLE },
+    [MT_CAM]             = { .spawnstate = S_CAM_IDLE },
+#define AIR(id) [MT_##id] = { .spawnstate = S_##id##_IDLE, .seestate = S_##id##_MOVE, .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE }
+    AIR(AIRD), AIR(SHRI),
+#define RELIC(id, death, fire) [MT_##id] = { .spawnstate = S_##id##_IDLE, .seestate = S_##id##_MOVE, .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE, .deathstate = death, .missilestate = fire }
+    RELIC(LENS, S_LENS_BURST, S_NULL),
+    RELIC(MAKT, S_MAKT_DIE,   S_NULL),
+    RELIC(LUNA, S_LUNA_DIE,   S_NULL),
+    RELIC(HYYK, S_HYYK_DIE,   S_NULL),
+    RELIC(TEKT, S_TEKT_DIE,   S_NULL),
+    RELIC(TOXX, S_TOXX_DIE,   S_TOXX_FIRE),
+    RELIC(PORT, S_PORT_DIE,   S_PORT_FIRE),
+#undef RELIC
+#undef AIR
+    [MT_RESEARCH_SITE] = { .spawnstate = S_RESEARCH_SITE },
+    [MT_NAPALM]        = { .spawnstate = S_NAPALM },
+    [MT_DISEASE]       = { .spawnstate = S_DISEASE },
+#define WILD(id, height) [MT_##id] = {.spawnstate = S_##id##_STAND, .seestate = S_##id##_MOVE, .missilestate = S_##id##_FIRE, .deathstate = S_##id##_DIE, .spawnz = height}
+    WILD(SALY, 0), WILD(AVII, DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE), WILD(RNAT, 0),
+    WILD(SPID, 0), WILD(GRUB, 0),                   WILD(SNAK, 0),
+#undef WILD
+    [MT_PIMPTOWR] = {.spawnstate = S_PIMPTOWR_STAND, .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE},
+    [MT_CARB]     = {.spawnstate = S_CARB_STAND, .seestate = S_CARB_MOVE, .deathstate = S_CARB_DIE},
+    [MT_CARC]     = {.spawnstate = S_CARC_STAND, .seestate = S_CARC_MOVE, .deathstate = S_CARC_DIE},
+    [MT_CARD]     = {.spawnstate = S_CARD_STAND, .seestate = S_CARD_MOVE, .deathstate = S_CARD_DIE},
+    [MT_VATO] = { .spawnstate = S_VATO_STAND, .seestate = S_VATO_MOVE, .deathstate = S_VATO_DIE, .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE },
+    [MT_URUR] = { .spawnstate = S_URUR_STAND, .seestate = S_URUR_MOVE, .deathstate = S_URUR_DIE, .spawnz = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE },
+    [MT_PIMP] = { .spawnstate = S_PIMP_STAND, .deathstate = S_PIMP_DIE },
+    [MT_SCID] = { .spawnstate = S_SCID_STAND, .seestate = S_SCID_MOVE, .deathstate = S_SCID_DIE },
+    [MT_HORN] = { .spawnstate = S_HORN_STAND, .deathstate = S_HORN_DIE },
+    [MT_CARA] = { .spawnstate = S_CARA_STAND, .seestate = S_CARA_MOVE, .deathstate = S_CARA_DIE },
+    [MT_TRANSMITTER] = { .spawnstate = S_SCID_STAND },
 };
 
 extern const uint32_t dc_random_table[256];
@@ -883,13 +1089,17 @@ const gameinfo_t game_info = {
     sprnames,
     NUMSPRITES,
     states,
-    NUMSTATES,
+    NUM_DC_STATES,
     mobjinfo,
     NUMMOBJTYPES,
     S_NULL,
     RTS_STATE_COORDS_FIN_TOP_LEFT,
     { .style = SELECTION_STYLE_SPRITE, .image = "INTRFACE/CLIENT.SPR" },
     .draw_overlays = DC_DrawUnitOverlays,
+    .missile_hit   = DC_MissileHit,
+    .missile_steps = DC_MISSILE_STEPS,
+    .is_effect     = DC_IsEffect,
+    .can_look      = DC_CanLook,
     .shadow_detail_min = 2, /* DC.EXE 0x432ac0 -> 0x45c7e3/0x45cc34 */
     .blend_detail_min = 1,  /* DC.EXE 0x432ac0 -> 0x45d0c0 */
     .random_table = dc_random_table,

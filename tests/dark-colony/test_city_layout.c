@@ -41,6 +41,10 @@ static void check_city(const char *path, fvec2_t anchor, unsigned expected_teams
             if (actor->type_id != types[slot]) continue;
             counts[slot]++;
             assert(actor->core.state_id == poses[slot]);
+            assert(actor->ability_charge == 0);
+            if (slot == DC_CITY_TOWER && !DC_LevelSkirmish(&level)) {
+                assert(actor->hp == 1 && actor->max_hp == 1);
+            }
             fvec2_t expected = fvec2_add(anchor, (fvec2_t){offsets[slot].x / 32.0f,
                                                            offsets[slot].y / 32.0f});
             assert(fvec2_near(fixed3_xy_to_fvec2(actor->core.position), expected, 0.0001f));

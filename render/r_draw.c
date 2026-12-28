@@ -1,6 +1,13 @@
 #include "engine.h"
+#include "i_platform.h"
 #define _DEFAULT_SOURCE
 #include "info.h"
+#ifdef RTS_MODULE_DARK_COLONY
+#include "dc_local.h"
+#endif
+#ifdef RTS_MODULE_WARCRAFT_2
+#include "w2_local.h"
+#endif
 
 static irect_t sprite_visible_bounds(const spritesheet_t *sprite, int frame);
 static irect_t sprite_frame_rect(const spritesheet_t *sprite, int frame);
@@ -16,10 +23,12 @@ static int app_cell_h(const app_t *app) {
 static void window_pixels(const app_t *app, int *w, int *h) {
     *w = app && app->win.w > 0 ? app->win.w : SCREENWIDTH;
     *h = app && app->win.h > 0 ? app->win.h : SCREENHEIGHT;
+#ifndef RTS_EMBEDDED
     if (!app || !app->window) return;
     int ww = 0, wh = 0;
     SDL_GetWindowSize(app->window, &ww, &wh);
     if (ww > 0 && wh > 0) { *w = ww; *h = wh; }
+#endif
 }
 
 static int app_tile_w(const app_t *app, const tileset_t *tileset) {
@@ -109,7 +118,7 @@ static void screen_to_map_grid_point(const app_t *app, const level_t *map, int s
 }
 
 void R_RefreshViewport(app_t *app) {
-#ifdef RTS_NATIVE_WORLD
+#if defined(RTS_NATIVE_WORLD) && !defined(RTS_EMBEDDED)
     if (!app || !app->window) return;
     isize2_t size;
     SDL_GetWindowSize(app->window, &size.w, &size.h);
@@ -213,7 +222,8 @@ static const uint8_t *terrain_light(const level_t *map, const tileset_t *tileset
 
 void R_DrawLevel(app_t *app, const level_t *map, const tileset_t *tileset) {
     R_SetLevelPalette(tileset);
-    const uint8_t *light = terrain_light(map, tileset);
+    bool           shade = tileset->fog_rows && map->sight.cells && (!app->cinematic_view || app->cinematic_fog);
+    const uint8_t *light = shade ? NULL : terrain_light(map, tileset);
     int cell_w = app_cell_w(app);
     int cell_h = app_cell_h(app);
     int tile_w = app_tile_w(app, tileset);
@@ -850,7 +860,8 @@ static int unit_frame_for_view(const spritesheet_t *sprite, const mobj_t *unit,
     (void)ticks;
     bool has_state_frames = game_info && game_info->states && game_info->state_count > 0;
     int logical_frame = has_state_frames ? unit->core.frame : 0;
-    int lump = sprite_lump_for_frame(sprite, logical_frame, unit->core.angle, flip);
+    angle_t angle = game_info && game_info->draw_angle ? game_info->draw_angle(unit) : unit->core.angle;
+    int     lump  = sprite_lump_for_frame(sprite, logical_frame, angle, flip);
     return lump >= 0 ? lump : 0;
 }
 
@@ -864,7 +875,8 @@ static bool unit_screen_rect_for_view(const app_t *app, const level_t *map, cons
                                       const spritesheet_t **sprite_out) {
     if (!app || !unit) return false;
     float sx = 0.0f, sy = 0.0f;
-    R_MapPositionToScreen(app, map, unit->core.position, &sx, &sy);
+    fixed3_t position = game_info && game_info->draw_position ? game_info->draw_position(unit) : unit->core.position;
+    R_MapPositionToScreen(app, map, position, &sx, &sy);
     const spritesheet_t *sprite = unit_sprite_sheet_for_view(unit, fallback_sprite, cache, game_info);
     if (!sprite || !sprite->lumps || sprite->numlumps <= 0) {
         float radius = unit_pick_radius_px(app, unit);
@@ -916,27 +928,60 @@ static bool unit_screen_rect_for_view(const app_t *app, const level_t *map, cons
     return true;
 }
 
-int R_PickUnit(const app_t *app, const level_t *map, mobj_t *const *units, int unit_count,
-                        const spritesheet_t *fallback_sprite, const spritecache_t *cache,
-                        const gameinfo_t *game_info, int x, int y, int owner_filter) {
-    int best = -1;
+int R_PickUnit(const app_t *app, const level_t *map, mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite, const spritecache_t *cache, const gameinfo_t *game_info, int x, int y, int owner_filter) {
+    int   best       = -1;
     float best_score = 1000000000.0f;
+#ifdef RTS_MODULE_WARCRAFT_2
+    int   best_plane = -1;
+#endif
     for (int i = unit_count - 1; i >= 0; --i) {
         const mobj_t *unit = units[i];
-        if (!P_VisibleToPlayer(unit) || unit->hp <= 0 ||
-            (unit->traits & MF_SELECTABLE) == 0) continue;
-        if (owner_filter >= 0 && unit->owner != owner_filter) continue;
-        irect_t visible;
-        float sx = 0.0f, sy = 0.0f;
+        if (!P_VisibleToPlayer(unit) || unit->hp <= 0 || !(unit->traits & MF_SELECTABLE) || (owner_filter >= 0 && unit->owner != owner_filter)) {
+            continue;
+        }
+        irect_t visible = {0};
+        float   sx      = 0.0f;
+        float   sy      = 0.0f;
+#ifdef RTS_MODULE_WARCRAFT_2
+        irect_t              dst    = {0};
+        int                  frame  = 0;
+        bool                 flip   = false;
+        const spritesheet_t *sprite = NULL;
+        unit_screen_rect_for_view(app, map, unit, fallback_sprite, cache, game_info, app->ticks_ms, &dst, &visible, &sx, &sy, &frame, &flip, &sprite);
+#else
         unit_screen_rect_for_view(app, map, unit, fallback_sprite, cache, game_info, app->ticks_ms,
                                   NULL, &visible, &sx, &sy, NULL, NULL, NULL);
-        if (!irect_contains(visible, (ivec2_t){ x, y })) continue;
-        float dx = (float)x - sx;
-        float dy = (float)y - sy;
+#endif
+        if (!irect_contains(visible, (ivec2_t){x, y})) {
+            continue;
+        }
+        float dx    = (float)x - sx;
+        float dy    = (float)y - sy;
         float score = dx * dx + dy * dy;
-        if (score >= best_score) continue;
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* prefer the visible aircraft. A transparent corner still lets
+         * the player click an exposed mine or worker underneath it. */
+        int plane = 1;
+        if (unit->traits & MF_FLY) {
+            plane = 2;
+            if (sprite && sprite->lumps && frame >= 0 && frame < sprite->numlumps && sprite->lumps[frame].indices && irect_contains(dst, (ivec2_t){x, y})) {
+                int column = flip ? dst.w - 1 - (x - dst.x) : x - dst.x;
+                if (!sprite->lumps[frame].indices[(size_t)(y - dst.y) * dst.w + column]) {
+                    plane = 0;
+                }
+            }
+        }
+        if (plane < best_plane || (plane == best_plane && score >= best_score)) {
+            continue;
+        }
+        best_plane = plane;
+#else
+        if (score >= best_score) {
+            continue;
+        }
+#endif
         best_score = score;
-        best = i;
+        best       = i;
     }
     return best;
 }
@@ -1033,7 +1078,13 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
             ground_dst.y += (int)lroundf(fixed_to_float(u->core.position.z) * app_cell_h(app));
             R_RenderSpriteShadow(app, source, part->lump, ground_dst, part_flags);
         }
-        if (source->shadowmap && part->layer == 2) continue;
+        if (source->shadowmap && part->layer == 2) {
+            continue;
+        }
+        // FIN mirrored spans start at x + width and include that pixel
+        if (game_info && game_info->state_coord_mode == RTS_STATE_COORDS_FIN_TOP_LEFT && (part_flags & RTS_FRAME_FLIP_X)) {
+            ++part_dst.x;
+        }
         if (R_RenderIndexedBlend(app, source, part->lump, part_dst,
                                  part_flags, part->layer)) continue;
         /* DC.EXE queues object team color separately from FIN remap,
@@ -1041,6 +1092,9 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
         int translation = game_info && game_info->mobj_palette ? game_info->mobj_palette(u) :
             level.player_teams && u->team < 8 ? level.player_colors[u->team] : u->team;
         uint32_t part_flip = (part_flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
+        if (part->layer == 3 && game_info && game_info->ground_lights && (!app->cinematic_view || app->cinematic_fog)) {
+            continue;
+        }
         if (part->layer == 3) {
             const uint8_t *team = R_PaletteMap(source, translation);
             const uint8_t *table = additive_table(source, team, part->intensity);
@@ -1050,7 +1104,12 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
                                    table, part_flip);
             continue;
         }
-        R_DrawSprite(source, part->lump, translation, NULL, &part_dst, part_flip, part->intensity);
+        const uint8_t *colors = game_info && game_info->sprite_colors ? game_info->sprite_colors(translation) : NULL;
+        if (colors) {
+            V_DrawSpriteCell((ivec2_t){part_dst.x, part_dst.y}, source, part->lump, colors, part_flip);
+        } else {
+            R_DrawSprite(source, part->lump, translation, NULL, &part_dst, part_flip, part->intensity);
+        }
     }
 }
 
@@ -1129,23 +1188,40 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
         irect_t shadow_dst = { dst.x, dst.y, shadow_rect.w, shadow_rect.h };
         R_DrawSprite(shadow, shadow_frame, -1, NULL, &shadow_dst, 0, 16);
     }
-    int logical_frame = game_info && game_info->states && game_info->state_count > 0 ?
-        u->core.frame : 0;
-    int rotation = sprite_rotation_for_frame(sprite, logical_frame, u->core.angle);
-    const spriteframe_t *spriteframe = rotation >= 0 ?
-        &sprite->spritedef.spriteframes[logical_frame] : NULL;
-    const spritelayer_t *parts = spriteframe ?
-        spriteframe->directions[rotation].layers : NULL;
+    int                  logical_frame = game_info && game_info->states && game_info->state_count > 0 ? u->core.frame : 0;
+    angle_t              angle         = game_info && game_info->draw_angle ? game_info->draw_angle(u) : u->core.angle;
+    int                  rotation      = sprite_rotation_for_frame(sprite, logical_frame, angle);
+    const spriteframe_t *spriteframe   = rotation >= 0 ? &sprite->spritedef.spriteframes[logical_frame] : NULL;
+    const spritelayer_t *parts         = spriteframe ? spriteframe->directions[rotation].layers : NULL;
+    ivec2_t              ground        = {(int)floorf(sx + 0.5f) + u->core.render_offset.x, (int)floorf(sy + 0.5f) + L_ScreenDY(u->core.render_offset.y)};
+#ifdef RTS_MODULE_DARK_COLONY
+    int                  sheet, row;
+    int                  order = DC_OverlayFrame(u, &sheet, &row);
+    const spritesheet_t *fx    = order != DC_OVERLAY_NONE ? R_StateSprite(cache, game_info, sheet, NULL) : NULL;
+    const spritelayer_t *extra = NULL;
+    if (fx && row < fx->spritedef.numframes - fx->numlumps) {
+        const spriteframe_t *overlay = &fx->spritedef.spriteframes[fx->numlumps + row];
+        if (overlay->directions) {
+            extra = overlay->directions[0].layers;
+        }
+    }
+    if (extra && order == DC_OVERLAY_REAR) {
+        draw_sprite_layers(app, u, fx, extra, ground, cache, game_info);
+    }
+#endif
     if (parts) {
-        ivec2_t ground = {(int)floorf(sx + 0.5f) + u->core.render_offset.x,
-                          (int)floorf(sy + 0.5f) + L_ScreenDY(u->core.render_offset.y)};
         draw_sprite_layers(app, u, sprite, parts, layer_origin(game_info, dst, ground), cache, game_info);
     } else {
         uint32_t flip = (render_flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
-        if (!R_RenderIndexedBlend(app, sprite, frame, dst, render_flags, 0))
-            R_DrawSprite(sprite, frame, mobj_remap(u, game_info), NULL, &dst,
-                         flip, u->core.render_intensity);
+        if (!R_RenderIndexedBlend(app, sprite, frame, dst, render_flags, 0)) {
+            R_DrawSprite(sprite, frame, mobj_remap(u, game_info), NULL, &dst, flip, u->core.render_intensity);
+        }
     }
+#ifdef RTS_MODULE_DARK_COLONY
+    if (extra && order == DC_OVERLAY_FRONT) {
+        draw_sprite_layers(app, u, fx, extra, ground, cache, game_info);
+    }
+#endif
     /* Only the unit's own living pictures, its spawn state's sheet, carry
      * the turret. */
     if (u->info && u->info->turret.sprite_name && u->hp > 0 && game_info && game_info->states &&
@@ -1181,10 +1257,25 @@ static bool world_actor_visible(const app_t *app, const mobj_t *unit) {
         : P_VisibleToPlayer(unit);
 }
 
-static void render_unit_sprite(app_t *app, const level_t *map,
-                               const mobj_t *unit, const spritesheet_t *fallback,
-                               const spritecache_t *cache, const gameinfo_t *info, uint32_t ticks) {
-    if (world_actor_visible(app, unit)) draw_unit_sprite(app, map, unit, fallback, cache, info, ticks);
+static void draw_unit_overlay(app_t *app, const level_t *map, const mobj_t *unit, const spritecache_t *cache, const gameinfo_t *info, unitoverlaydrawf_t draw) {
+    unitoverlaycontext_t ctx = {.app = app, .unit = unit, .cache = cache, .game_info = info};
+    fixed3_t position = info && info->draw_position ? info->draw_position(unit) : unit->core.position;
+    R_MapPositionToScreen(app, map, position, &ctx.anchor.x, &ctx.anchor.y);
+    unit_screen_rect_for_view(app, map, unit, NULL, cache, info, 0, NULL, &ctx.bounds, NULL, NULL, NULL, NULL, NULL);
+    draw(&ctx);
+}
+
+static void render_unit_sprite(app_t *app, const level_t *map, const mobj_t *unit, const spritesheet_t *fallback, const spritecache_t *cache, const gameinfo_t *info, uint32_t ticks) {
+    if (!world_actor_visible(app, unit)) {
+        return;
+    }
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* keep the selection frame behind the aircraft and above the ground */
+    if (!app->cinematic_view && info && info->draw_underlays && (unit->traits & MF_FLY) && (unit->traits & MF_RENDERABLE) && P_MobjIsSelected(unit)) {
+        draw_unit_overlay(app, map, unit, cache, info, info->draw_underlays);
+    }
+#endif
+    draw_unit_sprite(app, map, unit, fallback, cache, info, ticks);
 }
 
 void R_DrawBuildingPreview(app_t *app, uint16_t type, ivec2_t cell, int team,
@@ -1215,7 +1306,9 @@ static void draw_sight_memory(app_t *app, const level_t *map, const spritecache_
         const mobjtype_t *info = P_ActorType(m->type_id);
         if (!info) continue;
         ivec2_t cell = {m->core.position.x >> FIXED_FRAC_BITS, m->core.position.y >> FIXED_FRAC_BITS};
-        if (!L_Contains(map, cell.x, cell.y) || P_SightBrightness(map, cell) >= 16) continue;
+        if (!L_Contains(map, cell.x, cell.y) || ((!game_info || !game_info->recall_sight) && P_SightBrightness(map, cell) >= 16)) {
+            continue;
+        }
         mobj_t image = {.type_id = m->type_id, .info = info, .traits = MF_RENDERABLE, .team = m->team,
                         .owner = m->owner, .hp = 1, .max_hp = 1, .core = m->core};
         image.attack.aim = m->aim;
@@ -1230,25 +1323,39 @@ static void render_unit_overlays(app_t *app, const level_t *map, mobj_t *const *
     for (int i = 0; i < unit_count; ++i) {
         const mobj_t *unit = units[i];
         if (!world_actor_visible(app, unit) || !(unit->traits & MF_RENDERABLE)) continue;
-        unitoverlaycontext_t ctx = {
-            .app = app, .unit = unit, .cache = cache,
-            .game_info = game_info,
-        };
-        R_MapPositionToScreen(app, map, unit->core.position, &ctx.anchor.x, &ctx.anchor.y);
-        unit_screen_rect_for_view(app, map, unit, NULL, cache, game_info, 0,
-                                  NULL, &ctx.bounds, NULL, NULL, NULL, NULL, NULL);
-        draw(&ctx);
+#ifdef RTS_MODULE_WARCRAFT_2
+        if (draw == game_info->draw_underlays && (unit->traits & MF_FLY)) {
+            continue;
+        }
+#endif
+        draw_unit_overlay(app, map, unit, cache, game_info, draw);
     }
 }
 
-void R_DrawThings(app_t *app, mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
-                  const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
+/* direct drawing and the low-memory path use the same ground and air
+ * passes without allocating or rearranging the simulation's actor list */
+static void draw_unit_list(app_t *app, const level_t *map, mobj_t *const *units, int count, const spritesheet_t *fallback, const spritecache_t *cache, const gameinfo_t *info, uint32_t ticks) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    for (int plane = 0; plane < 2; ++plane) {
+        for (int i = 0; i < count; ++i) {
+            if (units[i] && ((units[i]->traits & MF_FLY) != 0) == plane) {
+                render_unit_sprite(app, map, units[i], fallback, cache, info, ticks);
+            }
+        }
+    }
+#else
+    for (int i = 0; i < count; ++i) {
+        render_unit_sprite(app, map, units[i], fallback, cache, info, ticks);
+    }
+#endif
+}
+
+void        R_DrawThings(app_t *app, mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite, const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
     render_unit_overlays(app, &level, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_shadow : NULL);
     render_unit_overlays(app, &level, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_underlays : NULL);
-    for (int i = 0; i < unit_count; ++i)
-        render_unit_sprite(app, &level, units[i], fallback_sprite, cache, game_info, ticks);
+    draw_unit_list(app, &level, units, unit_count, fallback_sprite, cache, game_info, ticks);
     render_unit_overlays(app, &level, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_overlays : NULL);
 }
@@ -1303,10 +1410,19 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
                           mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
                           const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
     if (!app || !map) return;
+    if (tileset && tileset->fog_rows && map->sight.cells && (!app->cinematic_view || app->cinematic_fog)) {
+        const uint8_t *lights = game_info && game_info->ground_lights ? game_info->ground_lights(app, map, units, unit_count, cache) : NULL;
+        R_ShadeTerrain(app, map, tileset, lights);
+    }
     render_unit_overlays(app, map, units, unit_count, cache, game_info,
                          game_info ? game_info->draw_shadow : NULL);
     unitoverlaydrawf_t overlays = game_info ?
         (app->cinematic_view ? game_info->draw_world_overlays : game_info->draw_overlays) : NULL;
+#ifdef RTS_MODULE_DARK_COLONY
+    if (!app->cinematic_view) {
+        DC_PointAt(app, units, unit_count, cache);
+    }
+#endif
     if (!app->cinematic_view)
         render_unit_overlays(app, map, units, unit_count, cache, game_info,
                              game_info ? game_info->draw_underlays : NULL);
@@ -1329,9 +1445,7 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
     drawcommand_t *commands = malloc((size_t)total * sizeof(*commands));
     if (!commands) {
         R_DrawDecorations(app, map, cache);
-        for (int i = 0; i < unit_count; ++i) {
-            render_unit_sprite(app, map, units[i], fallback_sprite, cache, game_info, ticks);
-        }
+        draw_unit_list(app, map, units, unit_count, fallback_sprite, cache, game_info, ticks);
         render_unit_overlays(app, map, units, unit_count, cache, game_info, overlays);
         return;
     }
@@ -1382,10 +1496,18 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
     for (int i = 0; i < unit_count; ++i) {
         if (!world_actor_visible(app, units[i])) continue;
         fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
+        fixed_t height   = units[i]->core.position.z;
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* flight is a movement class in Warcraft II. Only the sort key
+         * needs elevation, since changing position.z also shifts the art. */
+        if ((units[i]->traits & MF_FLY) && height == 0) {
+            height = FIXED_ONE;
+        }
+#endif
         commands[count++] = (drawcommand_t){
             .kind = DRAW_COMMAND_UNIT,
             .layer = RENDER_LAYER_UNIT,
-            .sort_z = units[i]->core.position.z,
+            .sort_z = height,
             .sort_y = L_ScreenYF(map, position.y),
             .stable_index = i,
             .ref.unit = units[i],
@@ -1494,6 +1616,11 @@ static void order_selected_at(app_t *app, const level_t *map,
     screen_to_map_grid_point(app, map, mouse.x, mouse.y, &goal.x, &goal.y);
     int target = R_PickUnit(app, map, units, unit_count, fallback_sprite, cache,
                               game_info, mouse.x, mouse.y, -1);
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* each selected worker, fighter or transport resolves the same click
+     * independently on the simulation tic */
+    G_SelectedTiccmd(TC_ORDER, units, unit_count, fixed2_from_fvec2(goal), target >= 0 ? units[target]->id : 0);
+#else
     bool attack = target >= 0 && units[target]->owner != consoleplayer && units[target]->hp > 0;
     ticorder_t order = TC_ORDER;
     if (attack) {
@@ -1521,12 +1648,24 @@ static void order_selected_at(app_t *app, const level_t *map,
     /* An own target goes along too: StarCraft infantry board a Bunker. */
     G_SelectedTiccmd(attack ? TC_ATTACK : order, units, unit_count, fixed2_from_fvec2(goal),
                      attack || (target >= 0 && units[target]->owner == consoleplayer) ? units[target]->id : 0);
+#endif
 }
 
 void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_count,
                   const spritesheet_t *fallback_sprite, const spritecache_t *cache,
                   const gameinfo_t *game_info, const SDL_Event *e) {
+#ifdef RTS_MODULE_WARCRAFT_2
+    unsigned event = e->type;
+    /* finish a pending selection first when the mouse buttons overlap */
+    bool classic = W2_ClassicMouse();
+    bool order   = !classic && event == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT && app->dragging_select;
+    if (order) {
+        event = SDL_MOUSEBUTTONUP;
+    }
+    switch (event) {
+#else
     switch (e->type) {
+#endif
         case SDL_QUIT:
             app->running = false;
             break;
@@ -1536,6 +1675,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             }
             break;
         case SDL_KEYDOWN:
+#ifdef RTS_MODULE_WARCRAFT_2
+            if (!e->key.repeat && w2_control_key(app, units, unit_count, &e->key)) {
+                break;
+            }
+#endif
             if (!e->key.repeat && e->key.keysym.sym >= SDLK_0 && e->key.keysym.sym <= SDLK_9 &&
                 !(e->key.keysym.mod & (KMOD_ALT | KMOD_GUI))) {
                 control_group(app, units, unit_count, e->key.keysym.sym - SDLK_0,
@@ -1549,11 +1693,15 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             if (e->key.keysym.sym == SDLK_g) app->show_grid = !app->show_grid;
             if (e->key.keysym.sym == SDLK_b) app->show_blocked = !app->show_blocked;
             if (e->key.keysym.sym == SDLK_a && (e->key.keysym.mod & KMOD_CTRL)) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                w2_select_all(units, unit_count);
+#else
                 for (int i = 0; i < unit_count; ++i) {
                     P_MobjSetSelected(units[i], P_VisibleToPlayer(units[i]) &&
                         units[i]->owner == consoleplayer && (units[i]->traits & MF_SELECTABLE) != 0 &&
                         units[i]->hp > 0);
                 }
+#endif
                 S_Bark(units, unit_count, SE_SELECT, true);
             }
             break;
@@ -1562,6 +1710,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             if (app->panning) {
                 float dx = 0.0f, dy = 0.0f;
                 R_WindowToRenderDelta(app, e->motion.xrel, e->motion.yrel, &dx, &dy);
+#ifdef RTS_MODULE_WARCRAFT_2
+                float scale = W2_ScrollSpeed(true);
+                dx *= scale;
+                dy *= scale;
+#endif
                 app->cam.x += dx;
                 app->cam.y += dy;
             }
@@ -1578,7 +1731,14 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                 app->dragging_select = true;
                 app->selection_rect = (irect_t){ app->mouse_down.x, app->mouse_down.y, 0, 0 };
             } else if (e->button.button == SDL_BUTTON_RIGHT) {
+#ifdef RTS_MODULE_DARK_COLONY
+                DC_Inspect(NULL);
+#endif
+#ifdef RTS_MODULE_WARCRAFT_2
+                if (!classic) {
+#else
                 if (R_Policy()->input == INPUT_RIGHT_CLICK_ORDERS) {
+#endif
                     ivec2_t mouse;
                     R_WindowToRenderPt(app, e->button.x, e->button.y, &mouse.x, &mouse.y);
                     order_selected_at(app, map, units, unit_count, fallback_sprite, cache,
@@ -1594,16 +1754,32 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
             }
             break;
         case SDL_MOUSEBUTTONUP:
+#ifdef RTS_MODULE_WARCRAFT_2
+            if ((order || e->button.button == SDL_BUTTON_LEFT) && app->dragging_select) {
+                int     bx   = app->mouse_down.x;
+                int     by   = app->mouse_down.y;
+                irect_t rect = app->selection_rect;
+                if (!order) {
+                    R_WindowToRenderPt(app, e->button.x, e->button.y, &bx, &by);
+                    rect = irect_from_points(app->mouse_down, (ivec2_t){bx, by});
+                }
+#else
             if (e->button.button == SDL_BUTTON_LEFT && app->dragging_select) {
                 int bx = 0, by = 0;
                 R_WindowToRenderPt(app, e->button.x, e->button.y, &bx, &by);
                 irect_t rect = irect_from_points(app->mouse_down, (ivec2_t){ bx, by });
+#endif
                 bool box = rect.w >= 10 && rect.h >= 10;
-                bool additive = (SDL_GetModState() & KMOD_SHIFT) != 0;
+                bool additive = (I_GetModState() & KMOD_SHIFT) != 0;
                 app->dragging_select = false;
                 app->selection_rect = (irect_t){0};
                 int picked = box ? -1 : R_PickUnit(app, map, units, unit_count,
                     fallback_sprite, cache, game_info, bx, by, consoleplayer);
+#ifdef RTS_MODULE_DARK_COLONY
+                // inspection must not replace the attackers or consume their order
+                int inspect = !box && !additive && picked < 0 ? R_PickUnit(app, map, units, unit_count, fallback_sprite, cache, game_info, bx, by, -1) : -1;
+                DC_Inspect(inspect >= 0 ? units[inspect] : NULL);
+#endif
                 if (!box && !additive && picked < 0 && R_Policy()->select == SELECT_ANY) {
                     bool own = false;
                     for (int i = 0; i < unit_count; ++i)
@@ -1618,7 +1794,11 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
 #ifndef RTS_ORDER_MODIFIERS
                     !additive &&
 #endif
+#ifdef RTS_MODULE_WARCRAFT_2
+                    classic) {
+#else
                     !(R_Policy()->input == INPUT_RIGHT_CLICK_ORDERS)) {
+#endif
                     for (int i = 0; i < unit_count; ++i) {
                         if (P_MobjIsSelected(units[i]) && units[i]->owner == consoleplayer && units[i]->hp > 0) {
                             order_selected_at(app, map, units, unit_count, fallback_sprite,
@@ -1627,11 +1807,21 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                         }
                     }
                 }
+#ifdef RTS_MODULE_WARCRAFT_2
+                bool by_type = picked >= 0 && units[picked]->owner == consoleplayer && ((I_GetModState() & KMOD_CTRL) || e->button.clicks >= 2);
+                if (additive && picked >= 0 && !by_type) {
+                    additive = w2_additive_click(units, unit_count, units[picked]);
+                }
+#endif
                 if (!additive) {
-                    for (int i = 0; i < unit_count; ++i)
+                    for (int i = 0; i < unit_count; ++i) {
                         P_MobjSetSelected(units[i], false);
+                    }
                 }
                 if (box) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                    const mobj_t *base = additive ? w2_selection_base(units, unit_count) : NULL;
+#endif
                     for (int i = 0; i < unit_count; ++i) {
                         if (!P_VisibleToPlayer(units[i])) continue;
                         if (units[i]->hp <= 0) continue;
@@ -1648,12 +1838,31 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
                             P_MobjSetSelected(units[i], true);
                         }
                     }
+#ifdef RTS_MODULE_WARCRAFT_2
+                    w2_filter_selection(units, unit_count, base);
+#endif
                 } else {
                     if (picked >= 0) {
+#ifdef RTS_MODULE_WARCRAFT_2
+                        mobj_t *unit = units[picked];
+                        if (by_type) {
+                            w2_select_type(app, units, unit_count, unit, additive);
+                        } else {
+                            P_MobjSetSelected(unit, !additive || !P_MobjIsSelected(unit));
+                        }
+#else
                         P_MobjSetSelected(units[picked], true);
+#endif
                     }
                 }
                 S_Bark(units, unit_count, SE_SELECT, true);
+#ifdef RTS_MODULE_WARCRAFT_2
+                if (order) {
+                    ivec2_t mouse;
+                    R_WindowToRenderPt(app, e->button.x, e->button.y, &mouse.x, &mouse.y);
+                    order_selected_at(app, map, units, unit_count, fallback_sprite, cache, game_info, mouse);
+                }
+#endif
             } else if (e->button.button == SDL_BUTTON_MIDDLE) {
                 app->panning = false;
             }
@@ -1668,12 +1877,29 @@ void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_
 }
 
 void G_CameraMove(app_t *app, float dt) {
-    const Uint8 *keys = SDL_GetKeyboardState(NULL);
+    const Uint8 *keys = I_GetKeyboardState(NULL);
+#ifdef RTS_MODULE_WARCRAFT_2
+    w2_camera_move(app, dt, keys);
+#else
     float speed = 600.0f * dt;
-    if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) app->cam.x += speed;
-    if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) app->cam.x -= speed;
-    if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) app->cam.y += speed;
-    if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) app->cam.y -= speed;
+#ifdef RTS_MODULE_DARK_COLONY
+    const bool letters = !(I_GetModState() & (KMOD_SHIFT | KMOD_CTRL | KMOD_ALT | KMOD_GUI));
+#else
+    const bool letters = true;
+#endif
+    if (keys[SDL_SCANCODE_LEFT] || (letters && keys[SDL_SCANCODE_A])) {
+        app->cam.x += speed;
+    }
+    if (keys[SDL_SCANCODE_RIGHT] || (letters && keys[SDL_SCANCODE_D])) {
+        app->cam.x -= speed;
+    }
+    if (keys[SDL_SCANCODE_UP] || (letters && keys[SDL_SCANCODE_W])) {
+        app->cam.y += speed;
+    }
+    if (keys[SDL_SCANCODE_DOWN] || (letters && keys[SDL_SCANCODE_S])) {
+        app->cam.y -= speed;
+    }
+#endif
 }
 
 void R_ClampCamera(app_t *app, const level_t *map, int viewport_w, int viewport_h) {

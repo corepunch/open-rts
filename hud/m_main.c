@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "i_platform.h"
 
 /* The front end is the game's screens and the engine's loop over them: the
  * game builds the screen Escape opens; the engine routes input to whichever
@@ -25,7 +26,7 @@ void M_ClearMenus(void) {
         currentmenu->dropdown = NULL;
         currentmenu->held = currentmenu->keyheld = NULL;
     }
-    SDL_StopTextInput();
+    I_StopTextInput();
 }
 
 bool M_Init(app_t *app, const char *root) {

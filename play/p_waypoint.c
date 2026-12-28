@@ -16,13 +16,23 @@ void P_TickWaypoints(mobj_t *actor) {
         P_ClearMove(actor);
         actor->movement.order_arrived = false;
     }
-#else
-    const weapondef_t *weapon = P_MobjWeapon(actor, target);
-    fixed_t range = weapon ? weapon->range : 0;
-    if (P_CanTarget(actor, target) &&
-        fixed2_distance_squared64(fixed3_xy(actor->core.position),
-                                  fixed3_xy(target->core.position)) <= fixed_sq64(range))
+#elif defined(RTS_MODULE_WARCRAFT_2)
+    if (P_CanTarget(actor, target) && P_VisibleTo(actor, target)) {
         return;
+    }
+    if (target) {
+        P_ClearMove(actor);
+        actor->movement.order_arrived = false;
+    }
+#else
+    if (P_CanTarget(actor, target)) {
+        const weapondef_t *weapon = P_MobjWeapon(actor, target);
+        fixed_t            range  = weapon ? weapon->range : 0;
+        // keep a patrol's lock under the same range rule as its weapon
+        if (gameinfo && gameinfo->within_range ? P_InAttackRange(actor, target) : fixed2_distance_squared64(fixed3_xy(actor->core.position), fixed3_xy(target->core.position)) <= fixed_sq64(range)) {
+            return;
+        }
+    }
 #endif
     actor->attack.target = NULL;
     if (actor->movement.order_arrived) {

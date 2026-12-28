@@ -59,12 +59,16 @@ static int repair_and_fire(void) {
     tick(24); CHECK(farm->hp == hp);
     tick(1); CHECK(farm->hp == hp + 4);
     CHECK(level.player_resources[0][0] == gold - 1 && level.player_resources[0][1] == wood - 1);
+    CHECK(!farm->w2.repair.strokes);
+    tick(25);
+    CHECK(farm->hp == hp + 8 && farm->w2.repair.strokes == 0);
+    CHECK(level.player_resources[0][0] == gold - 2 && level.player_resources[0][1] == wood - 2);
     tick(1400); CHECK(farm->hp == farm->max_hp && !worker->w2.repair.target && !P_MobjById(fire_id));
     farm->hp -= 3;
     level.player_resources[0][1] = 0;
     command(worker, TC_REPAIR, farm); tick(30);
     CHECK(farm->hp == farm->max_hp - 3 && !worker->w2.repair.target);
-    CHECK(level.player_resources[0][0] == gold - 51); /* 201 HP repaired in 51 paid cycles. */
+    CHECK(level.player_resources[0][0] == gold - 51);
     level.player_resources[0][1] = 5;
     CHECK(W2_RepairOrder(worker, farm)); command(worker, TC_STOP, NULL);
     CHECK(!worker->w2.repair.target);
@@ -78,6 +82,39 @@ static int repair_and_fire(void) {
     mobj_t *ship = spawn(MT_HUMAN_TRANSPORT, FIXED2_LIT(15, 15), 0);
     CHECK(W2_BoardOrder(worker, ship) && worker->w2.build_phase == W2_BUILD_NONE);
     CHECK(W2_RepairOrder(worker, farm) && !worker->transport.carrier);
+    ship->core.position = fixed3_from_fixed2(FIXED2_LIT(7, 5), 0);
+    ship->hp           -= 4;
+    level.player_resources[0][2] = 0;
+    CHECK(W2_RepairOrder(worker, ship));
+    A_W2_Repair(worker);
+    CHECK(ship->hp == ship->max_hp - 4 && !worker->w2.repair.target && level.player_resources[0][0] == gold - 51);
+    level.player_resources[0][2] = 1;
+    CHECK(W2_RepairOrder(worker, ship));
+    A_W2_Repair(worker);
+    CHECK(ship->hp == ship->max_hp && !level.player_resources[0][2] && level.player_resources[0][0] == gold - 52);
+    return 0;
+}
+
+static int automatic_repair(void) {
+    fixture();
+    mobj_t   *peon   = spawn(MT_PEON,     FIXED2_LIT( 4.5, 5.5), 0);
+    mobj_t   *farm   = spawn(MT_PIG_FARM, FIXED2_LIT( 6,   5),   0);
+    mobj_t   *remote = spawn(MT_PIG_FARM, FIXED2_LIT(18,   5),   0);
+    ticcmd_t  toggle = {.order = TC_AUTO, .count = 1, .units = {peon->id}, .target = 1};
+    farm->hp   -= 4;
+    remote->hp -= 4;
+    tick(60);
+    CHECK(farm->hp == farm->max_hp - 4 && !W2_AutoEnabled(peon, 0));
+    G_RunTiccmd(0, &toggle);
+    CHECK(W2_AutoEnabled(peon, 0));
+    tick(90);
+    CHECK(farm->hp == farm->max_hp && remote->hp == remote->max_hp - 4 && !peon->w2.repair.target);
+    toggle.target = 0;
+    G_RunTiccmd(0, &toggle);
+    farm->hp -= 4;
+    tick(90);
+    CHECK(!W2_AutoEnabled(peon, 0) && farm->hp == farm->max_hp - 4);
+    W2_ClearOrders();
     return 0;
 }
 
@@ -90,8 +127,13 @@ static int projectiles(void) {
     A_W2_Attack(archer);
     CHECK(enemy->hp == hp && effect(W2_FX_ARROW));
     archer->attack.target = NULL;
-    tick(3); CHECK(enemy->hp == hp);
-    tick(1); CHECK(enemy->hp < hp && !effect(W2_FX_ARROW));
+    CHECK(effect(W2_FX_ARROW)->w2.fx.subject == enemy->id);
+    enemy->core.position.y += FIXED_FROM_INT(2);
+    level.upgrades[MT_GRUNT][1].armor = 2;
+    tick(3);
+    CHECK(enemy->hp == hp && effect(W2_FX_ARROW));
+    tick(1);
+    CHECK(hp - enemy->hp >= 4 && hp - enemy->hp <= 7 && !effect(W2_FX_ARROW));
     mobj_t *ballista = spawn(MT_BALLISTA, FIXED2_LIT(4.5, 12.5), 0);
     mobj_t *farm = spawn(MT_FARM, FIXED2_LIT(10, 12), 1);
     ballista->attack.target = farm;
@@ -102,9 +144,9 @@ static int projectiles(void) {
     P_RemoveMobj(ballista); /* Shooter's removal cannot erase the in-flight shot. */
     tick(30); CHECK(farm->hp < farm->max_hp);
     mobj_t *foot = spawn(MT_FOOTMAN, FIXED2_LIT(5, 5), 0);
-    CHECK(!w2_fire_projectile(foot, enemy));
+    CHECK(!w2_fire_projectile(foot, enemy, 0));
     mobj_t *mage = spawn(MT_MAGE, FIXED2_LIT(4, 8), 0);
-    CHECK(w2_fire_projectile(mage, enemy) && effect(W2_FX_LIGHTNING)); /* Effect zero is a real projectile. */
+    CHECK(w2_fire_projectile(mage, enemy, 0) && effect(W2_FX_LIGHTNING)); /* Effect zero is a real projectile. */
     mobj_t *flyer = spawn(MT_DRAGON, FIXED2_LIT(6, 5), 1);
     CHECK(!P_CanTarget(foot, flyer) && P_CanTarget(archer, flyer));
     mobj_t *sub = spawn(MT_GNOMISH_SUBMARINE, FIXED2_LIT(15, 15), 1);
@@ -125,8 +167,8 @@ static int assist_construction(void) {
     CHECK(W2_RepairOrder(helper, site));
     int gold = level.player_resources[0][0], wood = level.player_resources[0][1];
     tick(100);
-    CHECK(W2_BuildProgress(site) > 25 && W2_BuildProgress(site) < 40);
-    tick(225);
+    CHECK(W2_BuildProgress(site) >= 30 && W2_BuildProgress(site) < 35);
+    tick(525);
     CHECK(!W2_UnderConstruction(site) && site->hp == site->max_hp);
     CHECK(!builder->w2.site && !helper->w2.repair.target && (builder->traits & MF_SELECTABLE));
     CHECK(level.player_resources[0][0] == gold && level.player_resources[0][1] == wood);
@@ -141,7 +183,7 @@ static int upgrades(void) {
     CHECK(archer->id == id && archer->type_id == MT_RANGER);
     W2_ApplyUpgrade(0, W2_UPGRADE_LONGBOW); W2_ApplyUpgrade(0, W2_UPGRADE_RANGER_SCOUTING);
     W2_ApplyUpgrade(0, W2_UPGRADE_MARKSMANSHIP);
-    CHECK(W2_AttackRange(archer) == 5 * FIXED_ONE && W2_SightRange(archer) == 10 && W2_PiercingDamage(archer) == 9);
+    CHECK(W2_AttackRange(archer) == 5 * FIXED_ONE && W2_SightRange(archer) == 10 && W2_BasicDamage(archer) == 3 && W2_PiercingDamage(archer) == 9);
     mobj_t *next = spawn(MT_ARCHER, FIXED2_LIT(5, 3), 0); tick(1);
     CHECK(next->type_id == MT_RANGER);
     mobj_t *ship = spawn(MT_BATTLESHIP, FIXED2_LIT(10, 10), 0);
@@ -172,6 +214,39 @@ static int cast(mobj_t *unit, int spell, mobj_t *target) {
     return 0;
 }
 
+static int automatic_spells(void) {
+    fixture();
+    mobj_t *paladin = spawn(MT_PALADIN,   FIXED2_LIT(4.5, 4.5), 0);
+    mobj_t *injured = spawn(MT_FOOTMAN,   FIXED2_LIT(6.5, 4.5), 0);
+    mobj_t *hostile = spawn(MT_GRUNT,     FIXED2_LIT(5.5, 4.5), 1);
+    mobj_t *berserk = spawn(MT_BERSERKER, FIXED2_LIT(8.5, 4.5), 0);
+    W2_ApplyUpgrade(0, W2_UPGRADE_REGENERATION);
+    W2_ApplyUpgrade(0, W2_UPGRADE_HEALING);
+    paladin->w2.mana = 100;
+    hostile->hp      = 1;
+    injured->hp      = injured->max_hp * 9 / 10;
+    CHECK(!W2_AutoCast(paladin, W2_SPELL_HEAL, false));
+    --injured->hp;
+    CHECK(W2_AutoCast(paladin, W2_SPELL_HEAL, false) && paladin->w2.cast.target == injured->id);
+    A_W2_Cast(paladin);
+    CHECK(injured->hp == injured->max_hp && hostile->hp == 1);
+    mobj_t *far = spawn(MT_FOOTMAN, FIXED2_LIT(10.5, 10.5), 0);
+    --far->hp;
+    CHECK(W2_CastOrder(paladin, W2_SPELL_HEAL, far, far->core.position));
+    A_W2_Cast(paladin);
+    CHECK(far->hp == far->max_hp - 1);
+    berserk->hp -= 10;
+    int health = berserk->hp;
+    int mana   = paladin->w2.mana;
+    tick(28);
+    CHECK(paladin->w2.mana == mana && berserk->hp == health);
+    tick(1);
+    CHECK(paladin->w2.mana == mana + 1 && berserk->hp == health);
+    tick(30);
+    CHECK(paladin->w2.mana == mana + 2 && berserk->hp == health + 1);
+    return 0;
+}
+
 static int spells(void) {
     fixture();
     mobj_t *paladin = spawn(MT_PALADIN, FIXED2_LIT(4, 4), 0);
@@ -197,7 +272,7 @@ static int spells(void) {
     RTS_RUN(cast(ogre, W2_SPELL_BLOODLUST, friend));
     CHECK(friend->w2.buffs[W2_BUFF_BLOODLUST] > 980);
     mobj_t *enemy = spawn(MT_GRUNT, FIXED2_LIT(6.5, 13.5), 1);
-    CHECK(W2_AttackDamage(friend, enemy, 0) == 16);
+    CHECK(W2_AttackDamage(friend, enemy, 0) == 16 && W2_AttackDamage(friend, enemy, 8) == 8);
     W2_ApplyUpgrade(0, W2_UPGRADE_RUNES); ogre->w2.mana = 255;
     mobj_t *point = w2_spawn_effect(ogre, W2_FX_SPELL, fixed3_from_fixed2(FIXED2_LIT(6, 13), 0));
     CHECK(point && W2_Distance(point, enemy) == 0);
@@ -255,18 +330,24 @@ static int naval(void) {
     P_RemoveMobj(passengers[6]);
     CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
     tick(2);
-    int unloaded = 0;
-    for (int i = 0; i < 6; ++i) unloaded += !passengers[i]->transport.boarded;
-    CHECK(unloaded > 0);
-    mobj_t *inside = NULL;
+    /* 0x21cd8 requires a beach even when open water touches dry land */
+    CHECK(P_PassengerCount(ship) == 6);
+    level.speeds->terrain[4][3] = 100;
+    for (int y = 0; y < 32; ++y) {
+        level.cell_terrain[L_Index(&level, 10, y)] = 3;
+    }
+    P_NavFree(&level);
+    CHECK(W2_UnloadOrder(ship, fixed3_xy(ship->core.position)));
+    tick(2);
+    CHECK(!P_PassengerCount(ship));
     for (int i = 0; i < 6; ++i) {
-        if (!passengers[i]->transport.boarded) P_RemoveMobj(passengers[i]);
-        else inside = passengers[i];
+        CHECK(!passengers[i]->transport.boarded);
+        P_RemoveMobj(passengers[i]);
     }
-    if (!inside) {
-        inside = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 5.5), 0);
-        CHECK(W2_BoardOrder(inside, ship)); tick(1);
-    }
+    mobj_t *inside = spawn(MT_FOOTMAN, FIXED2_LIT(9.5, 5.5), 0);
+    CHECK(W2_BoardOrder(inside, ship));
+    tick(1);
+    CHECK(inside->transport.boarded);
     uint32_t inside_id = inside->id;
     P_DamageMobj(ship, NULL, ship->hp); tick(1);
     CHECK(!P_MobjById(inside_id));
@@ -344,27 +425,64 @@ static int spell_effects(void) {
         mobj_t *u = (mobj_t *)th;
         if (th->function == P_MobjThinker && u->type_id == MT_EYE_OF_KILROGG && !u->remove) eye = u;
     }
-    CHECK(eye && eye->owner == 0 && eye->w2.ttl > 700);
-    eye->w2.ttl = 1; eye->w2.buffs[W2_BUFF_ARMOR] = 100;
-    uint32_t eye_id = eye->id; tick(1); CHECK(!P_MobjById(eye_id));
+    CHECK(eye && eye->owner == 0 && eye->w2.ttl > 700 && P_HasMoveOrder(eye));
+    eye->w2.ttl                  = 1;
+    eye->w2.buffs[W2_BUFF_ARMOR] = 100;
+    uint32_t eye_id = eye->id;
+    tick(1);
+    CHECK(eye->hp == 100);
+    tick(3);
+    CHECK(eye->hp == 97 && eye->w2.buffs[W2_BUFF_ARMOR]);
+    tick(97);
+    CHECK(!P_MobjById(eye_id));
 
     fixture();
     dk = spawn(MT_DEATH_KNIGHT, FIXED2_LIT(5.5, 5.5), 0);
     dk->hp = 10; dk->w2.mana = 255;
-    mobj_t *first = spawn(MT_GRUNT, FIXED2_LIT(7.5, 5.5), 1); first->hp = 10;
-    mobj_t *second = spawn(MT_GRUNT, FIXED2_LIT(8.5, 5.5), 1);
-    CHECK(W2_CastOrder(dk, W2_SPELL_DEATH_COIL, NULL, first->core.position)); A_W2_Cast(dk);
-    CHECK(first->hp == 10 && second->hp == 60 && dk->w2.mana == 155);
-    tick(12); CHECK(first->hp == 0 && second->hp == 20 && dk->hp == 60);
-    W2_ApplyUpgrade(0, W2_UPGRADE_RAISE_DEAD); dk->w2.mana = 50;
-    CHECK(W2_CastOrder(dk, W2_SPELL_RAISE_DEAD, NULL, first->core.position)); A_W2_Cast(dk);
-    CHECK(first->remove && dk->w2.mana == 0);
+    mobj_t *first   = spawn(MT_GRUNT, FIXED2_LIT(8.5, 5.5), 1);
+    mobj_t *second  = spawn(MT_GRUNT, FIXED2_LIT(7.5, 5.5), 1);
+    mobj_t *ally    = spawn(MT_GRUNT, FIXED2_LIT(6.5, 5.5), 2);
+    mobj_t *neutral = spawn(MT_GRUNT, FIXED2_LIT(6.5, 6.5), 3);
+    ally->allegiance    = ALLEGIANCE_ALLIED;
+    neutral->allegiance = ALLEGIANCE_NEUTRAL;
+    mobj_t *truce = spawn(MT_GRUNT, FIXED2_LIT(7.5, 6.5), 4);
+    level.w2_match.neutral[0] = UINT32_C(0x40000000) >> truce->team;
+    CHECK(!W2_SpellEnemy(dk, truce));
+    first->hp           = 10;
+    second->hp          = 30;
+    CHECK(W2_CastOrder(dk, W2_SPELL_DEATH_COIL, NULL, first->core.position));
+    A_W2_Cast(dk);
+    CHECK(first->hp == 10 && second->hp == 30 && dk->w2.mana == 155 && dk->hp == 10);
+    for (int i = 0; i < 60 && second->hp; ++i) {
+        tick(1);
+    }
+    CHECK(!second->hp && first->hp == 10 && dk->hp == 40);
+    for (int i = 0; i < 60 && first->hp; ++i) {
+        tick(1);
+    }
+    CHECK(!first->hp && dk->hp == 60 && ally->hp == ally->max_hp && neutral->hp == neutral->max_hp && truce->hp == truce->max_hp);
+    W2_ApplyUpgrade(0, W2_UPGRADE_RAISE_DEAD);
+    dk->w2.mana = 150;
+    mobj_t *distant = spawn(MT_GRUNT, FIXED2_LIT(10.5, 5.5), 1);
+    P_DamageMobj(distant, NULL, distant->hp);
+    CHECK(W2_CastOrder(dk, W2_SPELL_RAISE_DEAD, NULL, first->core.position));
+    A_W2_Cast(dk);
+    CHECK(first->remove && !second->remove && dk->w2.mana == 100 && dk->w2.cast.spell);
+    A_W2_Cast(dk);
+    CHECK(second->remove && dk->w2.mana == 50 && dk->w2.cast.spell);
+    A_W2_Cast(dk);
+    CHECK(!distant->remove && dk->w2.mana == 50 && !dk->w2.cast.spell);
     mobj_t *skeleton = NULL;
+    int     count    = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *u = (mobj_t *)th;
-        if (th->function == P_MobjThinker && u->type_id == MT_SKELETON && !u->remove) skeleton = u;
+        if (th->function == P_MobjThinker && u->type_id == MT_SKELETON && !u->remove) {
+            CHECK(u->w2.ttl == 3600);
+            skeleton = u;
+            ++count;
+        }
     }
-    CHECK(skeleton && skeleton->w2.ttl == 3600);
+    CHECK(skeleton && count == 2);
     paladin = spawn(MT_PALADIN, FIXED2_LIT(7.5, 7.5), 0);
     W2_ApplyUpgrade(0, W2_UPGRADE_EXORCISM); paladin->w2.mana = 255;
     CHECK(W2_CastOrder(paladin, W2_SPELL_EXORCISM, skeleton, skeleton->core.position)); A_W2_Cast(paladin);
@@ -388,13 +506,15 @@ static int spell_effects(void) {
     CHECK(effect(W2_FX_WHIRLWIND) && effect(W2_FX_WHIRLWIND)->w2.ttl == 800);
     mobj_t *sapper = spawn(MT_DEMOLITION_SQUAD, FIXED2_LIT(24.5, 24.5), 0);
     mobj_t *farm = spawn(MT_FARM, FIXED2_LIT(26, 24), 1);
-    CHECK(W2_CastOrder(sapper, W2_SPELL_DEMOLISH, NULL, sapper->core.position)); A_W2_Cast(sapper);
+    CHECK(W2_CastOrder(sapper, W2_SPELL_DEMOLISH, NULL, (fixed3_t){0}));
+    CHECK(sapper->w2.cast.position.x == sapper->core.position.x);
+    A_W2_Cast(sapper);
     CHECK(sapper->hp == 0 && farm->hp == 0);
     return 0;
 }
 
 int main(void) {
-    RTS_RUN(repair_and_fire()); RTS_RUN(projectiles()); RTS_RUN(upgrades()); RTS_RUN(spells()); RTS_RUN(native_effects());
+    RTS_RUN(repair_and_fire()); RTS_RUN(automatic_repair()); RTS_RUN(projectiles()); RTS_RUN(upgrades()); RTS_RUN(automatic_spells()); RTS_RUN(spells()); RTS_RUN(native_effects());
     RTS_RUN(naval());
     RTS_RUN(assist_construction());
     RTS_RUN(spell_effects());

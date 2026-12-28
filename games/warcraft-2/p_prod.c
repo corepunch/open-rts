@@ -8,9 +8,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-/* Only the production relationships live here. Prices and durations belong
- * to mobjinfo[] and the research table; G_PlayerBuildProduct spends lumber
- * and oil on the training command, G_QueueProduct the gold. */
+/* rebuild all three prices together after applying PUD overrides */
 #define U RTS_PRODUCT_UNIT
 #define R RTS_PRODUCT_UPGRADE
 #define B RTS_PRODUCT_BUILDING
@@ -85,44 +83,44 @@ static StaticProductDefinition W2_PRODUCTS[256] = {
 #undef R
 #undef B
 
-/* The pinned Wargus upgrade.lua rows: time and costs, the modifier each
- * applies, and the types it applies to. Icons are the level researched. */
+/* fallback costs and icons from Wargus. The unit lists follow the CD
+ * eligibility bytes at 0x993cc and 0x98f92 and the checks at 0x210f7. */
 /* Writable: a map's UGRD patch overlays it (see rules.c). */
 static w2_upgrade_t W2_UPGRADES[W2_UPGRADE_COUNT] = {
     [W2_UPGRADE_SWORD1] = { "Upgrade Sword1", 117, 200, 800, 0, 0, false, 1, 2,
-        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DEMOLITION_SQUAD, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON, MT_ATTACK_PEASANT} },
+        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DEMOLITION_SQUAD, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON, MT_ALLERIA} },
     [W2_UPGRADE_SWORD2] = { "Upgrade Sword2", 118, 250, 2400, 0, 0, false, 2, 2,
-        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DEMOLITION_SQUAD, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON, MT_ATTACK_PEASANT} },
+        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DEMOLITION_SQUAD, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON, MT_ALLERIA} },
     [W2_UPGRADE_AXE1] = { "Upgrade Battle Axe1", 120, 200, 500, 100, 0, false, 1, 2,
-        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_GOBLIN_SAPPERS, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL} },
+        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_GOBLIN_SAPPERS, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL, MT_ZULJIN} },
     [W2_UPGRADE_AXE2] = { "Upgrade Battle Axe2", 121, 250, 1500, 300, 0, false, 2, 2,
-        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_GOBLIN_SAPPERS, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL} },
+        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_GOBLIN_SAPPERS, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL, MT_ZULJIN} },
     [W2_UPGRADE_ARROW1] = { "Upgrade Arrow1", 125, 200, 300, 300, 0, false, 1, 1,
-        MT_ELVEN_LUMBER_MILL, {MT_ARCHER, MT_RANGER, MT_ALLERIA} },
+        MT_ELVEN_LUMBER_MILL, {MT_ARCHER, MT_RANGER} },
     [W2_UPGRADE_ARROW2] = { "Upgrade Arrow2", 126, 250, 900, 500, 0, false, 2, 1,
-        MT_ELVEN_LUMBER_MILL, {MT_ARCHER, MT_RANGER, MT_ALLERIA} },
+        MT_ELVEN_LUMBER_MILL, {MT_ARCHER, MT_RANGER} },
     [W2_UPGRADE_THROWING_AXE1] = { "Upgrade Throwing Axe1", 128, 200, 300, 300, 0, false, 1, 1,
-        MT_TROLL_LUMBER_MILL, {MT_AXETHROWER, MT_BERSERKER, MT_ZULJIN} },
+        MT_TROLL_LUMBER_MILL, {MT_AXETHROWER, MT_BERSERKER} },
     [W2_UPGRADE_THROWING_AXE2] = { "Upgrade Throwing Axe2", 129, 250, 900, 500, 0, false, 2, 1,
-        MT_TROLL_LUMBER_MILL, {MT_AXETHROWER, MT_BERSERKER, MT_ZULJIN} },
+        MT_TROLL_LUMBER_MILL, {MT_AXETHROWER, MT_BERSERKER} },
     [W2_UPGRADE_HUMAN_SHIELD1] = { "Upgrade Human Shield1", 165, 200, 300, 300, 0, true, 1, 2,
-        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DEMOLITION_SQUAD, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON, MT_ATTACK_PEASANT} },
+        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON} },
     [W2_UPGRADE_HUMAN_SHIELD2] = { "Upgrade Human Shield2", 166, 250, 900, 500, 0, true, 2, 2,
-        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DEMOLITION_SQUAD, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON, MT_ATTACK_PEASANT} },
+        MT_HUMAN_BLACKSMITH, {MT_FOOTMAN, MT_KNIGHT, MT_PALADIN, MT_DANATH, MT_LOTHAR, MT_UTHER_LIGHTBRINGER, MT_TURALYON} },
     [W2_UPGRADE_ORC_SHIELD1] = { "Upgrade Orc Shield1", 168, 200, 300, 300, 0, true, 1, 2,
-        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_GOBLIN_SAPPERS, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL} },
+        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL} },
     [W2_UPGRADE_ORC_SHIELD2] = { "Upgrade Orc Shield2", 169, 250, 900, 500, 0, true, 2, 2,
-        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_GOBLIN_SAPPERS, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL} },
+        MT_ORC_BLACKSMITH, {MT_GRUNT, MT_OGRE, MT_OGRE_MAGE, MT_KARGATH_BLADEFIST, MT_GROM_HELLSCREAM, MT_DENTARG, MT_CHOGALL} },
 #define DAMAGE(id, name, icon, time, gold, wood, oil, armor, tier, bonus, maker, ...) \
     [id] = {name, icon, time, gold, wood, oil, armor, tier, bonus, maker, {__VA_ARGS__}}
     DAMAGE(W2_UPGRADE_BALLISTA1, "Upgrade Ballista1", 140, 250, 1500, 0, 0, false, 1, 15, MT_HUMAN_BLACKSMITH, MT_BALLISTA),
     DAMAGE(W2_UPGRADE_BALLISTA2, "Upgrade Ballista2", 141, 250, 4000, 0, 0, false, 2, 15, MT_HUMAN_BLACKSMITH, MT_BALLISTA),
     DAMAGE(W2_UPGRADE_CATAPULT1, "Upgrade Catapult1", 138, 250, 1500, 0, 0, false, 1, 15, MT_ORC_BLACKSMITH, MT_CATAPULT),
     DAMAGE(W2_UPGRADE_CATAPULT2, "Upgrade Catapult2", 139, 250, 4000, 0, 0, false, 2, 15, MT_ORC_BLACKSMITH, MT_CATAPULT),
-    DAMAGE(W2_UPGRADE_HUMAN_CANNON1, "Upgrade Human Ship Cannon1", 145, 200, 700, 100, 1000, false, 1, 5, MT_HUMAN_FOUNDRY, MT_HUMAN_DESTROYER, MT_BATTLESHIP, MT_GNOMISH_SUBMARINE),
-    DAMAGE(W2_UPGRADE_HUMAN_CANNON2, "Upgrade Human Ship Cannon2", 146, 250, 2000, 250, 3000, false, 2, 5, MT_HUMAN_FOUNDRY, MT_HUMAN_DESTROYER, MT_BATTLESHIP, MT_GNOMISH_SUBMARINE),
-    DAMAGE(W2_UPGRADE_ORC_CANNON1, "Upgrade Orc Ship Cannon1", 148, 200, 700, 100, 1000, false, 1, 5, MT_ORC_FOUNDRY, MT_ORC_DESTROYER, MT_OGRE_JUGGERNAUGHT, MT_GIANT_TURTLE),
-    DAMAGE(W2_UPGRADE_ORC_CANNON2, "Upgrade Orc Ship Cannon2", 149, 250, 2000, 250, 3000, false, 2, 5, MT_ORC_FOUNDRY, MT_ORC_DESTROYER, MT_OGRE_JUGGERNAUGHT, MT_GIANT_TURTLE),
+    DAMAGE(W2_UPGRADE_HUMAN_CANNON1, "Upgrade Human Ship Cannon1", 145, 200, 700, 100, 1000, false, 1, 5, MT_HUMAN_FOUNDRY, MT_HUMAN_DESTROYER, MT_BATTLESHIP),
+    DAMAGE(W2_UPGRADE_HUMAN_CANNON2, "Upgrade Human Ship Cannon2", 146, 250, 2000, 250, 3000, false, 2, 5, MT_HUMAN_FOUNDRY, MT_HUMAN_DESTROYER, MT_BATTLESHIP),
+    DAMAGE(W2_UPGRADE_ORC_CANNON1, "Upgrade Orc Ship Cannon1", 148, 200, 700, 100, 1000, false, 1, 5, MT_ORC_FOUNDRY, MT_ORC_DESTROYER, MT_OGRE_JUGGERNAUGHT),
+    DAMAGE(W2_UPGRADE_ORC_CANNON2, "Upgrade Orc Ship Cannon2", 149, 250, 2000, 250, 3000, false, 2, 5, MT_ORC_FOUNDRY, MT_ORC_DESTROYER, MT_OGRE_JUGGERNAUGHT),
     DAMAGE(W2_UPGRADE_HUMAN_SHIP_ARMOR1, "Upgrade Human Ship Armor1", 154, 200, 500, 500, 0, true, 1, 5, MT_HUMAN_FOUNDRY, MT_HUMAN_DESTROYER, MT_BATTLESHIP, MT_HUMAN_TRANSPORT),
     DAMAGE(W2_UPGRADE_HUMAN_SHIP_ARMOR2, "Upgrade Human Ship Armor2", 155, 250, 1500, 900, 0, true, 2, 5, MT_HUMAN_FOUNDRY, MT_HUMAN_DESTROYER, MT_BATTLESHIP, MT_HUMAN_TRANSPORT),
     DAMAGE(W2_UPGRADE_ORC_SHIP_ARMOR1, "Upgrade Orc Ship Armor1", 151, 200, 500, 500, 0, true, 1, 5, MT_ORC_FOUNDRY, MT_ORC_DESTROYER, MT_OGRE_JUGGERNAUGHT, MT_ORC_TRANSPORT),
@@ -188,32 +186,53 @@ void W2_ApplyUpgrade(int owner, int id) {
             if (th->function == P_MobjThinker) W2_UpgradeUnit((mobj_t *)th);
         return;
     }
-    for (size_t i = 0; i < sizeof(upgrade->units) / sizeof(*upgrade->units) && upgrade->units[i]; ++i) {
-        uint8_t *tier = upgrade->armor ? &level.upgrades[upgrade->units[i]][owner].armor :
-                                         &level.upgrades[upgrade->units[i]][owner].weapon;
-        if (*tier < upgrade->tier) *tier = (uint8_t)upgrade->tier;
+    /* Wargus assigns ranged heroes to the missile line. Submarines
+     * gain cannon damage, and demolition units gain shield armour. */
+    int extra[2] = {0};
+    if (!W2_Legacy()) {
+        switch (id) {
+        case W2_UPGRADE_SWORD1:        case W2_UPGRADE_SWORD2:        extra[0] = MT_ATTACK_PEASANT;     break;
+        case W2_UPGRADE_ORC_SHIELD1:   case W2_UPGRADE_ORC_SHIELD2:   extra[0] = MT_GOBLIN_SAPPERS;     break;
+        case W2_UPGRADE_ARROW1:        case W2_UPGRADE_ARROW2:        extra[0] = MT_ALLERIA;            break;
+        case W2_UPGRADE_THROWING_AXE1: case W2_UPGRADE_THROWING_AXE2: extra[0] = MT_ZULJIN;             break;
+        case W2_UPGRADE_HUMAN_CANNON1: case W2_UPGRADE_HUMAN_CANNON2: extra[0] = MT_GNOMISH_SUBMARINE; break;
+        case W2_UPGRADE_ORC_CANNON1:   case W2_UPGRADE_ORC_CANNON2:   extra[0] = MT_GIANT_TURTLE;       break;
+        case W2_UPGRADE_HUMAN_SHIELD1: case W2_UPGRADE_HUMAN_SHIELD2:
+            extra[0] = MT_DEMOLITION_SQUAD;
+            extra[1] = MT_ATTACK_PEASANT;
+            break;
+        default: break;
+        }
+    }
+    for (int i = -2; i < (int)(sizeof(upgrade->units) / sizeof(*upgrade->units)); ++i) {
+        int type = i < 0 ? extra[i + 2] : upgrade->units[i];
+        if (!type || (!W2_Legacy() && i >= 0 && (type == MT_ALLERIA || type == MT_ZULJIN))) {
+            continue;
+        }
+        uint8_t *tier = upgrade->armor ? &level.upgrades[type][owner].armor : &level.upgrades[type][owner].weapon;
+        if (*tier < upgrade->tier) {
+            *tier = (uint8_t)upgrade->tier;
+        }
     }
 }
 
-/* Stratagus upgrade-to: the building becomes the new type where it stands,
- * keeping its share of hit points. */
+/* CD 0x1a0c3 and 0x450c7 carry the amount of damage across the upgrade */
 bool W2_TransformUnit(mobj_t *unit, uint16_t type) {
     if (!unit || unit->remove || type == 0 || type >= NUMMOBJTYPES || !mobjinfo[type].name) return false;
-    const mobjinfo_t *to = &mobjinfo[type];
-    int old_max = unit->max_hp > 0 ? unit->max_hp : 1;
-    int hp = unit->hp > 0 ? unit->hp : 1;
-    unit->type_id = type;
-    unit->info = &actor_types[type - 1];
-    unit->speed = unit->info->speed;
-    if (!unit->w2.mana && to->w2.mana.max) unit->w2.mana = to->w2.mana.initial;
-    unit->traits = (unit->traits & (MF_SELECTED | MF_DONTDRAW)) | unit->info->traits;
+    const mobjinfo_t *to     = &mobjinfo[type];
+    int               damage = unit->max_hp > unit->hp ? unit->max_hp - unit->hp : 0;
+    unit->type_id     = type;
+    unit->info        = &actor_types[type - 1];
+    unit->speed       = unit->info->speed;
+    unit->w2.mana     = to->w2.mana.initial;
+    unit->w2.recovery = 0;
+    unit->traits      = (unit->traits & (MF_SELECTED | MF_DONTDRAW)) | unit->info->traits;
     if (unit->transport.boarded) {
         unit->traits &= ~(MF_RENDERABLE | MF_SELECTABLE | MF_MOBILE);
         unit->traits |= MF_NOBLOCKMAP;
     }
     unit->max_hp = to->spawnhealth > 0 ? to->spawnhealth : 1;
-    unit->hp = hp * unit->max_hp / old_max;
-    if (unit->hp < 1) unit->hp = 1;
+    unit->hp     = type == MT_CRITTER ? unit->max_hp : damage >= unit->max_hp ? 1 : unit->max_hp - damage;
     snprintf(unit->core.sprite_name, sizeof(unit->core.sprite_name), "%s", to->name);
     unit->core.state_id = 0;
     P_SetMobjState(unit, to->spawnstate);
@@ -238,25 +257,37 @@ void W2_UpgradeUnit(mobj_t *unit) {
     if (type != unit->type_id) W2_TransformUnit(unit, type);
 }
 
+/* CD 0x45264 and 0x45200 select range and sight independently */
 fixed_t W2_AttackRange(const mobj_t *unit) {
-    if (!unit || !unit->info) return 0;
-    bool human = unit->type_id == MT_ARCHER || unit->type_id == MT_RANGER;
-    bool orc = unit->type_id == MT_AXETHROWER || unit->type_id == MT_BERSERKER;
-    return unit->info->attack.range + FIXED_ONE *
-        (((human && W2_HasResearch(unit->owner, W2_UPGRADE_LONGBOW)) ||
-          (orc && W2_HasResearch(unit->owner, W2_UPGRADE_LIGHT_AXES))) ? 1 : 0);
+    if (!unit || !unit->info) {
+        return 0;
+    }
+    bool extra = (unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_LONGBOW)) || (unit->type_id == MT_BERSERKER && W2_HasResearch(unit->owner, W2_UPGRADE_LIGHT_AXES));
+    return unit->info->attack.range + FIXED_ONE * extra;
 }
 
-int W2_SightRange(const mobj_t *unit) {
-    if (unit->type_id == MT_W2_EFFECT && unit->w2.cast.spell == W2_SPELL_VISION) return 12;
-    int radius = mobjinfo[unit->type_id].w2.sight;
-    if (unit->type_id == MT_ARCHER || unit->type_id == MT_RANGER) {
-        radius += W2_HasResearch(unit->owner, W2_UPGRADE_LONGBOW);
-        radius += 3 * W2_HasResearch(unit->owner, W2_UPGRADE_RANGER_SCOUTING);
+int     W2_SightRange(const mobj_t *unit) {
+    if (unit->type_id == MT_W2_EFFECT) {
+        return unit->w2.cast.spell == W2_SPELL_VISION ? 12 : 0;
     }
-    if (unit->type_id == MT_AXETHROWER || unit->type_id == MT_BERSERKER)
-        radius += 3 * W2_HasResearch(unit->owner, W2_UPGRADE_BERSERKER_SCOUTING);
-    return radius;
+    if (W2_UnderConstruction(unit)) {
+        return 3;
+    }
+    if (!W2_Legacy()) {
+        int sight = mobjinfo[unit->type_id].w2.sight;
+        if (unit->type_id == MT_RANGER) {
+            sight += W2_HasResearch(unit->owner, W2_UPGRADE_LONGBOW);
+            sight += 3 * W2_HasResearch(unit->owner, W2_UPGRADE_RANGER_SCOUTING);
+        } else if (unit->type_id == MT_BERSERKER) {
+            sight += 3 * W2_HasResearch(unit->owner, W2_UPGRADE_BERSERKER_SCOUTING);
+        }
+        return sight;
+    }
+    if ((unit->type_id == MT_RANGER && W2_HasResearch(unit->owner, W2_UPGRADE_RANGER_SCOUTING)) || (unit->type_id == MT_BERSERKER && W2_HasResearch(unit->owner, W2_UPGRADE_BERSERKER_SCOUTING))) {
+        return 9;
+    }
+    int radius = mobjinfo[unit->type_id].w2.sight;
+    return radius < 1 ? 1 : radius > 9 ? 9 : radius;
 }
 
 static int product_count(void) {
@@ -269,7 +300,7 @@ static const w2_upgrade_t *product_upgrade(const StaticProductDefinition *produc
 }
 
 /* A structure a worker puts up, as opposed to a hall that upgrades in place. */
-static bool product_is_site(const StaticProductDefinition *product) {
+bool w2_product_is_site(const StaticProductDefinition *product) {
     return product && product->product_class == RTS_PRODUCT_BUILDING &&
         product->maker_count > 0 && (actor_types[product->makers[0] - 1].traits & MF_MOBILE);
 }
@@ -288,6 +319,9 @@ bool W2_OwnerHas(int owner, uint16_t type) {
 /* A structure without a catalog row (a wall) has no prerequisites; one with
  * a row is raised only by its own side's worker once the tree allows it. */
 bool W2_SiteAllowed(int owner, uint16_t builder, uint16_t type) {
+    if (!W2_Legacy() && (type == MT_HUMAN_WALL || type == MT_ORC_WALL)) {
+        return netgame && builder == (type == MT_HUMAN_WALL ? MT_PEASANT : MT_PEON);
+    }
     bool listed = false;
     for (int i = 0; i < product_count(); ++i) {
         const StaticProductDefinition *product = &W2_PRODUCTS[i];
@@ -349,7 +383,9 @@ void w2_rebuild_product_costs(void) {
     for (int i = 0; i < product_count(); ++i) {
         StaticProductDefinition *product = &W2_PRODUCTS[i];
         const w2_upgrade_t *upgrade = product_upgrade(product);
-        product->cost = upgrade ? upgrade->gold : mobjinfo[product->product_type].w2.costs.resources[0];
+        product->cost           = upgrade ? upgrade->gold : mobjinfo[product->product_type].w2.costs.resources[0];
+        product->extra_costs[0] = W2_ProductLumber(product);
+        product->extra_costs[1] = W2_ProductOil(product);
     }
 }
 
@@ -425,53 +461,111 @@ int G_ModelBuildingStateForProduct(const gameinfo_t *info,
     return -1;
 }
 
-int G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
-    const w2_upgrade_t *upgrade = product_upgrade(product);
-    if (upgrade) return w2_cost_ms(upgrade->time);
-    if (!product) return 0;
-    return w2_cost_ms(mobjinfo[product->product_type].w2.costs.time);
+/* scripts/ai.lua applies these percentages only to computer players.
+ * Stratagus uses the full factor for building and extraction. Training,
+ * research, upgrades and depot waits use max(1, rate / 100), always one
+ * at these difficulty settings. */
+int  W2_WorkRate(int owner) {
+    if (W2_Legacy() || (unsigned)owner >= 8 || D_PlayerIsHuman(owner)) {
+        return 100;
+    }
+    switch (W2_Difficulty()) {
+    case 1: return 75;
+    case 4: return 120;
+    case 5: return 150;
+    default: return 100;
+    }
 }
 
-/* Units leave the engine's queue as new actors. Research and hall upgrades
- * finish here instead: the effect lands on the player or the building, and
- * the order is taken off the queue. */
-bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
-                                   const StaticProductDefinition *product,
-                                   uint16_t actor_id) {
-    (void)model; (void)actor_id;
-    if (!producer || !product) return false;
-    if (product->product_class == RTS_PRODUCT_UNIT) {
-        int used = 0, supply = 0, units = 0;
-        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-            mobj_t *unit = (mobj_t *)th;
-            if (th->function != P_MobjThinker || unit->remove || unit->hp <= 0 ||
-                unit->owner != producer->owner || unit->type_id > W2_TYPE_COUNT) continue;
-            const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
-            used += stats->food.demand;
-            if (!W2_UnderConstruction(unit)) supply += stats->food.supply;
-            if (!(stats->flags & W2_STRUCTURE)) ++units;
-        }
-        /* Stratagus action_train checks supply when releasing a completed
-         * unit. Keep the paid queue waiting until a farm becomes available. */
-        bool blocked = units >= 200 || used + mobjinfo[actor_id].w2.food.demand > supply;
-        if (blocked && producer->production) producer->production->time_left_ms = 0;
-        return blocked;
+int  G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
+    if (!product) {
+        return 0;
     }
-    if (product->product_class == RTS_PRODUCT_UPGRADE)
+    const w2_upgrade_t *upgrade = product_upgrade(product);
+    int                 cost    = upgrade ? upgrade->time : mobjinfo[product->product_type].w2.costs.time;
+    if (cost <= 0) {
+        return 0;
+    }
+    int ticks = w2_product_is_site(product) ? (W2_Legacy() ? (cost + 1) * W2_SITE_STEP : cost * 6) : 1 + (cost - 1) * W2_PRODUCTION_INTERVAL;
+    return ticks * RTS_TICK_MS;
+}
+
+int  w2_order_progress(const production_t *queue) {
+    if (queue->time_left_ms <= 0 || queue->blocked) {
+        return 255;
+    }
+    int ticks = (queue->time_ms - queue->time_left_ms) / RTS_TICK_MS;
+    int total = 1 + (queue->time_ms / RTS_TICK_MS - 1) / W2_PRODUCTION_INTERVAL;
+    int done  = ticks > 0 ? 1 + (ticks - 1) / W2_PRODUCTION_INTERVAL : 0;
+    return 255 * done / total;
+}
+
+/* only the exact pre-CD and CD clocks are convertible. The generic save loader still
+ * checks every result against the current map's prices and durations. */
+void W2_RestoreQueueClock(production_t *queue) {
+    for (int i = 0; i < queue->queue_count; ++i) {
+        productionitem_t               item    = P_ProductionItem(queue, i);
+        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, item.product_class, item.product_type);
+        if (!product || item.time_ms <= 0) {
+            continue;
+        }
+        const w2_upgrade_t *upgrade   = product_upgrade(product);
+        int                 cost      = upgrade ? upgrade->time : mobjinfo[product->product_type].w2.costs.time;
+        int                 duration  = G_ModelProductTrainingTimeMs(product);
+        int                 cd_time   = (W2_ORDER_START + 2 * cost * W2_ORDER_STEP) * RTS_TICK_MS;
+        bool                legacy_cd = !w2_product_is_site(product) && item.time_ms == cd_time;
+        if (duration == item.time_ms || (item.time_ms != 200 * cost && !legacy_cd)) {
+            continue;
+        }
+        if (i) {
+            queue->pending[i - 1].time_ms = duration;
+        } else {
+            if (!queue->blocked) {
+                queue->time_left_ms = (int)(((int64_t)queue->time_left_ms * duration + item.time_ms - 1) / item.time_ms);
+            }
+            queue->time_ms = duration;
+        }
+    }
+}
+
+/* keep paid orders at full progress until supply returns. Only placement
+ * failure sets blocked in the shared ticker, so it remains refundable. */
+bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id) {
+    (void)model;
+    if (!producer || !product) {
+        return false;
+    }
+    if (product->product_class == RTS_PRODUCT_UNIT) {
+        production_t *queue = producer->production;
+        if (!queue) {
+            return false;
+        }
+        if (queue->blocked) {
+            if (producer->owner == consoleplayer) {
+                w2_production_notice(W2_NO_EXIT);
+            }
+            return W2_CancelProduction(producer);
+        }
+        if (w2_production_limit(producer->owner, actor_id)) {
+            queue->time_left_ms = 0;
+            return true;
+        }
+        return false;
+    }
+    if (product->product_class == RTS_PRODUCT_UPGRADE) {
         W2_ApplyUpgrade(producer->owner, product->product_type);
-    else
+    } else {
         W2_TransformUnit(producer, (uint16_t)product->product_type);
+    }
     S_Bark(&producer, 1, SE_RESEARCH_COMPLETE, false);
     G_RemoveProductionAt(producer,0);
     return true;
 }
 
-bool G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer,
-                                     const StaticProductDefinition *product,
-                                     const mobj_t *new_unit,
-                                     fixed2_t *out) {
-    (void)model; (void)producer; (void)product; (void)new_unit; (void)out;
-    return false;
+bool G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer, const StaticProductDefinition *product, const mobj_t *new_unit, fixed2_t *out) {
+    (void)model;
+    (void)product;
+    return W2_ExitPoint(new_unit, producer, out);
 }
 
 static void append_ui_script(char *dst, size_t dst_size, const char *fmt, ...) {
@@ -494,28 +588,124 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
                      snapshot->player_resources[consoleplayer][0]);
 }
 
-bool G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
-    if (!producer || !product || producer->owner >= 8) return false;
-    int lumber = W2_ProductLumber(product), oil = W2_ProductOil(product);
-    int *stock = level.player_resources[producer->owner];
-    if (stock[1] < lumber || stock[2] < oil || !G_QueueProduct(producer, product)) return false;
-    stock[1] -= lumber;
-    stock[2] -= oil;
-    return true;
+w2_food_t  w2_food(int owner) {
+    w2_food_t food = {0};
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        const mobj_t *unit = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || unit->owner != owner || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT) {
+            continue;
+        }
+        const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
+        if (stats->flags & W2_STRUCTURE) {
+            ++food.buildings;
+        } else {
+            ++food.units;
+            food.used += stats->food.demand;
+        }
+        if (W2_UnderConstruction(unit)) {
+            food.planned += stats->food.supply;
+        } else {
+            food.supply += stats->food.supply;
+        }
+        if (unit->w2.build_phase == W2_BUILD_TO_SITE && unit->w2.build_type <= W2_TYPE_COUNT) {
+            food.planned += mobjinfo[unit->w2.build_type].w2.food.supply;
+        }
+        const production_t *queue = unit->production;
+        if (queue && queue->product_class == RTS_PRODUCT_UNIT) {
+            for (int i = 0; i < queue->queue_count; ++i) {
+                food.queued += mobjinfo[P_ProductionItem(queue, i).actor_id].w2.food.demand;
+            }
+        }
+    }
+    return food;
 }
 
-bool W2_CancelProduction(mobj_t *producer) {
+/* Stratagus counts demand on creation. Pending orders are useful to the
+ * planner, but must never compete with their own delivery for food. */
+int        w2_production_limit(int owner, int type) {
+    const w2_stats_t *stats = &mobjinfo[type].w2;
+    w2_food_t         food  = w2_food(owner);
+    bool              site  = (stats->flags & W2_STRUCTURE) != 0;
+    if (site && food.buildings >= W2_MAX_BUILDINGS) {
+        return W2_BUILDING_LIMIT;
+    }
+    if ((!site && food.units >= W2_MAX_UNITS) || food.units + food.buildings >= W2_MAX_TOTAL) {
+        return W2_UNIT_LIMIT;
+    }
+    return stats->food.demand && food.used + stats->food.demand > food.supply ? W2_NO_FOOD : 0;
+}
+
+static int training_error(int owner, const StaticProductDefinition *product) {
+    int limit = product->product_class == RTS_PRODUCT_UNIT ? w2_production_limit(owner, product->product_type) : 0;
+    if (limit) {
+        return limit;
+    }
+    const int *stock = level.player_resources[owner];
+    if (stock[0] < product->cost) {
+        return W2_NO_GOLD;
+    }
+    if (stock[1] < product->extra_costs[0]) {
+        return W2_NO_WOOD;
+    }
+    return stock[2] < product->extra_costs[1] ? W2_NO_OIL : 0;
+}
+
+bool       G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
+    if (!producer || !product || producer->owner >= 8) {
+        return false;
+    }
+    if (G_QueueProduct(producer, product)) {
+        return true;
+    }
+    if (producer->owner == consoleplayer) {
+        int error = training_error(producer->owner, product);
+        w2_production_notice(error ? error : W2_QUEUE_FULL);
+    }
+    return false;
+}
+
+bool       G_QueueLocksProduct(const StaticProductDefinition *product) {
+    return W2_Legacy() || !product || product->product_class != RTS_PRODUCT_UNIT;
+}
+
+bool       W2_CancelProductionAt(mobj_t *producer, int slot) {
     production_t *queue = producer ? producer->production : NULL;
-    if (!queue || queue->queue_count <= 0 || producer->owner >= 8) return false;
-    const StaticProductDefinition *product = G_ModelProductByClassType(NULL, queue->product_class, queue->product_type);
-    if (!product) return false;
+    if (!queue || slot < 0 || slot >= queue->queue_count || producer->owner >= 8) {
+        return false;
+    }
+    productionitem_t               item    = P_ProductionItem(queue, slot);
+    const StaticProductDefinition *product = G_ModelProductByClassType(NULL, item.product_class, item.product_type);
+    if (!product) {
+        return false;
+    }
     int *stock = level.player_resources[producer->owner];
-    /* Wargus refund factors for train, research and upgrade-to are 100%. */
     stock[0] += product->cost;
     stock[1] += W2_ProductLumber(product);
     stock[2] += W2_ProductOil(product);
-    G_RemoveProductionAt(producer,0);
+    G_RemoveProductionAt(producer, slot);
     return true;
+}
+
+bool       W2_CancelProduction(mobj_t *producer) {
+    return W2_CancelProductionAt(producer, 0);
+}
+
+int        W2_UnitLevel(const mobj_t *unit) {
+    if (!unit || unit->type_id > W2_TYPE_COUNT) {
+        return 0;
+    }
+    const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
+    int               value = stats->level;
+    if (W2_Legacy() || unit->owner >= 8) {
+        return value;
+    }
+    value += level.upgrades[unit->type_id][unit->owner].weapon + level.upgrades[unit->type_id][unit->owner].armor;
+    for (int id = W2_UPGRADE_LONGBOW; id < W2_UPGRADE_COUNT; ++id) {
+        if (W2_UPGRADES[id].units[0] == unit->type_id && W2_HasResearch(unit->owner, id)) {
+            ++value;
+        }
+    }
+    return value;
 }
 
 int W2_ProductLumber(const StaticProductDefinition *product) {
@@ -535,8 +725,17 @@ int W2_ProductOil(const StaticProductDefinition *product) {
  * construction order with a site (W2_ConstructOrder). */
 bool G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinition *product) {
     if (!producer || !product) return false;
-    if (product_is_site(product)) return false;
-    if (product->product_class == RTS_PRODUCT_UNIT) return true;
+    if (w2_product_is_site(product) || W2_UnderConstruction(producer)) {
+        return false;
+    }
+    if (product->product_class == RTS_PRODUCT_UNIT) {
+        for (int i = 0; i < product->maker_count; ++i) {
+            if (product->makers[i] == producer->type_id) {
+                return producer->owner < 8 && !w2_production_limit(producer->owner, product->product_type);
+            }
+        }
+        return false;
+    }
     return !producer->production || producer->production->queue_count <= 0;
 }
 
@@ -595,26 +794,12 @@ bool W2_EnemyByLand(const level_t *map, int owner) {
     return false;
 }
 
-/* Food in use, training included, against the farms standing, rising and
- * on the way with a worker; Stratagus caps an army at 200 units. */
+/* the planner may count future farms, the order may only use finished ones */
 static bool w2_ai_supply(int owner, int *used, int *cap) {
-    int units = 0;
-    *used = *cap = 0;
-    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
-        const mobj_t *unit = (const mobj_t *)th;
-        if (unit->owner != owner || unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT) continue;
-        const w2_stats_t *stats = &mobjinfo[unit->type_id].w2;
-        *used += stats->food.demand;
-        *cap += stats->food.supply;
-        if (!(stats->flags & W2_STRUCTURE)) ++units;
-        if (unit->w2.build_phase == W2_BUILD_TO_SITE) *cap += mobjinfo[unit->w2.build_type].w2.food.supply;
-        const production_t *queue = unit->production;
-        if (queue && queue->product_class == RTS_PRODUCT_UNIT && queue->product_type > 0 &&
-            queue->product_type <= W2_TYPE_COUNT)
-            *used += mobjinfo[queue->product_type].w2.food.demand * queue->queue_count;
-    }
-    return units < 200;
+    w2_food_t food = w2_food(owner);
+    *used = food.used + food.queued;
+    *cap  = food.supply + food.planned;
+    return food.units < W2_MAX_UNITS && food.buildings < W2_MAX_BUILDINGS;
 }
 
 static int builders_bound_for(int owner, uint16_t type) {
@@ -691,7 +876,7 @@ static int w2_ai_can_purchase(const level_t *map, int owner, int ui) {
     (void)map;
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui);
     if (!product || owner < 0 || owner >= 8 || !G_ModelProductAvailable(NULL, owner, product)) return AI_BUY_BLOCKED;
-    if (product_is_site(product)) {
+    if (w2_product_is_site(product)) {
         if (!G_ModelHasActorType(NULL, owner, (uint16_t)product->makers[0])) return AI_BUY_BLOCKED;
     } else if (!G_FindProducerBelow(owner, product, AI_QUEUE_DEPTH)) {
         return training_maker(owner, product) ? AI_BUY_NEED_CREDITS : AI_BUY_BLOCKED;
@@ -702,18 +887,24 @@ static int w2_ai_can_purchase(const level_t *map, int owner, int ui) {
 /* Idle workers first, then one chopping wood, never one inside a site
  * or one that cannot get to it. */
 static mobj_t *pick_builder(int owner, uint16_t maker, uint16_t type, ivec2_t cell) {
-    mobj_t *best = NULL;
-    int best_rank = 0;
+    mobj_t  *best      = NULL;
+    int      best_rank = 0;
+    int64_t  nearest   = INT64_MAX;
+    fixed2_t at        = fixed2_cell_center(cell);
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
         mobj_t *unit = (mobj_t *)th;
-        if (unit->owner != owner || unit->remove || unit->hp <= 0 || unit->type_id != maker) continue;
-        if (unit->w2.build_phase != W2_BUILD_NONE || !(unit->traits & MF_MOBILE)) continue;
-        int rank = unit->harvest.phase == HARVEST_PHASE_NONE && !P_HasMoveOrder(unit) ? 3 :
-                   unit->harvest.resource_type == 1 ? 2 : 1;
-        if (rank > best_rank && w2_site_reachable(unit, cell, mobjinfo[type].w2.footprint)) {
+        if (th->function != P_MobjThinker || unit->owner != owner || unit->remove || unit->hp <= 0 || unit->type_id != maker) {
+            continue;
+        }
+        if (unit->w2.build_phase != W2_BUILD_NONE || unit->w2.repair.target || unit->transport.carrier || unit->transport.boarded || unit->harvest.cargo || !(unit->traits & MF_MOBILE)) {
+            continue;
+        }
+        int     rank = unit->harvest.phase == HARVEST_PHASE_NONE && !P_HasMoveOrder(unit) ? 3 : unit->harvest.resource_type == 1 ? 2 : 1;
+        int64_t dist = fixed2_distance_squared64(at, fixed3_xy(unit->core.position));
+        if ((rank > best_rank || (rank == best_rank && dist < nearest)) && w2_site_reachable(unit, cell, mobjinfo[type].w2.footprint)) {
             best_rank = rank;
-            best = unit;
+            nearest   = dist;
+            best      = unit;
         }
     }
     return best;
@@ -723,7 +914,7 @@ static bool w2_ai_purchase(level_t *map, int owner, int ui) {
     (void)map;
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui);
     if (!product) return false;
-    if (!product_is_site(product)) {
+    if (!w2_product_is_site(product)) {
         mobj_t *producer = G_FindProducerBelow(owner, product, AI_QUEUE_DEPTH);
         return producer && G_PlayerBuildProduct(producer, product);
     }
@@ -742,7 +933,7 @@ static bool w2_ai_is_town(const mobj_t *unit) {
 /* A worker with a building job is spoken for, and so is a soldier
  * boarding or aboard a transport, and a transport on a ferry job. */
 static bool w2_ai_busy(const mobj_t *unit) {
-    return unit && (unit->w2.build_phase != W2_BUILD_NONE || unit->transport.carrier || unit->w2.ferry.phase);
+    return unit && (unit->w2.build_phase != W2_BUILD_NONE || unit->w2.repair.target || unit->transport.carrier || unit->transport.boarded || unit->w2.ferry.phase || w2_guarding(unit));
 }
 
 /* The depot the worker's trips will run from: its owner's nearest store
@@ -763,10 +954,7 @@ static fixed2_t depot_for(const mobj_t *unit, int resource) {
     return best;
 }
 
-/* Gold first; one worker in three takes lumber, one in two while lumber
- * runs short. The open deposit of the
- * wanted kind nearest the depot it will carry to, that the worker can
- * reach; the other kind otherwise. */
+/* look for an open deposit near the depot the worker will carry to */
 static bool send_to_resource(mobj_t *unit, int resource) {
     enum { TRIES = 6 };
     int best[TRIES];
@@ -791,17 +979,25 @@ static bool send_to_resource(mobj_t *unit, int resource) {
 static bool w2_ai_assign_harvester(level_t *map, int owner, mobj_t *unit) {
     (void)map;
     if (unit->type_id == MT_HUMAN_OIL_TANKER || unit->type_id == MT_ORC_OIL_TANKER) return send_to_resource(unit, 2);
-    int gold = 0, lumber = 0;
+    int workers = 0;
+    int lumber  = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
-        if (other->owner != owner || other->remove || other->hp <= 0 || other == unit) continue;
-        if (other->harvest.phase == HARVEST_PHASE_NONE || !(other->traits & MF_HARVESTER)) continue;
-        if (other->harvest.resource_type == 1) ++lumber; else ++gold;
+        if (th->function != P_MobjThinker || other->owner != owner || other->remove || other->hp <= 0 || (other->type_id != MT_PEASANT && other->type_id != MT_PEON)) {
+            continue;
+        }
+        ++workers;
+        if (other != unit && other->harvest.phase != HARVEST_PHASE_NONE && other->harvest.resource_type == 1) {
+            ++lumber;
+        }
     }
-    /* Half go for lumber while the stock of it runs behind gold. */
+    /* CD 0x317e8 sets a target number of lumber workers, independent of tankers */
     const int *stock = level.player_resources[owner];
-    int first = lumber * 2 < gold || (lumber < gold && stock[1] < stock[0]) ? 1 : 0;
+    int        quota = 0;
+    if ((stock[0] >= 500 || workers >= 5) && stock[1] < 2000 && (stock[0] >= 1000 || stock[1] < 500)) {
+        quota = stock[1] < 500 && stock[0] >= 1000 ? (3 * workers + 3) / 4 : workers / 2;
+    }
+    int first = lumber < quota ? 1 : 0;
     return send_to_resource(unit, first) || send_to_resource(unit, !first);
 }
 
@@ -829,10 +1025,9 @@ static int unlock(int owner, int ui, int depth) {
     return need && !w2_ai_owned(owner, need) ? unlock(owner, need, depth + 1) : 0;
 }
 
-/* Research for sight alone, and spells the computer never casts. */
+/* the fallback doctrine can research every spell its casters use */
 static bool ai_skips(int id) {
-    return id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RUNES || id == W2_UPGRADE_RAISE_DEAD ||
-        id == W2_UPGRADE_UNHOLY_ARMOR;
+    return id == W2_UPGRADE_RUNES || (W2_Legacy() && (id == W2_UPGRADE_INVISIBILITY || id == W2_UPGRADE_RAISE_DEAD || id == W2_UPGRADE_UNHOLY_ARMOR));
 }
 
 static bool upgrade_applies(const w2_upgrade_t *upgrade, uint16_t type) {
@@ -877,6 +1072,7 @@ static const AiGameInterface w2_ai_interface = {
     .name = "warcraft-2",
     .features = AI_FEATURE_ALL,
     .player_level = w2_ai_level,
+    .script = w2_script_tick,
     .owned = w2_ai_owned,
     .can_purchase = w2_ai_can_purchase,
     .purchase = w2_ai_purchase,

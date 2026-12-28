@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "engine.h"
 #include "dark-colony.h"
+#include "dc_local.h"
 #include "info.h"
 
 #include <math.h>
@@ -99,7 +100,7 @@ static const StaticProductDefinition DARK_COLONY_PRODUCTS[] = {
 };
 
 static uint8_t *upgrade_value(int owner, const StaticProductDefinition *product, int *tier) {
-    if (owner < 0 || owner >= 8 || !product || product->product_class != RTS_PRODUCT_UPGRADE) return NULL;
+    if (owner < 0 || owner >= DC_PLAYER_COUNT || !product || product->product_class != RTS_PRODUCT_UPGRADE) return NULL;
     static const struct { int row, type; } groups[] = {
         {30,8},{37,42},{41,10},{45,13},{49,11},{53,12},
         {59,0},{63,5},{67,2},{71,41},{75,3},{79,4}
@@ -178,25 +179,26 @@ int G_ModelBuildingFrameForProduct(const StaticProductDefinition *product) {
     return 0; /* All DC buildings initialize through mobjinfo[].spawnstate. */
 }
 
-int G_ModelBuildingStateForProduct(const gameinfo_t *game_info,
-                                  const StaticProductDefinition *product) {
-    if (!game_info || !game_info->states || !game_info->sprnames || !product) return -1;
+int G_ModelBuildingStateForProduct(const gameinfo_t *game_info, const StaticProductDefinition *product) {
+    if (!game_info || !game_info->states || !game_info->sprnames || !product) {
+        return -1;
+    }
     switch (product->product_type) {
-    case 16: return S_EXCOPOD_BUILD1;
-    case 17: return S_BRRKPOD_BUILD1;
-    case 18: return S_ROBOPOD_BUILD1;
-    case 19: return S_ROBOPOD2_BUILD1;
-    case 20: return S_SCNCPOD_BUILD1;
-    case 21: return S_SCNCPOD2_BUILD1;
-    case 22: return S_RSCHPOD_BUILD1;
-    case 28: return S_BIOHIV_BUILD1;
-    case 29: return S_WARHIVE_BUILD1;
-    case 30: return S_BRDRHIV_BUILD1;
-    case 31: return S_BRDRHIV2_BUILD1;
-    case 32: return S_MINDHIV_BUILD1;
-    case 33: return S_MNDHIV2_BUILD1;
-    case 34: return S_RSCHIV_BUILD1;
-    default: return -1;
+    case DC_TYPE_EXO_CENTER:       return S_EXCOPOD_BUILD1;
+    case DC_TYPE_BARRACKS:         return S_BRRKPOD_BUILD1;
+    case DC_TYPE_ROBOT_FACTORY:    return S_ROBOPOD_BUILD1;
+    case DC_TYPE_ROBOT_FACTORY_2:  return S_ROBOPOD2_BUILD1;
+    case DC_TYPE_SCIENCE_POD:      return S_SCNCPOD_BUILD1;
+    case DC_TYPE_SCIENCE_POD_2:    return S_SCNCPOD2_BUILD1;
+    case DC_TYPE_RESEARCH_BAY:     return S_RSCHPOD_BUILD1;
+    case DC_TYPE_MIND_HIVE:        return S_BIOHIV_BUILD1;
+    case DC_TYPE_WAR_FOLD:         return S_WARHIVE_BUILD1;
+    case DC_TYPE_GENE_SAC:         return S_BRDRHIV_BUILD1;
+    case DC_TYPE_GENE_SAC_2:       return S_BRDRHIV2_BUILD1;
+    case DC_TYPE_BREED_POD:        return S_MINDHIV_BUILD1;
+    case DC_TYPE_BREED_POD_2:      return S_MNDHIV2_BUILD1;
+    case DC_TYPE_NEUR_HIVE:        return S_RSCHIV_BUILD1;
+    default:                       return -1;
     }
 }
 
@@ -282,12 +284,10 @@ bool DC_ProductActorMatches(int actor, int required) {
 }
 
 static bool dc_unit_is_ready(const mobj_t *unit, int owner) {
-    if (!unit || P_MobjIsHidden(unit) || unit->owner != owner || unit->remove || unit->hp <= 0)
+    if (!unit || P_MobjIsHidden(unit) || unit->owner != owner || unit->remove || unit->hp <= 0) {
         return false;
-    if (gameinfo && gameinfo->states && unit->core.state_id >= 0 &&
-        unit->core.state_id < gameinfo->state_count &&
-        gameinfo->states[unit->core.state_id].group == 6) return false;
-    return true;
+    }
+    return unit->special.build_stage == DC_BUILD_UPGRADE || !gameinfo || !gameinfo->states || (unsigned)unit->core.state_id >= (unsigned)gameinfo->state_count || gameinfo->states[unit->core.state_id].group != DC_GROUP_BUILD;
 }
 
 const StaticProductDefinition *DC_PrerequisiteProduct(int row_id) { return product_by_row_id(row_id); }
@@ -313,7 +313,9 @@ bool DC_PrerequisiteMet(int owner, int row_id) {
 bool G_ModelProductAvailable(const RtsGameModel *model, int owner,
                              const StaticProductDefinition *product) {
     (void)model;
-    if (!product) return false;
+    if (!product || !DC_DependencyAllowed(owner, product->row_id)) {
+        return false;
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE) {
         int tier;
         uint8_t *value=upgrade_value(owner,product,&tier);
@@ -326,7 +328,9 @@ bool G_ModelProductAvailable(const RtsGameModel *model, int owner,
 
 bool G_ModelProductAvailableForUnits(mobj_t *const *units, int unit_count,
                                      const StaticProductDefinition *product) {
-    if (!units || unit_count < 0 || !product) return false;
+    if (!units || unit_count < 0 || !product || !DC_DependencyAllowed(consoleplayer, product->row_id)) {
+        return false;
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE)
         return G_ModelProductAvailable(NULL,consoleplayer,product);
     for (int i = 0; i < product->prerequisite_count; ++i) {
@@ -364,9 +368,18 @@ bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
                                    const StaticProductDefinition *product,
                                    uint16_t actor_id) {
     (void)model;
-    if (!producer || !producer->production || !product ||
-        producer->type_id != MT_BRRKPOD || product->product_class != RTS_PRODUCT_UNIT ||
-        actor_id != MT_TROOPER) return false;
+    if (!producer || !producer->production || !product || product->product_class != RTS_PRODUCT_UNIT) {
+        return false;
+    }
+    if (producer->production->queue_count > 0 && DC_TroopLimitReached(producer->owner)) {
+        int *money = &level.player_resources[producer->owner][0];
+        *money = *money <= INT_MAX - product->cost ? *money + product->cost : INT_MAX;
+        G_RemoveProductionAt(producer, 0);
+        return true;
+    }
+    if (producer->type_id != MT_BRRKPOD || actor_id != MT_TROOPER) {
+        return false;
+    }
     mobj_t *release = P_SpawnMobj(producer->core.position, MT_PRODUCTION_RELEASE);
     if (!release) return false;
     release->producer_id = producer->id;
@@ -380,22 +393,186 @@ bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
     return true;
 }
 
-bool G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer,
-                                     const StaticProductDefinition *product,
-                                     const mobj_t *new_unit,
-                                     fixed2_t *out) {
+// EXP 0x425057, indexed by GAMESTAT queue and gate. Both infantry
+// types appear at the cell center. FIN offsets place the release art.
+static fixed2_t release_point(const mobj_t *producer, int actor)                                                                                                                  {
+    ivec2_t origin = fixed2_cell(fixed3_xy(producer->core.position));
+    ivec2_t delta  = {0};
+    fixed3_t base;
+    if (DC_BasePosition(producer->owner, &base)) {
+        origin = ivec2_sub(fixed2_cell(fixed3_xy(base)), (ivec2_t){-2, 0});
+    }
+    switch (actor) {
+    case MT_TROOPER:   case MT_GREY:
+    case MT_SENTINEL:  case MT_SLOM:                       delta = (ivec2_t){ 0, -3}; break;
+    case MT_EXPLOITER: case MT_SLUG:                       delta = (ivec2_t){-4,  0}; break;
+    case MT_SCOUT:     case MT_ORTU:
+    case MT_MEDI_CRAFT:case MT_ZISP:                       delta = (ivec2_t){-5, -1}; break;
+    case MT_CYBORG:    case MT_GORREM:                     delta = (ivec2_t){-4,  3}; break;
+    default:                                               delta = (ivec2_t){ 2,  3}; break;
+    }
+    return fixed2_cell_center(ivec2_add(origin, delta));
+}
+
+bool            DC_ExitReserved(ivec2_t cell, bool airborne)                                                                                                                      {
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        const mobj_t *maker = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || maker->remove || maker->hp <= 0 || !maker->production) {
+            continue;
+        }
+        const production_t *q = maker->production;
+        if (q->release_active && ivec2_equal(q->cell, cell)) {
+            const mobjtype_t *type = actor_type_by_id(q->actor_id);
+            if (type && !!(type->traits & MF_FLY) == airborne) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// keep explicit orders intact. A hostile occupant can still pin the queue.
+static bool     clear_gate(int owner, ivec2_t cell, bool air, uint16_t *crowd)                                                                                                    {
+    mobj_t *unit = DC_Occupant(cell, air, false);
+    if (!unit) {
+        return L_Contains(&level, cell.x, cell.y) && (air || L_IsWalkable(&level, cell.x, cell.y));
+    }
+    if (unit->owner == owner && (unit->traits & MF_MOBILE) && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE) {
+        // EXP 0x41cc26 sends direction zero. A failed automatic sidestep
+        // can keep the occupant waiting on a route through its own neighbors.
+        if (crowd && unit->special.guard_order == DC_GUARD_YIELD && !unit->special.remaining && unit->movement.stuck_tics > 0) {
+            ivec2_t delta = ivec2_sub(fixed2_cell(unit->movement.goal), cell);
+            if (abs(delta.x) > 1 || abs(delta.y) > 1) {
+                *crowd = 1;
+                P_ClearMove(unit);
+                unit->special.push = 0;
+            }
+        }
+        if (!P_HasMoveOrder(unit)) {
+            if (crowd && air) {
+                *crowd = 1;
+            }
+            DC_RequestPush(unit, crowd && *crowd ? DC_PUSH_GATE : 0);
+        }
+    }
+    return false;
+}
+
+static bool     release_blocked(const mobj_t *maker)                                                                                                                              {
+    return maker->special.build_stage != DC_BUILD_IDLE && (maker->special.build_stage != DC_BUILD_UPGRADE || maker->special.build_turns);
+}
+
+// do_building_code 0x41c6ce visits the city slots before troops.
+// a reused slot must take its first guard turn at its actual position
+// in the scan, including when it draws a new heading.
+void            DC_ReleaseUnits(void)                                                                                                                                             {
+    enum { FIRST_SHIP = DC_CITY_SLOT_COUNT + 1, SLOTS = FIRST_SHIP + DC_SHIP_LIMIT };
+    mobj_t *releases[DC_PLAYER_COUNT][SLOTS] = {0};
+    int     ships[DC_PLAYER_COUNT]           = {0};
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        mobj_t *unit = (mobj_t *)p;
+        if (p->function != P_MobjThinker || unit->remove || unit->hp <= 0 || unit->owner >= DC_PLAYER_COUNT) {
+            continue;
+        }
+        int                 team = unit->owner;
+        const production_t *q    = unit->production;
+        if (unit->type_id == MT_DROPSHIP) {
+            if (unit->drop.stage >= DC_SHIP_BUILD_IN) {
+                releases[team][DC_CITY_SLOT_COUNT] = unit;
+            } else if (ships[team] < DC_SHIP_LIMIT) {
+                releases[team][FIRST_SHIP + ships[team]++] = unit;
+            }
+        } else if (q && q->release_active && q->actor_id != MT_TROOPER && q->time_left_ms <= WORLD_CLOCK_MS && !release_blocked(unit)) {
+            int slot = DC_ModuleSlot(unit->type_id);
+            if (slot >= 0) {
+                releases[team][slot] = unit;
+            }
+        }
+    }
+    for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
+        for (int slot = 0; slot < FIRST_SHIP + ships[team]; ++slot) {
+            mobj_t *unit = releases[team][slot];
+            if (!unit) {
+                continue;
+            }
+            if (slot < DC_CITY_SLOT_COUNT) {
+                G_ReleaseProduct(unit);
+            } else {
+                fixed3_t before = unit->core.position;
+                DC_AdvanceAnimation(unit);
+                DC_TickDropship(unit);
+                unit->core.momentum = fixed3_sub(unit->core.position, before);
+            }
+        }
+    }
+}
+
+void            G_ProductionBegin(int elapsed_ms)                                                                                                                                 {
+    DC_RunPurchases();
+    int64_t clock  = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    int64_t before = ((int64_t)leveltime - 1) * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        mobj_t *maker = (mobj_t *)th;
+        if (th->function != P_MobjThinker || maker->remove || maker->hp <= 0 || !maker->production) {
+            continue;
+        }
+        production_t *q = maker->production;
+        if (!q->queue_count || q->product_class != RTS_PRODUCT_UNIT) {
+            continue;
+        }
+        if (q->queue_count == 1 && q->release_active) {
+            maker->special.crowded_gate = 0;
+        }
+        // do_building owns this slot until its ship clears the exit.
+        // orders are paid as soon as the prerequisite becomes available.
+        if (release_blocked(maker)) {
+            if (!q->release_active) {
+                q->time_left_ms = q->time_ms + elapsed_ms;
+            }
+            continue;
+        }
+        if (!q->release_active) {
+            // a batch larger than the eight neighbors cannot fit around the exit.
+            // once a chain is needed, keep it through the last release.
+            const mobjtype_t *type  = actor_type_by_id(q->actor_id);
+            uint16_t         *crowd = q->queue_count > 8 || maker->special.crowded_gate ? &maker->special.crowded_gate : NULL;
+            q->cell = fixed2_cell(release_point(maker, q->actor_id));
+            if (!type || !clear_gate(maker->owner, q->cell, (type->traits & MF_FLY) != 0, crowd)) {
+                q->blocked      = true;
+                q->time_left_ms = q->time_ms + elapsed_ms;
+                continue;
+            }
+            if (DC_TroopLimitReached(maker->owner)) {
+                const StaticProductDefinition *product = G_ModelProductByClassType(NULL, q->product_class, q->product_type);
+                G_ModelStartProductionRelease(NULL, maker, product, q->actor_id);
+                continue;
+            }
+            q->blocked = false;
+            if (q->actor_id == MT_TROOPER) {
+                continue;
+            }
+            q->release_active = true;
+            // the city sees a new command on its following world turn
+            q->time_left_ms += WORLD_CLOCK_MS;
+            if (elapsed_ms < WORLD_CLOCK_MS) {
+                continue;
+            }
+        }
+        if (q->actor_id != MT_TROOPER && !q->release_ready) {
+            int advance = elapsed_ms >= WORLD_CLOCK_MS ? elapsed_ms : (int)(clock - before) * WORLD_CLOCK_MS;
+            q->time_left_ms  = advance >= q->time_left_ms ? 0 : q->time_left_ms - advance;
+            q->release_ready = !q->time_left_ms;
+        }
+    }
+}
+
+bool            G_ModelSpecialReleaseSpawnPoint(const RtsGameModel *model, const mobj_t *producer, const StaticProductDefinition *product, const mobj_t *new_unit, fixed2_t *out) {
     (void)model;
-    if (!producer || !product || !new_unit || !out ||
-        producer->type_id != MT_BRRKPOD || product->product_class != RTS_PRODUCT_UNIT ||
-        new_unit->type_id != MT_TROOPER) return false;
-    /* HUBU.FIN/TRSCBUILD0 frame 47 minus TRSC.FIN/TRSCSTAND8.
-     * The latter is the ANG90 spawn facing. Tests check these native commands. */
-    ivec2_t fin = ivec2_sub((ivec2_t){-143, 79}, (ivec2_t){-159, 0});
-    ivec2_t offset = ivec2_add(producer->core.render_offset, (ivec2_t){fin.x, L_ScreenDY(fin.y)});
-    *out = fixed2_add(fixed3_xy(producer->core.position),
-                      (fixed2_t){ (fixed_t)((int64_t)offset.x * FIXED_ONE / g_cell_w),
-                                  (fixed_t)((int64_t)offset.y * FIXED_ONE / g_cell_h) });
-    return true;
+    if (!producer || !product || !new_unit || !out || product->product_class != RTS_PRODUCT_UNIT) {
+        return false;
+    }
+    *out = release_point(producer, new_unit->type_id);
+    return clear_gate(producer->owner, fixed2_cell(*out), (new_unit->traits & MF_FLY) != 0, NULL);
 }
 
 static void append_ui_script(char *dst, size_t dst_size, const char *fmt, ...) {
@@ -463,355 +640,246 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
 
 /* ── interactive production simulation (raw mobj_t arrays, not RtsGameModel) ── */
 
-/* A city's modules share the authored FIN origin, with native slot positions. */
-static bool dc_build_city_module(mobj_t *producer, const StaticProductDefinition *product,
-                                 uint16_t actor_id) {
-    int slot;
+int         DC_ModuleSlot(int actor_id)                                                                               {
     switch (actor_id) {
-    case MT_BRRKPOD: case MT_ALIEN_WARHIVE: slot = 1; break;
-    case MT_ROBOPOD: case MT_ROBOPOD2:
-    case MT_ALIEN_BRDRHIVE: case MT_ALIEN_BRDRHIVE2: slot = 2; break;
-    case MT_SCNCPOD: case MT_SCNCPOD2:
-    case MT_ALIEN_MINDHIVE2: case MT_ALIEN_MINDHIVE3: slot = 3; break;
-    case MT_RSCHPOD: case MT_ALIEN_RSCHIVE: slot = 4; break;
-    default: return false;
+    case MT_EXCOPOD:         case MT_ALIEN_MINDHIVE:  return DC_CITY_CENTER;
+    case MT_BRRKPOD:         case MT_ALIEN_WARHIVE:   return DC_CITY_BARRACKS;
+    case MT_ROBOPOD:         case MT_ROBOPOD2:
+    case MT_ALIEN_BRDRHIVE:  case MT_ALIEN_BRDRHIVE2: return DC_CITY_FACTORY;
+    case MT_SCNCPOD:         case MT_SCNCPOD2:
+    case MT_ALIEN_MINDHIVE2: case MT_ALIEN_MINDHIVE3: return DC_CITY_SCIENCE;
+    case MT_RSCHPOD:         case MT_ALIEN_RSCHIVE:   return DC_CITY_RESEARCH;
+    default:                                          return -1;
+    }
+}
+
+// all city modules share the authored FIN origin, including a new base
+static bool dc_build_city_module(int owner, fixed3_t base, const StaticProductDefinition *product, uint16_t actor_id) {
+    int slot = DC_ModuleSlot(actor_id);
+    if (slot < 0) {
+        return false;
     }
     mobj_t *previous = NULL;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
+        if (th->function != P_MobjThinker) {
+            continue;
+        }
         mobj_t *obj = (mobj_t *)th;
-        if (obj->team != producer->team || obj->remove || obj->hp <= 0) continue;
-        if (DC_ProductActorMatches(obj->type_id, actor_id)) return false;
-        if ((actor_id == MT_SCNCPOD2 && obj->type_id == MT_SCNCPOD) ||
-            (actor_id == MT_ROBOPOD2 && obj->type_id == MT_ROBOPOD) ||
-            (actor_id == MT_ALIEN_MINDHIVE3 && obj->type_id == MT_ALIEN_MINDHIVE2) ||
-            (actor_id == MT_ALIEN_BRDRHIVE2 && obj->type_id == MT_ALIEN_BRDRHIVE)) previous = obj;
+        if (obj->team != owner || obj->remove || obj->hp <= 0) {
+            continue;
+        }
+        if (DC_ProductActorMatches(obj->type_id, actor_id)) {
+            return false;
+        }
+        if (actor_id != obj->type_id && DC_ProductActorMatches(actor_id, obj->type_id)) {
+            previous = obj;
+        }
     }
-    ivec2_t offset = DC_CitySlotOffset(slot);
-    /* Native slot pixels become 8.8 via *8, then 16.16 via *256. */
-    ivec2_t delta = ivec2_scale(ivec2_sub(offset, DC_CitySlotOffset(0)), 8 * 256);
-    fixed3_t position = fixed3_add(producer->core.position,
-                                  (fixed3_t){delta.x, delta.y, 0});
-    mobj_t *building = P_SpawnMobj(position, actor_id);
-    if (!building) return false;
-    building->owner = producer->owner;
-    building->team = producer->team;
-    building->allegiance = producer->allegiance;
-    building->native_type_id = product->product_type;
+    ivec2_t  offset   = DC_CitySlotOffset(slot);
+    ivec2_t  delta    = ivec2_scale(ivec2_sub(offset, DC_CitySlotOffset(DC_CITY_CENTER)), 8 * 256);
+    fixed3_t position = fixed3_add(base, (fixed3_t){delta.x, delta.y, 0});
+    mobj_t  *building = P_SpawnMobj(position, actor_id);
+    if (!building) {
+        return false;
+    }
+    DC_AssignTeam(building, owner);
+    building->native_type_id     = product->product_type;
     building->core.render_offset = (ivec2_t){-offset.x, -offset.y};
     int state = G_ModelBuildingStateForProduct(gameinfo, product);
-    if (state > 0) P_SetMobjState(building, state);
-    if (previous) P_RemoveMobj(previous);
+    if (state > 0) {
+        P_SetMobjState(building, state);
+        DC_StartConstruction(building, previous);
+    }
+    if (previous) {
+        // Sync_Building only resets the queue when creating an empty slot.
+        building->production = previous->production;
+        previous->production = NULL;
+        memcpy(building->special.seen_city, previous->special.seen_city, sizeof(building->special.seen_city));
+        P_RemoveMobj(previous);
+    }
     return true;
 }
 
-bool G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefinition *product,
-                              uint16_t actor_id) {
-    if (!producer || !product || actor_id == 0) return false;
+bool        G_ModelEnqueueProduction(mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id)     {
+    if (!producer || !product || actor_id == 0) {
+        return false;
+    }
     if (product->product_class == RTS_PRODUCT_UPGRADE) {
         int tier;
-        uint8_t *value=upgrade_value(producer->owner,product,&tier);
-        if (!value || *value+1!=tier) return false;
-        *value=tier;
-        return true;
-    }
-    if (product->product_class == RTS_PRODUCT_BUILDING)
-        return dc_build_city_module(producer, product, actor_id);
-    production_t *production = P_EnsureMobjProduction(producer);
-    if (!production) return false;
-    if (production->queue_count > 0) {
-        if (production->actor_id != actor_id ||
-            production->product_type != product->product_type ||
-            production->product_class != RTS_PRODUCT_UNIT ||
-            production->queue_count >= RTS_MAX_PRODUCTION_QUEUE) {
+        uint8_t *value = upgrade_value(producer->owner, product, &tier);
+        if (!value || *value + 1 != tier) {
             return false;
         }
-        production->pending[production->queue_count-1]=(productionitem_t){
-            actor_id,RTS_PRODUCT_UNIT,product->product_type,G_ModelProductTrainingTimeMs(product)};
+        *value = tier;
+        return true;
+    }
+    if (product->product_class == RTS_PRODUCT_BUILDING) {
+        return dc_build_city_module(producer->owner, producer->core.position, product, actor_id);
+    }
+    // DEPEND chooses the purchase prerequisites. GAMESTAT column 20 assigns
+    // aircraft to the center's queue and heavy infantry to the research bay.
+    int slot = -1;
+    switch (actor_id) {
+    case MT_SCOUT: case MT_ORTU: case MT_MEDI_CRAFT: case MT_ZISP: slot = DC_CITY_CENTER;   break;
+    case MT_CYBORG: case MT_GORREM:                                 slot = DC_CITY_RESEARCH; break;
+    default: break;
+    }
+    if (slot >= 0) {
+        int type = DC_CityActor(DC_PlayerRace(producer->owner), slot);
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *unit = (mobj_t *)th;
+            if (th->function == P_MobjThinker && unit->type_id == type && dc_unit_is_ready(unit, producer->owner)) {
+                producer = unit;
+                break;
+            }
+        }
+        if (producer->type_id != type) {
+            return false;
+        }
+    }
+    production_t *production = P_EnsureMobjProduction(producer);
+    if (!production) {
+        return false;
+    }
+    if (production->queue_count > 0) {
+        if (!G_QueueAllowsProduct(production, product)) {
+            return false;
+        }
+        production->pending[production->queue_count - 1] = (productionitem_t){actor_id, RTS_PRODUCT_UNIT, product->product_type, G_ModelProductTrainingTimeMs(product)};
         production->queue_count++;
         return true;
     }
-    production->actor_id = actor_id;
-    production->product_class = RTS_PRODUCT_UNIT;
-    production->product_type = product->product_type;
-    production->queue_count = 1;
-    production->time_ms = G_ModelProductTrainingTimeMs(product);
-    production->time_left_ms = production->time_ms;
-    production->release_active = false;
-    production->release_ready = false;
+    producer->special.crowded_gate = 0;
+    production->actor_id           = actor_id;
+    production->product_class      = RTS_PRODUCT_UNIT;
+    production->product_type       = product->product_type;
+    production->queue_count        = 1;
+    production->time_ms            = G_ModelProductTrainingTimeMs(product);
+    production->time_left_ms       = production->time_ms;
+    production->release_active     = false;
+    production->release_ready      = false;
     return true;
 }
 
-static bool build_product(mobj_t *producer, const StaticProductDefinition *product, bool paid) {
-    if (!producer || !product || producer->remove || producer->hp <= 0 ||
-        producer->owner >= RTS_MODEL_MAX_PLAYERS ||
-        !G_ModelProductAvailable(NULL, producer->owner, product) ||
-        (!paid && level.player_resources[producer->owner][0] < product->cost)) return false;
+static bool build_product(mobj_t *producer, const StaticProductDefinition *product, bool paid)                        {
+    if (!producer || !product || producer->remove || producer->hp <= 0 || producer->owner >= RTS_MODEL_MAX_PLAYERS || !G_ModelProductAvailable(NULL, producer->owner, product) || (!paid && level.player_resources[producer->owner][0] < product->cost)) {
+        return false;
+    }
     for (int i = 0; i < product->maker_count; ++i) {
-        if (!DC_ProductActorMatches(producer->type_id, product->makers[i])) continue;
-        if (!G_ModelEnqueueProduction(producer, product, G_ModelActorIdForProduct(product))) return false;
-        if (!paid) level.player_resources[producer->owner][0] -= product->cost;
+        if (!DC_ProductActorMatches(producer->type_id, product->makers[i])) {
+            continue;
+        }
+        if (!G_ModelEnqueueProduction(producer, product, G_ModelActorIdForProduct(product))) {
+            return false;
+        }
+        if (!paid) {
+            level.player_resources[producer->owner][0] -= product->cost;
+        }
         return true;
     }
     return false;
 }
 
-bool G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {
-    return build_product(producer, product, false);
+/* the EXP make_building handler at 0x427586 takes a team and a slot */
+static bool build_base(int owner, const StaticProductDefinition *product)                                             {
+    fixed3_t base = {0};
+    return product->faction == DC_PlayerRace(owner) && G_ModelProductAvailable(NULL, owner, product) && DC_BasePosition(owner, &base) && dc_build_city_module(owner, base, product, G_ModelActorIdForProduct(product));
 }
 
-void DC_SelectPurchase(int owner, int ui_id, bool refund) {
+bool        G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product)                            {
+    if (producer) {
+        return build_product(producer, product, false);
+    }
+    if (!product || (product->row_id != DC_DEPEND_EXO_CENTER && product->row_id != DC_DEPEND_MIND_HIVE) || (unsigned)consoleplayer >= DC_PLAYER_COUNT || level.player_resources[consoleplayer][0] < product->cost || !build_base(consoleplayer, product)) {
+        return false;
+    }
+    level.player_resources[consoleplayer][0] -= product->cost;
+    return true;
+}
+
+void        DC_SelectPurchase(int owner, int ui_id, bool refund)                                                      {
     const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
-    if (owner < 0 || owner >= 8 || !product || product->faction != DC_PlayerRace(owner) ||
-        product->row_id < 0 || product->row_id >= 110) return;
+    if ((unsigned)owner >= DC_PLAYER_COUNT || !product || product->faction != DC_PlayerRace(owner) || (unsigned)product->row_id >= DC_DEPEND_ROWS) {
+        return;
+    }
     uint8_t *quantity = &level.purchases[owner][product->row_id].selected;
+    int     *money    = &level.player_resources[owner][0];
     if (refund) {
-        if (*quantity) { --*quantity; level.player_resources[owner][0] += product->cost; }
+        if (*quantity) {
+            --*quantity;
+            *money = *money <= INT_MAX - product->cost ? *money + product->cost : INT_MAX;
+        }
         return;
     }
     /* 0x430075..0x4300bc: fifty units, one building/research purchase. */
-    if (*quantity + level.purchases[owner][product->row_id].queued >=
-            (product->product_class == RTS_PRODUCT_UNIT ? 50 : 1) ||
-        level.player_resources[owner][0] < product->cost ||
-        !G_ModelProductAvailable(NULL, owner, product)) return;
+    int limit = product->product_class == RTS_PRODUCT_UNIT ? 50 : 1;
+    if (*quantity + level.purchases[owner][product->row_id].queued >= limit || *money < product->cost || !G_ModelProductAvailable(NULL, owner, product)) {
+        return;
+    }
     if (product->product_class == RTS_PRODUCT_BUILDING) {
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
             const mobj_t *actor = (mobj_t *)th;
-            if (!actor->remove && actor->hp > 0 && actor->owner == owner &&
-                DC_ProductActorMatches(actor->type_id, G_ModelActorIdForProduct(product))) return;
+            if (th->function == P_MobjThinker && !actor->remove && actor->hp > 0 && actor->owner == owner && DC_ProductActorMatches(actor->type_id, G_ModelActorIdForProduct(product))) {
+                return;
+            }
         }
     }
     ++*quantity;
-    level.player_resources[owner][0] -= product->cost;
+    *money -= product->cost;
 }
 
-void DC_SubmitPurchases(int owner) {
-    if (owner < 0 || owner >= 8) return;
-    for (int row = 0; row < 110; ++row) {
-        unsigned quantity = level.purchases[owner][row].selected;
-        if (quantity + level.purchases[owner][row].queued > 50) continue;
-        level.purchases[owner][row].queued += quantity;
-        level.purchases[owner][row].selected = 0;
-    }
-    DC_RunPurchases();
-}
-
-void DC_RunPurchases(void) {
-    /* 0x434c64 walks DEPEND row order, independent of the visible tab. */
-    for (int owner = 0; owner < 8; ++owner)
-    for (int row = 0; row < 110; ++row) {
-        const StaticProductDefinition *product = product_by_row_id(row);
-        uint8_t *quantity = &level.purchases[owner][row].queued;
-        if (!product) continue;
-        while (*quantity) {
-            mobj_t *producer = G_FindProducer(owner, product);
-            if (!producer || !build_product(producer, product, true)) break;
-            --*quantity;
-        }
-    }
-}
-
-static bool dc_product_uses_barracks_release(const mobj_t *producer,
-                                             const StaticProductDefinition *product,
-                                             uint16_t actor_id) {
-    return producer && product && producer->type_id == MT_BRRKPOD &&
-        product->product_type == 0 && actor_id == MT_TROOPER;
-}
-
-static void dc_clear_production(mobj_t *producer) {
-    P_FreeMobjProduction(producer);
-}
-
-static bool dc_position_available_for_spawn(const level_t *map, mobj_t *const *units,
-                                            int unit_count, fixed2_t at, fixed_t radius) {
-    if (!map || !units) return false;
-    if (radius < FIXED_LIT(0.32)) radius = FIXED_LIT(0.32);
-    if (at.x - radius < 0 || at.y - radius < 0 ||
-        at.x + radius > FIXED_FROM_INT(map->width) || at.y + radius > FIXED_FROM_INT(map->height)) {
-        return false;
-    }
-    int min_x = fixed_floor_int(at.x - radius);
-    int max_x = fixed_floor_int(at.x + radius);
-    int min_y = fixed_floor_int(at.y - radius);
-    int max_y = fixed_floor_int(at.y + radius);
-    for (int y = min_y; y <= max_y; ++y) {
-        for (int x = min_x; x <= max_x; ++x) {
-            if (!L_IsWalkable(map, x, y)) return false;
-        }
-    }
-    for (int i = 0; i < unit_count; ++i) {
-        const mobj_t *other = units[i];
-        if (other->remove || other->hp <= 0) continue;
-        fixed_t other_radius = other->radius > FIXED_LIT(0.05) ? other->radius : FIXED_LIT(0.42);
-        fixed_t min_dist = radius + other_radius;
-        if (fixed2_distance_squared64(fixed3_xy(other->core.position), at) <
-            fixed_sq64(min_dist)) return false;
-    }
-    return true;
-}
-
-static bool dc_find_spawn_position_near(const level_t *map, mobj_t *const *units,
-                                        int unit_count, const mobj_t *producer,
-                                        fixed_t radius, fixed2_t *out) {
-    if (!map || !units || !producer || !out) return false;
-    ivec2_t origin = fixed2_cell(fixed3_xy(producer->core.position));
-    static const int preferred[][2] = {
-        { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 },
-        { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 },
-    };
-    int preferred_count = (int)(sizeof(preferred) / sizeof(preferred[0]));
-    for (int dist = 1; dist <= 8; ++dist) {
-        for (int i = 0; i < preferred_count; ++i) {
-            fixed2_t at = fixed2_cell_center((ivec2_t){ origin.x + preferred[i][0] * dist,
-                                                        origin.y + preferred[i][1] * dist });
-            if (!dc_position_available_for_spawn(map, units, unit_count, at, radius)) continue;
-            *out = at;
-            return true;
-        }
-        for (int dy = -dist; dy <= dist; ++dy) {
-            for (int dx = -dist; dx <= dist; ++dx) {
-                if (dx != -dist && dx != dist && dy != -dist && dy != dist) continue;
-                fixed2_t at = fixed2_cell_center((ivec2_t){ origin.x + dx, origin.y + dy });
-                if (!dc_position_available_for_spawn(map, units, unit_count, at, radius)) continue;
-                *out = at;
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-static void dc_order_barracks_exit_spacing(const level_t *map, mobj_t *const *units, int unit_count,
-                                           int spawned_index, const mobj_t *producer,
-                                           fixed2_t exit) {
-    if (!map || !units || !producer || spawned_index < 0 || spawned_index >= unit_count)
+void        DC_SubmitPurchases(int owner)                                                                             {
+    if ((unsigned)owner >= DC_PLAYER_COUNT) {
         return;
-    mobj_t *crowd[unit_count ? unit_count : 1];
-    int count = 0;
-
-    fixed_t crowd_radius = FIXED_LIT(2.75);
-    for (int i = 0; i < unit_count; ++i) {
-        mobj_t *unit = units[i];
-        if (unit->remove || unit->hp <= 0 || unit->owner != producer->owner ||
-            (unit->traits & MF_MOBILE) == 0) {
+    }
+    for (int row = 0; row < DC_DEPEND_ROWS; ++row) {
+        unsigned quantity = level.purchases[owner][row].selected;
+        if (quantity + level.purchases[owner][row].queued > 50) {
             continue;
         }
-        if (i == spawned_index ||
-            fixed2_distance_squared64(fixed3_xy(unit->core.position), exit) <=
-                fixed_sq64(crowd_radius)) {
-            crowd[count++] = unit;
-        }
+        level.purchases[owner][row].queued   += quantity;
+        level.purchases[owner][row].selected  = 0;
     }
-
-    fixed2_t delta = fixed2_sub(exit, fixed3_xy(producer->core.position));
-    fixed_t len = fixed2_length(delta);
-    if (len < FIXED_LIT(0.01)) {
-        delta = (fixed2_t){ 0, -FIXED_ONE };
-        len = FIXED_ONE;
-    }
-    fixed2_t goal = fixed2_add(exit, fixed2_scale(delta, fixed_div32(FIXED_LIT(1.5), len)));
-    P_MoveUnitsAt(map, crowd, count, goal);
-}
-
-static bool dc_spawn_finished_unit_product(const level_t *map,
-                                           mobj_t *const *units, int *unit_count,
-                                           int producer_index,
-                                           uint16_t actor_id) {
-    if (!map || !units || !unit_count || producer_index < 0 ||
-        producer_index >= *unit_count || actor_id == 0) {
-        return false;
-    }
-    const mobjtype_t *type = NULL;
-    const mobjtype_t *types = (const mobjtype_t *)actor_types;
-    for (int i = 0; types && i < num_actor_types; ++i) {
-        if (types[i].id == actor_id) {
-            type = &types[i];
-            break;
-        }
-    }
-    if (!type) return false;
-
-    mobj_t *producer = units[producer_index];
-    if (!producer->production) return false;
-    mobj_t *new_unit = P_SpawnMobj(fixed3_zero(), actor_id);
-    if (!new_unit) return false;
-    new_unit->core.angle = ANG90;
-    new_unit->owner = producer->owner;
-    new_unit->team = producer->team;
-    new_unit->allegiance = producer->allegiance;
-    fixed_t radius = new_unit->radius > FIXED_LIT(0.05) ? new_unit->radius : FIXED_LIT(0.42);
-    fixed2_t spot = {0, 0};
-    const StaticProductDefinition *product =
-        G_ModelProductByClassType(NULL, RTS_PRODUCT_UNIT, producer->production->product_type);
-    bool use_barracks_release = dc_product_uses_barracks_release(producer, product, actor_id);
-    if (use_barracks_release &&
-        G_ModelSpecialReleaseSpawnPoint(NULL, producer, product, new_unit, &spot)) {
-        /* Match the model path: FIN owns the point, terrain gates its cell. */
-        if (!L_IsWalkable(map, fixed_floor_int(spot.x), fixed_floor_int(spot.y))) {
-            P_RemoveMobj(new_unit);
-            return false;
-        }
-        /* The FIN exit is fixed; occupied exit cells are cleared below. */
-    } else if (!dc_find_spawn_position_near(map, units, *unit_count, producer,
-                                            radius, &spot)) {
-        P_RemoveMobj(new_unit);
-        return false;
-    }
-    new_unit->core.position = fixed3_with_xy(new_unit->core.position, spot);
-    if (use_barracks_release) {
-        mobjlist_t objects = P_ListMobjs();
-        dc_order_barracks_exit_spacing(map, objects.items, objects.count, objects.count - 1, producer, spot);
-        P_FreeMobjList(&objects);
-    }
-    return true;
-}
-
-bool G_ModelUpdateProduction(level_t *map, mobj_t *const *units, int *unit_count,
-                             int elapsed_ms) {
-    if (!map || !units || !unit_count || elapsed_ms <= 0) return false;
     DC_RunPurchases();
-    bool spawned = false;
-    for (int i = 0; i < *unit_count; ++i) {
-        mobj_t *producer = units[i];
-        production_t *production = producer->production;
-        if (!production || production->queue_count <= 0) continue;
-        if (producer->remove || producer->hp <= 0) {
-            production->queue_count = 0;
-            dc_clear_production(producer);
-            continue;
-        }
-        if (production->release_active) {
-            if (!production->release_ready) continue;
-            uint16_t actor_id = production->actor_id;
-            if (!dc_spawn_finished_unit_product(map, units, unit_count, i, actor_id)) {
+}
+
+void        DC_RunPurchases(void)                                                                                     {
+    /* 0x434c64 consumes queued products in DEPEND row order. Most
+     * ticks have no pending purchases, so skip empty rows before lookup. */
+    for (int owner = 0; owner < DC_PLAYER_COUNT; ++owner) {
+        for (int row = 0; row < DC_DEPEND_ROWS; ++row) {
+            uint8_t *quantity = &level.purchases[owner][row].queued;
+            if (!*quantity) {
                 continue;
             }
-            spawned = true;
-            producer = units[i];
-            G_RemoveProductionAt(producer,0);
-            continue;
-        }
-        production->time_left_ms -= elapsed_ms;
-        while (production->queue_count > 0 && production->time_left_ms <= 0) {
-            uint16_t actor_id = production->actor_id;
-            const StaticProductDefinition *product =
-                G_ModelProductByClassType(NULL, RTS_PRODUCT_UNIT, production->product_type);
-            if (product && G_ModelStartProductionRelease(NULL, producer, product, actor_id)) {
-                break;
+            const StaticProductDefinition *product = product_by_row_id(row);
+            if (!product) {
+                continue;
             }
-            if (!dc_spawn_finished_unit_product(map, units, unit_count, i, actor_id)) {
-                production->time_left_ms = 250;
-                break;
+            if (row == DC_DEPEND_EXO_CENTER || row == DC_DEPEND_MIND_HIVE) {
+                /* a paid order from a save can already have a matching city */
+                if (!build_base(owner, product)) {
+                    int *money = &level.player_resources[owner][0];
+                    *money = *money <= INT_MAX - product->cost ? *money + product->cost : INT_MAX;
+                }
+                --*quantity;
+                continue;
             }
-            spawned = true;
-            producer = units[i];
-            G_RemoveProductionAt(producer,0);
-            /* The last finished unit frees the queue. */
-            production = producer->production;
-            if (!production) break;
+            while (*quantity) {
+                mobj_t *producer = G_FindProducer(owner, product);
+                if (!producer || !build_product(producer, product, true)) {
+                    break;
+                }
+                --*quantity;
+            }
         }
     }
-    return spawned;
+}
+
+/* the driver and the headless model share the FIN release, occupancy
+ * and retry paths. The caller refreshes its borrowed list after a spawn. */
+bool G_ModelUpdateProduction(level_t *map, mobj_t *const *units, int *unit_count, int elapsed_ms) {
+    return map == &level && units && unit_count && G_ProductionTicker(elapsed_ms);
 }
 
 bool G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinition *product) {

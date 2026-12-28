@@ -75,7 +75,7 @@ int main(void) {
     assert(level.player_resources[0][0] == money - 2 * product->cost);
     assert(barracks->production && barracks->production->queue_count == 2);
 
-    /* Native exit/standing commands independently determine the handoff point. */
+    // compare the painted exit with the simulation gate independently
     dc_fin_t hubu, trsc;
     assert(DC_LoadFIN("data/DCOLONY/ANIMATE/HUBU.FIN", &hubu));
     assert(DC_LoadFIN("data/DCOLONY/ANIMATE/TRSC.FIN", &trsc));
@@ -87,8 +87,9 @@ int main(void) {
     assert(DC_FINFrame(&trsc, SDL_SwapLE16(stand->start), &idle));
     ivec2_t fin = ivec2_sub(final.layers[0].offset, idle.layers[0].offset);
     ivec2_t delta = ivec2_add(barracks->core.render_offset, (ivec2_t){fin.x, L_ScreenDY(fin.y)});
-    fixed2_t exit = fixed2_add(fixed3_xy(barracks->core.position),
-                            (fixed2_t){delta.x * (FIXED_ONE / 32), delta.y * (FIXED_ONE / 32)});
+    fixed2_t painted = fixed2_add(fixed3_xy(barracks->core.position), (fixed2_t){delta.x * (FIXED_ONE / 32), delta.y * (FIXED_ONE / 32)});
+    fixed2_t exit    = fixed2_cell_center(fixed2_cell(painted));
+    assert(painted.x == exit.x && painted.y - exit.y == FIXED_ONE / 32);
     free(final.layers);
     free(idle.layers);
     DC_FreeFIN(&hubu);
@@ -139,8 +140,8 @@ int main(void) {
                 if (objects.items[i]->id == event.subject_id) trooper = objects.items[i];
             assert(trooper && trooper->type_id == MT_TROOPER && trooper->thinker.function == P_MobjThinker);
             assert(trooper->hp == trooper->max_hp && trooper->team == barracks->team);
-            assert(fixed2_near(fixed3_xy(trooper->core.position), exit, FIXED_LIT(0.0001)));
-            assert(trooper->core.sprite_id == SPR_TRSC && trooper->core.angle == ANG90);
+            assert(fixed2_equal(fixed3_xy(trooper->core.position), exit));
+            assert(trooper->core.sprite_id == SPR_TRSC && trooper->core.angle == 0);
             built_ids[built++] = trooper->id;
             P_FreeMobjList(&objects);
             screenshot(&app, surface, &tiles, cache, "/private/tmp/barracks-released.bmp");
@@ -185,7 +186,7 @@ int main(void) {
     assert(finished && blocked_ticks == 3 && !barracks->production);
     mobj_t *trooper = (mobj_t *)thinkercap.prev;
     assert(trooper->type_id == MT_TROOPER && trooper->core.state_id == S_TRSC_STND);
-    assert(fixed2_near(fixed3_xy(trooper->core.position), exit, FIXED_LIT(0.0001)));
+    assert(fixed2_equal(fixed3_xy(trooper->core.position), exit));
     /* No selection: native fixed slots remain empty until prerequisites exist. */
     objects = P_ListMobjs();
     for (int i = 0; i < objects.count; ++i) P_MobjSetSelected(objects.items[i], false);
@@ -241,9 +242,11 @@ int main(void) {
         assert(build_click(ui, &app, objects, &click));
         P_FreeMobjList(&objects);
         assert(level.player_resources[0][0] == money - modules[i].cost);
-        for (int tic = 0; tic < 300 && states[module->core.state_id].group == 6; ++tic) {
-            if (tic == 50 && modules[i].image)
+        // the next module waits for departure before its own approach
+        for (int tic = 0; tic < 13 * RTS_TICRATE && states[module->core.state_id].group == 6; ++tic) {
+            if (tic == 225 && modules[i].image) {
                 screenshot(&app, surface, &tiles, cache, modules[i].image);
+            }
             assert(rts_tick(model, NULL));
         }
         assert(states[module->core.state_id].group == 1);

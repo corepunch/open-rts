@@ -3,6 +3,7 @@
  * attenuates and pans each sound against a listener at the centre of the
  * world view. The game supplies the sfx table and the event mapping. */
 #include "engine.h"
+#include "i_platform.h"
 #include <math.h>
 
 #define MAXSFX 2048 /* StarCraft: 967 sfxdata rows and their groups. */
@@ -64,6 +65,13 @@ bool S_LoadSound(int id, const void *bytes, size_t size) {
     return sfx->data != NULL;
 }
 
+bool S_LoadPCM(int id, const void *bytes, size_t size, int rate, int channels, int bits) {
+    sfxinfo_t *sfx = S_Sfx(id);
+    if (!sfx || sfx->numlinks || sfx->data) return false;
+    sfx->data = I_LoadPCM(bytes, size, rate, channels, bits);
+    return sfx->data != NULL;
+}
+
 static bool init_sound(const char *data_root, bool capture) {
     if (initialized) return true;
     game = gameinfo ? gameinfo->sound : NULL;
@@ -76,14 +84,20 @@ static bool init_sound(const char *data_root, bool capture) {
         return false;
     }
     for (int i = 1; i <= numsfx; ++i) {
-        if (!sfxtable[i].name[0] || sfxtable[i].data) continue;
-        char path[1024];
-        M_PathJoin(path, sizeof(path), data_root, sfxtable[i].name);
-        sfxtable[i].data = I_LoadSample(path);
+        if (sfxtable[i].name[0] && !sfxtable[i].data) {
+            char path[1024];
+            M_PathJoin(path, sizeof(path), data_root, sfxtable[i].name);
+            sfxtable[i].data = I_LoadSample(path);
+        }
+#ifdef RTS_EMBEDDED
+        if (50 * i / numsfx != 50 * (i - 1) / numsfx) {
+            I_LoadingProgress(RTS_LOAD_AUDIO, 20 + 50 * i / numsfx);
+        }
+#endif
     }
     if (capture) randseed = 0x2545f491u;
     else {
-        srand((unsigned)SDL_GetTicks());
+        srand((unsigned)I_GetTicks());
         randseed ^= (uint32_t)rand() | 1u;
     }
     initialized = true;
@@ -96,6 +110,7 @@ bool S_InitCapture(const char *data_root) { return init_sound(data_root, true); 
 void S_Shutdown(void) {
     if (!initialized) return;
     S_StopAllSounds();
+    G_StopMusic();
     free_sfx();
     I_ShutdownSound();
     listener = NULL;
@@ -216,6 +231,11 @@ static bool make_room(const sfxinfo_t *sfx, const mobj_t *origin) {
 }
 
 static int start(const mobj_t *origin, bool positional, fvec2_t position, int id) {
+#ifdef RTS_ROLLBACK
+    if (net_replaying) {
+        return 0;
+    }
+#endif
     if (!initialized) return 0;
     id = resolve(id);
     sfxinfo_t *sfx = S_Sfx(id);
@@ -390,4 +410,5 @@ void S_UpdateSounds(const app_t *app, const level_t *map) {
         I_UpdateSoundParams(channel->handle, left, right);
     }
     if (game->ticker) game->ticker(app, map);
+    G_UpdateMusic(map);
 }

@@ -40,7 +40,15 @@ static bool decode_mapd(const uint8_t *segment, size_t size, uint32_t mapd_offse
             native->indices = calloc((size_t)native->tile_count * 32u * 32u, 1);
             if (!out->tile_ids || !out->blocked || !native->indices) return false;
         } else {
-            if (grid.w != out->width || grid.h != out->height) return false;
+            /* MUTE_07 stores a 50x42 map with a 52x42 overlay. Only the
+             * source rows are padded. Never discard an authored tile. */
+            if (grid.w < out->width || grid.h != out->height) return false;
+            if (grid.w > out->width) {
+                for (int y = 0; y < grid.h; ++y)
+                    for (int x = out->width; x < grid.w; ++x)
+                        if (read_u32_le(segment + offset + 20 + ((size_t)y * grid.w + x) * 4)) return false;
+                cells = (size_t)out->width * out->height;
+            }
             out->tile_overlays[layer - 1] = calloc(cells, sizeof(*out->tile_overlays[layer - 1]));
             if (!out->tile_overlays[layer - 1]) return false;
             out->tile_overlay_count++;
@@ -48,7 +56,9 @@ static bool decode_mapd(const uint8_t *segment, size_t size, uint32_t mapd_offse
         for (size_t cell = 0; cell < cells; ++cell) {
             int frame = layer == 0 ? (int)cell : (int)(cells * layer + 1 + cell);
             if (layer == 0) out->tile_ids[cell] = (uint16_t)frame;
-            uint32_t source = read_u32_le(segment + offset + 20 + cell * 4);
+            size_t index = cell;
+            if (grid.w != out->width) index += cell / out->width * (grid.w - out->width);
+            uint32_t source = read_u32_le(segment + offset + 20 + index * 4);
             if (!source) continue;
             if (!range_ok(size, source, 4 + 32 * 32)) return false;
             const uint8_t *src = segment + source + 4;
@@ -86,6 +96,7 @@ bool load_kknd_map(const char *map_path, level_t *out) {
     /* Bridges and cliff faces compose in the world-object pass. */
     out->render_capabilities = MAP_RENDER_CAP_ZERO_TILE_EMPTY |
                                MAP_RENDER_CAP_DEPTH_SORTED_TILE_LAYERS;
-    snprintf(out->tileset_name, sizeof(out->tileset_name), "SURV_01 MAPD");
+    const char *name = M_FileName(map_path);
+    snprintf(out->tileset_name, sizeof(out->tileset_name), "%.*s MAPD", (int)strcspn(name, "."), name);
     return true;
 }

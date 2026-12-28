@@ -1,6 +1,6 @@
 #include "engine.h"
 #include "info.h"
-#include "dark-colony.h"
+#include "dc_local.h"
 #include <assert.h>
 
 static void screenshot(app_t *app, SDL_Surface *surface, tileset_t *tiles,
@@ -20,9 +20,22 @@ static void hit(mobj_t *building, int remaining_hp) {
     attacker.owner = attacker.team = 2; /* Human02's team 1 allies with team 0; team 2 does not. */
     attacker.attack.target = building;
     attacker.core.position = building->core.position;
-    building->hp = remaining_hp + attacker.info->attack.damage;
-    assert(P_Attack(&attacker));
+    /* MBULLET class zero against a city has a five percent 8.8 factor */
+    assert(DC_DirectFactor(&attacker, building) == 12);
+    building->hp = remaining_hp + (attacker.info->attack.damage * 12 >> 8);
+    // isolate the health transition from flight past other city slots
+    assert(P_CanTarget(&attacker, building));
+    thinker_t *before = thinkercap.prev;
+    P_DamageMobj(building, &attacker, attacker.info->attack.damage * DC_DirectFactor(&attacker, building) >> 8);
     assert(building->hp == remaining_hp);
+    if (level.native_data && !remaining_hp) {
+        assert(!building->special.blood_pending && thinkercap.prev == before);
+        return;
+    }
+    for (int step = 0; step < 256 && building->special.blood_pending; ++step) {
+        DC_TickBlood(building);
+    }
+    assert(!building->special.blood_pending);
     mobj_t *sparks = (mobj_t *)thinkercap.prev;
     assert(sparks->type_id == MT_BLOOD);
     assert(!memcmp(&sparks->core.position, &building->core.position, sizeof(fixed3_t)));
@@ -156,6 +169,29 @@ int main(void) {
         P_MobjThinker(exco);
     }
     screenshot(&app, surface, &tiles, cache, "/private/tmp/building-explosion.bmp");
+    // the seven alien modules draw their death frames from BLEED and BLEED2
+    for (int type = MT_ALIEN_MINDHIVE; type <= MT_ALIEN_RSCHIVE; ++type) {
+        mobj_t *module = P_SpawnMobj(exco->core.position, type);
+        assert(module);
+        DC_AssignTeam(module, 1);
+        P_DamageMobj(module, NULL, module->hp);
+        assert(!module->remove && module->hp == 0 && !(module->traits & MF_SELECTABLE));
+        DC_ShowAnimation(module);
+        int first = module->core.frame;
+        int sheet = module->core.sprite_id;
+        assert(sheet == SPR_BLEED || sheet == SPR_BLEED2);
+        for (int tic = 0; tic < 20 && !module->remove; ++tic) {
+            P_MobjThinker(module);
+            DC_ShowAnimation(module);
+            ++leveltime;
+        }
+        assert(!module->remove && module->core.frame > first);
+        for (int tic = 0; tic < 400 && !module->remove; ++tic) {
+            P_MobjThinker(module);
+            ++leveltime;
+        }
+        assert(module->remove);
+    }
     R_FreeSpriteCache(cache);
     free(cache);
     R_FreeSprite(&fallback);

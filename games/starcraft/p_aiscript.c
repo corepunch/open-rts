@@ -1,6 +1,7 @@
 #include "sc_local.h"
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Run AI Script (15) and At Location (16) reach the retail gate 0x489eb0: it
  * checks the in-game player type, searches the loaded aiscript.bin for the
@@ -56,50 +57,90 @@ static const uint8_t opsize[0x50] = {
 /* One AI-script tick at 24 Hz (retail ≈ 1/24 s). */
 #define AIS_TICK_MS 42
 
-static blob_t bin;
-static char bin_root[1024];
+typedef struct {
+    blob_t   file;
+    uint32_t table, limit, count, stride;
+} script_bank_t;
+static script_bank_t bin, bw;
+static char bin_path[2048], bw_path[2048];
 static bool bin_tried;
 
 void sc_aiscript_root(const char *root) {
-    const char *want = root && *root ? root : g_game_default_root;
-    if (bin_root[0] && !strcmp(bin_root, want)) return;
-    W_FreeFile(&bin);
-    bin = (blob_t){0};
+    char path[sizeof(bin_path)];
+    sc_asset_path(path, sizeof(path), root && *root ? root : g_game_default_root, "scripts/aiscript.bin");
+    if (bin_path[0] && !strcmp(bin_path, path)) return;
+    W_FreeFile(&bin.file);
+    W_FreeFile(&bw.file);
+    bin = bw = (script_bank_t){0};
     bin_tried = false;
-    snprintf(bin_root, sizeof(bin_root), "%s", want);
+    strcpy(bin_path, path);
+    sc_asset_path(bw_path, sizeof(bw_path), root && *root ? root : g_game_default_root, "scripts/bwscript.bin");
     memset(interp, 0, sizeof(interp));
 }
 
-static const blob_t *aiscript_bin(void) {
-    if (!bin_tried) {
-        bin_tried = true;
-        if (!bin_root[0]) snprintf(bin_root, sizeof(bin_root), "%s", g_game_default_root);
-        sc_read(bin_root, "scripts/aiscript.bin", &bin);
+/* Brood War stores the table offset in the first word and terminates the
+ * table with a zero id. In aiscript.bin a zero code offset selects the
+ * same id in bwscript.bin, whose entries contain just id and offset. */
+static bool indexed_bank(script_bank_t *bank, uint32_t stride) {
+    const blob_t *b = &bank->file;
+    if (b->size < 8 + stride || b->size > UINT32_MAX) return false;
+    uint32_t end = (uint32_t)b->size - 4;
+    uint32_t at  = read_u32_le(b->bytes);
+    if (at < 4 || at >= end || (end - at) % stride || read_u32_le(b->bytes + end)) return false;
+    for (uint32_t p = at; p < end; p += stride) {
+        uint32_t start = read_u32_le(b->bytes + p + 4);
+        if (!read_u32_le(b->bytes + p) || start >= at || (start < 4 && (start || stride == 8))) return false;
     }
-    return bin.size ? &bin : NULL;
+    bank->table = bank->limit = at;
+    bank->count = (end - at) / stride;
+    bank->stride = stride;
+    return true;
 }
 
-/* The bytes of one script, or NULL when the id is absent. */
-static const uint8_t *script_bytes(uint32_t id, uint32_t *size) {
-    const blob_t *b = aiscript_bin();
-    if (!b || b->size < 32) return NULL;
+static void load_scripts(void) {
+    if (!bin_path[0]) sc_aiscript_root(NULL);
+    if (bin_tried) return;
+    bin_tried = true;
+    blob_t *b = &bin.file;
+    if (!W_ReadFile(bin_path, b) || b->size < 32 || b->size > UINT32_MAX) return;
+    if (indexed_bank(&bin, 16)) {
+        if (!access(bw_path, R_OK) && W_ReadFile(bw_path, &bw.file)) indexed_bank(&bw, 8);
+        return;
+    }
+    /* The original format has the same 16-byte entries before and after the code. */
     unsigned n = 0;
     while ((n + 1) * 16 <= b->size / 2 && read_u32_le(b->bytes + n * 16)) n++;
     uint32_t limit = (uint32_t)b->size - n * 16 - 4;
-    if (!n || limit < n * 16 || memcmp(b->bytes + limit, b->bytes, n * 16)) return NULL;
+    if (!n || limit < n * 16 || memcmp(b->bytes + limit, b->bytes, n * 16)) return;
+    bin.limit  = limit;
+    bin.count  = n;
+    bin.stride = 16;
+}
+
+/* Bound the code by the next higher script offset in its own file. */
+static const uint8_t *script_bytes(uint32_t id, uint32_t *size, uint32_t *base) {
+    load_scripts();
+    const script_bank_t *bank = &bin;
     uint32_t start = 0;
-    for (unsigned i = 0; i < n; i++) if (read_u32_le(b->bytes + i * 16) == id) {
-        start = read_u32_le(b->bytes + i * 16 + 4);
-        break;
+    while (bank->count) {
+        const uint8_t *row = bank->file.bytes + bank->table;
+        uint32_t i = 0;
+        for (; i < bank->count && read_u32_le(row) != id; ++i) row += bank->stride;
+        if (i == bank->count) return NULL;
+        start = read_u32_le(row + 4);
+        if (start) break;
+        if (bank == &bw) return NULL;
+        bank = &bw;
     }
-    if (!start || start >= limit) return NULL;
-    uint32_t end = limit;
-    for (unsigned i = 0; i < n; i++) {
-        uint32_t next = read_u32_le(b->bytes + i * 16 + 4);
+    if (!start || start >= bank->limit) return NULL;
+    uint32_t end = bank->limit;
+    for (uint32_t i = 0; i < bank->count; i++) {
+        uint32_t next = read_u32_le(bank->file.bytes + bank->table + i * bank->stride + 4);
         if (next > start && next < end) end = next;
     }
+    if (base) *base = start;
     *size = end - start;
-    return b->bytes + start;
+    return bank->file.bytes + start;
 }
 
 /* True when the script is one command the engine can carry out followed by
@@ -147,7 +188,7 @@ void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t locati
                                            id == UINT32_C(0x6b426e45))); /* EnBk */
     if (!may) return;
     uint32_t len = 0;
-    const uint8_t *code = script_bytes(id, &len);
+    const uint8_t *code = script_bytes(id, &len, NULL);
     if (!code) { sc_ai_script_fallback(m, id); return; }
     sc_ai_script_t *script = &m->ai_script[owner];
     script->id = id;
@@ -171,16 +212,14 @@ void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t locati
  * Called once per game tick from sc_mission_tick. */
 void sc_aiscript_tick(sc_mission_t *m, int dt_ms) {
     if (!m) return;
-    const blob_t *b = aiscript_bin();
+    load_scripts();
     for (int owner = 0; owner < 8; owner++) {
         ais_interp_t *s = &interp[owner];
         if (!s->id) continue;
         if (s->wait_ms > 0) { s->wait_ms -= dt_ms; continue; }
-        uint32_t len = 0;
-        const uint8_t *code = script_bytes(s->id, &len);
+        uint32_t len = 0, base = 0;
+        const uint8_t *code = script_bytes(s->id, &len, &base);
         if (!code) { s->id = 0; continue; }
-        /* Absolute file offset of the script start (for jump-target arithmetic). */
-        uint32_t base = b ? (uint32_t)(code - b->bytes) : 0;
         uint32_t location = m->ai_script[owner].location;
 
         /* Execute up to 256 opcodes this tick (prevents hanging on tight loops

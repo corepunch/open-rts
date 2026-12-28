@@ -1,5 +1,5 @@
-#ifndef __WARCRAFT_2__
-#define __WARCRAFT_2__
+#ifndef OPEN_RTS_INCLUDE_WARCRAFT_2_H
+#define OPEN_RTS_INCLUDE_WARCRAFT_2_H
 
 #define TILE_W 32
 #define TILE_H 32
@@ -13,13 +13,14 @@ int W2_ProductLumber(const StaticProductDefinition *product);
 int W2_ProductOil(const StaticProductDefinition *product);
 bool W2_CancelProduction(mobj_t *producer);
 int W2_ResourceIncome(int owner, int resource);
+int W2_WorkRate(int owner);
 
 /* Research and hall upgrades (games/warcraft-2/p_prod.c). */
 typedef struct {
     const char *label;
     int icon;           /* Icon of the level being researched (Wargus icons.lua). */
     int time, gold, lumber, oil;
-    bool armor;         /* Raises armor; otherwise piercing damage. */
+    bool armor;         /* raises armor or the unit's applicable damage component */
     int tier, bonus;
     uint16_t maker;     /* The building that researches it. */
     uint16_t units[9];  /* Types it applies to, including native heroes. */
@@ -31,7 +32,9 @@ bool W2_HasResearch(int owner, int id);
 void W2_UpgradeUnit(mobj_t *unit);
 uint16_t W2_TrainedType(int owner, uint16_t type); /* An archer is a ranger after its research. */
 fixed_t W2_AttackRange(const mobj_t *unit);
-int W2_SightRange(const mobj_t *unit);
+int     W2_SightRange(const mobj_t *unit);
+int     W2_StepWait(const mobj_t *unit, const w2_step_t *step);
+void    W2_RestoreQueueClock(production_t *queue);
 typedef enum { W2_SPELL_NONE, W2_SPELL_VISION, W2_SPELL_HEAL, W2_SPELL_EXORCISM,
     W2_SPELL_EYE, W2_SPELL_BLOODLUST, W2_SPELL_RUNES, W2_SPELL_FIREBALL,
     W2_SPELL_SLOW, W2_SPELL_FLAME_SHIELD, W2_SPELL_INVISIBILITY, W2_SPELL_POLYMORPH,
@@ -78,28 +81,60 @@ int W2_Distance(const mobj_t *a, const mobj_t *b);
 
 /* Victory and defeat (games/warcraft-2/p_victory.c). */
 void W2_VictoryReset(void);
+bool W2_EliminationUnit(const mobj_t *unit);
+
+/* transient neighbourhoods, in the same order as the thinker list */
+enum { W2_SCAN_WORDS = (MAXCOMMANDUNITS + 63) / 64 };
+typedef struct {
+    uint64_t   bits[W2_SCAN_WORDS];
+    thinker_t *next;
+    int        word;
+    int        slot;
+} w2_scan_t;
+
+void       W2_BeginScan(void);
+void       W2_EndScan(void);
+void       W2_Track(thinker_t *unit);
+void       W2_Relink(int slot, thinker_t *unit);
+void       W2_Nearby(w2_scan_t *scan, fixed2_t at, fixed_t reach, int first, thinker_t *fallback);
+thinker_t *W2_Next(w2_scan_t *scan);
+fixed_t    W2_MaxRadius(void);
+int        W2_TargetMargin(void);
 
 /* Combat (games/warcraft-2/p_combat.c). */
-void W2_SeedCombat(uint32_t seed);
+void     W2_SeedCombat(uint32_t seed);
 uint32_t W2_CombatState(void);
-void W2_SetCombatState(uint32_t state);
+void     W2_SetCombatState(uint32_t state);
 uint32_t W2_SyncRand(void);
-int W2_PiercingDamage(const mobj_t *unit);
-int W2_Armor(const mobj_t *unit);
-int W2_AttackDamage(const mobj_t *attacker, const mobj_t *target, uint32_t roll);
-void A_W2_Attack(mobj_t *unit);
-/* Attack Ground (p_combat.c): siege, ships and towers with a splash shot
- * walk into reach of a point, loose one shot at it and then idle. */
+int      W2_BasicDamage(const mobj_t *unit);
+int      W2_PiercingDamage(const mobj_t *unit);
+int      W2_Armor(const mobj_t *unit);
+int      W2_AttackDamage(const mobj_t *attacker, const mobj_t *target, uint32_t roll);
+fixed2_t W2_AttackApproach(mobj_t *unit, const mobj_t *target, fixed2_t goal);
+bool     W2_SpellEnemy(const mobj_t *caster, const mobj_t *target);
+angle_t  W2_AttackAngle(const mobj_t *unit, const mobj_t *target, bool hull);
+bool     W2_InAttackRange(const mobj_t *unit, const mobj_t *target, int reach);
+bool     W2_CanForceAttack(const mobj_t *unit, const mobj_t *target);
+bool     W2_AttackGoal(const mobj_t *unit, const mobj_t *target);
+fixed2_t W2_FlightGoal(const mobj_t *unit, fixed2_t goal);
+void     W2_AlertDefenders(mobj_t *victim, mobj_t *source);
+mobj_t  *W2_AcquireTarget(const mobj_t *attacker, bool react);
+void     A_W2_Attack(mobj_t *unit);
+/* explicit ground attacks continue until replaced. A wall order ends
+ * when that wall tile falls. */
 bool W2_CanAttackGround(const mobj_t *unit);
 bool W2_GroundOrder(mobj_t *unit, fixed3_t point);
 void W2_TickGroundAttack(mobj_t *unit);
 void A_W2_Collapse(mobj_t *unit);
 void W2_Burning(mobj_t *unit);
 void W2_RestoreOilPatch(mobj_t *site);
+enum { W2_SEATS = 6 };
+void W2_Seats(const mobj_t *ship, mobj_t **slots);
+bool W2_ExitPoint(const mobj_t *unit, const mobj_t *source, fixed2_t *out);
 bool W2_BoardOrder(mobj_t *unit, mobj_t *ship);
 bool W2_UnloadOrder(mobj_t *ship, fixed2_t goal);
 bool W2_UnloadPassengerOrder(mobj_t *ship, uint32_t passenger, fixed2_t goal);
-int W2_PassengerIds(const mobj_t *ship, uint32_t *ids, int max);
+int  W2_PassengerIds(const mobj_t *ship, uint32_t *ids, int max);
 bool W2_TickTransport(mobj_t *unit);
 
-#endif
+#endif /* OPEN_RTS_INCLUDE_WARCRAFT_2_H */
