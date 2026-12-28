@@ -32,7 +32,7 @@ enum {
     SFX_UNIT_SPEECH = 0x02,      /* PyMS Sound.Flag.unit_speech */
     SFX_ONE_AT_A_TIME = 0x10,    /* PyMS Sound.Flag.one_at_a_time */
     SFX_NEVER_PREEMPT = 0x20,    /* PyMS Sound.Flag.never_preempt */
-    /* OpenBW ui.h opens 8 channels for sfxdata sounds. */
+    /* STARCRAFT.EXE 0x493f20 scans eight 24-byte sfxdata channels. */
     SC_SOUND_CHANNELS = 8,
     /* This engine's choices: the click on one unit alone from which it is
      * annoyed, the most time between such clicks, and the least time

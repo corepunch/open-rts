@@ -4280,3 +4280,49 @@ The engine wait conversion and random stream need retail comparisons.
 SDL_VIDEODRIVER=dummy make test-starcraft
 build/bin/tests/starcraft/test_aiscript_inventory --table
 ```
+
+## Sound channel allocation
+
+The installed `data/STARCRAFT/install/files/starcraft.exe` has SHA-256
+`16cd8f0d1098f8bcd0625d5e13964c2facf2df4874636acb01c2e0bfb062b2f5`.
+At 0x494fe0 the `arr/sfxdata.dat` loader passes the table at 0x4e5710
+to 0x440f00. Its 968-row priority and flags arrays are at 0x667488
+and 0x667850. The start path at 0x493d95 checks flag 0x10 against the
+playing row ID. Otherwise it checks flag 2 for a speaker of the same
+unit type (+0x64). At 0x493e4b–51 the request's priority goes to
+0x493f20 in CL. The immediate start path at 0x493ee5–fa reaches the same
+allocator via 0x494020. The channel writes at 0x4940fd–12c confirm the
+buffer pointer, type, flags, priority and row at +0, +4, +6, +7 and +12.
+
+**Confirmed.** Eight 24-byte records span 0x668c60 through 0x668d1f.
+The first pass at 0x493f33 skips reserved channels (flag 8) and checks
+buffer status. Every free slot overwrites EBP at 0x493f66, so the **last**
+one wins. On saturation, 0x493f7d–af scans from slot zero. It skips flag
+8, absent buffers and flag 0x20, then uses unsigned `jae` to skip priorities
+at or above the current minimum. The **first** minimum strictly below the
+incoming priority wins. EBP=8 means rejection and produces EAX=−1.
+
+**Reproduction in radare2 ESIL.** These commands exercise the free pass,
+then start the saturation pass with eight nonzero synthetic buffer pointers
+to isolate the comparison from DirectSound calls. No audio files are needed.
+
+```sh
+r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+ -c 'aei; aeim 0x7000000 0x10000; aer esp=0x700f000; aer ecx=2; aer eip=0x493f20' \
+ -c 'aesu 0x493f74; aer ebp' \
+ -c 'wv1 8 @ 0x668d0e; aer eip=0x493f20; aesu 0x493f74; aer ebp' \
+ -c 'wx 0100000000000001 @ 0x668c60; wx 0200000000000001 @ 0x668c78; wx 0300000000002000 @ 0x668c90' \
+ -c 'wx 0400000000000003 @ 0x668ca8; wx 0500000000000003 @ 0x668cc0; wx 0600000000000003 @ 0x668cd8' \
+ -c 'wx 0700000000000003 @ 0x668cf0; wx 0800000000000003 @ 0x668d08' \
+ -c 'aer ebp=8; aer ebx=2; aer eip=0x493f7d; aesu 0x493faf; aer ebp' \
+ -c 'wv1 0 @ 0x668c7f; aer ebp=8; aer eip=0x493f7d; aesu 0x493faf; aer ebp' \
+ -c 'wv1 1 @ 0x668c7f; aer ebp=8; aer ebx=1; aer eip=0x493f7d; aesu 0x493faf; aer ebp' \
+ -c q data/STARCRAFT/install/files/starcraft.exe
+```
+
+The measured EBP values were 7 (empty), 6 (7 reserved), 0 (equal lows
+at 0 and 1, protected 2), 1 (lower priority there), then 8 (equal to
+request, no victim). These instructions establish allocation and tie
+order. DirectSound timing, volume and the asynchronous loader remain
+outside the experiment. See [the audio tests](SC_AUDIO_FINDINGS.md#channel-priority-and-never_preempt)
+for the native sample and trigger checks.

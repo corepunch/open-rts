@@ -86,6 +86,40 @@ static int briefing_voice(void) {
     return 0;
 }
 
+/* The eight native slots fill 7..0. A ninth higher-priority sound
+ * evicts slot 0, even while a trigger voice occupies a mixer channel. */
+static int saturated_bank(void) {
+    int low = 0, high = 0, guard = 0;
+    CHECK(gameinfo->sound->pool_channels == 8);
+    for (int id = 1; S_Sfx(id); ++id) {
+        const sfxinfo_t *sfx = S_Sfx(id);
+        if (!sfx->data || !sfx->pooled || sfx->instances) continue;
+        if (sfx->pool_priority == 1 && !sfx->never_preempt && !low) low = id;
+        if (sfx->pool_priority == 1 && sfx->never_preempt && !guard) guard = id;
+        if (sfx->pool_priority == 2 && !high) high = id;
+    }
+    CHECK(low && high && guard);
+    int voices[8];
+    for (int i = 0; i < 8; ++i) {
+        voices[i] = S_StartLocalSound(low);
+        CHECK(voices[i]);
+    }
+    CHECK(!S_StartLocalSound(low));
+    sc_brief_voice("data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk",
+                   "staredit\\wav\\T1B00tad.wav");
+    CHECK(sc_brief_voice_playing());
+    CHECK(S_StartLocalSound(high));
+    CHECK(!S_IsPlaying(voices[7]) && sc_brief_voice_playing());
+    for (int i = 0; i < 7; ++i) CHECK(S_IsPlaying(voices[i]));
+    sc_stop_brief_voice();
+    S_StopAllSounds();
+    for (int i = 0; i < 8; ++i) CHECK(S_StartLocalSound(guard));
+    CHECK(!S_StartLocalSound(high));
+    S_StopAllSounds();
+    printf("StarCraft: saturated 8 channels with rows %d, %d and protected %d\n", low, high, guard);
+    return 0;
+}
+
 static int trigger_voice(void) {
     const char *map = "data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk";
     const char wav[] = "staredit\\wav\\T1B00tad.wav";
@@ -290,7 +324,10 @@ int main(void) {
     P_FreeThinkers();
     S_Shutdown();
     CHECK(!S_Sfx(1));
-    CHECK(S_Init(root)); RTS_RUN(briefing_voice()); S_Shutdown();
+    CHECK(S_InitCapture(root));
+    RTS_RUN(briefing_voice());
+    RTS_RUN(saturated_bank());
+    S_Shutdown();
     CHECK(!S_Init("/nonexistent/starcraft") && !S_Sfx(1));
     nosound = true;
     CHECK(!S_Init(root));
