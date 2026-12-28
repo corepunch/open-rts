@@ -122,6 +122,8 @@ typedef struct {
     blob_t roster;                   /* ROBOTS.DAT, including production requirements. */
     blob_t weights, square_roots, trig; /* MULT.DAT and WARDATA.PAC lookup tables. */
     uint16_t combat_seed;
+    /* Display only. The native tracer alternates on visible draws. */
+    struct { uint32_t id; bool phase; } laser[Z_BULLET_SLOTS];
 } zmap_t;
 
 bool Z_LoadLevel(const char *map_path, level_t *out);
@@ -246,6 +248,8 @@ void Z_APCAdvancePhases(mobj_t *apc);
 void A_ZBlastImpact(mobj_t *missile);
 void A_ZWater(mobj_t *water);
 void Z_BulletStep(mobj_t *bullet);
+enum { Z_LASER_FRAME = 1364 };
+bool Z_DrawLaser(const level_t *map, const mobj_t *effect, const spritecache_t *cache, ivec2_t center);
 void Z_RunBullets(void);
 void A_ZGrenade(mobj_t *grenade);
 void A_ZPyroFlame(mobj_t *flame);

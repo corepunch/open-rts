@@ -5234,7 +5234,8 @@ existing team palette translations, and draws it with the bullet mobj.
 `test_units` checks the indices and palette mappings; `test_combat` checks
 ordinary bullets are renderable across save/load. The separate Laser path
 at `0x5ab44..0x5abac` uses sprites 1364 and 1365 with a continuous angle;
-it remains invisible until that drawing path is reproduced. Simulation and
+the [LEVEL20 comparison](#laser-tracer-comparison-in-level20) below
+covers that path. Simulation and
 render frame timing still differ from the 70 Hz native pass. Reproduce with
 `r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 35 @ 0x5ab04'
 -c 'pxw 4 @ 0x104378' -c 'pd 28 @ 0x81aba' -c q data/Z/ZED.EXE` and
@@ -5252,12 +5253,10 @@ scale. Both native pictures are 16x16 in `SPRITES.RSC`. The caller subtracts
 (8,8) from the bullet position; `0x47251` then adds half the source width
 to both coordinates before the rotation routine. `0x3d814` uses a 256-step
 trigonometric table at `0x1422c4` for the transformation; `0x3d1b4` is an
-alternate drawing-mode branch. Phase advances on draw, not on simulation
-update. The engine currently selects preauthored directional frames and has
-no equivalent per-sprite arbitrary-angle rasterizer, so neither substituting
-eight directions nor advancing the phase on the thinker establishes native
-visual parity. Laser tracers remain invisible pending a verified rendering
-implementation. Reproduce with `r2 -q -e bin.cache=true -e
+alternate drawing-mode branch. LEVEL20 selects that second branch.
+The [VESA implementation](#laser-tracer-comparison-in-level20) uses
+draw-time phase independently of the simulation. Reproduce the earlier
+static trace with `r2 -q -e bin.cache=true -e
 bin.relocs.apply=true -c 'pd 35 @ 0x5ab44' -c 'pd 45 @ 0x5b0b1'
 -c 'pd 45 @ 0x11ad5' -c 'pd 30 @ 0x47208' -c 'pd 100 @ 0x3d814'
 -c q data/Z/ZED.EXE`; `Z_SpriteSize` confirms both source dimensions.
@@ -7036,8 +7035,8 @@ cursor; any phase would be invented. Also missing: the action 7/8 state. Next tr
 else +0x20 is reset (stop/turn) to confirm the phase is purely a step count.
 
 **Follow-up.** The layout 31 regression above now covers first-free bullet
-slot reuse and its effect on simultaneous hits. The direction table for
-Laser tracer sprites 1364/1365 still needs a separate trace.
+slot reuse and its effect on simultaneous hits. See the later
+[Laser comparison](#laser-tracer-comparison-in-level20) for sprites 1364/1365.
 
 Verification: `env SDL_VIDEODRIVER=dummy TEST_JOBS=4 TEST_BUDGET=120 make test-z` -> 30 tests,
 0 failed. Reproduce with `r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 90 @
@@ -7415,3 +7414,124 @@ r2 -q -e bin.cache=true -e bin.relocs.apply=true \
   -c 'pd 36 @ 0x75cc1' -c q data/Z/ZED.EXE
 SDL_VIDEODRIVER=dummy make test-z
 ```
+
+## Laser tracer comparison in LEVEL20
+
+For #96, use the [LEVEL20 debugger setup](#level20-debugger-comparison-of-command-5-and-apc-gates)
+through step 2. All debugger addresses below are hexadecimal, with CS
+0160 and DS 0168. This copy of `ZED.EXE` has SHA-256
+`3635cb6960637eecd2298a84e8d6bdc4fe571ce88c716d3235151b7964184676`.
+`SPRITES.RSC` has SHA-256
+`56b79cfaf489bdbcd9fd658c583d01ed31dd4e7b8575042b4fd8c216a3f5f6e8`.
+Code in this session relocated by 20F000 and these data addresses by
+1F0000. Check the operands at 269B44 and 256208 before reusing them.
+
+**Bearing and frame.** Static `0x5b0ad` clears the draw phase at bullet
++19. The constructor writes the bearing at +18 and the Laser flag at +1A.
+`0x11ad5` takes the positive acute arctangent in the current quadrant.
+All four doubles starting at `0x155466` are 57. The x87 conversion
+at `0x9f430` truncates before the cardinal bearing is added. Thus the
+northeast diagonal gives 44 degrees. The stored byte is the integer
+quotient of degrees times 256 divided by 360.
+
+To run the constructor alone, clear the breakpoints, set `BP 160:26A0FA`
+and `SMV 338BE1 01`. For each direction put four little-endian dwords
+at 3ED20C using SMV. Their decimal values are 64, 64, 64 + 16 dx and
+64 + 16 dy. Use `SR EBP 37E9A8`, `SR EIP 26A0B1`, `RUN` and
+`MEMDUMPBIN 168:37E9C0 3 ANG.BIN`. The table gives the measured
+first byte in decimal. The flag byte was 1.
+
+| Direction | N | NNE | NE | ENE | E | SE | S | SW | W | NW |
+|---|---|---|---|---|---|---|---|---|---|---|
+| (dx,dy) | 0,-1 | 1,-2 | 1,-1 | 2,-1 | 1,0 | 1,1 | 0,1 | -1,1 | -1,0 | -1,-1 |
+| +18 | 0 | 18 | 31 | 44 | 64 | 95 | 128 | 159 | 192 | 223 |
+
+**Drawing mode.** The viewport at 2F40FC was (0,0,544,368). The draw
+path at static `0x5ab44` clips a 16×16 box before flipping +19 and
+selecting 1364 + phase. The first draw selects 1365. Pointers at 39CF0C
+were 45D6E4 and 45D7F8. Both 16×16 pictures have row flags 02 throughout
+at RSC offsets 505529 and 505805. The rotation angle passed to
+`0x47208` is 255 minus the stored byte. Mode byte 2 at 2FF352 selects
+the VESA row rasterizer `0x3d1b4`. Using the column path `0x3d814` in
+the comparison produced one wrong pixel each for north and west on 1364.
+
+The 256 signed dwords at `0x1422c4` match the rounded values of
+256 sin(2πi/256). Cosine starts 64 entries later. The scale byte 1
+gives 17/16 forward and 16/17 inverse. Truncate each scaled coefficient
+toward zero. The padded corners range from -8 to 10 on both axes.
+The forward transform rounds (xc + ys, yc − xs) by adding 128 before
+shifting right eight. `0x3d0e9` skips horizontal edges, truncates
+256 Δx / Δy and biases the left and right extents by 128 and −127.
+`0x3cbc5` pads by two rows and columns. `0x3d6d9` and `0x3d6fd` add two
+fixed-point units to the inverse origin 8 × 256 + 128. Palette index
+zero leaves the destination unchanged at `0x3cc92`.
+
+**Indexed comparison.** Clear breakpoints and prime the VESA bank with
+the following commands. Save dumps in the debugger's working directory.
+
+```text
+BP 160:269BAC
+SMV 37E9C0 00 00 01
+SR EBP 37E9A8
+SR EAX 40
+SR EBX 30
+SR EIP 269B44
+RUN
+MEMDUMPBIN 168:A0000 10000 BEFORE.BIN
+```
+
+For each direction index i from 0 to 9, run once for each prior phase q
+of 0 and 1. Set the three bytes at 37E9C0 to the bearing, q and 1.
+For example, the last bearing is `0DF` in the debugger. Set EBP to
+37E9A8. Set EAX to 52 + 48i and EBX to 32 + 40q, converting those
+decimal coordinates to hexadecimal. Set EIP to 269B44 and run to the
+breakpoint each time. Finally use `MEMDUMPBIN 168:A0000 10000 AFTER.BIN`.
+From the repository root, pass the two local dumps to the engine test.
+
+```sh
+make build/bin/tests/z/test_laser
+SDL_VIDEODRIVER=dummy build/bin/tests/z/test_laser /path/to/BEFORE.BIN /path/to/AFTER.BIN
+```
+
+All 20 crops matched, including transparent pixels over the original
+background. The test compares 20,480 palette indices through
+`R_DrawThings` at a bank pitch of 640. With no dumps it checks both
+decoded image hashes, the 20 rendered hashes over zero, offscreen phase
+retention, slot reuse and an unchanged simulation hash. The draw phase
+is local to a slot and thinker ID. Layout 32 records the Laser identity
+for a robot or APC shot, rejects older layouts and never stores the
+alternating frame. The comparison covers individual VESA draws. Full
+mission timing, the alternate mode and pattern-based lead remain open.
+
+### Damage signs and slot order in LEVEL20
+
+**Damage.** Using the same setup, clear the breakpoints and set EBP to
+361AA8. Set the four bytes at 361AB0 to FF, clear bytes 361B40 and
+33C05F and put 0A at 361AE2. Break at 269F7E, 269F5A, 294D1F and
+294EAA in segment 160. Run the bullet call at EIP 269F53 with EDX
+0A00, then again with EDX 0100. Restore 0A HP and repeat at the blast
+call 294E9F. The stops and byte at 361AE2 were as follows.
+
+| Call | First hit, surviving branch | Follow-up, death branch |
+|---|---|---|
+| Bullet | 269F7E, 00 | 269F5A, FF |
+| Blast | 294D1F, 00 | 294EAA, FF |
+
+For the body path, set `SMV 361AB0 0C8 6B 37 00`,
+`SMV 376BD0 0A 00 0A 00` and `SMV 361AE2 1E`. The same two bullet
+calls stopped at 269F7E and 269F5A. Body HP went to 0000 then FFFF.
+The unit byte stayed 1E on the first hit and became FF on the second.
+These isolated branches agree with the zero and follow-up checks in
+`tests/z/test_damage.c`. No death animation was run.
+
+**Allocation and visitation.** Clear breakpoints. Set the first words
+of 37E9A8, 37E9C4 and 37E9E0 to FFFF, 0222 and FFFF. Break at 26A03A
+and 26A05B. Start at 26A021. At the first stop redirect EIP to 26A055
+to store EBP at 2F4154 and read that dword at the second stop. It was
+37E9A8. Replace the first word of the selected slot with 0111 and repeat.
+The allocator now selected 37E9E0. Clear the stops and break at 269917.
+Run from 2698EC, record the word at 2F3DBB, then return early from the
+callback through 26990C and run to the breakpoint again. The sequence
+was 0111 then 0222. This verifies first-free reuse and callback order.
+The simultaneous impacts and save replay in `tests/z/test_combat.c`
+are engine checks. This probe stopped before collision handling.

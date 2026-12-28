@@ -1541,6 +1541,10 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
 
 static void render_centered_mobj(app_t *app, const level_t *map, const mobj_t *effect,
                                 const spritecache_t *cache, const gameinfo_t *game_info) {
+    float sx, sy;
+    R_MapPositionToScreen(app, map, effect->core.position, &sx, &sy);
+    if (game_info && game_info->draw_effect &&
+        game_info->draw_effect(map, effect, cache, (ivec2_t){(int)sx, (int)sy})) return;
     int i = (int)effect->id;
     const spritesheet_t *sprite = R_StateSprite(cache, game_info,
                                                 (effect->core.state_id > 0) ? effect->core.sprite_id : -1, effect->core.sprite_name);
@@ -1550,9 +1554,7 @@ static void render_centered_mobj(app_t *app, const level_t *map, const mobj_t *e
         return;
     }
 
-    float sx, sy;
     fvec2_t position = fixed3_xy_to_fvec2(effect->core.position);
-    R_MapPositionToScreen(app, map, effect->core.position, &sx, &sy);
     int frame = sprite_cell_for_frame(sprite, effect->core.frame, effect->core.angle, NULL);
     if (frame < 0 || frame >= sprite->numimages) frame = 0;
     irect_t frame_rect = sprite_frame_rect(sprite, frame);

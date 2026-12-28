@@ -181,6 +181,7 @@ const gameinfo_t game_info = {
     .null_state = S_NULL, .state_coord_mode = RTS_STATE_COORDS_GROUND_OFFSET,
     .selection_marker = { .style = SELECTION_STYLE_DEFAULT },
     .team_palettes = true,
+    .draw_effect = Z_DrawLaser,
     .mobj_ticker = Z_MobjTicker,
     .attack = Z_Attack,
     .autonomous_attack = autonomous_attack,

@@ -962,6 +962,9 @@ struct gameinfo_s {
     /* optional sub-tick presentation shared by picking, overlays and drawing */
     fixed3_t       (*draw_position)(const struct mobj_s *unit);
     angle_t        (*draw_angle)(const struct mobj_s *unit);
+    /* Return true when the game draws this centered effect itself. */
+    bool (*draw_effect)(const level_t *map, const mobj_t *effect,
+                        const spritecache_t *cache, ivec2_t center);
 };
 
 /* State-machine and presentation fields of an ordinary mobj. */

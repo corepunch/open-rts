@@ -82,6 +82,14 @@ these sources to cross-check the native file layout. The optional
   comparisons are in the
   [DOS demo and retail findings](docs/Z_EXE_FINDINGS.md#dos-demo-and-other-retail-editions).
 
+### Z Laser, damage and bullet slots in LEVEL20
+
+- Local DOS `data/Z/ZED.EXE`, `SPRITES.RSC` and LEVEL20 data, examined
+  with radare2 and DOSBox-X. The [controlled comparisons](docs/Z_EXE_FINDINGS.md#laser-tracer-comparison-in-level20)
+  record the file hashes, rotation tables, VESA bank capture procedure,
+  damage branches and bullet slot order. The optional comparator in
+  [test_laser.c](tests/z/test_laser.c) accepts two local indexed dumps.
+
 ### Z retail task 7 runtime trace (2026-11-11)
 
 - Local DOS `data/Z/ZED.EXE`, `ROBOTS.DAT` and LEVEL20 data.
