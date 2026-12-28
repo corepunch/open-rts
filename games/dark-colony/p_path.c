@@ -65,7 +65,7 @@ static bool terrain(const level_t *map, const dc_zones_t *zones, ivec2_t cell)  
 }
 
 // a request at slot +0x35 survives a guard sleep and its pending turn.
-// the original stores -1 for no request. Zero leaves old saves idle.
+// Encode the native -1 sentinel as zero, with directions stored one-based.
 void        DC_RequestPush(mobj_t *unit, int direction)                                                                         {
     if ((unit->traits & MF_MOBILE) && !unit->special.push && !unit->waypoints.count && unit->harvest.phase == HARVEST_PHASE_NONE && !unit->capturable) {
         unit->special.push = direction + 1;
@@ -460,7 +460,7 @@ bool        DC_NextStep(mobj_t *unit, ivec2_t *cell)                            
         *cell = fixed2_cell(route->points[route->current]);
         ivec2_t delta = ivec2_sub(*cell, start);
         if (abs(delta.x) > 1 || abs(delta.y) > 1) {
-            // an older save can contain a long leg from the shared planner
+            // Replan if the next cell is no longer adjacent to the unit.
             if (!reroute(unit, unit->movement.goal)) {
                 P_ClearMove(unit);
                 return false;

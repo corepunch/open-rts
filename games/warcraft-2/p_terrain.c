@@ -92,24 +92,14 @@ void        w2_open_region(ivec2_t cell, uint16_t region) {
 
 void        w2_restore_regions(const uint8_t *saved) {
     w2_pud_t *pud = level.native_data;
-    if (!pud || !pud->regions || !pud->initial_regions) {
+    if (!pud || !pud->regions || !saved) {
         return;
     }
     int         count  = level.width * level.height;
-    const void *source = saved ? (const void *)saved : pud->initial_regions;
-    memcpy(pud->regions, source, (size_t)count * sizeof(*pud->regions));
+    memcpy(pud->regions, saved, (size_t)count * sizeof(*pud->regions));
     pud->region_digest = 0;
     for (int i = 0; i < count; ++i) {
         pud->region_digest += (uint32_t)pud->regions[i] * (uint32_t)(i + 1);
-    }
-    if (!saved) {
-        /* earlier saves have only the tile and obstruction planes */
-        for (int i = 0; i < count; ++i) {
-            int tile = level.tile_ids[i];
-            if (tile == W2_TILE_REMOVED_TREE || tile == W2_TILE_REMOVED_ROCK) {
-                w2_open_region(L_Cell(&level, i), 0);
-            }
-        }
     }
 }
 

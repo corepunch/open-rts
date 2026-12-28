@@ -39,6 +39,12 @@ static uint32_t save_test_checksum(const void *data, size_t length) {
     return hash;
 }
 
+static void update_checksum(test_save_header_t *header) {
+    header->checksum=0;
+    header->checksum=save_test_checksum(header,sizeof(*header)) ^
+        save_test_checksum((uint8_t *)header+sizeof(*header),header->body_size);
+}
+
 enum { BAD_QUEUE_DEPTH, BAD_TIME_LEFT, BAD_TIME_TOTAL, BAD_CELL, BAD_PRODUCT };
 
 static bool reject_malformed_construction(const void *data,size_t length,uint32_t site_id,int defect,
@@ -73,9 +79,7 @@ static bool reject_malformed_construction(const void *data,size_t length,uint32_
         case BAD_PRODUCT: site.queue.product_type=INT_MAX; break;
     }
     memcpy(copy+offset+(size_t)site_index*sizeof(site),&site,sizeof(site));
-    header->checksum=0;
-    header->checksum=save_test_checksum(header,sizeof(*header)) ^
-        save_test_checksum(copy+sizeof(*header),header->body_size);
+    update_checksum(header);
     bool rejected=!G_LoadGameBlob(copy,length,app,ai,hud);
     free(copy);
     return rejected;
@@ -106,9 +110,7 @@ static bool reject_malformed_queue_duration(const void *data,size_t length,uint3
     if(pending) record.queue.pending[0].time_ms=INT_MAX;
     else record.queue.time_ms=INT_MAX;
     memcpy(copy+offset+(size_t)found*sizeof(record),&record,sizeof(record));
-    header->checksum=0;
-    header->checksum=save_test_checksum(header,sizeof(*header)) ^
-        save_test_checksum(copy+sizeof(*header),header->body_size);
+    update_checksum(header);
     bool rejected=!G_LoadGameBlob(copy,length,app,ai,hud);
     free(copy);
     return rejected;
@@ -142,9 +144,7 @@ static bool accepts_retry_or_release_state(const void *data,size_t length,uint32
         record.queue.time_left_ms=250;
     }
     memcpy(copy+offset+(size_t)found*sizeof(record),&record,sizeof(record));
-    header->checksum=0;
-    header->checksum=save_test_checksum(header,sizeof(*header)) ^
-        save_test_checksum(copy+sizeof(*header),header->body_size);
+    update_checksum(header);
     bool loaded=G_LoadGameBlob(copy,length,app,ai,hud);
     if(loaded) {
         mobj_t *unit=P_MobjById(object_id);
@@ -334,6 +334,18 @@ int main(void) {
     void *saved = NULL;
     size_t length = 0;
     CHECK(G_SaveGameBlob(&saved, &length, "mission", &app, &ai, &hud));
+    /* Valid bytes and checksum with a superseded header must still fail. */
+    test_save_header_t *header=saved;
+    CHECK(header->version==2 && !memcmp(header->magic,"ORTSV2",7));
+    test_save_header_t current=*header;
+    header->version=1;
+    update_checksum(header);
+    CHECK(!G_LoadGameBlob(saved,length,&app,&ai,&hud) && G_Consistency()==queued_hash);
+    header->version=current.version;
+    memcpy(header->magic,"ORTSV1",7);
+    update_checksum(header);
+    CHECK(!G_LoadGameBlob(saved,length,&app,&ai,&hud) && G_Consistency()==queued_hash);
+    *header=current;
     for(int defect=BAD_QUEUE_DEPTH;defect<=BAD_PRODUCT;defect++) {
         uint32_t before=G_Consistency();
         CHECK(reject_malformed_construction(saved,length,foundation_id,defect,&app,&ai,&hud));

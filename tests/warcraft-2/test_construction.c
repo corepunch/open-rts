@@ -400,16 +400,19 @@ static int construction_clock(void) {
         CHECK(hash == cases[i].digest && !W2_UnderConstruction(site));
         CHECK(site->hp == site->max_hp - cases[i].damage && !hidden(builder));
     }
-    /* an older half-built farm had 200 HP before damage */
+    /* A damaged CD farm retains its work and damage across a partial step. */
     fixture();
-    mobj_t *old = spawn(MT_FARM, 8, 8, 0);
-    old->w2.build_tics      = 600;
-    old->w2.build_left_tics = 300;
-    old->hp                 = 190;
-    w2_advance_build(old, 1);
-    CHECK(old->hp == 210 && old->w2.build_left_tics == 611);
-    w2_advance_build(old, 623);
-    CHECK(old->hp == 390 && !W2_UnderConstruction(old));
+    mobj_t *builder = spawn(MT_PEASANT, 7, 8, 0);
+    CHECK(W2_ConstructOrder(builder, MT_FARM, (ivec2_t){8, 8}));
+    mobj_t *site = arrive(builder);
+    CHECK(site && site->w2.build_tics == 1212);
+    w2_advance_build(site, 600);
+    CHECK(site->hp == 220 && site->w2.build_left_tics == 612);
+    P_DamageMobj(site, NULL, 10);
+    w2_advance_build(site, 1);
+    CHECK(site->hp == 210 && site->w2.build_left_tics == 611);
+    w2_advance_build(site, 623);
+    CHECK(site->hp == 390 && !W2_UnderConstruction(site));
     return 0;
 }
 

@@ -733,17 +733,15 @@ bool w2_load_pud(const char *path, level_t *out) {
         /* both the Orc 9 objective and disembarkation use the original
          * REGM words, independent of obstacles added during play */
         if (regm && regm_len >= cells * 2) {
-            pud->regions = malloc(2 * cells * sizeof(*pud->regions));
+            pud->regions = malloc(cells * sizeof(*pud->regions));
             if (!pud->regions) {
                 destroy_pud(pud);
                 W_FreeFile(&file);
                 P_FreeLevel(out);
                 return false;
             }
-            pud->initial_regions = pud->regions + cells;
             for (size_t i = 0; i < cells; ++i) {
                 pud->regions[i]          = read_u16_le(regm + 2 * i);
-                pud->initial_regions[i]  = pud->regions[i];
                 pud->region_digest      += (uint32_t)pud->regions[i] * (uint32_t)(i + 1);
             }
         }

@@ -315,10 +315,6 @@ bool                   W2_TickHarvest(mobj_t *unit) {
         if (!unloading && !W2_Legacy() && !unit->harvest.cargo && vent && P_VentOpenTo(&level, vent, unit)) {
             collect(unit, vent);
         }
-        if (unloading && unit->harvest.cargo) {
-            /* a pre-CD-timing save may still have the pending delivery */
-            deliver(unit);
-        }
         /* 0x26386 picks a fresh tile on exit, facing the next trip.
          * A depleted mine may already be gone when its last worker leaves. */
         const mobj_t *source = unloading ? unit->harvest.base : vent ? P_MobjById(vent->source_id) : NULL;

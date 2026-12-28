@@ -81,9 +81,9 @@ void        W2_Burning(mobj_t *unit) {
     if (fire) { fire->w2.fx.subject = unit->id; unit->w2.fire = fire->id; }
 }
 
-/* ordinary shots use the CD launchers at 0x1d17c and 0x1d354. Keep the
+/* Ordinary shots use the CD launchers at 0x1d17c and 0x1d354. Keep the
  * launch vector in the saved endpoint slot. A zero duration leaves spell
- * effects, bouncing attacks and old saves on the endpoint path. */
+ * effects and bouncing attacks on the endpoint path. */
 static bool launch(mobj_t *source, fixed3_t end, mobj_t *target, int drain) {
     const w2_stats_t *stats = &mobjinfo[source->type_id].w2;
     int               kind  = stats->projectile;

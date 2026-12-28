@@ -372,9 +372,8 @@ void w2_advance_build(mobj_t *site, int ticks) {
         return;
     }
     /* Stratagus advances 100 out of 600 work points per time unit.
-     * Carry the damage through fractional gains and helper contributions.
-     * Saved CD sites finish on their original clock. */
-    if (!W2_Legacy() && site->w2.build_tics > 0 && site->w2.build_tics != (cost + 1) * W2_SITE_STEP) {
+     * Carry the damage through fractional gains and helper contributions. */
+    if (!W2_Legacy() && site->w2.build_tics > 0) {
         int total   = site->w2.build_tics;
         int elapsed = total - site->w2.build_left_tics;
         int next    = ticks >= site->w2.build_left_tics ? total : elapsed + ticks;
@@ -385,22 +384,6 @@ void w2_advance_build(mobj_t *site, int ticks) {
         site->w2.build_progress  = (255 * next + total - 1) / total;
         site->w2.build_left_tics = total - next;
         ticks                    = 0;
-    } else if (site->w2.build_tics == 6 * cost) {
-        /* migrate a pre-CD save, preserving work already done and damage */
-        int old     = site->w2.build_tics;
-        int elapsed = old - site->w2.build_left_tics;
-        int damage  = 1 + (int)((int64_t)(site->max_hp - 1) * elapsed / old) - site->hp;
-        int initial = foundation_hp(site);
-        int steps   = elapsed * cost / old;
-        site->w2.build_tics      = (cost + 1) * W2_SITE_STEP;
-        site->w2.build_left_tics = site->w2.build_tics - elapsed * W2_SITE_STEP / 6;
-        site->w2.build_progress  = 255 * elapsed / old;
-        site->hp                 = initial + (site->max_hp - initial) * steps / cost - damage;
-        if (site->hp < 1) {
-            site->hp = 1;
-        } else if (site->hp > site->max_hp) {
-            site->hp = site->max_hp;
-        }
     }
     while (ticks > 0 && site->w2.build_left_tics > 0) {
         int step = 1 + (site->w2.build_left_tics - 1) % W2_SITE_STEP;

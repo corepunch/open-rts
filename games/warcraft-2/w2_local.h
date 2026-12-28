@@ -14,8 +14,7 @@ bool     W2_AutoCast(mobj_t *unit, int spell, bool computer);
 uint32_t w2_order_hash(uint32_t hash);
 size_t   w2_save_memory(uint8_t *out);
 bool     w2_load_memory(const uint8_t *in, size_t bytes, bool apply);
-void     w2_refresh_memory(bool old);
-bool     w2_load_extra(const void *data, size_t size, bool migrate);
+void     w2_refresh_memory(void);
 bool     w2_restore_session(const void *data, size_t size, const void *extra, size_t extra_size);
 void     w2_apply_rally(mobj_t *unit, const mobj_t *producer);
 bool     w2_scout(const mobj_t *unit);
@@ -99,7 +98,6 @@ typedef struct {
     w2_step_t     *steps;
     uint32_t       animation_hash;
     uint16_t      *regions;
-    uint16_t      *initial_regions;
     uint32_t       region_digest;
     int            circle_cell;
 } w2_pud_t;
@@ -161,7 +159,6 @@ bool w2_script_step(const w2_blob_t *bank, w2_script_t *script, const w2_census_
 bool w2_script_tick(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 void w2_script_production(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count, bool think);
 bool w2_scripts_restore(const w2_scripts_t *saved);
-void w2_migrate_rebels(w2_scripts_t *saved);
 bool w2_product_is_site(const StaticProductDefinition *product);
 void w2_ai_repairs(int owner, mobj_t *const *units, int count);
 bool w2_flame_shielded(const mobj_t *unit);

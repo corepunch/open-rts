@@ -160,27 +160,29 @@ uint32_t        W2_MatchHash(uint32_t hash) {
     return hash;
 }
 
-/* keep the original map/AI block intact for saves written before W2M2.
- * Positions and orders contain IDs, never pointers into the old world. */
+/* Positions and orders contain IDs, never pointers into the old world. */
 typedef struct {
     char       magic[4];
     uint32_t   orders, sequence;
     w2_match_t match;
-    uint8_t    difficulty, waiting;
+    uint8_t    difficulty, waiting, private_view;
 } session_t;
 
+static bool private_view(void) {
+    return !netgame || net_checkpoint;
+}
+
 size_t          W2_MatchSize(void) {
-    size_t local = !netgame || net_checkpoint ? sizeof(uint32_t) + w2_save_memory(NULL) : 0;
+    size_t local = private_view() ? sizeof(uint32_t) + w2_save_memory(NULL) : 0;
     return sizeof(session_t) + local + W2_OrdersSize() + G_SaveExtraSize();
 }
 
 void            W2_SaveMatch(void *out) {
     const w2_mission_t *mission = level.mission;
-    session_t           saved   = {.magic = {'W', '2', 'M', '2'}, .orders = W2_OrdersSize(), .sequence = P_PlanSequence(), .match = level.w2_match, .difficulty = W2_Difficulty(), .waiting = mission && mission->waiting_for_result};
+    session_t           saved   = {.magic = {'W', '2', 'M', '4'}, .private_view = private_view(), .orders = W2_OrdersSize(), .sequence = P_PlanSequence(), .match = level.w2_match, .difficulty = W2_Difficulty(), .waiting = mission && mission->waiting_for_result};
     uint8_t            *next    = (uint8_t *)out + sizeof(saved);
     /* a shared resync never carries the host's private map observations */
-    if (!netgame || net_checkpoint) {
-        saved.magic[3] = '3';
+    if (saved.private_view) {
         uint32_t bytes = (uint32_t)w2_save_memory(next + sizeof(bytes));
         memcpy(next, &bytes, sizeof(bytes));
         next += sizeof(bytes) + bytes;
@@ -191,35 +193,26 @@ void            W2_SaveMatch(void *out) {
 }
 
 static bool     read_session(const void *data, size_t size, bool prepare) {
-    session_t      saved = {.difficulty = 2};
-    const uint8_t *next  = data;
-    const uint8_t *seen  = NULL;
-    uint32_t       bytes = 0;
-    if (size >= 4 && (!memcmp(data, "W2M2", 4) || !memcmp(data, "W2M3", 4))) {
-        if (size < sizeof(saved)) {
-            return false;
-        }
-        memcpy(&saved, data, sizeof(saved));
-        size -= sizeof(saved);
-        next += sizeof(saved);
-        if (saved.magic[3] == '3') {
-            if (size < sizeof(bytes) || (G_Resyncing() && !net_checkpoint)) {
-                return false;
-            }
-            memcpy(&bytes, next, sizeof(bytes));
-            seen = next + sizeof(bytes);
-            if (bytes > size - sizeof(bytes) || (!prepare && !w2_load_memory(seen, bytes, false))) {
-                return false;
-            }
-            size -= sizeof(bytes) + bytes;
-            next  = seen + bytes;
-        }
-        if (saved.orders > size || saved.difficulty < 1 || saved.difficulty > 5 || saved.waiting > 1 || saved.match.configured > 1 || !W2_ValidSetup(&saved.match.setup)) {
-            return false;
-        }
+    if (!data || size < sizeof(session_t)) return false;
+    session_t saved;
+    memcpy(&saved, data, sizeof(saved));
+    if (memcmp(saved.magic, "W2M4", 4) || saved.private_view != private_view()) return false;
+    const uint8_t *next = (const uint8_t *)data + sizeof(saved);
+    const uint8_t *seen = NULL;
+    uint32_t bytes = 0;
+    size -= sizeof(saved);
+    if (saved.private_view) {
+        if (size < sizeof(bytes) || (G_Resyncing() && !net_checkpoint)) return false;
+        memcpy(&bytes, next, sizeof(bytes));
+        seen = next + sizeof(bytes);
+        if (bytes > size - sizeof(bytes) || (!prepare && !w2_load_memory(seen, bytes, false))) return false;
+        size -= sizeof(bytes) + bytes;
+        next = seen + bytes;
     }
+    if (saved.orders > size || saved.difficulty < 1 || saved.difficulty > 5 || saved.waiting > 1 ||
+        saved.match.configured > 1 || !W2_ValidSetup(&saved.match.setup)) return false;
     if (prepare) {
-        /* the previous extra block starts with RNG, race and mission words */
+        /* The game state starts with RNG, race and mission words. */
         int story[2];
         if (size - saved.orders < sizeof(uint32_t) + sizeof(story)) {
             return false;
@@ -233,12 +226,7 @@ static bool     read_session(const void *data, size_t size, bool prepare) {
         W2_SetCampaign(story[1], story[0] != 0);
         return true;
     }
-    if (next == data) {
-        if (!G_LoadExtra(data, size)) {
-            return false;
-        }
-        W2_ClearOrders();
-    } else if (!w2_restore_session(next, saved.orders, next + saved.orders, size - saved.orders)) {
+    if (!w2_restore_session(next, saved.orders, next + saved.orders, size - saved.orders)) {
         return false;
     }
     w2_mission_t *mission = level.mission;

@@ -578,7 +578,7 @@ static int assert_generated_mobj_table_coverage(void) {
             }
             continue;
         }
-        if (type < MT_HUMAN_COMMANDER ? state < NUMSTATES || state >= NUM_COUNCIL_STATES : state < NUM_DC_V2_STATES || state >= NUM_DC_STATES) {
+        if (type < MT_HUMAN_COMMANDER ? state < NUMSTATES || state >= NUM_COUNCIL_STATES : state < S_SALY_STAND || state >= NUM_DC_STATES) {
             return fail("Council Wars object without expansion spawn state");
         }
         int sprite = states[state].sprite;

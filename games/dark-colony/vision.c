@@ -16,9 +16,7 @@ enum {
     DC_SEEN_XENO,
     DC_SEEN_EXPL,
     DC_SEEN_SLUG,
-    DC_SEEN_CITY,
-    DC_SEEN_HUMAN_TOWER = DC_SEEN_CITY + MT_ALIEN_RSCHIVE - MT_EXCOPOD + 1,
-    DC_SEEN_GRAY_TOWER
+    DC_SEEN_COUNT
 };
 
 static const uint16_t pictures[] = {
@@ -172,7 +170,7 @@ static int      recall(sightmemory_t *images, int capacity)                     
         }
         unsigned key  = (cell & DC_SEEN_BITS) >> DC_SEEN_SHIFT;
         unsigned code = key / DC_PLAYER_COUNT;
-        if (!code || code >= DC_SEEN_CITY || (code == DC_SEEN_SITE && !research_bay())) {
+        if (!code || code >= DC_SEEN_COUNT || (code == DC_SEEN_SITE && !research_bay())) {
             continue;
         }
         ivec2_t at = {i % level.width, i / level.width};
@@ -185,18 +183,6 @@ static int      recall(sightmemory_t *images, int capacity)                     
         }
         unsigned type = unit->special.seen_city[consoleplayer];
         if (city(type)) {
-            remember(&images[count++], type, unit->team, unit->core.position, unit->core.render_offset);
-            continue;
-        }
-        // older ORTSDC1 saves encoded the city in the viewer's cell
-        ivec2_t at = DC_OccupiedPosition(unit);
-        if (!L_Contains(&level, at.x, at.y)) {
-            continue;
-        }
-        unsigned key  = (level.sight.cells[L_Index(&level, at.x, at.y)] & DC_SEEN_BITS) >> DC_SEEN_SHIFT;
-        unsigned code = key / DC_PLAYER_COUNT;
-        type = code == DC_SEEN_HUMAN_TOWER ? MT_CITY_TOWER : code == DC_SEEN_GRAY_TOWER ? MT_PIMPTOWR : MT_EXCOPOD + code - DC_SEEN_CITY;
-        if (code >= DC_SEEN_CITY && code <= DC_SEEN_GRAY_TOWER && city(type) && (key & DC_SEEN_TEAM) == unit->team) {
             remember(&images[count++], type, unit->team, unit->core.position, unit->core.render_offset);
         }
     }

@@ -1109,12 +1109,8 @@ static int     save_opening(const char *root, const char *path) {
         old.player[4] = (w2_script_t){0};
         old.signature = UINT32_C(0xdba2bff0);
         old.player[0].wait = 123;
-        w2_scripts_t corrupt = old;
-        corrupt.signature ^= 1;
-        w2_migrate_rebels(&corrupt);
-        CHECK(!w2_scripts_restore(&corrupt));
-        w2_migrate_rebels(&old);
-        CHECK(old.signature == mission->scripts.signature && old.player[4].pc == mission->scripts.player[4].pc && old.player[0].wait == 123);
+        CHECK(!w2_scripts_restore(&old));
+        CHECK(mission->scripts.player[4].pc && mission->scripts.signature != old.signature);
     }
     if (!orc && number == 12) {
         CHECK(consoleplayer == 1 && completed(MT_MAGE, 1) && completed(MT_HUMAN_TRANSPORT, 0));
@@ -1291,9 +1287,8 @@ static int     scenario(const char *root) {
     CHECK(G_LoadExtra(saved, size));
     CHECK(!memcmp(&mission->progress, &before, sizeof(before)));
     CHECK(!G_LoadExtra(saved, size - 1));
-    /* the previous extra block ended at the last map plane */
-    CHECK(G_LoadExtra(saved, size - sizeof(before)));
-    CHECK(!mission->progress.escorted && !mission->progress.rescued);
+    CHECK(!G_LoadExtra(saved, size - sizeof(before)));
+    CHECK(!memcmp(&mission->progress, &before, sizeof(before)));
     CHECK(G_LoadExtra(saved, size));
     free(saved);
 

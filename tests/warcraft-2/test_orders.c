@@ -542,11 +542,14 @@ static int     resume(void) {
     cmd.position = fixed3_from_fixed2(FIXED2_LIT(14.5, 15.5), 0);
     cmd.queued   = true;
     G_RunTiccmd(0, &cmd);
-    /* an older save could contain both the scout and a production building */
+    /* A box selection prefers the scout over the barracks. */
     mobj_t  *barracks = spawn(MT_HUMAN_BARRACKS, 20, 20);
     uint32_t producer = barracks->id;
     P_MobjSetSelected(barracks, true);
     P_MobjSetSelected(scout,    true);
+    mobj_t *box[] = {barracks, scout};
+    w2_filter_selection(box, 2, NULL);
+    CHECK(P_MobjIsSelected(scout) && !P_MobjIsSelected(barracks));
     uint32_t start = G_Consistency();
     CHECK(W2_OrdersSize() && G_SaveGameBlob(&backup, &length, "Scout", &app, &ai, &log));
     for (int i = 0; i < 80; ++i) {

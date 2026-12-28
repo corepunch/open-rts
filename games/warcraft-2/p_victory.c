@@ -144,14 +144,6 @@ void                 G_MissionTicker(level_t *map, mobj_t *const *units, int *co
         if (unit->remove || unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT) {
             continue;
         }
-        if (unit->type_id == MT_CIRCLE_OF_POWER && map->cell_solid) {
-            /* older save files recorded the circle as a solid building */
-            irect_t area = P_MobjCells(unit);
-            if (L_Contains(map, area.x, area.y) && map->cell_solid[L_Index(map, area.x, area.y)]) {
-                w2_clear_footprint(area.x, area.y, (isize2_t){area.w, area.h});
-                P_NavFree(map);
-            }
-        }
         /* 0x48494 marks the neutral portal for transfer in the final Orc mission */
         bool portal = W2_Legacy() && owner == 15 && unit->type_id == MT_DARK_PORTAL && mission->campaign.orc && mission->campaign.number == W2_LAST_LEVEL;
         if (!portal && (owner >= 8 || (pud->owners[owner] != 6 && pud->owners[owner] != 7))) {

@@ -500,34 +500,6 @@ int  w2_order_progress(const production_t *queue) {
     return 255 * done / total;
 }
 
-/* only the exact pre-CD and CD clocks are convertible. The generic save loader still
- * checks every result against the current map's prices and durations. */
-void W2_RestoreQueueClock(production_t *queue) {
-    for (int i = 0; i < queue->queue_count; ++i) {
-        productionitem_t               item    = P_ProductionItem(queue, i);
-        const StaticProductDefinition *product = G_ModelProductByClassType(NULL, item.product_class, item.product_type);
-        if (!product || item.time_ms <= 0) {
-            continue;
-        }
-        const w2_upgrade_t *upgrade   = product_upgrade(product);
-        int                 cost      = upgrade ? upgrade->time : mobjinfo[product->product_type].w2.costs.time;
-        int                 duration  = G_ModelProductTrainingTimeMs(product);
-        int                 cd_time   = (W2_ORDER_START + 2 * cost * W2_ORDER_STEP) * RTS_TICK_MS;
-        bool                legacy_cd = !w2_product_is_site(product) && item.time_ms == cd_time;
-        if (duration == item.time_ms || (item.time_ms != 200 * cost && !legacy_cd)) {
-            continue;
-        }
-        if (i) {
-            queue->pending[i - 1].time_ms = duration;
-        } else {
-            if (!queue->blocked) {
-                queue->time_left_ms = (int)(((int64_t)queue->time_left_ms * duration + item.time_ms - 1) / item.time_ms);
-            }
-            queue->time_ms = duration;
-        }
-    }
-}
-
 /* keep paid orders at full progress until supply returns. Only placement
  * failure sets blocked in the shared ticker, so it remains refundable. */
 bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer, const StaticProductDefinition *product, uint16_t actor_id) {

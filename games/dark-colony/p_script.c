@@ -65,7 +65,7 @@ enum {
     NATIVE_TYPES = 128,
     STACK_LIMIT  = 256,
     MAX_CODE     = UINT16_MAX,
-    MISSION_V2   = 0x324f5254,
+    /* Current archives carry progress alone, tactical state or full routes. */
     MISSION_V3   = 0x334f5254,
     MISSION_V4   = 0x344f5254,
     MISSION_V5   = 0x354f5254
@@ -394,142 +394,54 @@ const void         *DC_MissionArchive(size_t *size) {
     return script;
 }
 
-/* ORTSDC1 included 64 parsed blocks. Recover their IDs and progress without
- * ever accepting executable commands or pointers from a saved game. */
-typedef struct {
-    int32_t id;
-    uint8_t trip;
-    uint8_t fired;
-    uint8_t unused[2986];
-    int32_t commands;
-    uint8_t condition[64];
-} LegacyTrigger;
-
-typedef struct {
-    uint8_t       messages[64 * 260];
-    int32_t       message_count;
-    LegacyTrigger blocks[64];
-    int32_t       block_count;
-    int32_t       elapsed_ms;
-    int32_t       state;
-    int32_t       cities;
-    uint8_t       slots[32 * 20];
-    int32_t       council;
-    int32_t       variables[15];
-    int32_t       arrays[8][128];
-} LegacyMission;
-
-_Static_assert(sizeof(LegacyMission) == 217300, "ORTSDC1 script layout");
-
-static int32_t legacy_value(const void *data, size_t offset) {
-    int32_t value;
-    memcpy(&value, (const uint8_t *)data + offset, sizeof(value));
-    return value;
-}
-
-bool           DC_ValidateMissionArchive(const void *data, size_t size) {
+bool DC_ValidateMissionArchive(const void *data, size_t size) {
     if (!size) {
         return true;
     }
-    if (!data) {
+    if (!data || (size != ROUTED_SIZE && size != TACTICAL_SIZE && size != sizeof(Progress))) {
         return false;
     }
-    if (size == ROUTED_SIZE || size == TACTICAL_SIZE || size == sizeof(Progress) || size == offsetof(Progress, career)) {
-        Progress p = {0};
-        memcpy(&p, data, size >= TACTICAL_SIZE ? sizeof(p) : size);
-        if (size >= TACTICAL_SIZE) {
-            for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
-                dc_army_t a;
-                memcpy(&a, (const uint8_t *)data + offsetof(ScriptState, armies) + i * sizeof(a), sizeof(a));
-                if (a.sightings > MAX_OBJECTS || a.count > DC_MAX_TROOPS) {
+    Progress p;
+    memcpy(&p, data, sizeof(p));
+    if (size >= TACTICAL_SIZE) {
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
+            dc_army_t a;
+            memcpy(&a, (const uint8_t *)data + offsetof(ScriptState, armies) + i * sizeof(a), sizeof(a));
+            if (a.sightings > MAX_OBJECTS || a.count > DC_MAX_TROOPS) {
+                return false;
+            }
+            for (int n = 0; n < a.sightings; ++n) {
+                if (a.contacts[n].type >= DC_TYPE_COUNCIL_COUNT || a.contacts[n].team >= DC_PLAYER_COUNT) {
                     return false;
                 }
-                for (int n = 0; n < a.sightings; ++n) {
-                    if (a.contacts[n].type >= DC_TYPE_COUNCIL_COUNT || a.contacts[n].team >= DC_PLAYER_COUNT) {
-                        return false;
-                    }
-                }
-                for (int n = 0; n < a.count; ++n) {
-                    const dc_member_t *member = &a.members[n];
-                    if (member->task >= DC_TASKS || member->slot >= DC_AI_CLASSES || member->group >= (member->task == DC_ATTACK ? DC_ATTACK_GROUPS : DC_GUARD_GROUPS)) {
-                        return false;
-                    }
+            }
+            for (int n = 0; n < a.count; ++n) {
+                const dc_member_t *member = &a.members[n];
+                if (member->task >= DC_TASKS || member->slot >= DC_AI_CLASSES || member->group >= (member->task == DC_ATTACK ? DC_ATTACK_GROUPS : DC_GUARD_GROUPS)) {
+                    return false;
                 }
             }
         }
-        unsigned version = size == ROUTED_SIZE ? MISSION_V5 : size == TACTICAL_SIZE ? MISSION_V4 : size == sizeof(p) ? MISSION_V3 : MISSION_V2;
-        return p.version == version && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1 && p.career.reserved <= 1 && p.career.rank < DC_COMMANDER_RANKS && p.career.medals < (1u << DC_MEDAL_COUNT);
     }
-    if (size != sizeof(LegacyMission)) {
-        return false;
-    }
-    int count = legacy_value(data, offsetof(LegacyMission, block_count));
-    if ((unsigned)count > 64 || (unsigned)legacy_value(data, offsetof(LegacyMission, message_count)) > 64 || (unsigned)legacy_value(data, offsetof(LegacyMission, cities)) > 32) {
-        return false;
-    }
-    for (int i = 0; i < count; ++i) {
-        size_t pos = offsetof(LegacyMission, blocks) + i * sizeof(LegacyTrigger);
-        if ((unsigned)legacy_value(data, pos) >= TRIGGERS || (unsigned)legacy_value(data, pos + offsetof(LegacyTrigger, commands)) > 32) {
-            return false;
-        }
-    }
-    return (unsigned)legacy_value(data, offsetof(LegacyMission, state)) <= MISSION_ALLY_LOST && (unsigned)legacy_value(data, offsetof(LegacyMission, council)) <= 1 && legacy_value(data, offsetof(LegacyMission, elapsed_ms)) >= 0;
+    unsigned version = size == ROUTED_SIZE ? MISSION_V5 : size == TACTICAL_SIZE ? MISSION_V4 : MISSION_V3;
+    return p.version == version && p.state <= MISSION_ALLY_LOST && p.council <= 1 && p.started <= 1 && p.career.reserved <= 1 && p.career.rank < DC_COMMANDER_RANKS && p.career.medals < (1u << DC_MEDAL_COUNT);
 }
 
-bool           DC_RestoreMission(const void *data, size_t size) {
+bool DC_RestoreMission(const void *data, size_t size) {
     ScriptState *script = active_script(&level);
-    if (!size) {
-        return !script;
-    }
-    if (!script || !DC_ValidateMissionArchive(data, size)) {
-        return false;
-    }
+    if (!size) return !script;
+    if (!script || !DC_ValidateMissionArchive(data, size)) return false;
+    uint32_t council;
+    memcpy(&council, (const uint8_t *)data + offsetof(Progress, council), sizeof(council));
+    if (council != script->progress.council) return false;
     script->scanned = false;
-    Progress *p = &script->progress;
-    if (size == ROUTED_SIZE || size == TACTICAL_SIZE || size == sizeof(*p) || size == offsetof(Progress, career)) {
-        if ((unsigned)legacy_value(data, offsetof(Progress, council)) != p->council) {
-            return false;
-        }
-        memset(script->armies, 0, sizeof(script->armies));
-        memset(script->routes, 0, sizeof(script->routes));
-        memset(script->army_hash, 0, sizeof(script->army_hash));
-        memset(p, 0, sizeof(*p));
-        memcpy(script, data, size);
-        p->career.reserved = 0;
-        if (size >= TACTICAL_SIZE) {
-            for (int i = 0; i < DC_PLAYER_COUNT; ++i) {
-                DC_ArmyChanged(&level, i);
-            }
-        } else {
-            p->version = MISSION_V3;
-        }
-        return true;
-    }
-    if ((unsigned)legacy_value(data, offsetof(LegacyMission, council)) != p->council) {
-        return false;
-    }
-    p->clock = (uint32_t)legacy_value(data, offsetof(LegacyMission, elapsed_ms)) * RTS_TICRATE;
-    p->state = legacy_value(data, offsetof(LegacyMission, state));
-    int count = legacy_value(data, offsetof(LegacyMission, block_count));
-    for (int i = 0; i < count; ++i) {
-        size_t pos = offsetof(LegacyMission, blocks) + i * sizeof(LegacyTrigger);
-        int    id  = legacy_value(data, pos);
-        if (p->council || ((const uint8_t *)data)[pos + offsetof(LegacyTrigger, fired)]) {
-            p->lives[id] = !((const uint8_t *)data)[pos + offsetof(LegacyTrigger, fired)];
-        }
-    }
-    size_t variables = p->council ? offsetof(LegacyMission, variables) : offsetof(LegacyMission, arrays);
-    for (int i = 0; i < (p->council ? 15 : 128); ++i) {
-        p->variables[i] = (int16_t)legacy_value(data, variables + i * 4);
-    }
-    if (p->council) {
-        for (int team = 0; team < DC_PLAYER_COUNT; ++team) {
-            for (int i = 0; i < NATIVE_TYPES; ++i) {
-                unsigned n = legacy_value(data, offsetof(LegacyMission, arrays) + (team * 128 + i) * 4);
-                p->deaths[team][i]  = (uint16_t)n;
-                p->lost[team]      += (uint16_t)n;
-            }
-        }
+    memset(script->armies, 0, sizeof(script->armies));
+    memset(script->routes, 0, sizeof(script->routes));
+    memset(script->army_hash, 0, sizeof(script->army_hash));
+    memcpy(script, data, size);
+    script->progress.career.reserved = 0;
+    if (size >= TACTICAL_SIZE) {
+        for (int i = 0; i < DC_PLAYER_COUNT; ++i) DC_ArmyChanged(&level, i);
     }
     return true;
 }
