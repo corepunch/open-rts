@@ -20,6 +20,7 @@ void G_SaveExtra(void *out) {
     saved.mission.rt = NULL;
     saved.mission.terrain = NULL;
     saved.mission.creep = NULL;
+    saved.mission.has_doors = false; /* Derived from live actors. */
     memcpy(out, &saved, sizeof(saved));
     if (m->trig_count)
         memcpy((uint8_t *)out + sizeof(saved), m->rt,
@@ -76,6 +77,9 @@ bool G_LoadExtra(const void *data, size_t size) {
     saved.uprp = m->uprp;
     saved.rt = m->rt;
     saved.terrain = m->terrain;
+    /* A full load also rebuilds blocking from the restored thinker list.
+     * A mission-only load leaves the current actors in place. */
+    saved.has_doors = m->has_doors;
     sc_creep_free(m->creep);
     saved.creep = creep;
     /* A resync imports shared outcomes but not the sender's local UI state. */

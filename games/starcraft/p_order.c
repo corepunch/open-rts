@@ -263,6 +263,8 @@ bool sc_door_valid(const mobj_t *mo) {
 /* The planner samples cell centres. Never mark the 5x5 placement box:
  * the four asymmetric collision boxes are only 70 by 38 pixels. */
 void sc_mark_door(const mobj_t *door) {
+    sc_mission_t *mission = level.mission;
+    if (mission) mission->has_doors = true;
     irect_t box = collision_box(door, fixed3_xy(door->core.position));
     for (int y = SDL_max(0, box.y / 32); y < level.height && y * 32 + 16 < box.y + box.h; ++y)
         for (int x = SDL_max(0, box.x / 32); x < level.width && x * 32 + 16 < box.x + box.w; ++x)
