@@ -152,8 +152,33 @@ the network suite unchanged. Z save layout is 29 and StarCraft save layout is
 | SC larva (#99) | Spawn timer and cap, wander on creep, death off creep, larvae outliving a hatchery, cancelled egg refunded (`p_larva.c`, `test_larva.c`). | Worker-return spawn side bias; which larva a morph uses; exact run phase; tests for creep receding under a larva, morph timer reset and egg refund amount. |
 | SC flames (#101) | Firebat flame as three script-timed bullets with ring splash; enemy splash spares only the bullet's own player (`test_flames.c`). | Suicide weapons, Scarab (one outside at a time, flies on after target death), Warp Blades; wall trap heading (`setfldirect`). |
 
-`RETAIL_PARITY_MATRIX.md` predates the fifth and sixth batches and has not
-been refreshed.
+### Controlled comparisons and regressions on 2026-12-28
+
+The [verification matrix](RETAIL_PARITY_MATRIX.md) records the current
+coverage and failures. The following results supersede the corresponding
+earlier entries.
+
+- **#96.** [LEVEL20 damage and slot order](Z_EXE_FINDINGS.md#damage-signs-and-slot-order-in-level20)
+  established exact-zero survival, subsequent death and bullet reuse.
+  [Laser drawing](Z_EXE_FINDINGS.md#laser-tracer-comparison-in-level20)
+  matched 20,480 palette indices. Movement phase for pattern-based lead
+  remains unresolved.
+- **#100.** [Fire Truck reaction](Z_EXE_FINDINGS.md#fire-truck-flame-reaction-in-level20)
+  produced four pairs of shots in controlled DOS runs. Boarding direction,
+  in-flight aim and ambient map object behavior remain open.
+- **#98.** [Command and Bring](SC_EXE_FINDINGS.md#command-and-bring-player-selection)
+  now use the selected players. [AI checkpoints](SC_EXE_FINDINGS.md#campaign-ai-script-checkpoints)
+  preserve active scripts and random state through save/load.
+  [THG2 loading](SC_EXE_FINDINGS.md#thg2-ownership-and-trap-initialization)
+  now assigns neutral door ownership and disables authored traps.
+  Campaign town management, waves and door transitions still require work.
+- **#99.** [Command and morph regressions](SC_CONSTRUCTION_READINESS.md#command-and-morph-regressions)
+  exercise CHK cloak and burrow toggles, egg cancellation, hatchery
+  morphs and orphaned larvae. Retail frame comparisons remain open.
+- **#101.** [Sound allocation](SC_EXE_FINDINGS.md#sound-channel-allocation)
+  established the last-free and first-lowest rules. Native bank and
+  trigger tests pass. Projectile trajectories and visual branches still
+  need retail playback.
 
 ### Z: commander, orders and object lifecycle
 
@@ -162,7 +187,7 @@ been refreshed.
 | Partial | Complete remaining commander dispatch and object-search semantics, including conditional selectors, stale-slot delays, and less common effect/object types. | [Z_EXE_FINDINGS.md](Z_EXE_FINDINGS.md#additional-traced-branches-and-explicit-remaining-scope) and the later “Commander passes and unit statistics” findings document traced branches and explicit unknowns. Existing regression areas include [test_commander.c](../tests/z/test_commander.c), [test_squad.c](../tests/z/test_squad.c), and [test_units.c](../tests/z/test_units.c). Extend a focused case for each confirmed missing branch; executable trace is required where the findings mark selection/reset behavior unknown. |
 | Partial | Finish follower/capture, destination checks, and cooldown edge behavior beyond the fixes already landed. | The earlier flag-followers, local-flag destination and tick-cooldown threads have fixes in commits `5aa7c6d8`, `01074257`, and `f05b544f`. Do not refile those as open. Broader follower formation and command continuation are still recorded unknown in [Z_EXE_FINDINGS.md](Z_EXE_FINDINGS.md#native-squad-leadership). Verify any new edge with [test_capture.c](../tests/z/test_capture.c), [test_squad.c](../tests/z/test_squad.c) or [test_commander.c](../tests/z/test_commander.c); missing native continuation behavior requires trace. |
 | Partial | Complete vehicle combat selection, shell flight/interception, and body degradation rules. | [Z_EXE_FINDINGS.md](Z_EXE_FINDINGS.md#shell-blast-selection-2026-11-12), [shell flight](Z_EXE_FINDINGS.md#shell-flight-2026-11-12), and [vehicle degradation](Z_EXE_FINDINGS.md#vehicle-body-degradation-2026-11-12) distinguish implemented portions from unmodeled scatter, terrain/interception, update order, and state transitions. Tests are in [test_combat.c](../tests/z/test_combat.c). Trace each remaining retail-only unknown before choosing constants or heuristics. |
-| Partial | Native artillery/weapon visuals and uncommon projectile/effect lifecycles. | The Z findings document unimplemented Laser drawing and effect/search cases; see [Z_EXE_FINDINGS.md](Z_EXE_FINDINGS.md#shell-flight-2026-11-12) and following weapon sections. `tests/z/test_combat.c` covers current projectile behavior. Separate visual/behavioral regression from trace work; do not infer retail presentation from Zod alone. |
+| Partial | Native artillery and uncommon projectile effects. | [Laser drawing](Z_EXE_FINDINGS.md#laser-tracer-comparison-in-level20) now matches the tested VESA frames. [Shell flight](Z_EXE_FINDINGS.md#shell-flight-2026-11-12) still needs playback for trajectory and interception. Check [test_combat.c](../tests/z/test_combat.c) against the same shot. |
 
 ### Z: production and native interface
 
