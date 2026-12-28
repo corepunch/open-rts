@@ -159,13 +159,19 @@ static int connection(void) {
  * searched rather than refused. */
 static int edges(void) {
     int w = level.width * 32, h = level.height * 32;
-    const struct { int x, y; } origins[] = {{3, 330}, {330, 3}, {3, 3}, {w - 3, 330}, {w - 3, h - 40}, {3, h - 5}, {330, h - 2}};
+    const struct { int x, y; } origins[] = {
+        {w - 8, 1000}, {1000, h - 42}, /* The inclusive right or bottom edge just touches the limit. */
+        {3, 330}, {330, 3}, {3, 3}, {w - 3, 330}, {w - 3, h - 40}, {3, h - 5}, {330, h - 2}
+    };
     for (unsigned i = 0; i < sizeof(origins) / sizeof(*origins); i++) {
         reset();
         mobj_t *ship = spawn(MT_DROPSHIP, origins[i].x, origins[i].y, 0), *marine = spawn(MT_MARINE, origins[i].x, origins[i].y, 0);
         CHECK(ship && marine);
         CHECK(place(marine, ship, (ivec2_t){origins[i].x, origins[i].y}));
         ivec2_t at = px_of(marine);
+        /* First retail candidates from 0x473540 with no origin blocker. */
+        if (origins[i].x == w - 8) CHECK(at.x == w - 16 && at.y == 1008);
+        if (origins[i].y == h - 42) CHECK(at.x == 1008 && at.y == h - 49);
         CHECK(at.x - 8 >= 0 && at.x + 8 < w && at.y - 9 >= 0 && at.y + 10 < h - 32);
         CHECK(abs(at.x - origins[i].x) <= 128 && abs(at.y - origins[i].y) <= 128);
     }

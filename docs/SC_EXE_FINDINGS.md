@@ -4108,3 +4108,93 @@ r2 -q -c 'pd 24 @ 0x434e50' -c 'pd 60 @ 0x432c40' -c 'pd 90 @ 0x432a50' -c 'pd 8
 env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_placement
 env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_transport
 ```
+
+### Unload fixtures in ESIL
+
+**Method.** Run the retail instructions above using the ESIL emulator
+in radare2 6.2.4. Use only the fingerprinted executable. The commands
+write fixture data into cached memory and leave the file untouched.
+The passenger and parent live at `0x7001000` and `0x7002000`. The placement
+fixture uses an open 4096 by 4096 pixel map and the Marine dimensions
+8, 9, 8, 10 from the local unit data. Each candidate is the box passed to
+the real finder call. Add (8,9) to the top left to recover the center.
+
+The fixture supplies the return value of the collision lookup at
+`0x43eba0`, which pops four bytes. A zero result means no blocker.
+The center case supplies one Marine blocker at the origin and then
+one at each successive candidate. The same corner is probed twice as
+the scan changes edges. Only the displacement and candidate arithmetic
+run here. The finder, terrain and region queries are outside this sample.
+
+| Input | Retail candidate centers in order | Local result on open ground |
+| --- | --- | --- |
+| Marine at (1000,1000), with successive blockers | (1000,1024), (1024,1024), (1024,1024), (1024,1000) | `ring_order` exits at the first, second and fourth probe as blockers are added |
+| No blocker, rightmost pixel equals 4096 | (4080,1008) | `edges` exits at (4080,1008) |
+| No blocker, bottom pixel equals 4064 | (1008,4047) | `edges` exits at (1008,4047) |
+
+At `0x473658` and `0x473679`, equality sends the search to `0x4736ea`.
+This caught an off-by-one error in the original local center check.
+The local test repeats both limits on an 8192-pixel map.
+
+```sh
+exe=data/STARCRAFT/install/files/starcraft.exe
+for origin in e803e803 f80fe803 e803d60f
+do
+  blocker=0
+  stop=0x473a81
+  extra='aer eip'
+  case "$origin" in
+    e803e803)
+      blocker=0x7004000
+      extra='wv4 0x7005000 @ 0x700400c; wx e8030004 @ 0x7005014;
+        aer esp=0x700ef8c; aer eax=0x7004000; aer eip=0x473a86;
+        aesu 0x473a81; pxh 8 @ ecx; wx 00040004 @ 0x7005014;
+        aer esp=0x700ef8c; aer eax=0x7004000; aer eip=0x473a86;
+        aesu 0x473c03; pxh 8 @ ecx;
+        aer esp=0x700ef8c; aer eax=0x7004000; aer eip=0x473c08;
+        aesu 0x473c03; pxh 8 @ ecx' ;;
+    e803d60f) stop=0x473c03 ;;
+  esac
+  r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+    -c 'aei; aeim 0x7000000 0x10000; aer esp=0x700f000; aer ecx=0x7001000' \
+    -c 'wv2 4096 @ 0x50a074; wv2 4096 @ 0x50a03c; wx 0800090008000a00 @ 0x68fcc0' \
+    -c "wx $origin @ 0x7003000; aer edx=0x7003000; aer eip=0x473540" \
+    -c 'aesu 0x47362c; pxh 8 @ esi; pxh 8 @ ecx' \
+    -c "aer esp=0x700efd4; aer eax=$blocker; aer eip=0x473631" \
+    -c "aesu 0x473920; pxw 24 @ esp; aesu $stop; pxh 8 @ ecx" \
+    -c "$extra" -c q "$exe"
+done
+```
+
+**Unload gate.** Each probe starts with a fresh zeroed parent. With the
+gate open, simulate a successful placement return at `0x432ad7` and read
+back the actual byte written by `0x432ae1`. The other probes run until
+the refusal or the start of position lookup. The comparison covers a
+timer write and its gating behavior. It cannot measure elapsed frames.
+
+| Delay byte | Status | Retail result | Corresponding local behavior |
+| --- | --- | --- | --- |
+| 0 | 0 | Reaches `0x432a70` then `0x432a9b`, success writes `0f` | Mobile unload sets 15 |
+| 15 | 0 | Refuses at `0x432b52` | Mobile unload waits |
+| 15 | 2 | Reaches `0x432a9b` | Grounded Bunker can unload immediately |
+| 15 | 0x402 | Refuses at `0x432b52` | Disabled Bunker refuses |
+
+```sh
+exe=data/STARCRAFT/install/files/starcraft.exe
+for probe in \
+  'aes 7; aer eip; aes 9; aer eip; aer eax=1; aer eip=0x432ad7; aes 4; p8 1 @ 0x7002054' \
+  'wv1 15 @ 0x7002054; aes 9; aer eip' \
+  'wv1 15 @ 0x7002054; wv2 2 @ 0x70020dc; aes 18; aer eip' \
+  'wv1 15 @ 0x7002054; wv2 0x402 @ 0x70020dc; aes 12; aer eip'
+do
+  r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+    -c 'aei; aeim 0x7000000 0x10000; aer esp=0x700f000; aer ecx=0x7001000' \
+    -c 'wv4 0x7002000 @ 0x7001080; aer eip=0x432a50' \
+    -c "$probe" -c q "$exe"
+done
+```
+
+Local comparisons use `test_placement`, `test_transport` and the disabled
+Bunker in `test_units`. Both the status-bit interpretation and passenger
+cooldown rules are cross-checked against the pinned
+[OpenBW unload path](SC_TRANSPORT_FINDINGS.md#evidence-and-scope).

@@ -12,10 +12,18 @@ The retail executable trace below distinguishes these reference rules from measu
 ## Retail executable comparison status
 
 The [retail trace](SC_EXE_FINDINGS.md#transport-unload-and-placement-trace-2026-12-28)
-confirms that order 111 visits up to eight passenger slots and calls the
-placement routine. No retail runtime session was captured. The mixed blocker
-coordinates, distinct Bunker handling and passenger timers below describe
-the local fixtures. Retail first-match order in `0x41cb70` remains unresolved.
+identifies the order handler, placement function and delay checks. The
+[executable comparison](SC_EXE_FINDINGS.md#unload-fixtures-in-esil)
+runs the retail x86 placement and delay branches with controlled inputs.
+The first three distinct candidates in the Marine fixture and the first
+candidates at the two exclusive map limits match the local tests. The
+earlier port rejected a Marine at `(4088,1000)` on a 4096-pixel map.
+It now exits at `(4080,1008)`. The bottom-edge exit is `(1008,4047)`.
+
+The comparison covers representative instruction paths for #102. A full
+game session, mixed-blocker ordering in `0x41cb70`, fine terrain contours
+and live timing of the Reaver's first shot remain part of #103. The
+passenger and Bunker timer rules below use OpenBW and local tests.
 
 ## Confirmed current behavior and corrections
 
