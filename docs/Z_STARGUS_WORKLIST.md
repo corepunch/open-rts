@@ -169,8 +169,10 @@ earlier entries.
   [Shared flights](Z_EXE_FINDINGS.md#shared-flight-slots-and-flame-response-in-level20)
   now use 50 slots in native order. Z saves require layout 34.
   The radius and movement start were measured with a supplied candidate.
-  Boarding direction, in-flight reactions during normal play, ground-fire
-  display limits and ambient map object behavior remain open.
+  The [ambient burst probe](Z_EXE_FINDINGS.md#ambient-burst-landing-and-chained-damage)
+  gives four in-bounds landing times in particle updates. Boarding
+  direction, in-flight reactions, ground-fire display limits and the
+  full ambient lifecycle remain open.
 - **#98.** [Command and Bring](SC_EXE_FINDINGS.md#command-and-bring-player-selection)
   now use the selected players. [AI checkpoints](SC_EXE_FINDINGS.md#campaign-ai-script-checkpoints)
   preserve active scripts and random state through save/load.
@@ -191,6 +193,8 @@ earlier entries.
   established the last-free and first-lowest rules. The
   [projectile sound inventory](SC_AUDIO_FINDINGS.md#projectile-sound-inventory-and-bounce-playback)
   exposed two missing Glave Wurm bounce samples. The bank now loads both.
+  [Impact timing](SC_PROJECTILE_VISUALS.md#impact-timing-from-installed-images)
+  now starts eleven weapon rows on the emitted image immediately.
   Projectile trajectories and visual branches still need retail playback.
 
 ### Z: commander, orders and object lifecycle
