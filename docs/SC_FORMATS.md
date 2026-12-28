@@ -347,15 +347,13 @@ Command counter now counts that order as one virtual missile until the channel
 resolves, avoiding a gap after Silo consumption. The local model still resolves
 the strike immediately at the end of the paint order instead of creating and
 tracking OpenBW's missile projectile during flight.
-OpenBW's specific-unit At Most branch reads `unit_counts[owner]` once for
-every selected player, while its group branch reads each selected player's
-counter. Both Command and Bring call this shared counter function, so the same
-owner quirk applies to Bring's location-specific visible-unit count; loaded
-passengers and stored hangar contents remain omitted from Bring At Most. The
-local model preserves this source behavior, including repeated counting when
-multiple players are selected. `test_mission` contrasts the trigger owner with
-a different selected player, checks a location, and verifies the multi-player
-repetition.
+The installed retail Command and Bring handlers select each player's
+counter, including for a specific unit and At Most. The All Players loop
+sums the active players then slots 8 through 11. The earlier OpenBW
+interpretation multiplied the trigger owner's count by the group size,
+which lost two rescue missions immediately. See the [executable trace and
+campaign checks](SC_EXE_FINDINGS.md#command-and-bring-player-selection).
+Bring At Most still omits loaded passengers and stored hangar contents.
 
 OpenBW classifies Gantrithor and Warbringer as Carrier and Reaver variants,
 allows them to build and launch Interceptors and Scarabs, and fixes their

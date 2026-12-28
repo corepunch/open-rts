@@ -3159,8 +3159,7 @@ int main(void) {
         free(trig); unload();
     }
     remove("/tmp/open-rts-sc-active-fighter.chk");
-    /* OpenBW Command At Most's specific-unit branch uses the trigger owner
-     * counter, even when the selected player group names someone else. */
+    /* Command At Most reads the selected player even when the owner differs. */
     for (int owner_has_unit = 0; owner_has_unit < 2; owner_has_unit++) {
         trig = blank_trigger(); CHECK(trig);
         trig[2372 + 17] = 0; trig[2372] = 1; /* This trigger runs only for player 0. */
@@ -3172,11 +3171,11 @@ int main(void) {
         CHECK(G_DoLoadLevel("/tmp/open-rts-sc-command-atmost-owner.chk", &level));
         CHECK(sc_spawn_actor(MT_MARINE - 1, (ivec2_t){128, 128}, owner_has_unit ? 0 : 1));
         ticks(1, &(hudtext_t){0});
-        CHECK(level.player_resources[0][0] == (owner_has_unit ? 0 : 10));
+        CHECK(level.player_resources[0][0] == (owner_has_unit ? 10 : 0));
         free(trig); unload();
     }
     remove("/tmp/open-rts-sc-command-atmost-owner.chk");
-    /* Bring At Most shares the owner-specific counter quirk, within location 1. */
+    /* Bring At Most uses the same selector within location 1. */
     for (int owner_has_unit = 0; owner_has_unit < 2; owner_has_unit++) {
         trig = blank_trigger(); CHECK(trig);
         trig[2372 + 17] = 0; trig[2372] = 1;
@@ -3191,10 +3190,10 @@ int main(void) {
         bring_owner_mission->loc_right[0] = bring_owner_mission->loc_bottom[0] = 256;
         CHECK(sc_spawn_actor(MT_MARINE - 1, (ivec2_t){128, 128}, owner_has_unit ? 0 : 1));
         ticks(1, &(hudtext_t){0});
-        CHECK(level.player_resources[0][0] == (owner_has_unit ? 0 : 10));
+        CHECK(level.player_resources[0][0] == (owner_has_unit ? 10 : 0));
         free(trig); unload();
     }
-    /* Selecting both players duplicates the trigger owner's local count. */
+    /* All Players counts the one Marine once. */
     trig = blank_trigger(); CHECK(trig);
     trig[2372 + 17] = 0; trig[2372] = 1;
     put_u32(trig, 1); put_u32(trig + 4, 17); put_u32(trig + 8, 1);
@@ -3208,7 +3207,7 @@ int main(void) {
     bring_owner_mission->loc_right[0] = bring_owner_mission->loc_bottom[0] = 256;
     CHECK(sc_spawn_actor(MT_MARINE - 1, (ivec2_t){128, 128}, 0));
     ticks(1, &(hudtext_t){0});
-    CHECK(level.player_resources[0][0] == 0);
+    CHECK(level.player_resources[0][0] == 10);
     free(trig); unload(); remove("/tmp/open-rts-sc-bring-atmost-owner.chk");
     /* Bring completed group counters count the Carrier only, not its fighters. */
     const uint16_t bring_group_selectors[] = {229, 230};
@@ -3750,6 +3749,68 @@ int main(void) {
     ticks(60, &hud);
     CHECK(level.player_resources[1][0] == 40 && sc_mission_result() == 0);
     CHECK(hud.count > 0);
+    unload();
+    /* Real campaign scripts exercise wait, save and replay in the
+     * installed bank, independently of the synthetic call-stack case. */
+    sc_set_map_mode(SC_MAP_CAMPAIGN);
+    CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/terran/terran03/staredit/scenario.chk", &level));
+    CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
+    sc_mission_t *campaign = level.mission;
+    ticks(2, &hud);
+    CHECK(campaign->ai_script[4].id == UINT32_C(0x33726554) && campaign->ai_script[4].location == 6);
+    CHECK(campaign->ai_thread[4].pc == 4 && campaign->ai_thread[4].wait_ms == 42);
+    CHECK(campaign->ai_fallback_count == 1 && campaign->ai_fallback[0] == campaign->ai_script[4].id);
+    size_t checkpoint_size = G_SaveExtraSize();
+    void *checkpoint = malloc(checkpoint_size);
+    CHECK(checkpoint);
+    G_SaveExtra(checkpoint);
+    ticks(58, &hud);
+    uint32_t replay_hash = G_ConsistencyExtra(0);
+    CHECK(campaign->ai_thread[4].pc == 82 && campaign->ai_thread[4].wait_ms == 29784);
+    CHECK(G_LoadExtra(checkpoint, checkpoint_size));
+    free(checkpoint);
+    ticks(58, &hud);
+    CHECK(G_ConsistencyExtra(0) == replay_hash && campaign->ai_fallback_count == 1);
+    unload();
+
+    /* The opening All Players defeat checks protect heroes held by a
+     * Rescue Passive player. Only actual loss should start the two waits. */
+    static const struct { const char *path; int hero, trigger; } rescues[] = {
+        {"data/STARCRAFT/install/campaign/terran/terran04/staredit/scenario.chk", 20, 22},
+        {"data/STARCRAFT/install/campaign/protoss/protoss06/staredit/scenario.chk", 79, 7}
+    };
+    for (int i = 0; i < 2; ++i) {
+        CHECK(G_DoLoadLevel(rescues[i].path, &level));
+        CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
+        sc_mission_t *m = level.mission;
+        CHECK(m->trig_count > rescues[i].trigger && m->owners[2] == 3 && consoleplayer != 2);
+        mobj_t *hero = NULL;
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *u = (mobj_t *)th;
+            if (u->type_id == rescues[i].hero + 1 && u->owner == 2) hero = u;
+        }
+        CHECK(hero && hero->hp > 0);
+        sc_trig_t *loss = &m->rt[rescues[i].trigger * 8 + consoleplayer];
+        ticks(70, &hud);
+        CHECK(!loss->cursor && !m->result && !m->trigger_paused);
+        P_RemoveMobj(hero);
+        ticks(1, &hud);
+        CHECK(loss->cursor == 1 && loss->wait_ms == 1000 && !m->result);
+        ticks(32, &hud);
+        CHECK(loss->wait_ms > 0 && m->trigger_paused == (i == 0));
+        ticks(32, &hud);
+        CHECK(m->result == 2 && !m->trigger_paused);
+        unload();
+    }
+    CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/zerg/zerg05/staredit/scenario.chk", &level));
+    CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
+    sc_mission_t *zerg = level.mission;
+    ticks(1, &hud);
+    CHECK(zerg->unit_speech_muted && zerg->switches[0] && !zerg->switches[1]);
+    ticks(233, &hud);
+    CHECK(zerg->unit_speech_muted && !zerg->switches[1]);
+    ticks(1, &hud);
+    CHECK(!zerg->unit_speech_muted && zerg->switches[1] && !zerg->result);
     unload();
     puts("PASS: campaign advance, triggers, elimination, supply and Terran 01");
     return 0;

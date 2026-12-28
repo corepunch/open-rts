@@ -466,7 +466,7 @@ static bool condition_ok(sc_mission_t *m, const uint8_t *c, int current) {
     uint8_t type = c[15], op = c[14];
     unsigned group = read_u32_le(c + 4), qty = read_u32_le(c + 8);
     unsigned unit = read_u16_le(c + 12), loc = read_u32_le(c);
-    int players[8], n = collect_players(m, group, current, players);
+    int players[12], n = collect_players(m, group, current, players);
     if (type == 22) return true;
     /* Mission Briefing (13) is retail's "never" stub 0x4aeaf0, the handler
      * Never (23) also uses: neither is ever satisfied. */
@@ -482,14 +482,13 @@ static bool condition_ok(sc_mission_t *m, const uint8_t *c, int current) {
     }
     if (type == 2 || type == 3) {
         unsigned where = type == 3 ? loc : 0;
-        if (op == 1 && unit < SC_TYPES) {
-            /* OpenBW's Command At Most specific-unit branch reads the
-             * trigger owner's counter once for each selected player. Bring
-             * passes its location counter through the same function. */
-            int owner = current;
-            int count = count_units(&owner, 1, unit, where, m, type == 3 ? 0 : -1,
-                                    false, type == 2);
-            return cmp_num(op, (uint64_t)count * (unsigned)n, qty);
+        /* Retail 0x4af8d0 indexes both counter banks by the selected
+         * player. All Players sums the active slots and then 8..11. */
+        if (group < 12) {
+            players[0] = (int)group;
+            n = 1;
+        } else if (group == 17) {
+            for (int p = 8; p < 12; ++p) players[n++] = p;
         }
         return cmp_num(op, count_units(players, n, unit, where, m,
                                        type == 3 ? op != 1 : -1, op != 1, type == 2), qty);

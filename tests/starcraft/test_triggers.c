@@ -1,9 +1,14 @@
+#define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
 #include "t_local.h"
 #include "starcraft.h"
 #include "sc_local.h"
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #define CHECK(c) RTS_CHECK(c, "StarCraft trigger coverage", #c)
 
 static void put_u16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -399,6 +404,108 @@ static int ai_scripts(void) {
     CHECK(m->ai_script[1].id == 0x43726c43 && m->ai_script[1].location == 20 && m->ai_script[1].runs == 1);
     unload();
     return 0;
+}
+
+enum { AIS_TEST_ID = 0x54534554, AIS_TABLE = 23 };
+
+static int ai_thread_state_case(const char *root) {
+    CHECK(load(NULL, NULL, 0));
+    sc_aiscript_root(root);
+    sc_mission_t *m = level.mission;
+    sc_ai_script_start(m, 1, AIS_TEST_ID, 0);
+    CHECK(m->ai_on[1] && m->ai_thread[1].id == AIS_TEST_ID);
+    sc_aiscript_tick(m, 42);
+    sc_ai_thread_t *thread = &m->ai_thread[1];
+    CHECK(thread->id == AIS_TEST_ID && thread->pc == 18 && thread->wait_ms == 84);
+    CHECK(thread->depth == 1 && thread->stack[0] == 7 && m->ai_rng == 1013904223u);
+    CHECK(m->ai_fallback_count == 1 && m->ai_fallback[0] == AIS_TEST_ID);
+
+    uint32_t hash = G_ConsistencyExtra(0);
+    sc_ai_thread_t valid = *thread;
+    thread->id ^= 1; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
+    thread->pc++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
+    thread->wait_ms++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
+    thread->depth = 0; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
+    thread->stack[0]++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
+    m->ai_rng ^= 1; CHECK(G_ConsistencyExtra(0) != hash); m->ai_rng ^= 1;
+    m->ai_on[1] = false; CHECK(G_ConsistencyExtra(0) != hash); m->ai_on[1] = true;
+
+    size_t size = G_SaveExtraSize();
+    void *blob = malloc(size);
+    CHECK(blob);
+    G_SaveExtra(blob);
+    uint32_t end_hash = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            m->ai_rng = 0;
+            m->ai_on[1] = false;
+            CHECK(G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == hash);
+        }
+        sc_aiscript_tick(m, 42);
+        CHECK(thread->wait_ms == 42 && thread->depth == 1);
+        sc_aiscript_tick(m, 42);
+        sc_aiscript_tick(m, 42);
+        CHECK(!thread->id && !thread->depth && !thread->wait_ms && m->ai_fallback_count == 1);
+        if (!pass) end_hash = G_ConsistencyExtra(0);
+        else CHECK(G_ConsistencyExtra(0) == end_hash);
+    }
+    /* Reject out-of-range values and in-range offsets into operands. */
+    sc_mission_t *record = blob;
+    sc_ai_thread_t invalid[7];
+    for (int i = 0; i < 7; ++i) invalid[i] = valid;
+    invalid[0].depth = SC_AI_CALL_DEPTH + 1;
+    invalid[1].pc = UINT32_MAX;
+    invalid[2].pc = 16;
+    invalid[3].wait_ms = -1;
+    invalid[4].id++;
+    invalid[5].stack[0] = 5;
+    invalid[6].stack[0] = 8; /* Valid opcode, but not a return address. */
+    for (int i = 0; i < 7; ++i) {
+        record->ai_thread[1] = invalid[i];
+        CHECK(!G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == end_hash);
+    }
+    record->ai_thread[1] = valid;
+    CHECK(G_LoadExtra(blob, size) && thread->id);
+    free(blob);
+    unload();
+    /* The asset bank is still cached, the previous mission was mid-call. */
+    CHECK(load(NULL, NULL, 0));
+    sc_aiscript_root(root);
+    m = level.mission;
+    sc_aiscript_tick(m, 42);
+    CHECK(!m->ai_rng && !m->ai_thread[1].id && !m->ai_on[1]);
+    return 0;
+}
+
+static int ai_thread_state(void) {
+    char root[] = "/private/tmp/sc-aiscript-XXXXXX";
+    CHECK(mkdtemp(root));
+    char native[128], dir[160], file[192];
+    snprintf(native, sizeof(native), "%s/native", root);
+    snprintf(dir, sizeof(dir), "%s/scripts", native);
+    snprintf(file, sizeof(file), "%s/aiscript.bin", dir);
+    int result = 1;
+    if (mkdir(native, 0700) || mkdir(dir, 0700)) goto cleanup;
+    /* Call the random branch. The branch skips a stop. The operands of
+     * wait_train and set_attacks are also stops if decoded at bad widths. */
+    uint8_t bytes[AIS_TABLE + 20] = {
+        AIS_TABLE, 0, 0, 0, 0x40, 8, 0, 0x24, 0x30, 255, 13, 0, 0x24,
+        0x4e, 0x24, 0x24, 0x24, 0x4f, 0x24, 0x02, 2, 0, 0x41
+    };
+    put_u32(bytes + AIS_TABLE, AIS_TEST_ID);
+    put_u32(bytes + AIS_TABLE + 4, 4);
+    FILE *f = fopen(file, "wb");
+    if (!f) goto cleanup;
+    bool ok = fwrite(bytes, 1, sizeof(bytes), f) == sizeof(bytes);
+    if (fclose(f) == 0 && ok) result = ai_thread_state_case(root);
+    unload();
+cleanup:
+    sc_aiscript_root(NULL);
+    remove(file);
+    rmdir(dir);
+    rmdir(native);
+    CHECK(!rmdir(root));
+    return result;
 }
 
 static int save_state(void) {
@@ -816,7 +923,7 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 30);
+    CHECK(G_SaveLayout() == 31);
     unload();
     return 0;
 }
@@ -1001,7 +1108,7 @@ int main(void) {
     G_InitGame();
     P_InitThinkers();
     consoleplayer = 0;
-    if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_effects() ||
+    if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_thread_state() || ai_effects() ||
         save_state() || pausing() || doodads() || doodads_terran04() || move_unit() || order_dispatch()) return 1;
     remove(path);
     puts("PASS: trigger coverage, leaderboards, portrait, AI scripts, AI effects, saves, move and order");
