@@ -918,6 +918,8 @@ struct gameinfo_s {
     /* Optional: false when the game's rules keep this attacker off this
      * victim whatever the weapon (Z robots need grenades for buildings). */
     bool (*can_target)(const struct mobj_s *attacker, const struct mobj_s *victim);
+    /* Lower ranks win automatic acquisition. Equal ranks use distance. */
+    int (*target_priority)(const mobj_t *attacker, const mobj_t *victim);
     /* Optional: true while the game keeps this attacker from firing on this
      * target for now (StarCraft cooldowns that follow an unload). Nothing is
      * spent: no sound, no cooldown, and the target is kept for later. */

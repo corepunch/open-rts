@@ -747,6 +747,7 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool re
         (attacker->traits & MF_CLOAKED) && !(attacker->sc.flags & SC_HOLD)) return NULL;
 #endif
     target = NULL;
+    int best_priority = 0;
     int64_t best2 = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         mobj_t *candidate = (mobj_t *)th;
@@ -766,7 +767,13 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool re
         int64_t dist2 = fixed2_distance_squared64(
             fixed3_xy(candidate->core.position),
             fixed3_xy(attacker->core.position));
-        if (!target || dist2 < best2) { best2 = dist2; target = candidate; }
+        int priority = gameinfo && gameinfo->target_priority ?
+            gameinfo->target_priority(attacker, candidate) : 0;
+        if (!target || priority < best_priority || (priority == best_priority && dist2 < best2)) {
+            best_priority = priority;
+            best2 = dist2;
+            target = candidate;
+        }
     }
     return target;
 #endif

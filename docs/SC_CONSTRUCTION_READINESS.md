@@ -70,10 +70,13 @@ Local status was checked by `tests/starcraft/test_service_audit.c`,
 | Train, research, upgrade, tech, orders | `unit_can_build`, `unit_can_research`, `unit_can_upgrade`, `unit_can_use_tech`, `unit_can_receive_order` (rally excepted) all need `u_completed` | Matches: a foundation or a morphing Hatchery refuses a Queen and a research order, accepts them once the morph ends |
 | Larva | `secondary_order_SpawningLarva` has no completion test | Matches (larvae continue through a Lair morph, none from a Hatchery foundation) |
 | Terran add-on under construction | `secondary_order_BuildAddon` steps the add-on unit with `resume_building_unit` | Matches: the add-on is an incomplete site from the start (see the add-on section below) |
-| Auto-target priority | `unit_target_attack_priority` ranks an incomplete target one step lower | Not modelled for any target (no priority model in `p_combat.c`, which another agent owns) |
+| Auto-target priority | OpenBW `unit_target_attack_priority` and `find_acquire_target` (pinned `bwgame.h:1841–1918`) rank candidates before comparing distance. A candidate's ability to return fire matters. Incomplete or loaded candidates receive a one-point penalty. | StarCraft supplies `target_priority` to the shared target search. It considers the first Bunker occupant, workers, eggs, larvae and return fire. The local model uses attack and movement traits, local eligibility checks and straight-line distance. It lacks OpenBW's separate `u_cannot_attack` penalty for otherwise top-ranked targets. |
 
-Commands: `env SDL_VIDEODRIVER=dummy TEST_JOBS=4 TEST_BUDGET=60 make -o
-starcraft-maps test-starcraft` (25 passed, 0 failed).
+`tests/starcraft/test_autotarget_priority.c` checks that a Marine prefers a
+completed Supply Depot to a nearer Barracks foundation, can still attack the
+foundation alone or by explicit order, and ranks an armed enemy above a worker.
+This compares the implementation with the pinned reference source. A retail
+playthrough remains outstanding.
 
 ## Terran add-on under construction (issue 99)
 
@@ -225,8 +228,8 @@ updates: buildings are noticed once per engine tic (a spread or recession starts
 at the first native frame of the tic after a completion or death, with 24 native
 frames mapped onto 30 Hz tics), the shared LCG sees the other local draws in a
 different order than OpenBW's unit order, `is_walkable` for creep over partly
-walkable tiles and `order_Larva` are not modelled (local larvae do not wander),
-and the visibility tests in `can_place_building` are not applied to creep.
+walkable tiles is not modelled, and the visibility tests in `can_place_building`
+are not applied to creep. The follow-up below describes larva wandering.
 
 Tests: `tests/starcraft/test_creep.c` (hand-derived first steps, final
 ellipse, blocked tiles, completion, morph, pre-placed state from code and from a

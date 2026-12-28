@@ -56,6 +56,19 @@ int main(void) {
     /* Auto-target must pick the completed Supply Depot, not the closer foundation. */
     mobj_t *target = P_AttackTarget(marine);
     CHECK(target == depot);
+    marine->attack.target = barracks;
+    CHECK(P_AttackTarget(marine) == barracks); /* Explicit orders keep their target. */
+    marine->attack.target = NULL;
+
+    mobj_t *worker = spawn(MT_SCV, FIXED2_LIT(16, 18), 1);
+    mobj_t *enemy = spawn(MT_MARINE, FIXED2_LIT(16, 19), 1);
+    CHECK(worker && enemy);
+    P_UpdateSight();
+    CHECK(P_AttackTarget(marine) == enemy);
+    P_RemoveMobj(enemy);
+    CHECK(P_AttackTarget(marine) == worker);
+    P_RemoveMobj(worker);
+    CHECK(P_AttackTarget(marine) == depot);
 
     /* Once the completed building is gone, the foundation becomes the target. */
     P_RemoveMobj(depot);
