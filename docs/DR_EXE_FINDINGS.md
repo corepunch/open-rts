@@ -602,9 +602,9 @@ Only the first takes damage from the initial or repeated 50-unit blast.
 The predicates at 0x49a260 and 0x49a2b0 check a sign bit in the candidate
 type and class 1 respectively. Other branches inspect weapon bytes
 +0x9c..+0x9f and +0xc9. The negative-strength path at 0x44a0e5..0x44a108
-compares candidate +0xe0 with type +0x19c. The field meanings and any
-alliance rule remain unresolved. The decoded class/type predicates do not
-establish an ownership or alliance test.
+compares current strength at +0xe0 with maximum strength at type +0x19c,
+as confirmed in the [rundown trace](#rundown-strength-and-team-checks).
+The decoded weapon predicates still leave the alliance rule unresolved.
 
 ```sh
 r2 -q -c 'pxw 4 @ 0x5b2244' -c 'pd 16 @ 0x47ce5e' -c 'pd 24 @ 0x44a3c4' -c 'pd 12 @ 0x44a3d6' -c 'pd 48 @ 0x449cf0' -c 'pd 12 @ 0x44a0e5' -c q data/REIGN/dkreign.exe
@@ -666,6 +666,48 @@ heal (c:107968). Port: `DR_Boost`, `DR_MobjTicker`, `DR_CanTarget` in
 `games/dark-reign/p_damage.c`; the Amper is an `MF_HEAL` unit, so it boosts
 wounded allied humans. Not decoded: the boost hit's side filter and the
 counter at unit +0xe4 that can transform a unit.
+
+## Rundown strength and team checks
+
+**Confirmed from the installed executable.** The unit definition parser
+stores `SetAttack` at type +0x588 (`0x446ff9..0x447001`), `SetDefence`
+at +0x58c (`0x447051..0x447059`) and `SetSquishSound` at +0x590
+(`0x4470a9..0x4470cf`). The SHA-256 of `dkreign.exe` is
+`3e089777cea09b0fa7cb772c72c871677594515f3508baa04fc13d4dad84a965`.
+
+The interaction at `0x4c2fb6` compares the moving object's attack against
+the candidate's defence and exits on less than or equal at `0x4c2fcf`.
+It then calls `0x4c5ad0` with the two team bytes at +0x10 and continues
+only for relation 1. This is the enemy relation. The message at
+`0x5a02e4` names the input values enemy 0, neutral 1 and ally 2.
+The branches at `0x405189..0x4051ce` translate them to matrix values
+1, 2 and 4 respectively. Reading the input codes as matrix values would
+incorrectly make 1 neutral. The setter at `0x4c5c50` uses 4 for the
+same playable team and 2 for team 8. The lookup at `0x4c5b10` reads
+a dword at `0x68c5f0 + 4 * (148 * team1 + team2)`.
+
+On success the path uses the candidate's +0x590 sound, calls `0x4c5dc0`
+and requests zero strength for the candidate at `0x4c3027..0x4c302c`.
+The parser at `0x446492` puts `SetStrength` at type +0x19c. The setter
+at `0x49b870` skips already-zero units and checks `0x474e40`. It clamps
+the new value to [0, maximum], computes old and new percentages and
+writes current strength at unit +0xe0 at `0x49b96d`.
+
+The [unit audit](../tests/dark-reign/test_unit_traits.c) reads the 71
+non-training definitions in `deftxt/UNITS.TXT`. Of the 56 explicit pairs
+only the Shredder and its decoy (1015, 1115) have nonzero attack, both
+50 with defence 100. Twenty authored defences are 20, including the
+Medic. The other 36 are 100, including the Amper. The 15 missing pairs
+have no established default here. Candidate selection, the movement
+conditions preceding this call and the decoy's eligibility still need
+verification before adding a collision rule.
+
+```sh
+r2 -q -c 'pd 64 @ 0x446f94' -c 'pd 42 @ 0x4c2fb6' -c 'pd 28 @ 0x405189' \
+   -c 'pd 26 @ 0x4c5ad0' -c 'pd 13 @ 0x4c5cad' -c 'pd 8 @ 0x446492' \
+   -c 'pd 76 @ 0x49b870' -c q data/REIGN/dkreign.exe
+SDL_VIDEODRIVER=dummy build/bin/tests/dark-reign/test_unit_traits
+```
 
 ## Imperium faction implementation (2026-09-19)
 

@@ -37,6 +37,7 @@ for KKnD/networking; prior baseline failures are recorded in the findings.
 |---|---|---|
 | Catalog | Six non-T internal unit types: 4100,4101,4102,1026,11103,3006 | [Unit coverage](DR_UNIT_BEHAVIORS.md#catalog-coverage) |
 | Transports | Passengers, boarding, release, destruction and Phase Runner boomerang | [Unit comparison](DR_UNIT_BEHAVIORS.md#comparison-by-unit-family) |
+| Rundown | Trace how movement selects a collision candidate before enabling the Shredder's strength and enemy checks. | [Rundown strength and team checks](DR_EXE_FINDINGS.md#rundown-strength-and-team-checks) |
 | Special actions | Phasing, camouflage/morphing, spy entry/discovery, sabotage, Hostage Taker capture/conversion | Unit comparison; retail `Can*` definitions |
 | Boosting/shield/charge | SCARAB alternate, Fortress/Rift charging (Amper boost/fade/death and Medic cancel are ported) | Unit comparison; relevant weapon/unit definitions |
 | Combat | Projectile flight, splash target filter and Rift vortex (DAMAGE.TXT armor, criticals, area falloff, PersistentDamage and self-destruct are ported) | [Unit report](DR_UNIT_BEHAVIORS.md) |
