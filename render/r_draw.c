@@ -1406,6 +1406,32 @@ static void render_overlay_tile_item(app_t *app, const level_t *map, const tiles
                            terrain_light(map, tileset));
 }
 
+int R_UnitDrawCommands(const app_t *app, const level_t *map, mobj_t *const *units,
+                       int unit_count, drawcommand_t *commands) {
+    int count = 0;
+    for (int i = 0; i < unit_count; ++i) {
+        if (!world_actor_visible(app, units[i])) continue;
+        fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
+        fixed_t height   = units[i]->core.position.z;
+#ifdef RTS_MODULE_WARCRAFT_2
+        /* flight is a movement class in Warcraft II. Only the sort key
+         * needs elevation, since changing position.z also shifts the art. */
+        if ((units[i]->traits & MF_FLY) && height == 0) {
+            height = FIXED_ONE;
+        }
+#endif
+        commands[count++] = (drawcommand_t){
+            .kind = DRAW_COMMAND_UNIT,
+            .layer = RENDER_LAYER_UNIT,
+            .sort_z = height,
+            .sort_y = L_ScreenYF(map, position.y),
+            .stable_index = i,
+            .ref.unit = units[i],
+        };
+    }
+    return count;
+}
+
 void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset,
                           mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
                           const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks) {
@@ -1493,26 +1519,7 @@ void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset
             .ref.decoration = dec,
         };
     }
-    for (int i = 0; i < unit_count; ++i) {
-        if (!world_actor_visible(app, units[i])) continue;
-        fvec2_t position = fixed3_xy_to_fvec2(units[i]->core.position);
-        fixed_t height   = units[i]->core.position.z;
-#ifdef RTS_MODULE_WARCRAFT_2
-        /* flight is a movement class in Warcraft II. Only the sort key
-         * needs elevation, since changing position.z also shifts the art. */
-        if ((units[i]->traits & MF_FLY) && height == 0) {
-            height = FIXED_ONE;
-        }
-#endif
-        commands[count++] = (drawcommand_t){
-            .kind = DRAW_COMMAND_UNIT,
-            .layer = RENDER_LAYER_UNIT,
-            .sort_z = height,
-            .sort_y = L_ScreenYF(map, position.y),
-            .stable_index = i,
-            .ref.unit = units[i],
-        };
-    }
+    count += R_UnitDrawCommands(app, map, units, unit_count, commands + count);
 
     qsort(commands, (size_t)count, sizeof(*commands), compare_draw_commands);
     for (int i = 0; i < count; ++i) {

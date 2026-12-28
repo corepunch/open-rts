@@ -534,8 +534,30 @@ static int assert_human03_city_slots(RtsGameModel *model) {
         return fail("Human03 alien city slots use native ALBU building art");
     }
 
-    printf("PASS: Human03 city slots compose from Dark Colony fixed-point data with %d units\n",
-           snapshot.unit_count);
+    /* Snapshots include hidden actors for inspection. Check the actual
+     * submission list after one second of mission and visibility updates. */
+    for (int i = 0; i < RTS_TICRATE; ++i)
+        if (!rts_game_model_tick(model, RTS_TICK_MS)) return fail("tick Human03 vision");
+    mobjlist_t actors = P_ListMobjs();
+    drawcommand_t *commands = calloc(actors.count, sizeof(*commands));
+    if (!commands) {
+        P_FreeMobjList(&actors);
+        return fail("allocate Human03 draw commands");
+    }
+    int count = R_UnitDrawCommands(&(app_t){0}, &level, actors.items, actors.count, commands);
+    int unseen = 0, leaked = 0, friendly = 0;
+    for (int i = 0; i < actors.count; ++i) {
+        const mobj_t *unit = actors.items[i];
+        if (unit->owner != 2 || unit->hp <= 0 || !(unit->traits & MF_RENDERABLE)) continue;
+        if (P_SightBrightness(&level, fixed2_cell(fixed3_xy(unit->core.position))) != 0) continue;
+        ++unseen;
+        for (int j = 0; j < count; ++j) leaked += commands[j].ref.unit == unit;
+    }
+    for (int i = 0; i < count; ++i) friendly += commands[i].ref.unit->owner == 0;
+    free(commands);
+    P_FreeMobjList(&actors);
+    if (!unseen || !friendly || leaked) return fail("Human03 must draw friendlies and omit unseen aliens");
+    printf("PASS: Human03 draws %d friendlies and omits %d unseen aliens\n", friendly, unseen);
     return 0;
 }
 
