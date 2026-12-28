@@ -227,6 +227,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i)
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) goto help;
     I_LoadingProgress(RTS_LOAD_RESOURCES, 0);
+    W_InitLumps();
     G_InitGame();
     /* A game may default above retail speed; --speed still overrides it. */
     if (gameinfo->game_speed) D_SetGameSpeed(gameinfo->game_speed);
@@ -643,7 +644,7 @@ load_level:
             }
         }
         printf("Smoke check OK: %d terrain tiles, %d unit frames from %s, %d resource vents.\n",
-               tileset.count, unit_sprite.numlumps, sprite_name, level.resource_vent_count);
+               tileset.count, unit_sprite.numimages, sprite_name, level.resource_vent_count);
         G_ShutdownHUD();
         R_FreeSpriteCache(&decoration_sprites);
         R_FreeSprite(&unit_sprite);

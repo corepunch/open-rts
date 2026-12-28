@@ -40,14 +40,14 @@ int main(void) {
         assert(DC_FINFrame(&fin, SDL_SwapLE16(label->start), &native));
         const spritelayer_t *part = native.layers;
         assert(part[0].sprite_name[0] && !part[1].sprite_name[0]);
-        const spritecell_t *cell = &sheet.cells[part->lump];
+        const spritecell_t *cell = &sheet.cells[part->cell];
         bool flip = part->flags & RTS_FRAME_FLIP_X;
         ivec2_t origin = { SIZE / 2 + part->offset.x + (flip ? 1 : cell->displacement.x),
                            SIZE / 2 + part->offset.y - cell->rect.h };
         for (int i = 0; i < PIXELS; ++i) expected[i] = clear;
         for (int y = 0; y < cell->rect.h; ++y)
             for (int x = 0; x < cell->rect.w; ++x) {
-                int index = sheet.lumps[part->lump].indices[y * cell->rect.w +
+                int index = sheet.images[part->cell].indices[y * cell->rect.w +
                     (flip ? cell->rect.w - 1 - x : x)];
                 ivec2_t dst = ivec2_add(origin, (ivec2_t){x, y});
                 assert(dst.x >= 0 && dst.y >= 0 && dst.x < SIZE && dst.y < SIZE);

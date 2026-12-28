@@ -16,8 +16,8 @@ bool sc_movie(const char *path,spritesheet_t *out,unsigned *frame_ms, uint32_t *
     for(unsigned long i=0;i<count;i++) {
         const unsigned char *p=smk_get_palette(movie);
         for(int c=1;c<256;c++) (*palettes)[i*256+c]=0xff000000u|p[c*3]<<16|p[c*3+1]<<8|p[c*3+2];
-        out->lumps[i].indices=malloc(w*h); if(!out->lumps[i].indices) goto done;
-        memcpy(out->lumps[i].indices,smk_get_video(movie),w*h);
+        out->images[i].indices=malloc(w*h); if(!out->images[i].indices) goto done;
+        memcpy(out->images[i].indices,smk_get_video(movie),w*h);
         out->cells[i].rect=out->cells[i].bounds=(irect_t){0,0,(int)w,(int)h};
         if(i+1<count && smk_next(movie)<0) goto done;
     }

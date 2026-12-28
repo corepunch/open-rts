@@ -40,7 +40,7 @@ static void check_campaign(void) {
         if (actor->owner == 0 && !strcmp(actor->info->name, "TRIKE")) vehicle = actor;
         if (!(actor->traits & MF_RENDERABLE)) continue;
         const spritesheet_t *sprite = R_CacheLookup(&cache, actor->info->sprite_name);
-        assert(sprite && sprite->numlumps > 0);
+        assert(sprite && sprite->numimages > 0);
         const uint8_t *blue = R_PaletteMap(sprite, 0), *red = R_PaletteMap(sprite, 1);
         assert(blue && red && blue[240] == 128 && red[240] == 144);
     }
@@ -101,7 +101,7 @@ static void check_turrets(void) {
     for (int i = 0; i < objects.count; ++i) {
         const mobj_t *actor = objects.items[i];
         const spritesheet_t *sprite = R_CacheLookup(&cache, actor->info->sprite_name);
-        assert(sprite && sprite->numlumps == 32);
+        assert(sprite && sprite->numimages == 32);
         if (actor->type_id == 54) {
             assert(actor->core.angle == 0);
             assert(sprite->cells[0].rect.h == 44 && sprite->cells[0].ground_point.y == 14);

@@ -122,8 +122,8 @@ static bool load_face(const char *root, const char *name, bitmapfont_t *font) {
         uint8_t *pixels = calloc((size_t)cw * ch, 1);
         if (!pixels) { R_FreeSprite(&grid); R_FreeSprite(s); return false; }
         int ox = (i % 16) * cw, oy = (i / 16) * ch;
-        for (int y = 0; y < ch; ++y) memcpy(pixels + y * cw, grid.lumps[0].indices + (oy + y) * gw + ox, (size_t)cw);
-        s->lumps[i].indices = pixels;
+        for (int y = 0; y < ch; ++y) memcpy(pixels + y * cw, grid.images[0].indices + (oy + y) * gw + ox, (size_t)cw);
+        s->images[i].indices = pixels;
         s->cells[i].rect = s->cells[i].bounds = (irect_t){0, 0, cw, ch};
         font->glyph_index[32 + i] = i;
         font->glyph_width[32 + i] = (uint8_t)adv[i];

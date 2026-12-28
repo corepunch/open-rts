@@ -229,10 +229,10 @@ static void           add_light(const app_t *app, const level_t *map, const spri
             continue;
         }
         const spritesheet_t *source = part->sprite_name[0] == '.' ? sheet : R_CacheLookup(cache, M_va("SPRITES/%s.SPR", part->sprite_name));
-        if (!source || (unsigned)part->lump >= (unsigned)source->numlumps || !source->lumps || !source->cells || !source->lumps[part->lump].indices) {
+        if (!source || (unsigned)part->cell >= (unsigned)source->numimages || !source->images || !source->cells || !source->images[part->cell].indices) {
             continue;
         }
-        const spritecell_t *cell = &source->cells[part->lump];
+        const spritecell_t *cell = &source->cells[part->cell];
         float sx, sy;
         R_MapPositionToScreen(app, map, core->position, &sx, &sy);
         bool flip   = (part->flags & RTS_FRAME_FLIP_X) != 0;
@@ -257,7 +257,7 @@ static void           add_light(const app_t *app, const level_t *map, const spri
             *lit = true;
         }
         for (int y = SDL_max(top, 0); y < bottom; ++y) {
-            const uint8_t *src = source->lumps[part->lump].indices + (size_t)(y - top) * cell->rect.w;
+            const uint8_t *src = source->images[part->cell].indices + (size_t)(y - top) * cell->rect.w;
             uint8_t       *dst = light_plane + (size_t)y * screens[0].w;
             for (int x = SDL_max(left, 0); x < right; ++x) {
                 int i = flip ? cell->rect.w - 1 - (x - left) : x - left;

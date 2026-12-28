@@ -185,7 +185,7 @@ static void check_player(int player) {
         assert(born && born->team == player && born->hp > 0);
         assert(born->core.state_id > 0 && states[born->core.state_id].group == 1);
         const spritesheet_t *sheet = R_StateSprite(cache, gameinfo, born->core.sprite_id, NULL);
-        assert(sheet && born->core.frame >= sheet->numlumps && born->core.frame < sheet->spritedef.numframes);
+        assert(sheet && born->core.frame >= sheet->numimages && born->core.frame < sheet->spritedef.numframes);
         P_RemoveMobj(born);
         P_RunThinkers();
     }

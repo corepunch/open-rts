@@ -29,7 +29,7 @@ static int status_control(int first,int end,int id) {
 static void draw_equipment(const menu_t *menu,const menuitem_t *item,irect_t rect) {
     (void)menu;
     int icon=item->value;
-    if(icon<0||icon>=glyphs->numlumps)return;
+    if(icon<0||icon>=glyphs->numimages)return;
     irect_t src=glyphs->cells[icon].rect;
     irect_t dst={rect.x+(rect.w-src.w*rect.w/36)/2,
                  rect.y+(rect.h-src.h*rect.h/36)/2,
@@ -51,7 +51,7 @@ static void draw_queue(const menu_t *menu,const menuitem_t *item,irect_t rect) {
         (p?p->icon_frame:-1):
         SC_QUEUE_FIRST_NUMBER+slot;
     const spritesheet_t *sheet=slot<queue->queue_count?glyphs:&frame;
-    if(art<0||art>=sheet->numlumps)return;
+    if(art<0||art>=sheet->numimages)return;
     const spritecell_t *cell=&sheet->cells[art];
     irect_t src=cell->rect;
     irect_t dst={rect.x+(rect.w-src.w*rect.w/36)/2,
@@ -167,7 +167,7 @@ bool sc_status_init(menu_t *menu,menuitem_t *items,int capacity,int stat_first,i
 void sc_status_refresh(const mobj_t *selected,int selection_count) {
     shown=selection_count==1?selected:NULL;
     const sc_unit_t *unit=sc_unit(shown);
-    status_items[wire_item].visible=unit&&shown->type_id-1<wireframes->numlumps;
+    status_items[wire_item].visible=unit&&shown->type_id-1<wireframes->numimages;
     if(unit)for(int state=0;state<MS_STATES;state++)
         status_items[wire_item].look[state].cell=shown->type_id-1;
     status_items[name_item].visible=status_items[hp_item].visible=unit!=NULL;
@@ -194,7 +194,7 @@ void sc_status_refresh(const mobj_t *selected,int selection_count) {
     if(!weapon&&unit)weapon=sc_weapon(unit->air_weapon);
     for(int i=0;i<2;i++) {
         bool visible=equipment&&(i==0?unit->armor_upgrade>=0&&unit->armor_upgrade<SC_UPGRADES:
-                                 weapon&&weapon->icon>=0&&weapon->icon<glyphs->numlumps);
+                                 weapon&&weapon->icon>=0&&weapon->icon<glyphs->numimages);
         status_items[equipment_item[i]].visible=status_items[equipment_level[i]].visible=visible;
         if(visible)status_items[equipment_item[i]].value=
             i?weapon->icon:sc_upgrades[unit->armor_upgrade].icon;

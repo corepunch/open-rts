@@ -89,7 +89,7 @@ static bool widget_cells(const spritesheet_t *sheet, isize2_t size, bool first,
                          int *normal, int *pressed) {
     if (!sheet) return false;
     int found = -1;
-    for (int i = 0; i + 2 < sheet->numlumps; ++i) {
+    for (int i = 0; i + 2 < sheet->numimages; ++i) {
         bool run = true;
         for (int k = 0; k < 3; ++k)
             run = run && sheet->cells[i + k].rect.w == size.w && sheet->cells[i + k].rect.h == size.h;
@@ -105,11 +105,11 @@ static bool widget_cells(const spritesheet_t *sheet, isize2_t size, bool first,
 }
 
 static void bind_widget(menuitem_t *item, const spritesheet_t *sheet, int normal, int pressed) {
-    item->sheet = sheet && sheet->numlumps > pressed ? sheet : NULL;
+    item->sheet = sheet && sheet->numimages > pressed ? sheet : NULL;
     item->opaque = true;
     item->disabled_look = true;
     item->release = true;
-    item->font = art.font.sprite.numlumps ? &art.font : NULL;
+    item->font = art.font.sprite.numimages ? &art.font : NULL;
     /* Yellow text with a white hotkey letter; all white under the pointer,
      * and pressed text sits one pixel right and down. */
     item->ink = 0;
@@ -297,12 +297,12 @@ static void apply_label(menuitem_t *item, label_t text) {
     item->mark_len = text.len;
 }
 
-static const bitmapfont_t *large(void) { return art.font.sprite.numlumps ? &art.font : NULL; }
+static const bitmapfont_t *large(void) { return art.font.sprite.numimages ? &art.font : NULL; }
 static const bitmapfont_t *small(void) {
-    return art.small_font.sprite.numlumps ? &art.small_font : large();
+    return art.small_font.sprite.numimages ? &art.small_font : large();
 }
 static const bitmapfont_t *tiny(void) {
-    return art.tiny_font.sprite.numlumps ? &art.tiny_font : small();
+    return art.tiny_font.sprite.numimages ? &art.tiny_font : small();
 }
 
 static void show(menu_t *menu) {
@@ -318,7 +318,7 @@ static void screen_begin(screen_t *screen, const spritesheet_t *background,
     screen->menu.itemOn = -1;
     screen->menu.escape = escape;
     screen->menu.drawitem = w2_draw_item;
-    if (background && background->numlumps) {
+    if (background && background->numimages) {
         screen->menu.background = background;
         screen->menu.palette = background->source_palette;
     }
@@ -356,7 +356,7 @@ static bool append_scene(screen_t *screen, int entry, const spritesheet_t *panel
         item->font = rec & 0x0800 ? large() : rec & 0x0400 ? tiny() : small();
     }
     menuitem_t *window = &screen->items[first];
-    window->sheet = panel && panel->numlumps ? panel : NULL;
+    window->sheet = panel && panel->numimages ? panel : NULL;
     window->opaque = true;
     for (int state = 0; state < MS_STATES; ++state) window->look[state].cell = window->sheet ? 0 : -1;
     return true;
@@ -477,7 +477,7 @@ static const choices_t setup_placement = {STR_SETUP_VALUES, 2, {17, 16}, {"Rando
 static void native_rows(menuitem_t *item) {
     item->sheet = &art.widgets[1];
     item->disabled_look = true;
-    item->row_height = art.widgets[1].numlumps > 45 ? art.widgets[1].cells[45].rect.h : 18;
+    item->row_height = art.widgets[1].numimages > 45 ? art.widgets[1].cells[45].rect.h : 18;
 }
 
 static void bind_choice(menuitem_t *item, const choices_t *choices, int value, menuroutine_t routine) {
@@ -825,7 +825,7 @@ static void link_bar(screen_t *s, menuitem_t *list, int bar_id) {
     bar->flags |= W2_ITEM_ARROWS;
     bar->sheet = &art.widgets[button_race];
     bar->link = (int)(list - s->items);
-    if (art.widgets[button_race].numlumps > 40)
+    if (art.widgets[button_race].numimages > 40)
         bar->thumb = (menulook_t){.cell = 40, .part = art.widgets[button_race].cells[40].rect};
 }
 
@@ -1002,7 +1002,7 @@ static void load_objectives(int index) {
 static void open_briefing(void) {
     button_race = brief_orc ? 1 : 0;
     const spritesheet_t *backdrop = &art.briefing[button_race][briefing_band(brief_level)];
-    if (!backdrop->numlumps) backdrop = &art.dimmed;
+    if (!backdrop->numimages) backdrop = &art.dimmed;
     if (!native_scene(&brief_screen, brief_orc ? 3083 : 3082, backdrop, NULL, briefing_escape)) return;
     int index = 2 * (brief_level - 1) + (brief_orc ? 1 : 0);
     int base = w2_expansion_strings() ? 65 : 64;

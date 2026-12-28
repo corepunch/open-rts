@@ -33,11 +33,11 @@ static int compare_buildings(spritecache_t *cache) {
                 for (int layer = 2; layer >= 0; --layer) {
                     const spritesheet_t *s = layers[layer];
                     if (x >= s->frame_size.w || y >= s->frame_size.h) continue;
-                    int frame = s->numlumps > 1 ? 1 : 0;
-                    int index = s->lumps[frame].indices[y*s->frame_size.w+x];
+                    int frame = s->numimages > 1 ? 1 : 0;
+                    int index = s->images[frame].indices[y*s->frame_size.w+x];
                     if (index) { expected = s->palette[index]; break; }
                 }
-                CHECK(result->palette[result->lumps[0].indices[y*result->frame_size.w+x]] == expected);
+                CHECK(result->palette[result->images[0].indices[y*result->frame_size.w+x]] == expected);
                 ++pixels;
             }
     }
@@ -89,7 +89,7 @@ int main(void) {
     spritecache_t *cache = calloc(1, sizeof(*cache));
     CHECK(cache && R_InitSprites(g_game_default_root, &level, objects.items, objects.count, cache));
     const spritesheet_t *hq = R_CacheLookup(cache, "nfhqt1l0.spr");
-    CHECK(hq && hq->numlumps == 1 && hq->cells[0].ground_point.x == 0 && hq->cells[0].ground_point.y == 0);
+    CHECK(hq && hq->numimages == 1 && hq->cells[0].ground_point.x == 0 && hq->cells[0].ground_point.y == 0);
     CHECK(compare_buildings(cache) == 0);
     for (int i = 0; i < objects.count; ++i) P_MobjSetSelected(objects.items[i], false);
     t_hud_draw(bar, &app, objects.items, objects.count, cache, NULL);

@@ -15,13 +15,13 @@ static int atlas(spritesheet_t *sheet) {
     memcpy(sheet->source_palette,palette.palette,sizeof(sheet->source_palette));
     I_SetPalette(palette.palette);
     isize2_t cell={0};
-    for(int i=0;i<sheet->numlumps;i++) {
+    for(int i=0;i<sheet->numimages;i++) {
         if(cell.w<sheet->cells[i].rect.w)cell.w=sheet->cells[i].rect.w;
         if(cell.h<sheet->cells[i].rect.h)cell.h=sheet->cells[i].rect.h;
     }
-    cell.w+=8;cell.h+=16;isize2_t size={cell.w*10,cell.h*((sheet->numlumps+9)/10)};
+    cell.w+=8;cell.h+=16;isize2_t size={cell.w*10,cell.h*((sheet->numimages+9)/10)};
     V_AllocScreen(size.w,size.h);V_BeginFrame(0xff202020);V_SetDrawScale(1);
-    for(int i=0;i<sheet->numlumps;i++) {
+    for(int i=0;i<sheet->numimages;i++) {
         irect_t r=sheet->cells[i].rect;
         ivec2_t at={i%10*cell.w,i/10*cell.h};
         irect_t dst={at.x+4,at.y+12,r.w,r.h};
@@ -64,23 +64,23 @@ static int inspect(const char *path,const char *name) {
     } else if(!strcasecmp(ext,".grp")) {
         uint32_t palette[256]={0};CHECK(W_ReadFile(path,&file));
         CHECK(sc_decode_grp(&file,palette,false,&sheet));
-        CHECK(sheet.numlumps==read_u16_le(file.bytes));
+        CHECK(sheet.numimages==read_u16_le(file.bytes));
         CHECK(sheet.frame_size.w==read_u16_le(file.bytes+2)&&sheet.frame_size.h==read_u16_le(file.bytes+4));
         W_FreeFile(&file);groups++;
     } else if(!strcasecmp(ext,".smk")) {
         CHECK(sc_movie(path,&sheet,&ms,&palettes));CHECK(ms&&palettes);movies++;
     } else {fprintf(stderr,"unexamined glue resource: %s\n",name);return 1;}
     uint64_t hash=UINT64_C(14695981039346656037);
-    for(int i=0;i<sheet.numlumps;i++) {
+    for(int i=0;i<sheet.numimages;i++) {
         const irect_t r=sheet.cells[i].rect;
-        CHECK(sheet.lumps[i].indices&&r.w>0&&r.h>0);
-        for(int p=0;p<r.w*r.h;p++){hash^=sheet.lumps[i].indices[p];hash*=UINT64_C(1099511628211);}
+        CHECK(sheet.images[i].indices&&r.w>0&&r.h>0);
+        for(int p=0;p<r.w*r.h;p++){hash^=sheet.images[i].indices[p];hash*=UINT64_C(1099511628211);}
         if(!strcasecmp(ext,".grp"))
             fprintf(catalog,"frame\t%s\t%d\t%d,%d %dx%d\n",name,i,sheet.cells[i].displacement.x,sheet.cells[i].displacement.y,r.w,r.h);
     }
-    fprintf(catalog,"%s\t%s\t%dx%d\t%d\t%016llx\t%u\n",ext+1,name,sheet.frame_size.w,sheet.frame_size.h,sheet.numlumps,(unsigned long long)hash,ms);
+    fprintf(catalog,"%s\t%s\t%dx%d\t%d\t%016llx\t%u\n",ext+1,name,sheet.frame_size.w,sheet.frame_size.h,sheet.numimages,(unsigned long long)hash,ms);
     if(!strcmp(name,"glue/palcs/arrow.smk"))
-        CHECK(sheet.numlumps==5&&sheet.frame_size.w==32&&sheet.frame_size.h==32&&ms==100&&hash==UINT64_C(0x82fe4404e591d1f9));
+        CHECK(sheet.numimages==5&&sheet.frame_size.w==32&&sheet.frame_size.h==32&&ms==100&&hash==UINT64_C(0x82fe4404e591d1f9));
     if(!strcmp(name,"glue/palnl/dlg.grp"))CHECK(!atlas(&sheet));
     R_FreeSprite(&sheet);free(palettes);return 0;
 }
@@ -124,7 +124,7 @@ int main(void) {
     FILE *bad=fopen("/private/tmp/starcraft-truncated.smk","wb");CHECK(bad);
     CHECK(fwrite(truncated.bytes,1,104,bad)==104&&!fclose(bad));W_FreeFile(&truncated);
     CHECK(!sc_movie("/private/tmp/starcraft-truncated.smk",&sheet,&ms,&palettes));
-    CHECK(!sheet.numlumps&&!palettes);unlink("/private/tmp/starcraft-truncated.smk");
+    CHECK(!sheet.numimages&&!palettes);unlink("/private/tmp/starcraft-truncated.smk");
     printf("glue: %u PCX, %u GRP, %u SMK; %u dialogs, %u controls, maximum %u\n",images,groups,movies,dialogs,controls,maximum);
     for(int i=1;i<15;i++)printf("type %d: %u\n",i,kinds[i]);
     SDL_Quit();return 0;

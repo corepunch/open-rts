@@ -204,7 +204,7 @@ const char        *DC_Caption(const char *english, const char *translation)  {
 }
 
 static bool screen_palette(spritesheet_t *sprite, const blob_t *rmp) {
-    if (!sprite->numlumps) return true;
+    if (!sprite->numimages) return true;
     memcpy(sprite->palette, background.source_palette, sizeof(sprite->palette));
     sprite->palette[0] = 0;
     memcpy(sprite->source_palette, sprite->palette, sizeof(sprite->palette));
@@ -706,7 +706,7 @@ static void draw_gadget(const menu_t *screen, const menuitem_t *item, irect_t re
         char key[32];
         snprintf(key, sizeof(key), "SPRITES/%.8s.SPR", part->sprite);
         const spritesheet_t *sprite = R_CacheLookup(&images, M_Upper(key));
-        if (!sprite || part->cell < 0 || part->cell >= sprite->numlumps) continue;
+        if (!sprite || part->cell < 0 || part->cell >= sprite->numimages) continue;
         const spritecell_t *cell = &sprite->cells[part->cell];
         /* 0x4224d7..0x4224ef passes only the dependency and cell to the UI
          * blitter. World FIN offsets/flags do not position menu gadgets. */
@@ -732,7 +732,7 @@ static void draw_briefing(const menu_t *screen, const menuitem_t *item, irect_t 
     enum { PLANET_MS = 50, MARKER_MS = 45 };
     const spritesheet_t *intro = planet.intro;
     const spritesheet_t *spin  = planet.spin;
-    if (!intro || !spin || intro->numlumps < 2 || spin->numlumps < 2) {
+    if (!intro || !spin || intro->numimages < 2 || spin->numimages < 2) {
         return;
     }
     uint64_t             elapsed = I_GetTicks64() - globetime;
@@ -740,24 +740,24 @@ static void draw_briefing(const menu_t *screen, const menuitem_t *item, irect_t 
     const spritesheet_t *sheet   = intro;
     int                  frame   = 1;
     bool                 marked  = false;
-    if (tick < (unsigned)intro->numlumps - 1) {
+    if (tick < (unsigned)intro->numimages - 1) {
         frame += (int)tick;
     } else {
         sheet = spin;
-        tick -= intro->numlumps - 1;
-        if (planet.stop > 0 && planet.stop < spin->numlumps && tick >= (unsigned)planet.stop - 1) {
+        tick -= intro->numimages - 1;
+        if (planet.stop > 0 && planet.stop < spin->numimages && tick >= (unsigned)planet.stop - 1) {
             frame  = planet.stop;
             marked = true;
         } else {
-            frame += (int)(tick % (spin->numlumps - 1));
+            frame += (int)(tick % (spin->numimages - 1));
         }
     }
     const spritecell_t *cell = &sheet->cells[frame];
     irect_t             dst  = {rect.x + cell->displacement.x, rect.y + cell->displacement.y, cell->rect.w, cell->rect.h};
     R_DrawSprite(sheet, frame, -1, &cell->rect, &dst, 0, 16);
-    if (marked && planet.beacon && planet.beacon->numlumps > 1) {
-        uint64_t start = (uint64_t)(intro->numlumps + frame - 2) * PLANET_MS;
-        frame          = 1 + (int)(((elapsed - start) / MARKER_MS) % (planet.beacon->numlumps - 1));
+    if (marked && planet.beacon && planet.beacon->numimages > 1) {
+        uint64_t start = (uint64_t)(intro->numimages + frame - 2) * PLANET_MS;
+        frame          = 1 + (int)(((elapsed - start) / MARKER_MS) % (planet.beacon->numimages - 1));
         cell           = &planet.beacon->cells[frame];
         dst            = (irect_t){planet.site.x + cell->displacement.x, planet.site.y + cell->displacement.y, cell->rect.w, cell->rect.h};
         R_DrawSprite(planet.beacon, frame, -1, &cell->rect, &dst, 0, 16);
@@ -907,7 +907,7 @@ static bool open_article(int section, int index) {
     M_Upper(stem);
     M_PathJoin(path, sizeof(path), root, M_va("%s.SPR", stem));
     spritesheet_t image = {0};
-    if (!DC_LoadSpriteImage(path, &image) || image.numlumps <= 1) {
+    if (!DC_LoadSpriteImage(path, &image) || image.numimages <= 1) {
         R_FreeSprite(&image);
         return false;
     }
@@ -954,7 +954,7 @@ static bool open_article(int section, int index) {
 }
 
 static void step_article(int direction) {
-    int frames = article.numlumps - 1;
+    int frames = article.numimages - 1;
     if (frames > 0) {
         items[GLOBE].anim.frame = 1 + (items[GLOBE].anim.frame - 1 + direction + frames) % frames;
     }
@@ -1045,7 +1045,7 @@ static bool load_screen(int next) {
     }
     if (page == NETWORK) {
         const spritesheet_t *globe = load_image("INTRFACE/BLEW.SPR");
-        if (!globe || globe->numlumps < 2) return false;
+        if (!globe || globe->numimages < 2) return false;
         /* PIC window 0x40578b..0x4057a6, outside NETOPTE's controls. */
         items[GLOBE] = (menuitem_t){.sheet = globe, .rect = {336, 24, 0, 0},
             .anim = {.frame = 1}, .ownerdraw = draw_globe};
@@ -1193,9 +1193,9 @@ static bool load_screen(int next) {
     for (int i = 0; i < 3; ++i) ok = screen_palette(&fonts[i].sprite, &rmp) && ok;
     bool expansion_text = ((page == STORY || page == BRIEFING) && campaign == COUNCIL_WARS) ||
                           (page == OBJECTIVES && DC_CouncilMap(level.map_path));
-    if (expansion_text && council_font.sprite.numlumps)
+    if (expansion_text && council_font.sprite.numimages)
         ok = screen_palette(&council_font.sprite, &rmp) && ok;
-    const bitmapfont_t *prose_font = expansion_text && council_font.sprite.numlumps ? &council_font : &fonts[0];
+    const bitmapfont_t *prose_font = expansion_text && council_font.sprite.numimages ? &council_font : &fonts[0];
     for (int i = 0; i < images.count; ++i) ok = screen_palette(&images.entries[i].sprite, &rmp) && ok;
     W_FreeFile(&rmp);
     for (int i = 0; i < NUMCONTROLS; ++i) {
@@ -1389,7 +1389,7 @@ static bool load_screen(int next) {
     S_StartUISound(UI_SOUND_SCREEN);
     if (numentrances) S_StartUISound(UI_SOUND_GADGET);
     ok = ok && screen.w > 0 && screen.h > 0 &&
-        (popup() || background.numlumps) && fonts[0].sprite.numlumps;
+        (popup() || background.numimages) && fonts[0].sprite.numimages;
     if (ok && page == BRIEFING && campaign != TRAINING && scene >= 0) {
         DC_PlayNarration(root, M_va("%sMISSION/%c%d.WAV", campaign == COUNCIL_WARS ? "EXP/" : "", race ? 'G' : 'H', scene + 1));
     }
@@ -2191,7 +2191,7 @@ static void menu_ticker(menu_t *screen) {
          * wrap to cell 1 at the SPR count; cell 0 is not in this loop. */
         menuitem_t *globe = &items[GLOBE];
         uint64_t frame = globe->anim.frame + (now - globetime) / 50;
-        globe->anim.frame = frame < (uint64_t)globe->sheet->numlumps ? (int)frame : 1;
+        globe->anim.frame = frame < (uint64_t)globe->sheet->numimages ? (int)frame : 1;
         globetime = now;
     }
     if (now - menutime <= 16) return; /* DC.EXE 0x421ebd: menu cadence. */

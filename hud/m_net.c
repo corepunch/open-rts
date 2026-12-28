@@ -846,12 +846,12 @@ static void open_page(int next) {
     net_menu.editing = NULL;
     net_menu.escape = escape;
     net_menu.drawitem = ui.drawitem;
-    net_menu.background = ui.background && ui.background->numlumps ? ui.background : NULL;
+    net_menu.background = ui.background && ui.background->numimages ? ui.background : NULL;
     net_menu.palette = net_menu.background ? ui.palette ? ui.palette : ui.background->source_palette : NULL;
     status_item = list_item = log_item = chat_item = start_item = players_item = ready_item = -1;
     for (int i = 0; i < MAXPLAYERS; ++i) name_item[i] = race_item[i] = -1;
     int x = box_x(), y = box_y();
-    if (ui.panel && ui.panel->numlumps) {
+    if (ui.panel && ui.panel->numimages) {
         menuitem_t *panel = add(MI_STATIC, 0, (irect_t){x, y, BOX_W, BOX_H}, "");
         panel->sheet = ui.panel;
         panel->opaque = true;

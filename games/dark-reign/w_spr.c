@@ -154,13 +154,13 @@ static bool load_dark_sprite(const uint8_t *data, size_t size,
     out->indexed = true;
 
     int rot_offset = hdr.nrots >= 4 ? hdr.nrots / 4 : 0;
-    int lump = 0, logical_frame = 0;
+    int image_index = 0, logical_frame = 0;
     for (int s = 0; s < hdr.nsects; ++s) {
         const uint8_t *section = data + off_sections + (size_t)s * 16;
         int first = read_i32_le(section), last = read_i32_le(section + 4);
         for (int r = 0; r < hdr.nrots; ++r) {
             int disk_r = (r + rot_offset) % hdr.nrots;
-            for (int a = first; a <= last; ++a, ++lump) {
+            for (int a = first; a <= last; ++a, ++image_index) {
                 size_t picindex = (size_t)a * hdr.nrots + disk_r;
                 int picnr = read_i32_le(data + 32 + picindex * 4);
                 if (picnr < 0 || picnr >= hdr.npics) goto decode_fail;
@@ -172,15 +172,15 @@ static bool load_dark_sprite(const uint8_t *data, size_t size,
                 if (!decode_dr_frame(&compressed, &remaining,
                                      frame_indices, hdr.szx, hdr.szy, shadow))
                     goto decode_fail;
-                spritecell_t *cell = &out->cells[lump];
+                spritecell_t *cell = &out->cells[image_index];
                 cell->rect = (irect_t){ 0, 0, hdr.szx, hdr.szy };
                 cell->bounds = visible_bounds_indexed(frame_indices, hdr.szx, hdr.szy);
                 /* RSPR canvases are centered on the object's world origin. */
                 cell->ground_point = (ivec2_t){ hdr.szx / 2, hdr.szy / 2 };
-                out->lumps[lump].indices = malloc(pixels);
-                if (!out->lumps[lump].indices) goto decode_fail;
-                memcpy(out->lumps[lump].indices, frame_indices, pixels);
-                R_InstallSpriteLump(out, logical_frame + a - first, r, lump, false);
+                out->images[image_index].indices = malloc(pixels);
+                if (!out->images[image_index].indices) goto decode_fail;
+                memcpy(out->images[image_index].indices, frame_indices, pixels);
+                R_InstallSpriteCell(out, logical_frame + a - first, r, image_index, false);
             }
         }
         logical_frame += last - first + 1;
@@ -223,11 +223,9 @@ static bool load_unit_sprite(const char *data_root,
             char path[1024];
             if (i == 0) snprintf(path, sizeof(path), "%s/graphics/%s/%s", data_root, tileset_name, banks[j]);
             else snprintf(path, sizeof(path), "%s/graphics/%s", data_root, banks[j]);
-            blob_t file;
+            lumpview_t file;
             if (!DR_ReadFtg(path, asset_name, &file)) continue;
-            bool ok = load_dark_sprite(file.bytes, file.size, palette, out);
-            W_FreeFile(&file);
-            return ok;
+            return load_dark_sprite(file.bytes, file.size, palette, out);
         }
     }
     if (strncasecmp(sprite_name, "tileset|", 8) != 0)
@@ -261,27 +259,27 @@ static bool load_building_sprite(const char *root, const char *tileset,
     out->cells[0].rect = (irect_t){0, 0, size.w, size.h};
     out->cells[0].bounds = out->cells[0].rect;
     out->cells[0].ground_point = (ivec2_t){0, 0};
-    out->lumps[0].indices = calloc((size_t)size.w, size.h);
-    if (!out->lumps[0].indices) goto done;
+    out->images[0].indices = calloc((size_t)size.w, size.h);
+    if (!out->images[0].indices) goto done;
     int colors = 1;
     for (int i = 0; i < 3; ++i) {
         const spritesheet_t *layer = &layers[i];
-        if (!layer->numlumps) continue;
-        int frame = layer->numlumps > 1 ? 1 : 0;
+        if (!layer->numimages) continue;
+        int frame = layer->numimages > 1 ? 1 : 0;
         for (int y = 0; y < layer->frame_size.h; ++y)
             for (int x = 0; x < layer->frame_size.w; ++x) {
-                int index = layer->lumps[frame].indices[y * layer->frame_size.w + x];
+                int index = layer->images[frame].indices[y * layer->frame_size.w + x];
                 if (!index) continue;
                 uint32_t color = layer->palette[index];
                 int dest = 1;
                 while (dest < colors && out->palette[dest] != color) ++dest;
                 if (dest == 256) goto done;
                 if (dest == colors) out->palette[colors++] = color;
-                out->lumps[0].indices[y * size.w + x] = dest;
+                out->images[0].indices[y * size.w + x] = dest;
             }
     }
     memcpy(out->source_palette, out->palette, sizeof(out->palette));
-    ok = R_InstallSpriteLump(out, 0, 0, 0, false);
+    ok = R_InstallSpriteCell(out, 0, 0, 0, false);
 done:
     for (int i = 0; i < 3; ++i) R_FreeSprite(&layers[i]);
     if (!ok) R_FreeSprite(out);

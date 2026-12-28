@@ -52,8 +52,8 @@ static bool load(const uint8_t *bytes, size_t size,
 static void rejected(const uint8_t *file, size_t size) {
     spritesheet_t sheet;
     CHECK(!load(file, size, &sheet));
-    CHECK(!sheet.lumps && !sheet.cells && !sheet.spritedef.spriteframes);
-    CHECK(sheet.numlumps == 0 && sheet.spritedef.numframes == 0);
+    CHECK(!sheet.images && !sheet.cells && !sheet.spritedef.spriteframes);
+    CHECK(sheet.numimages == 0 && sheet.spritedef.numframes == 0);
     R_FreeSprite(&sheet); /* Failure leaves the public result safe to free. */
 }
 
@@ -149,17 +149,17 @@ static int catalog(const char *manifest) {
         }
         I_SetPalette(sheet.source_palette);
         catalog_hash = UINT64_C(14695981039346656037);
-        hash_int(sheet.numlumps);
+        hash_int(sheet.numimages);
         hash_int(sheet.frame_size.w); hash_int(sheet.frame_size.h);
         hash_bytes(sheet.palette, sizeof(sheet.palette));
-        for (int i = 0; i < sheet.numlumps; ++i) {
-            const spritelump_t *lump = &sheet.lumps[i];
+        for (int i = 0; i < sheet.numimages; ++i) {
+            const spriteimage_t *image = &sheet.images[i];
             const spritecell_t *cell = &sheet.cells[i];
             hash_bytes(&cell->rect, sizeof(cell->rect));
             hash_bytes(&cell->bounds, sizeof(cell->bounds));
             hash_bytes(&cell->ground_point, sizeof(cell->ground_point));
             hash_bytes(&cell->displacement, sizeof(cell->displacement));
-            hash_bytes(lump->indices, (size_t)cell->rect.w * (size_t)cell->rect.h);
+            hash_bytes(image->indices, (size_t)cell->rect.w * (size_t)cell->rect.h);
             for (int remap = -1; remap < 8; ++remap)
                 hash_sprite(&sheet, i, remap);
         }
@@ -207,12 +207,12 @@ int main(int argc, char **argv) {
         size_t size = fixture(file, compressed);
         spritesheet_t sheet;
         CHECK(load(file, size, &sheet));
-        CHECK(sheet.numlumps == 3 && sheet.spritedef.numframes == 3);
+        CHECK(sheet.numimages == 3 && sheet.spritedef.numframes == 3);
         CHECK(sheet.frame_size.w == 10 && sheet.frame_size.h == 11);
-        CHECK(memcmp(sheet.lumps[0].indices, pixels, sizeof(pixels)) == 0);
-        CHECK(sheet.lumps[1].indices[0] == 8 && sheet.lumps[1].indices[1] == 9);
+        CHECK(memcmp(sheet.images[0].indices, pixels, sizeof(pixels)) == 0);
+        CHECK(sheet.images[1].indices[0] == 8 && sheet.images[1].indices[1] == 9);
         CHECK(sheet.cells[2].rect.w == 1 && sheet.cells[2].rect.h == 1);
-        CHECK(sheet.lumps[2].indices[0] == 0);
+        CHECK(sheet.images[2].indices[0] == 0);
         CHECK(ivec2_equal(sheet.cells[0].displacement, (ivec2_t){ 7, 9 }));
         CHECK(ivec2_equal(sheet.cells[0].ground_point, (ivec2_t){ 1, 2 }));
         /* World colormaps must not replace the SPR's source palette. */
@@ -225,7 +225,7 @@ int main(int argc, char **argv) {
         check_blits(&sheet);
         CHECK(!R_DrawSprite(NULL, 0, 2, NULL, NULL, V_OPAQUE, 16));
         CHECK(!R_DrawSprite(&sheet, -1, 0, NULL, NULL, V_OPAQUE, 16));
-        CHECK(!R_DrawSprite(&sheet, sheet.numlumps, 0, NULL, NULL, V_OPAQUE, 16));
+        CHECK(!R_DrawSprite(&sheet, sheet.numimages, 0, NULL, NULL, V_OPAQUE, 16));
         /* Unknown palette IDs select source colors, and source palettes remain live. */
         irect_t dst = {0, 0, 3, 2};
         CHECK(R_DrawSprite(&sheet, 0, 99, NULL, &dst, V_OPAQUE, 16));
@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
     spritesheet_t wide_sprite;
     CHECK(load(wide, sizeof(wide), &wide_sprite));
     CHECK(wide_sprite.cells[0].rect.w == 640 && wide_sprite.cells[0].rect.h == 1);
-    CHECK(wide_sprite.lumps[0].indices[639] == 5);
+    CHECK(wide_sprite.images[0].indices[639] == 5);
     R_FreeSprite(&wide_sprite);
     size_t size = fixture(file, true);
     file[DATA + 4] = 127; /* Literal run exceeds the destination. */

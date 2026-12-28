@@ -46,7 +46,7 @@ static bool fixture_sprite(const uint8_t *data, size_t size,
 static void reject_sprite(const uint8_t *data, size_t size, const uint32_t *palette) {
     spritesheet_t sprite;
     CHECK(!fixture_sprite(data, size, palette, &sprite));
-    CHECK(!sprite.cells && !sprite.lumps && !sprite.spritedef.spriteframes);
+    CHECK(!sprite.cells && !sprite.images && !sprite.spritedef.spriteframes);
     R_FreeSprite(&sprite);
 }
 #endif
@@ -76,11 +76,11 @@ static void test_loader_fixtures(void) {
 #endif
     spritesheet_t sprite;
     CHECK(fixture_sprite(file, size, palette, &sprite));
-    CHECK(sprite.numlumps == 1 && sprite.spritedef.numframes == 1);
+    CHECK(sprite.numimages == 1 && sprite.spritedef.numframes == 1);
     CHECK(sprite.cells[0].rect.w == 2 && sprite.cells[0].rect.h == 1);
     uint32_t actual[2];
     irect_t area = { 0, 0, 2, 1 };
-    CHECK(sprite.indexed && sprite.lumps[0].indices);
+    CHECK(sprite.indexed && sprite.images[0].indices);
     /* Draw over a marker index so an untouched pixel is distinguishable. */
     enum { MARKER = 200 };
     V_AllocScreen(2, 1);
@@ -118,27 +118,27 @@ static void test_loader_fixtures(void) {
     put32(file + 40, 2); put32(file + 44, 1);
     file[49] = 1; file[50] = 2;
     spritecell_t cell = {0};
-    spritelump_t lump = {0};
+    spriteimage_t image = {0};
     bool flip = false;
-    CHECK(decode_mobd_image(file, 51, 0, &cell, &lump, &flip));
+    CHECK(decode_mobd_image(file, 51, 0, &cell, &image, &flip));
     CHECK(flip);
     CHECK(ivec2_equal(cell.ground_point, (ivec2_t){ -1, 4 }));
     CHECK(ivec2_equal(cell.displacement, (ivec2_t){ 0, 0 }));
-    CHECK(lump.indices);
-    CHECK(lump.indices[0] == 1 && lump.indices[1] == 2);
-    free(lump.indices);
-    lump = (spritelump_t){0};
+    CHECK(image.indices);
+    CHECK(image.indices[0] == 1 && image.indices[1] == 2);
+    free(image.indices);
+    image = (spriteimage_t){0};
     put32(file + 32, 0);
-    CHECK(decode_mobd_image(file, 51, 0, &cell, &lump, &flip));
+    CHECK(decode_mobd_image(file, 51, 0, &cell, &image, &flip));
     CHECK(!flip && ivec2_equal(cell.ground_point, (ivec2_t){3,4}));
-    free(lump.indices);
-    lump = (spritelump_t){0};
+    free(image.indices);
+    image = (spriteimage_t){0};
     for (size_t n = 0; n < 51; ++n)
-        CHECK(!decode_mobd_image(file, n, 0, &cell, &lump, &flip));
+        CHECK(!decode_mobd_image(file, n, 0, &cell, &image, &flip));
     file[48] = 2; file[49] = 4; file[50] = 0; file[51] = 3; file[52] = 1;
-    CHECK(!decode_mobd_image(file, 53, 0, &cell, &lump, &flip));
+    CHECK(!decode_mobd_image(file, 53, 0, &cell, &image, &flip));
     file[49] = 2; file[50] = 3; /* Transparent skip past the two-pixel canvas. */
-    CHECK(!decode_mobd_image(file, 51, 0, &cell, &lump, &flip));
+    CHECK(!decode_mobd_image(file, 51, 0, &cell, &image, &flip));
 #else
     (void)palette;
     extern bool load_dark_colony_map(const char *, level_t *);

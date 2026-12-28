@@ -43,7 +43,7 @@ static void native_pixels(void) {
     for (int y = 0; y < 24; ++y) for (int x = 0; x < 320; ++x)
         for (int dy = 0; dy < 2; ++dy) for (int dx = 0; dx < 2; ++dx)
             CHECK(vpalette[screens[0].pixels[(y * 2 + dy + 40) * 640 + x * 2 + dx]] ==
-                  bg.palette[bg.lumps[0].indices[y * 320 + x]]);
+                  bg.palette[bg.images[0].indices[y * 320 + x]]);
     CHECK(screens[0].pixels[0] == V_NearestIndex(0xff000000u));
     R_FreeSprite(&bg); W_FreeFile(&file);
 }
@@ -53,8 +53,8 @@ static void front_end(void) {
     CHECK(menuactive && currentmenu->fit && currentmenu->numitems > 6);
     const bitmapfont_t *font = currentmenu->items[0].font;
     int space = font->glyph_index[' '];
-    CHECK(space >= 0 && space < font->sprite.numlumps && font->glyph_width[' '] == 8);
-    CHECK(!font->sprite.lumps[space].indices);
+    CHECK(space >= 0 && space < font->sprite.numimages && font->glyph_width[' '] == 8);
+    CHECK(!font->sprite.images[space].indices);
     native_pixels();
     /* Retail New Game hitbox (35,58)..(100,69), in the centred 2x screen. */
     click(90, 168);

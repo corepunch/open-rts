@@ -11,7 +11,7 @@ static inline bool DR_FileAvailable(const char *path) {
 }
 
 bool DR_ExpansionMission(const char *path);
-bool DR_ReadFtg(const char *path, const char *name, blob_t *out);
+bool DR_ReadFtg(const char *path, const char *name, lumpview_t *out);
 
 typedef struct {
     char select[4][32], reply[4][32], death[32];

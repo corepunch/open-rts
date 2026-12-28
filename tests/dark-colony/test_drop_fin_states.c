@@ -75,19 +75,19 @@ static void draw_native_parts(app_t *app, const level_t *map,
     for (const spritelayer_t *part = parts; part->sprite_name[0]; ++part) {
         const spritesheet_t *sprite = R_CacheLookup(cache,
             M_va("SPRITES/%s.SPR", M_Upper(M_va("%s", part->sprite_name))));
-        CHECK(sprite && part->lump < sprite->numlumps);
-        const spritecell_t *cell = &sprite->cells[part->lump];
+        CHECK(sprite && part->cell < sprite->numimages);
+        const spritecell_t *cell = &sprite->cells[part->cell];
         irect_t src = cell->rect;
         irect_t dst = { (int)sx + part->offset.x +
             ((part->flags & RTS_FRAME_FLIP_X) ? 0 : cell->displacement.x),
             (int)sy + part->offset.y - src.h, src.w, src.h };
         if (part->layer == 1 || part->layer == 2)
-            R_RenderSpriteShadow(app, sprite, part->lump, dst, part->flags);
+            R_RenderSpriteShadow(app, sprite, part->cell, dst, part->flags);
         if (sprite->shadowmap && part->layer == 2) continue;
         if (part->flags & RTS_FRAME_FLIP_X) {
             ++dst.x;
         }
-        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) {
+        if (R_RenderIndexedBlend(app, sprite, part->cell, dst, part->flags, part->layer)) {
             continue;
         }
         int intensity = part->intensity > 0 ? part->intensity : 16;
@@ -96,11 +96,11 @@ static void draw_native_parts(app_t *app, const level_t *map,
             /* Existing requested glow policy; the native formula is unknown. */
             const uint8_t *team_map = R_PaletteMap(sprite, team);
             const uint8_t *table = additive_rows(sprite, team_map, intensity);
-            V_DrawBlockTranslucent((ivec2_t){dst.x, dst.y}, sprite->lumps[part->lump].indices,
+            V_DrawBlockTranslucent((ivec2_t){dst.x, dst.y}, sprite->images[part->cell].indices,
                                    (isize2_t){src.w, src.h}, src.w, table, flags);
             continue;
         }
-        CHECK(R_DrawSprite(sprite, part->lump, team, &src, &dst, flags, intensity));
+        CHECK(R_DrawSprite(sprite, part->cell, team, &src, &dst, flags, intensity));
     }
 }
 
@@ -127,7 +127,7 @@ static void check_sequence(app_t *app, SDL_Surface *surface, spritecache_t *cach
     CHECK(expected_pixels);
     int elapsed = 0, native = 0;
     for (int f = start; f <= end; ++f) {
-        CHECK(unit.core.frame == sheet->numlumps + f);
+        CHECK(unit.core.frame == sheet->numimages + f);
         spritedirection_t expected = {0};
         CHECK(DC_FINFrame(&fin, f, &expected));
         const spritelayer_t *actual = sheet->spritedef.spriteframes[unit.core.frame].directions[0].layers;
@@ -135,7 +135,7 @@ static void check_sequence(app_t *app, SDL_Surface *surface, spritecache_t *cach
         for (; expected.layers[p].sprite_name[0]; ++p) {
             const spritelayer_t *part = &expected.layers[p];
             CHECK(!strcasecmp(actual[p].sprite_name, !strcasecmp(part->sprite_name, file) ? "." : part->sprite_name));
-            CHECK(actual[p].lump == part->lump && ivec2_equal(actual[p].offset, part->offset));
+            CHECK(actual[p].cell == part->cell && ivec2_equal(actual[p].offset, part->offset));
             CHECK(actual[p].layer == part->layer && actual[p].flags == part->flags);
             CHECK(actual[p].remap == part->remap && actual[p].intensity == part->intensity);
         }
@@ -201,7 +201,7 @@ int main(void) {
         CHECK(sheet && state->frame + P_StateFrames(state) <= sheet->spritedef.numframes);
         for (int frame = 0; frame < P_StateFrames(state); ++frame)
             if (P_StateTics(state, frame))
-                CHECK(state->frame + frame >= sheet->numlumps);
+                CHECK(state->frame + frame >= sheet->numimages);
     }
     static const struct { const char *file, *label; int first, last; } sequences[] = {
         {"LENS", "LENSMOVE0",  S_LENS_MOVE, S_LENS_MOVE},

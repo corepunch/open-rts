@@ -181,9 +181,9 @@ static int test_vehicle_sheets(void) {
     cachedsprite_t *rsc = R_CacheFind(&cache, "SPRITES.RSC");
     cachedsprite_t *bullet = R_CacheFind(&cache, "BULLET");
     static const uint8_t tracer[] = {0x1a, 0x17, 0x17, 0x14};
-    if (!bullet || bullet->sprite.numlumps != 1 || bullet->sprite.cells[0].rect.w != 2 ||
-        bullet->sprite.cells[0].rect.h != 2 || !bullet->sprite.lumps[0].indices ||
-        memcmp(bullet->sprite.lumps[0].indices, tracer, sizeof(tracer)))
+    if (!bullet || bullet->sprite.numimages != 1 || bullet->sprite.cells[0].rect.w != 2 ||
+        bullet->sprite.cells[0].rect.h != 2 || !bullet->sprite.images[0].indices ||
+        memcmp(bullet->sprite.images[0].indices, tracer, sizeof(tracer)))
         return fail("bullet tracer uses native indexed 2x2 pixels");
     for (int team = 1; team < Z_NEUTRAL; ++team)
         if (bullet->sprite.palette_maps[team - 1].indices[0x17] != 0x17 + 16 * team)
@@ -196,12 +196,12 @@ static int test_vehicle_sheets(void) {
         for (int d = 0; d < 8; ++d) {
             const spritelayer_t *layer = frame->directions[(8 - d) % 8].layers;
             int native = 6022 + 3 * d + f;
-            if (!layer || native >= rsc->sprite.numlumps || layer->lump >= robot->sprite.numlumps)
+            if (!layer || native >= rsc->sprite.numimages || layer->cell >= robot->sprite.numimages)
                 return fail("Pyro native direction exists");
-            irect_t a = robot->sprite.cells[layer->lump].rect, b = rsc->sprite.cells[native].rect;
-            if (a.w != b.w || a.h != b.h || !robot->sprite.lumps[layer->lump].indices ||
-                !rsc->sprite.lumps[native].indices ||
-                memcmp(robot->sprite.lumps[layer->lump].indices, rsc->sprite.lumps[native].indices,
+            irect_t a = robot->sprite.cells[layer->cell].rect, b = rsc->sprite.cells[native].rect;
+            if (a.w != b.w || a.h != b.h || !robot->sprite.images[layer->cell].indices ||
+                !rsc->sprite.images[native].indices ||
+                memcmp(robot->sprite.images[layer->cell].indices, rsc->sprite.images[native].indices,
                        (size_t)a.w * a.h)) return fail("Pyro direction matches its native sprite pixels");
         }
     }

@@ -39,7 +39,7 @@ static bool load_list(const char *path, const char *name, spritesheet_t *out) {
             goto done;
         }
         memcpy(pixels, blob.bytes + at, size);
-        out->lumps[i].indices = pixels;
+        out->images[i].indices = pixels;
         out->cells[i].rect = out->cells[i].bounds = (irect_t){0, 0, w, h};
         if (w > out->frame_size.w) out->frame_size.w = w;
         if (h > out->frame_size.h) out->frame_size.h = h;

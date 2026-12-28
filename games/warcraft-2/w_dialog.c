@@ -59,7 +59,7 @@ static const uint8_t *colour_remap(int colour) {
 static const bitmapfont_t *font_for(unsigned flags) {
     if (!art) return NULL;
     const bitmapfont_t *font = flags & 0x0800 ? &art->font : flags & 0x0400 ? &art->tiny_font : &art->small_font;
-    return font->sprite.numlumps ? font : art->small_font.sprite.numlumps ? &art->small_font : NULL;
+    return font->sprite.numimages ? font : art->small_font.sprite.numimages ? &art->small_font : NULL;
 }
 
 /* 0x4fbcc: a glyph advances its width plus one; a space half the cell plus one. */
@@ -114,7 +114,7 @@ static void draw_text(const bitmapfont_t *font, int mode, ivec2_t at, const char
 
 /* 0x5e338 / 0x5e280: a frame drawn at its place, cropped to the room it has. */
 static void draw_frame(const spritesheet_t *sheet, int cell, ivec2_t at, isize2_t room) {
-    if (!sheet || cell < 0 || cell >= sheet->numlumps) return;
+    if (!sheet || cell < 0 || cell >= sheet->numimages) return;
     irect_t src = sheet->cells[cell].rect;
     if (room.w < src.w) src.w = room.w;
     if (room.h < src.h) src.h = room.h;
@@ -124,7 +124,7 @@ static void draw_frame(const spritesheet_t *sheet, int cell, ivec2_t at, isize2_
 }
 
 static isize2_t frame_size(const spritesheet_t *sheet, int cell) {
-    if (!sheet || cell < 0 || cell >= sheet->numlumps) return (isize2_t){0, 0};
+    if (!sheet || cell < 0 || cell >= sheet->numimages) return (isize2_t){0, 0};
     return (isize2_t){sheet->cells[cell].rect.w, sheet->cells[cell].rect.h};
 }
 

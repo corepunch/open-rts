@@ -10,7 +10,7 @@ static int font_colors(const bitmapfont_t *font,const char *path) {
     spritesheet_t ramp={0};CHECK(font&&W_LoadIndexedSheet(path,&ramp));
     CHECK(font->sprite.palette_map_count==5);
     for(int row=0;row<5;row++)for(int ink=0;ink<8;ink++)
-        CHECK(font->sprite.source_palette[row*8+ink+1]==ramp.palette[ramp.lumps[0].indices[row*8+ink]]);
+        CHECK(font->sprite.source_palette[row*8+ink+1]==ramp.palette[ramp.images[0].indices[row*8+ink]]);
     R_FreeSprite(&ramp);return 0;
 }
 static bool save(const char *path) {
@@ -22,7 +22,7 @@ static bool save(const char *path) {
 }
 static int native_picture(const spritesheet_t *sheet,int frame,ivec2_t at,bool rim) {
     irect_t r=sheet->cells[frame].rect;
-    const uint8_t *pixels=sheet->lumps[frame].indices;
+    const uint8_t *pixels=sheet->images[frame].indices;
     int visible=0;
     for(int y=0;y<r.h;y++)for(int x=0;x<r.w;x++) {
         if(rim&&y!=0&&y!=r.h-1)continue; /* Text overlays the interior. */
@@ -58,7 +58,7 @@ static int dialog_test(void) {
 static int malformed_grp(void) {
     uint8_t bytes[]={1,0,4,0,3,0,2,1,2,1,14,0,0,0,2,0,0x42,7};
     blob_t b={.bytes=bytes,.size=sizeof(bytes)};uint32_t pal[256]={0};spritesheet_t s={0};
-    CHECK(sc_decode_grp(&b,pal,false,&s));CHECK(s.lumps[0].indices[0]==7&&s.lumps[0].indices[1]==7);
+    CHECK(sc_decode_grp(&b,pal,false,&s));CHECK(s.images[0].indices[0]==7&&s.images[0].indices[1]==7);
     CHECK(ivec2_equal(s.cells[0].displacement,(ivec2_t){0,0})); /* The crop offset is in ground_point only. */
     CHECK(ivec2_equal(s.cells[0].ground_point,(ivec2_t){0,0}));R_FreeSprite(&s);
     b.size--;CHECK(!sc_decode_grp(&b,pal,false,&s));
@@ -76,11 +76,11 @@ int main(void) {
     int unique=0;unsigned pictures=0;
     for(int i=0;i<228;i++) {
         char name[16];snprintf(name,sizeof(name),"sc-%03d",i);const spritesheet_t *s=R_CacheLookup(&cache,name);
-        CHECK(s&&s->numlumps>0&&s->spritedef.numframes>0);
-        if(!cache.entries[i].alias){unique++;pictures+=s->numlumps;CHECK(s->palette_map_count==8);}
+        CHECK(s&&s->numimages>0&&s->spritedef.numframes>0);
+        if(!cache.entries[i].alias){unique++;pictures+=s->numimages;CHECK(s->palette_map_count==8);}
         for(int f=0;f<s->spritedef.numframes;f++)for(int r=0;r<s->spritedef.spriteframes[f].rotations;r++) {
             const spritelayer_t *layer=s->spritedef.spriteframes[f].directions[r].layers;
-            if(layer)CHECK(layer->lump<s->numlumps);
+            if(layer)CHECK(layer->cell<s->numimages);
         }
         const state_t *state=&states[mobjinfo[i+1].spawnstate];CHECK(state->frame<s->spritedef.numframes);
     }
@@ -97,8 +97,8 @@ int main(void) {
     const spritesheet_t *marine=R_CacheLookup(&cache,"sc-000");
     CHECK(marine->spritedef.spriteframes[0].rotations==32);
     const spritedirection_t *d=marine->spritedef.spriteframes[0].directions;
-    CHECK(d[0].layers[0].lump==0&&d[16].layers[0].lump==16);
-    CHECK(d[8].layers[0].lump==8&&d[24].layers[0].lump==8);
+    CHECK(d[0].layers[0].cell==0&&d[16].layers[0].cell==16);
+    CHECK(d[8].layers[0].cell==8&&d[24].layers[0].cell==8);
     CHECK(d[8].layers[0].flags&RTS_FRAME_FLIP_X);CHECK(!(d[24].layers[0].flags&RTS_FRAME_FLIP_X));
     mobj_t *unit=units.items[0];CHECK(unit->type_id==1);
     fixed2_t before=fixed3_xy(unit->core.position),goal=fixed2_add(before,FIXED2_LIT(2,2));

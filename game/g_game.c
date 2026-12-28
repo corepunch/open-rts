@@ -726,6 +726,7 @@ void rts_game_model_destroy(RtsGameModel *model) {
 
 bool rts_game_model_load(RtsGameModel *model, const RtsGameModelConfig *config) {
     if (!model || !config) return false;
+    W_InitLumps();
     G_InitGame();
     const char *data_root = config->data_root && config->data_root[0] ?
         config->data_root : g_game_default_root;

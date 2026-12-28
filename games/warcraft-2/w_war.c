@@ -338,16 +338,16 @@ static bool install_directions(spritesheet_t *sprite, int count, bool directiona
     if (!five) {
         /* Undirected art (structures, site sheets): every picture is a frame. */
         for (int frame = 0; frame < count; ++frame)
-            if (!R_InstallSpriteLump(sprite, frame, 0, frame, false)) return false;
+            if (!R_InstallSpriteCell(sprite, frame, 0, frame, false)) return false;
         *phases = count;
         return true;
     }
-    static const int slot_lump[8] = { 0, 1, 2, 3, 4, 3, 2, 1 };
+    static const int slot_cell[8] = { 0, 1, 2, 3, 4, 3, 2, 1 };
     static const bool slot_flip[8] = { false, true, true, true, false, false, false, false };
     for (int phase = 0; phase < frame_count; ++phase) {
         int base = phase * 5;
         for (int slot = 0; slot < 8; ++slot)
-            if (!R_InstallSpriteLump(sprite, phase, slot, base + slot_lump[slot],
+            if (!R_InstallSpriteCell(sprite, phase, slot, base + slot_cell[slot],
                                      slot_flip[slot]))
                 return false;
     }
@@ -389,7 +389,7 @@ bool w2_decode_grp(const w2_blob_t *entry, const uint32_t palette[256],
         if (bounds.y + bounds.h > box_h) bounds.h = box_h - bounds.y;
         if (bounds.w < 0) bounds.w = 0;
         if (bounds.h < 0) bounds.h = 0;
-        out->lumps[i].indices = image;
+        out->images[i].indices = image;
         out->cells[i].rect = (irect_t){ 0, 0, box_w, box_h };
         out->cells[i].bounds = bounds;
         out->cells[i].ground_point = (ivec2_t){ box_w / 2, box_h / 2 };

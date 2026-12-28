@@ -32,7 +32,7 @@ bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t
     blob_t file = {0};
     snprintf(path, sizeof(path), "unit/%s", name);
     glow_loaded = sc_read(root, path, &file) && sc_decode_grp(&file, sc_palette, true, &glow) &&
-                  glow.numlumps == 68;
+                  glow.numimages == 68;
     W_FreeFile(&file);
     if (!glow_loaded) return false;
     glow.indexed_blend_table = sc_image_blend(images, glow_image);
@@ -88,13 +88,13 @@ static void draw_glow(const unitoverlaycontext_t *ctx) {
     int frame = unit->sc.glow.phase ? 3 : 0;
     int facing = angle_to_direction(unit->core.angle, 32, ANG90, false);
     const spritelayer_t *part = glow.spritedef.spriteframes[frame].directions[facing].layers;
-    if (!part || part->lump >= glow.numlumps) return;
-    const spritecell_t *cell = &glow.cells[part->lump];
+    if (!part || part->cell >= glow.numimages) return;
+    const spritecell_t *cell = &glow.cells[part->cell];
     ivec2_t pivot = cell->ground_point;
     if (part->flags & RTS_FRAME_FLIP_X) pivot.x = cell->rect.w - pivot.x;
     ivec2_t at = {(int)lroundf(ctx->anchor.x) + unit->core.render_offset.x - pivot.x,
                   (int)lroundf(ctx->anchor.y) + L_ScreenDY(unit->core.render_offset.y) - pivot.y};
-    V_DrawBlockTranslucent(at, glow.lumps[part->lump].indices,
+    V_DrawBlockTranslucent(at, glow.images[part->cell].indices,
                            (isize2_t){cell->rect.w, cell->rect.h}, cell->rect.w,
                            glow.indexed_blend_table, part->flags & RTS_FRAME_FLIP_X ? V_FLIP_X : 0);
 }

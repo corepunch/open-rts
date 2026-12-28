@@ -16,8 +16,8 @@ static void draw_native_parts(app_t *app, const level_t *map,
     for (const spritelayer_t *part = parts; part->sprite_name[0]; ++part) {
         const spritesheet_t *sprite = R_CacheLookup(cache,
             M_va("SPRITES/%s.SPR", M_Upper(M_va("%s", part->sprite_name))));
-        CHECK(sprite && part->lump < sprite->numlumps);
-        const spritecell_t *cell = &sprite->cells[part->lump];
+        CHECK(sprite && part->cell < sprite->numimages);
+        const spritecell_t *cell = &sprite->cells[part->cell];
         irect_t src = cell->rect;
         irect_t dst = { (int)lroundf(sx) + part->offset.x +
             ((part->flags & RTS_FRAME_FLIP_X) ? 0 : cell->displacement.x),
@@ -26,18 +26,18 @@ static void draw_native_parts(app_t *app, const level_t *map,
         if (part->layer == 1 || part->layer == 2) {
             irect_t ground = dst;
             ground.y += (int)lroundf(fixed_to_float(position.z) * app->cell.h);
-            CHECK(R_RenderSpriteShadow(app, sprite, part->lump, ground, part->flags));
+            CHECK(R_RenderSpriteShadow(app, sprite, part->cell, ground, part->flags));
         }
         if (part->layer == 2) continue;
         if (part->flags & RTS_FRAME_FLIP_X) {
             ++dst.x;
         }
-        if (R_RenderIndexedBlend(app, sprite, part->lump, dst, part->flags, part->layer)) {
+        if (R_RenderIndexedBlend(app, sprite, part->cell, dst, part->flags, part->layer)) {
             continue;
         }
         int intensity = part->intensity > 0 ? part->intensity : 16;
         uint32_t flags = (part->flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
-        CHECK(R_DrawSprite(sprite, part->lump, team, &src, &dst, flags, intensity));
+        CHECK(R_DrawSprite(sprite, part->cell, team, &src, &dst, flags, intensity));
     }
 }
 

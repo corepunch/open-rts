@@ -28,9 +28,9 @@ static int lbm(void) {
         blob_t file = {.bytes = data, .size = size}; spritesheet_t sheet = {0};
         CHECK(W_DecodeLBM(&file, &sheet));
         CHECK(sheet.frame_size.w == (planar ? 1 : 3) && sheet.frame_size.h == (planar ? 1 : 2));
-        CHECK(sheet.lumps[0].indices[0] == (planar ? 133 : 7));
+        CHECK(sheet.images[0].indices[0] == (planar ? 133 : 7));
         CHECK(sheet.palette[133] == 0xffd90000u);
-        if (!planar) CHECK(sheet.lumps[0].indices[5] == 8);
+        if (!planar) CHECK(sheet.images[0].indices[5] == 8);
         R_FreeSprite(&sheet);
         --file.size; CHECK(!W_DecodeLBM(&file, &sheet)); ++file.size;
         if (compressed) {

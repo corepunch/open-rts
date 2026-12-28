@@ -38,7 +38,7 @@ static bool install_raw(spritesheet_t *out, uint8_t *pixels, int w, int h,
         free(pixels);
         return false;
     }
-    out->lumps[0].indices = pixels;
+    out->images[0].indices = pixels;
     out->cells[0].rect = (irect_t){0, 0, w, h};
     out->cells[0].bounds = out->cells[0].rect;
     out->frame_size = (isize2_t){w, h};
@@ -100,7 +100,7 @@ static bool decode_gfu(const w2_blob_t *entry, const uint32_t palette[256],
         uint8_t *pixels = malloc((size_t)width * (size_t)height);
         if (!pixels) continue;
         memcpy(pixels, entry->data + offset, (size_t)width * (size_t)height);
-        out->lumps[i].indices = pixels;
+        out->images[i].indices = pixels;
         out->cells[i].rect = (irect_t){0, 0, (int)width, (int)height};
         out->cells[i].bounds = out->cells[i].rect;
         (void)xoff;
@@ -178,7 +178,7 @@ static bool decode_font(const w2_blob_t *entry, const uint32_t colours[256], bit
             if (gap < 1) gap = 1;
             uint8_t *blank = calloc((size_t)gap * (size_t)max_h, 1);
             if (!blank) break;
-            font->sprite.lumps[cell].indices = blank;
+            font->sprite.images[cell].indices = blank;
             font->sprite.cells[cell].rect = (irect_t){0, 0, gap, max_h};
             font->glyph_index[ch] = cell;
             font->glyph_width[ch] = (uint8_t)gap;
@@ -198,7 +198,7 @@ static bool decode_font(const w2_blob_t *entry, const uint32_t colours[256], bit
         int room = max_h - yoff;
         irect_t bounds = font_rle(image + (size_t)yoff * (size_t)advance + xoff, advance, width,
                                   height < room ? height : room, gp + 4, entry->data + entry->size);
-        font->sprite.lumps[cell].indices = image;
+        font->sprite.images[cell].indices = image;
         font->sprite.cells[cell].rect = (irect_t){0, 0, advance, max_h};
         font->sprite.cells[cell].bounds = (irect_t){xoff, yoff + bounds.y, bounds.w, bounds.h};
         font->glyph_index[ch] = cell;
@@ -210,7 +210,7 @@ static bool decode_font(const w2_blob_t *entry, const uint32_t colours[256], bit
         if (gap < 1) gap = 1;
         uint8_t *blank = calloc((size_t)gap * (size_t)max_h, 1);
         if (blank) {
-            font->sprite.lumps[cell].indices = blank;
+            font->sprite.images[cell].indices = blank;
             font->sprite.cells[cell].rect = (irect_t){0, 0, gap, max_h};
             font->glyph_index[' '] = cell;
             font->glyph_width[' '] = (uint8_t)gap;

@@ -102,11 +102,11 @@ static int remaps(void) {
 static int sprites(void) {
     uint8_t indices[4] = {0, 1, 40, 200};
     spritecell_t cell = {.rect = {0, 0, 4, 1}};
-    spritelump_t lump = {.indices = indices};
+    spriteimage_t image = {.indices = indices};
     spritepalettemap_t team = {.id = 3};
     for (int i = 0; i < 256; ++i) team.indices[i] = (uint8_t)i;
     team.indices[200] = 100;
-    spritesheet_t sprite = {.cells = &cell, .lumps = &lump, .numlumps = 1,
+    spritesheet_t sprite = {.cells = &cell, .images = &image, .numimages = 1,
                             .palette_maps = &team, .palette_map_count = 1};
     gray_palette(sprite.source_palette);
     I_SetPalette(sprite.source_palette);

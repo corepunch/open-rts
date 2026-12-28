@@ -18,7 +18,7 @@ static void    pose(const spritecache_t *cache, const mobj_t *unit, int sprite, 
     const spritesheet_t *sheet = R_StateSprite(cache, gameinfo, sprite, NULL);
     assert(sheet && unit && unit->core.sprite_id == sprite);
     assert(unit->anim.frame == frame && unit->anim.timer == timer);
-    assert(unit->core.frame == sheet->numlumps + row && unit->core.frame < sheet->spritedef.numframes);
+    assert(unit->core.frame == sheet->numimages + row && unit->core.frame < sheet->spritedef.numframes);
     const spriteframe_t *image = &sheet->spritedef.spriteframes[unit->core.frame];
     int                  angle = angle_to_direction(gameinfo->draw_angle(unit), image->rotations, ANG90, false);
     assert(angle == image->rotations / 2 && image->directions[angle].layers);

@@ -513,7 +513,7 @@ static int test_hud(const char *capture, bool orc) {
                     button = true;
             }
             if (button) continue;
-            CHECK(screens[0].pixels[y * 640 + x] == native.buttons.lumps[0].indices[(y - 336) * 176 + x]);
+            CHECK(screens[0].pixels[y * 640 + x] == native.buttons.images[0].indices[(y - 336) * 176 + x]);
             ++compared;
         }
     CHECK(compared > 176 * 144 / 4);
@@ -522,20 +522,20 @@ static int test_hud(const char *capture, bool orc) {
         const spritecell_t *cell = &native.resource_icons.cells[frame];
         for (int y = 0; y < cell->rect.h; ++y)
             for (int x = 0; x < cell->rect.w; ++x) {
-                uint8_t index = native.resource_icons.lumps[frame].indices[y * cell->rect.w + x];
+                uint8_t index = native.resource_icons.images[frame].indices[y * cell->rect.w + x];
                 if (index) CHECK(screens[0].pixels[y * 640 + 176 + frame * 75 + x] == index);
             }
     }
     CHECK(native.small_font.glyph_size.h < native.font.glyph_size.h);
     CHECK(native.font.sprite.source_palette[2] == tiles.palette[246]);
     CHECK(native.font.sprite.source_palette[13] == tiles.palette[192]);
-    CHECK(native.info.numlumps == 4 && native.menu_widgets.numlumps == (native.icons.numlumps == 196 ? 53 : 50));
-    CHECK(native.spell_icons.numlumps == W2_BUFF_COUNT);
+    CHECK(native.info.numimages == 4 && native.menu_widgets.numimages == (native.icons.numimages == 196 ? 53 : 50));
+    CHECK(native.spell_icons.numimages == W2_BUFF_COUNT);
     for (int i = 0; i < W2_BUFF_COUNT; ++i)
         CHECK(native.spell_icons.cells[i].rect.w == 16 && native.spell_icons.cells[i].rect.h == 16);
-    CHECK(memcmp(native.info.lumps[1].indices, native.info.lumps[2].indices, 176 * 176) == 0);
-    CHECK(memcmp(native.info.lumps[0].indices, native.info.lumps[1].indices, 176 * 176) != 0);
-    CHECK(memcmp(native.info.lumps[1].indices, native.info.lumps[3].indices, 176 * 176) != 0);
+    CHECK(memcmp(native.info.images[1].indices, native.info.images[2].indices, 176 * 176) == 0);
+    CHECK(memcmp(native.info.images[0].indices, native.info.images[1].indices, 176 * 176) != 0);
+    CHECK(memcmp(native.info.images[1].indices, native.info.images[3].indices, 176 * 176) != 0);
     RTS_RUN(test_button_frames(menu));
     for (int i = 0; i < menu->numitems; ++i) {
         const menuitem_t *item = &menu->items[i];

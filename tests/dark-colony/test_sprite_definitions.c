@@ -18,8 +18,12 @@ static void check_all_fin_frames(void) {
     dc_fin_t fin;
     CHECK(DC_LoadFIN("data/DCOLONY/ANIMATE/TRSC.FIN", &fin));
     /* An unfamiliar name and a prefix unrelated to the SPR must still work. */
+    uint8_t *copy = malloc(fin.file.size);
+    CHECK(copy);
+    memcpy(copy, fin.file.bytes, fin.file.size);
+    dc_fin_label_t *labels = (void *)(copy + ((const uint8_t *)fin.labels - fin.file.bytes));
     for (int i = 0; i < SDL_SwapLE16(fin.header->label_count); ++i) {
-        dc_fin_label_t *label = (dc_fin_label_t *)&fin.labels[i];
+        dc_fin_label_t *label = &labels[i];
         if (!strncmp(label->name, "TRSCMOVE", 8)) {
             int direction = atoi(label->name + 8);
             memset(label->name, 0, sizeof(label->name));
@@ -33,16 +37,17 @@ static void check_all_fin_frames(void) {
     CHECK(symlink(M_va("%s/data/DCOLONY/SPRITES/TRSC.SPR", cwd),
                   M_va("%s/SPRITES/TRSC.SPR", directory)) == 0);
     FILE *file = fopen(M_va("%s/ANIMATE/TRSC.FIN", directory), "wb");
-    CHECK(file && fwrite(fin.file.bytes, 1, fin.file.size, file) == fin.file.size);
+    CHECK(file && fwrite(copy, 1, fin.file.size, file) == fin.file.size);
+    free(copy);
     CHECK(fclose(file) == 0);
     spritesheet_t sheet;
     CHECK(load_dark_colony_sprite(M_va("%s/ANIMATE/TRSC.FIN", directory), &sheet, NULL));
-    CHECK(sheet.spritedef.spriteframes[sheet.numlumps + 16].rotations == 8);
-    CHECK(!strcmp(sheet.spritedef.spriteframes[sheet.numlumps + 16].frame_name, "WAVE0"));
-    CHECK(sheet.spritedef.spriteframes[sheet.numlumps + 16].directions[0].layers[0].lump == 20);
+    CHECK(sheet.spritedef.spriteframes[sheet.numimages + 16].rotations == 8);
+    CHECK(!strcmp(sheet.spritedef.spriteframes[sheet.numimages + 16].frame_name, "WAVE0"));
+    CHECK(sheet.spritedef.spriteframes[sheet.numimages + 16].directions[0].layers[0].cell == 20);
     int count = SDL_SwapLE16(fin.header->frame_count);
     for (int f = 0; f < count; ++f) {
-        const spriteframe_t *frame = &sheet.spritedef.spriteframes[sheet.numlumps + f];
+        const spriteframe_t *frame = &sheet.spritedef.spriteframes[sheet.numimages + f];
         if (frame->rotations != 1) continue;
         spritedirection_t expected = {0};
         CHECK(DC_FINFrame(&fin, f, &expected));
@@ -53,7 +58,7 @@ static void check_all_fin_frames(void) {
             spritelayer_t *part = &expected.layers[p];
             const char *name = !strcasecmp(part->sprite_name, "TRSC") ? "." : M_Upper(part->sprite_name);
             CHECK(!strcmp(actual[p].sprite_name, name));
-            CHECK(actual[p].lump == part->lump && ivec2_equal(actual[p].offset, part->offset));
+            CHECK(actual[p].cell == part->cell && ivec2_equal(actual[p].offset, part->offset));
             CHECK(actual[p].flags == part->flags && actual[p].layer == part->layer);
             CHECK(actual[p].remap == part->remap && actual[p].intensity == part->intensity);
         }
@@ -61,7 +66,7 @@ static void check_all_fin_frames(void) {
         free(expected.layers);
     }
     DC_FreeFIN(&fin);
-    CHECK(sheet.spritedef.spriteframes[sheet.numlumps + 16].directions[0].layers[0].lump == 20);
+    CHECK(sheet.spritedef.spriteframes[sheet.numimages + 16].directions[0].layers[0].cell == 20);
     R_FreeSprite(&sheet);
     CHECK(unlink(M_va("%s/ANIMATE/TRSC.FIN", directory)) == 0);
     CHECK(unlink(M_va("%s/SPRITES/TRSC.SPR", directory)) == 0);
@@ -126,7 +131,7 @@ static void check_turn_and_travel_definitions(void) {
             int start = SDL_SwapLE16(base->start), end = SDL_SwapLE16(base->end);
             int rotations = moving && strcmp(stem, "ORTU") ? 8 : 16;
             for (int f = start; f <= end; ++f) {
-                const spriteframe_t *frame = &sheet.spritedef.spriteframes[sheet.numlumps + f];
+                const spriteframe_t *frame = &sheet.spritedef.spriteframes[sheet.numimages + f];
                 CHECK(frame->rotations == rotations);
                 for (int r = 0; r < rotations; ++r) {
                     int suffix = ((rotations / 2 - r + rotations) % rotations) * (16 / rotations);
@@ -148,7 +153,7 @@ static void check_turn_and_travel_definitions(void) {
                         spritelayer_t *part = &expected.layers[p];
                         const char *name = !strcasecmp(part->sprite_name, stem) ? "." : M_Upper(part->sprite_name);
                         CHECK(!strcmp(actual[p].sprite_name, name));
-                        CHECK(actual[p].lump == part->lump && ivec2_equal(actual[p].offset, part->offset));
+                        CHECK(actual[p].cell == part->cell && ivec2_equal(actual[p].offset, part->offset));
                         CHECK(actual[p].flags == part->flags && actual[p].layer == part->layer);
                         CHECK(actual[p].remap == part->remap && actual[p].intensity == part->intensity);
                     }
@@ -182,43 +187,43 @@ int main(void) {
         return 1;
     }
 
-    static const int expected_lumps[8] = { 20, 21, 22, 23, 16, 17, 18, 19 };
+    static const int expected_cells[8] = { 20, 21, 22, 23, 16, 17, 18, 19 };
     static const uint8_t expected_flips[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-    const spriteframe_t *run = &sprite.spritedef.spriteframes[sprite.numlumps + 16];
-    bool valid = run->rotations == 8 && sprite.spritedef.numframes == 472 + sprite.numlumps;
+    const spriteframe_t *run = &sprite.spritedef.spriteframes[sprite.numimages + 16];
+    bool valid = run->rotations == 8 && sprite.spritedef.numframes == 472 + sprite.numimages;
     /* A raw cell on the same sheet remains nondirectional. */
     valid &= sprite.spritedef.spriteframes[15].rotations == 1;
     for (int rotation = 0; rotation < 8; ++rotation) {
         const spritelayer_t *part = run->directions[rotation].layers;
-        if (!part || part->lump != expected_lumps[rotation] ||
+        if (!part || part->cell != expected_cells[rotation] ||
             ((part->flags & RTS_FRAME_FLIP_X) != 0) != expected_flips[rotation]) valid = false;
     }
     if (!valid) {
         fprintf(stderr, "FAIL: Trooper run state frame resolves FIN rotations:");
         for (int rotation = 0; rotation < 8; ++rotation) {
             const spritelayer_t *part = run->directions[rotation].layers;
-            fprintf(stderr, " %d/%u", part ? part->lump : -1,
+            fprintf(stderr, " %d/%u", part ? part->cell : -1,
                     part ? (unsigned)((part->flags & RTS_FRAME_FLIP_X) != 0) : 0);
         }
         fputc('\n', stderr);
     }
 
     const spritelayer_t *fire_parts =
-        sprite.spritedef.spriteframes[sprite.numlumps + 91].directions[2].layers;
+        sprite.spritedef.spriteframes[sprite.numimages + 91].directions[2].layers;
     if (!fire_parts ||
         strcmp(fire_parts[0].sprite_name, ".") != 0 ||
-        fire_parts[0].lump != 94 || fire_parts[0].offset.x != -159 ||
+        fire_parts[0].cell != 94 || fire_parts[0].offset.x != -159 ||
         fire_parts[0].offset.y != 0 || fire_parts[0].layer != 1 ||
         strcmp(fire_parts[1].sprite_name, ".") != 0 ||
-        fire_parts[1].lump != 171 || fire_parts[1].offset.x != -64 ||
+        fire_parts[1].cell != 171 || fire_parts[1].offset.x != -64 ||
         fire_parts[1].offset.y != -28 || fire_parts[1].layer != 5 ||
         (fire_parts[1].flags & RTS_FRAME_FLIP_X) == 0 ||
         strcmp(fire_parts[2].sprite_name, ".") != 0 ||
-        fire_parts[2].lump != 176 || fire_parts[2].offset.x != -43 ||
+        fire_parts[2].cell != 176 || fire_parts[2].offset.x != -43 ||
         fire_parts[2].offset.y != -24 || fire_parts[2].layer != 5 ||
         (fire_parts[2].flags & RTS_FRAME_FLIP_X) == 0 ||
         strcmp(fire_parts[3].sprite_name, "BLAZ") != 0 ||
-        fire_parts[3].lump != 0 || fire_parts[3].offset.x != -56 ||
+        fire_parts[3].cell != 0 || fire_parts[3].offset.x != -56 ||
         fire_parts[3].offset.y != 4 || fire_parts[3].layer != 3 ||
         fire_parts[4].sprite_name[0] != '\0') {
         fprintf(stderr, "FAIL: Trooper FIN frame preserves ordered multipart commands\n");
@@ -231,22 +236,22 @@ int main(void) {
         fprintf(stderr, "FAIL: load Exploiter sprite definition\n");
         valid = false;
     } else {
-        const spriteframe_t *stand = &sprite.spritedef.spriteframes[sprite.numlumps];
+        const spriteframe_t *stand = &sprite.spritedef.spriteframes[sprite.numimages];
         /* Eight STAND and eight SHUF poses turn; eight MOVE pairs travel. */
-        static const int stand_lumps[16] = { 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7 };
-        CHECK(sprite.spritedef.numframes == 232 + sprite.numlumps);
+        static const int stand_cells[16] = { 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7 };
+        CHECK(sprite.spritedef.numframes == 232 + sprite.numimages);
         CHECK(stand->rotations == 16);
         for (int r = 0; r < 16; ++r)
-            CHECK(stand->directions[r].layers[0].lump == stand_lumps[r]);
-        static const int move_lumps[2][8] = {
+            CHECK(stand->directions[r].layers[0].cell == stand_cells[r]);
+        static const int move_cells[2][8] = {
             { 8, 6, 4, 2, 0, 2, 4, 6 },
             { 13, 12, 11, 10, 9, 10, 11, 12 },
         };
         for (int f = 0; f < 2; ++f) {
-            const spriteframe_t *move = &sprite.spritedef.spriteframes[sprite.numlumps + 16 + f];
+            const spriteframe_t *move = &sprite.spritedef.spriteframes[sprite.numimages + 16 + f];
             CHECK(move->rotations == 8);
             for (int r = 0; r < 8; ++r)
-                CHECK(move->directions[r].layers[0].lump == move_lumps[f][r]);
+                CHECK(move->directions[r].layers[0].cell == move_cells[f][r]);
         }
         R_FreeSprite(&sprite);
     }
@@ -255,14 +260,14 @@ int main(void) {
         valid = false;
     } else {
         CHECK(R_AllocSpriteDirections(&mixed.spritedef.spriteframes[1], 32));
-        valid &= R_InstallSpriteLump(&mixed, 0, 0, 0, false);
-        valid &= !R_InstallSpriteLump(&mixed, 0, 1, 0, false);
+        valid &= R_InstallSpriteCell(&mixed, 0, 0, 0, false);
+        valid &= !R_InstallSpriteCell(&mixed, 0, 1, 0, false);
         for (int r = 0; r < 32; ++r)
-            valid &= R_InstallSpriteLump(&mixed, 1, r, r, false);
-        valid &= !R_InstallSpriteLump(&mixed, 1, 32, 0, false);
+            valid &= R_InstallSpriteCell(&mixed, 1, r, r, false);
+        valid &= !R_InstallSpriteCell(&mixed, 1, 32, 0, false);
         CHECK(R_InitSpriteDef(&mixed, 1, 1));
         CHECK(!mixed.spritedef.spriteframes[0].directions[0].layers);
-        CHECK(R_InstallSpriteLump(&mixed, 0, 0, 0, false));
+        CHECK(R_InstallSpriteCell(&mixed, 0, 0, 0, false));
     }
     R_FreeSprite(&mixed);
     V_FreeScreen();

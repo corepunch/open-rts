@@ -51,10 +51,10 @@ int main(void) {
     CHECK(!DC_FINLabel(&fin, "ABCDEFGHIJKLMNOPQ"));
     spritedirection_t direction = {0};
     CHECK(DC_FINFrame(&fin, 0, &direction));
-    CHECK(direction.ticks == 7 && direction.layers[1].lump == 21);
+    CHECK(direction.ticks == 7 && direction.layers[1].cell == 21);
     CHECK(direction.layers[2].sprite_name[0] == '\0');
     CHECK(DC_FINFrame(&fin, 1, &direction));
-    CHECK(direction.ticks == 11 && direction.layers[0].lump == 22);
+    CHECK(direction.ticks == 11 && direction.layers[0].cell == 22);
     CHECK(direction.layers[1].sprite_name[0] == '\0');
     CHECK(!DC_FINFrame(&fin, 2, &direction));
     CHECK(!DC_FINFrame(&fin, -1, &direction));

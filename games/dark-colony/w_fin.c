@@ -17,7 +17,7 @@ _Static_assert(offsetof(dc_spr_header_t, palette) == 8, "SPR palette layout");
 _Static_assert(offsetof(dc_spr_cell_t, displacement) == 4, "SPR displacement layout");
 _Static_assert(offsetof(dc_fin_command_t, flags) == 20, "FIN flags layout");
 
-const void *DC_TakeRecords(blob_t *cursor, size_t count, size_t record_size) {
+const void *DC_TakeRecords(lumpview_t *cursor, size_t count, size_t record_size) {
     if (!record_size || count > cursor->size / record_size) return NULL;
     const void *records = cursor->bytes;
     size_t bytes = count * record_size;
@@ -28,14 +28,14 @@ const void *DC_TakeRecords(blob_t *cursor, size_t count, size_t record_size) {
 
 void DC_FreeFIN(dc_fin_t *fin) {
     free(fin->frame_commands);
-    W_FreeFile(&fin->file);
+    /* FIN file bytes are owned by the lump cache through W_ShutdownLumps. */
     memset(fin, 0, sizeof(*fin));
 }
 
 bool DC_LoadFIN(const char *path, dc_fin_t *out) {
     memset(out, 0, sizeof(*out));
-    if (!W_ReadFile(path, &out->file)) return false;
-    blob_t cursor = out->file;
+    if (!W_GameFileView(path, "FIN", &out->file)) return false;
+    lumpview_t cursor = out->file;
     out->header = DC_TakeRecords(&cursor, 1, sizeof(*out->header));
     if (!out->header) goto fail;
     int frames = SDL_SwapLE16(out->header->frame_count);
@@ -81,7 +81,7 @@ static bool read_layer(const dc_fin_command_t *command, spritelayer_t *out) {
     if (cell < 0 || remap > UINT8_MAX || intensity > UINT8_MAX ||
         layer > UINT8_MAX || flags > UINT8_MAX) return false;
     *out = (spritelayer_t){
-        .lump = cell,
+        .cell = cell,
         .offset = { (int16_t)SDL_SwapLE16(command->offset.x),
                     (int16_t)SDL_SwapLE16(command->offset.y) },
         .remap = remap, .intensity = intensity, .layer = layer, .flags = flags,

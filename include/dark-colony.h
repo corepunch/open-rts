@@ -304,10 +304,9 @@ typedef struct {
     dc_file_displacement_t displacement;
 } dc_spr_cell_t;
 
-/* Owns only the file buffer and a relocation index for variable-length frames.
- * All record pointers borrow the file. Free with DC_FreeFIN. */
+/* Owns the variable-length frame index. Records borrow the cached FIN. */
 typedef struct {
-    blob_t file;
+    lumpview_t file;
     const dc_fin_header_t *header;
     const dc_fin_dependency_t *dependencies;
     const dc_fin_label_t *labels;
@@ -318,7 +317,7 @@ typedef struct {
 } dc_fin_t;
 
 /* Consume a checked span from a borrowed file cursor; do not free the cursor. */
-const void *DC_TakeRecords(blob_t *cursor, size_t count, size_t record_size);
+const void *DC_TakeRecords(lumpview_t *cursor, size_t count, size_t record_size);
 bool DC_LoadFIN(const char *path, dc_fin_t *out);
 void DC_FreeFIN(dc_fin_t *fin);
 const dc_fin_label_t *DC_FINLabel(const dc_fin_t *fin, const char *name);

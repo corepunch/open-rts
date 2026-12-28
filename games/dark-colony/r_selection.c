@@ -37,7 +37,7 @@ static ivec2_t standing_origin(const char *stem, const dc_fin_t *fin, const spri
                     source = R_CacheLookup(cache, M_va("SPRITES/%.8s.SPR", part->sprite));
                 }
                 int cell = (int16_t)SDL_SwapLE16(part->cell);
-                if (!source || cell < 0 || cell >= source->numlumps) {
+                if (!source || cell < 0 || cell >= source->numimages) {
                     continue;
                 }
                 int y = (int16_t)SDL_SwapLE16(part->offset.y) - source->cells[cell].rect.h;
@@ -64,7 +64,7 @@ void           DC_LoadSelectionOrigin(const char *stem, const dc_fin_t *fin, con
 }
 
 static void    draw_marker(const spritesheet_t *client, int frame, ivec2_t position)                     {
-    if (frame < 0 || frame >= client->numlumps) {
+    if (frame < 0 || frame >= client->numimages) {
         return;
     }
     irect_t cell = client->cells[frame].rect;
@@ -84,7 +84,7 @@ void           DC_DrawUnitOverlays(const unitoverlaycontext_t *ctx)             
         return;
     }
     const spritesheet_t *client = R_CacheLookup(ctx->cache->ui, ctx->game_info->selection_marker.image);
-    if (!client || !client->numlumps) {
+    if (!client || !client->numimages) {
         return;
     }
     ivec2_t anchor = {(int)lroundf(ctx->anchor.x), (int)lroundf(ctx->anchor.y)};

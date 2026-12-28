@@ -74,7 +74,7 @@ static const uint8_t *team_remap(int team) {
 }
 
 static void text(irect_t box, const char *s, uint32_t argb, const bitmapfont_t *font, int align) {
-    if (!font->sprite.lumps) {
+    if (!font->sprite.images) {
         V_DrawSmallText(box, s, argb, V_DrawSize());
         return;
     }
@@ -146,7 +146,7 @@ static void draw_products(const menu_t *menu, const menuitem_t *item, irect_t re
         uint32_t ink = enabled || building ? INK : MUTED;
         int tx = icon.x + icon.w + 6, tw = cell.x + cell.w - tx - 4;
         irect_t name = {tx, cell.y + 2, tw, 2 * body.line_h};
-        if (V_TextWidth(&body, p->label) <= tw || !body.sprite.lumps) name.h = 18;
+        if (V_TextWidth(&body, p->label) <= tw || !body.sprite.images) name.h = 18;
         text(name, p->label, ink, &body, MALIGN_LEFT);
         char line[32];
         if (building) {
@@ -496,8 +496,8 @@ menu_t *RF_InitHUD(app_t *app, const char *root) {
     }
     HU_InitProducts(&sidebar, root);
     sidebar.app = app;
-    if (!body.sprite.lumps) HU_LoadFont(root, &body);
-    if (!head.sprite.lumps) RF_LoadHeadingFont(root, &head);
+    if (!body.sprite.images) HU_LoadFont(root, &body);
+    if (!head.sprite.images) RF_LoadHeadingFont(root, &head);
     if (RF_LoadSkin(root)) {
         RF_SkinItem(&items[SB_PANEL], RF_SKIN_PANEL);
         RF_SkinItem(&items[SB_TOP], RF_SKIN_WELL);

@@ -44,7 +44,7 @@ int main(void) {
         int explosion_frames = 0, elapsed = 0;
         for (int f = start; f <= end; ++f) {
             CHECK(!unit.remove && unit.core.sprite_id == SPR_REAP);
-            CHECK(unit.core.frame == sheet.numlumps + f);
+            CHECK(unit.core.frame == sheet.numimages + f);
             CHECK(unit.core.render_flags == 0);
             const spriteframe_t *frame = &sheet.spritedef.spriteframes[unit.core.frame];
             CHECK(frame->rotations == 1);
@@ -57,7 +57,7 @@ int main(void) {
                 const spritelayer_t *part = &expected.layers[p];
                 CHECK(!strcasecmp(actual[p].sprite_name,
                       !strcasecmp(part->sprite_name, "reap") ? "." : part->sprite_name));
-                CHECK(actual[p].lump == part->lump);
+                CHECK(actual[p].cell == part->cell);
                 CHECK(ivec2_equal(actual[p].offset, part->offset));
                 CHECK(actual[p].flags == part->flags && actual[p].layer == part->layer);
                 CHECK(actual[p].remap == part->remap && actual[p].intensity == part->intensity);
@@ -76,7 +76,7 @@ int main(void) {
             }
         }
         CHECK(!unit.remove && unit.core.tics == -1);
-        CHECK(unit.core.frame == sheet.numlumps + end);
+        CHECK(unit.core.frame == sheet.numimages + end);
         CHECK(explosion_frames == (suffixes[direction] == 14 ? 18 : suffixes[direction] == 6 ? 17 : 0));
         CHECK(elapsed == (suffixes[direction] == 14 ? 674 : suffixes[direction] == 10 ? 322 :
                           suffixes[direction] == 6 ? 717 : 398));
