@@ -196,6 +196,46 @@ static int input(void) {
     return 0;
 }
 
+static int focus_submit(void) {
+    build();
+    menuitem_t *field = &items[FIELD], *button = &items[BUTTON], *list = &items[LIST];
+    field->submit = button;
+    menu.held = button;
+    menu.keyheld = button;
+    menu.over = true;
+    menu.dropdown = field;
+    M_MenuFocus(&menu, FIELD);
+    CHECK(menu.itemOn == FIELD && !menu.held && !menu.keyheld && !menu.over && !menu.dropdown);
+
+    /* A field click focuses only; Enter submits even before mouse release. */
+    mouse(SDL_MOUSEBUTTONDOWN, 1, 13);
+    CHECK(menu.itemOn == FIELD && !activated[FIELD] && !activated[BUTTON]);
+    key(SDLK_RETURN);
+    CHECK(activated[BUTTON] == 1 && !activated[FIELD]);
+    mouse(SDL_MOUSEBUTTONUP, 1, 13);
+    button->enabled = false;
+    key(SDLK_RETURN);
+    CHECK(activated[BUTTON] == 1);
+    button->enabled = true;
+    button->visible = false;
+    key(SDLK_RETURN);
+    CHECK(activated[BUTTON] == 1);
+    button->visible = true;
+
+    /* A chat field can submit to itself; lists submit on Enter while their
+     * pointer selection and double-click activation remain unchanged. */
+    field->submit = field;
+    key(SDLK_RETURN);
+    CHECK(activated[FIELD] == 1);
+    list->submit = button;
+    M_MenuFocus(&menu, LIST);
+    key(SDLK_RETURN);
+    CHECK(activated[BUTTON] == 2 && !activated[LIST]);
+    M_MenuFocus(&menu, NUMITEMS);
+    CHECK(menu.itemOn == -1 && !menu.held && !menu.keyheld && !menu.over && !menu.dropdown);
+    return 0;
+}
+
 static int lists(void) {
     build();
     menuitem_t *list = &items[LIST];
@@ -252,8 +292,9 @@ static int lists(void) {
     CHECK(list->value == 0 && list->first_row == 0);
     SDL_Event double_click = {.button = {.type = SDL_MOUSEBUTTONDOWN,
         .button = SDL_BUTTON_LEFT, .x = 1, .y = 23, .clicks = 2}};
+    list->submit = &items[BUTTON];
     M_MenuResponder(&menu, &app, &double_click);
-    CHECK(list->value == 1 && activated[LIST] == 1);
+    CHECK(list->value == 1 && activated[LIST] == 1 && !activated[BUTTON]);
     return 0;
 }
 
@@ -825,6 +866,7 @@ int main(void) {
     RTS_RUN(native_fit());
     RTS_RUN(decorative_input());
     RTS_RUN(input());
+    RTS_RUN(focus_submit());
     RTS_RUN(hud_targets());
     RTS_RUN(layout());
     RTS_RUN(lists());

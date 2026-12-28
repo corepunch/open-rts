@@ -62,6 +62,12 @@ static bool item_live(const menuitem_t *item) {
     return item && item->kind != MI_STATIC && item->visible && item->enabled;
 }
 
+void M_MenuFocus(menu_t *menu, int index) {
+    menu->held = menu->keyheld = menu->dropdown = NULL;
+    menu->over = false;
+    menu->itemOn = index >= 0 && index < menu->numitems ? index : -1;
+}
+
 static menuitem_t *focused(const menu_t *menu) {
     return menu->itemOn >= 0 && menu->itemOn < menu->numitems ? &menu->items[menu->itemOn] : NULL;
 }
@@ -411,7 +417,10 @@ static bool key_down(menu_t *menu, const SDL_Event *event) {
         if (back && menu->itemOn < 0) menu->itemOn = 0;
         focus_step(menu, back ? -1 : 1);
     } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || (key == SDLK_SPACE && !typing)) && !event->key.repeat) {
-        if (item_live(focus)) press_key(menu, focus, key);
+        if (item_live(focus)) {
+            menuitem_t *item = focus->submit ? focus->submit : focus;
+            if (item_live(item)) press_key(menu, item, key);
+        }
     } else if (key == SDLK_BACKSPACE) {
         type_text(menu, focus, NULL, true);
     }
@@ -524,6 +533,7 @@ static bool mouse(menu_t *menu, const app_t *app, const SDL_Event *event) {
     menu->held = hit;
     menu->over = true;
     if (hit->release && hit->kind == MI_BUTTON) return true;
+    if (hit->kind == MI_TEXTFIELD && hit->submit) return true;
     if (hit->kind == MI_LIST) {
         int row = hit->first_row + (menu->cursor.y - M_MenuItemRect(menu, hit).y) /
                   ((hit->row_height > 0 ? hit->row_height : 1) * menu_scale(menu));
