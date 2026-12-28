@@ -302,6 +302,9 @@ static int test_bullet_slots(void) {
     young->z.water.bullet_slot = Z_BULLET_SLOTS + 1;
     if (G_SavedObjectsValid(shots, 2)) return fail("out of range bullet slot");
     young->z.water.bullet_slot = 1;
+    young->z.water.sprite = Z_LASER_FRAME + 1;
+    if (G_SavedObjectsValid(shots, 2)) return fail("display phase cannot be a saved bullet type");
+    young->z.water.sprite = 0;
     if (G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(model), &hud) || G_Consistency() != hash)
         return fail("duplicate slot load must preserve the world");
     free(save);
@@ -427,7 +430,8 @@ static int test_specialist_bullets(void) {
         ivec2_t start = ivec2_add(Z_AITopLeft(shooter), (ivec2_t){2,2});
         if (!P_Attack(shooter)) return fail("specialist fires at infantry");
         mobj_t *bullet = nth(MT_BULLET, 0, 0);
-        if (!bullet || !!(bullet->traits & MF_RENDERABLE) != (cases[i].type != MT_UNIT_LASER) ||
+        if (!bullet || !(bullet->traits & MF_RENDERABLE) ||
+            bullet->z.water.sprite != (cases[i].type == MT_UNIT_LASER ? Z_LASER_FRAME : 0) ||
             bullet->z.water.speed != 15 || bullet->z.water.range != cases[i].range ||
             bullet->missile.damage != cases[i].damage || !ivec2_equal(bullet->z.water.start, start) || target->hp != 500)
             return fail("specialist bullet keeps native muzzle, speed, range and damage");
@@ -440,7 +444,8 @@ static int test_specialist_bullets(void) {
             !G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(model), &hud)) return fail("save specialist bullet");
         free(save);
         bullet = P_MobjById(bullet_id); target = P_MobjById(target_id); shooter = P_MobjById(shooter_id);
-        if (!bullet || !target || !shooter || !!(bullet->traits & MF_RENDERABLE) != (cases[i].type != MT_UNIT_LASER) ||
+        if (!bullet || !target || !shooter || !(bullet->traits & MF_RENDERABLE) ||
+            bullet->z.water.sprite != (cases[i].type == MT_UNIT_LASER ? Z_LASER_FRAME : 0) ||
             bullet->z.water.range != cases[i].range || bullet->missile.damage != cases[i].damage)
             return fail("restore specialist bullet range and damage");
         for (int n = 0; n < 8 && P_MobjById(bullet_id); ++n)
@@ -789,7 +794,7 @@ static int test_pyro_cadence(void) {
 static int test_pyro_flame_lifecycle(void) {
     RtsGameModel *model = load();
     if (!model) return fail("load for Pyro flame lifecycle");
-    if (G_SaveLayout() != 31 || S_WATER != S_PYRO_RECOVER + 1 ||
+    if (G_SaveLayout() != 32 || S_WATER != S_PYRO_RECOVER + 1 ||
         S_PYRO_PROJECTILE != S_BULLET + 1 || S_GROUND_FIRE + 1 != NUMSTATES)
         return fail("Pyro states preserve prior IDs and version the Z save layout");
     fixed2_t at = fixed2_cell_center((ivec2_t){20, 20});
@@ -1285,7 +1290,9 @@ static int test_apc_bullet_salvo(void) {
         if (drivers[d] == MT_UNIT_LASER) start = ivec2_sub(start, (ivec2_t){7,7});
         for (int i = 0; i < 3; ++i) {
             mobj_t *bullet = nth(MT_BULLET, 0, i);
-        if (!bullet || !ivec2_equal(bullet->z.water.start, start) || bullet->z.water.speed != 15 ||
+            if (!bullet || !ivec2_equal(bullet->z.water.start, start) || bullet->z.water.speed != 15 ||
+                !(bullet->traits & MF_RENDERABLE) ||
+                bullet->z.water.sprite != (drivers[d] == MT_UNIT_LASER ? Z_LASER_FRAME : 0) ||
                 bullet->z.water.range != ranges[d] || bullet->missile.damage != damages[d])
                 return fail("APC salvo uses driver stats and native port");
         }

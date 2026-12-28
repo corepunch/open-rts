@@ -817,6 +817,7 @@ bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
         if (!mo->thinker.function || mo->type_id != MT_BULLET) continue;
         int n = mo->z.water.bullet_slot;
         if (n < 1 || n > Z_BULLET_SLOTS || used[n - 1]) return false;
+        if (mo->z.water.sprite && mo->z.water.sprite != Z_LASER_FRAME) return false;
         used[n - 1] = true;
     }
     return true;
@@ -849,8 +850,9 @@ static void fire_bullet(mobj_t *attacker, const weapondef_t *weapon, mobj_t *tar
     bullet->target = attacker;
     bullet->team = attacker->team;
     bullet->owner = attacker->owner;
-    if (attacker->type_id != MT_UNIT_LASER && !(apc && attacker->z.driver == MT_UNIT_LASER - MT_UNITS + 1))
-        bullet->traits |= MF_RENDERABLE;
+    bullet->traits |= MF_RENDERABLE;
+    if (attacker->type_id == MT_UNIT_LASER || (apc && attacker->z.driver == MT_UNIT_LASER - MT_UNITS + 1))
+        bullet->z.water.sprite = Z_LASER_FRAME;
     bullet->missile.damage = weapon->damage;
     bullet->z.water.start = start;
     bullet->z.water.direction = (ivec2_t){(delta.x > 0) - (delta.x < 0), (delta.y > 0) - (delta.y < 0)};
