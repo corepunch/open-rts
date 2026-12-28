@@ -489,6 +489,19 @@ static int killed_foundation_and_supply(void) {
     CHECK(used_after==used_before&&provided_after==provided_before);
     P_DamageMobj(site,NULL,site->hp);
     CHECK(!scv->target&&!scv->sc.queue.active);
+    /* A real second build contributes supply only after its construction
+     * record is removed by completion. */
+    CHECK(G_PlaceProduct(scv,product,(ivec2_t){14,18}));
+    CHECK(reach_site(MT_SUPPLY_DEPOT,NULL));
+    site=site_of(MT_SUPPLY_DEPOT);
+    CHECK(site&&site->production&&site->production->placed);
+    sc_supply_counts(0,&used_after,&provided_after);
+    CHECK(used_after==used_before&&provided_after==provided_before);
+    for(int i=0;i<4000&&site->production;i++)tick();
+    CHECK(!site->production&&G_ModelHasActorType(NULL,0,MT_SUPPLY_DEPOT));
+    sc_supply_counts(0,&used_after,&provided_after);
+    CHECK(sc_units[MT_SUPPLY_DEPOT-1].supply_provided==16);
+    CHECK(used_after==used_before&&provided_after==provided_before+16);
     return 0;
 }
 
