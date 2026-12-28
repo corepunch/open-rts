@@ -80,9 +80,15 @@ int main(void) {
     P_AiInit(&ai);
     P_AiAttachGame(&ai, G_AiInterface());
     P_AiSetFeatures(&ai, AI_FEATURE_ECONOMY | AI_FEATURE_PRODUCTION | AI_FEATURE_RESEARCH);
-    run(&ai, 900);
+    /* Production is accelerated, movement still uses the world clock.
+     * Wait for the second trip from each faction's different shop exit. */
+    for (int tick = 0; tick < 45 * RTS_TICRATE; ++tick) {
+        run(&ai, 1);
+        if (count(1, MT_SURV_DRILLRIG) == 2 && count(2, MT_MUTE_DRILLRIG) == 2) break;
+    }
     CHECK(level.player_resources[0][0] == 60000 && P_AiStats(&ai, 0)->purchases == 0);
-    CHECK(count(0, MT_SURV_OUTPOST) == 0);
+    CHECK(count(0, MT_SURV_OUTPOST) == 0 && count(0, MT_SURV_MOBILE_OUTPOST) == 1);
+    CHECK(count(1, MT_SURV_MOBILE_OUTPOST) == 0 && count(2, MT_MUTE_CLANHALL_WAGON) == 0);
     /* Survivors unpack an outpost and machine shop, then field an army. */
     CHECK(count(1, MT_SURV_OUTPOST) == 1 && count(1, MT_SURV_MACHINE_SHOP) == 1);
     CHECK(count(1, MT_SURV_RIFLEMAN) >= 3 && count(1, MT_SURV_OIL_TANKER) >= 1);

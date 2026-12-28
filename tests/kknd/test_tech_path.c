@@ -1,12 +1,12 @@
 #include "engine.h"
 #define TECH_STARTERS { MT_SURV_MOBILE_OUTPOST }
 void A_KkndResearch(mobj_t *actor);
-/* A Survivor with only a mobile outpost needs a machine shop for the Bomber,
- * and for a drill rig a machine shop, then a mobile derrick to deploy. */
+/* Unpack the outpost before building the machine shop. A drill rig also
+ * requires a mobile derrick. */
 #define TECH_CASES { \
-    { 36, 1, { 42 } }, \
-    { 24, 1, { 42 } }, \
-    { 55, 2, { 42, 30 } }, \
+    { 36, 2, { 57, 42 } }, \
+    { 24, 2, { 57, 42 } }, \
+    { 55, 3, { 57, 42, 30 } }, \
 }
 /* The AI deploys a rig by buying its derrick under the rig's own goal, so it is sent to a tank. */
 #define TECH_AI_CASE 1

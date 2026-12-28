@@ -681,8 +681,8 @@ patch in (23, 6). The loader binds all 54, including that rig.
 patch to start and finish planting. The AI sends it to the nearest
 reachable free patch. The map retains the remaining oil when a rig dies.
 Only the new rig's allies can draw it after rebuilding. The existing
-save format for resource vents carries the patch and rig ID. KKnD layout
-1 rejects earlier saves. The consistency hash includes the rig binding.
+save format for resource vents carries the patch and rig ID. The
+consistency hash includes the rig binding.
 
 **Display.** MOBD 51 is a centered, nonblocking decoration. The marker
 reads its stock from the corresponding vent each frame, so exhaustion or
@@ -699,24 +699,54 @@ The reference tanker takes one unit per loading invocation up to 500
 retains its 100-capacity tanker and rate of 10 per second. The engine's
 3×3 docking footprint and AI distance policy also remain adaptations.
 
-The Mobile Outpost and Clan Hall Wagon are separate. The Extreme command
+## Mobile bases and paid construction (issue #36)
+
+**Reference behavior.** The Mobile Outpost and Clan Hall Wagon use a
+separate command from building construction. The Extreme command
 checks the target building footprint on a self-click, plants a new base
 on the same side and copies HP. The successful path sets its next mode
 to `427C30` and waits for an animation event. The two 30-tick waits in
 `427BB0` and `427BF0` do not establish this path's duration. After spawning
 the building, the script waits ten ticks before removing the vehicle.
-OpenKrush assigns subsequent building production to the deployed base.
-The current port still uses the mobile unit as producer.
+The mobile command has no credit charge. The deployed base opens its
+faction's construction group, including additional bases. See the pinned
+OpenKKND source in `REFERENCES.md`, especially `kknd.cpp` lines 1648–1678,
+22892–22927 and 33786–33815.
+
+**DOS data.** In `UNITS.CFG` the two mobile base rows have dashes for
+cost and build time. Their deployed forms each cost 1,000 and take 25
+seconds. All four have 6,000 HP. The Extreme Machine Shop and Blacksmith
+production lists enable mobile derricks but have no corresponding mobile
+base offer. The engine dropped its free shop offers 34 and 35. Other
+sources of vehicles in the original game remain unverified.
+
+**Engine behavior.** A self-targeted order, the deploy command and the
+build button all check the stationary footprint at the vehicle's position.
+Terrain, reservations and other units can prevent deployment. The vehicle
+itself vacates that space. Actions 57 and 58 consume the mobile base
+immediately, preserving its ID, selection, owner, team, position and damage.
+The engine uses the existing morph operation. The original sprite offsets,
+animation delay and replacement entity timeline remain unverified in DOS.
+Paid products 40 and 41 require an established base. The tech planner
+uses deployment to start each faction's construction chain. KKnD save
+layout 2 rejects older producer queues and the former per-rig oil model.
+
+In the two-faction fixture the Mutant Blacksmith is at (74, 9) and the
+second derrick is still moving at (71, 23) on tick 900. All four rigs
+bind to their sites by tick 988. The test allows 45 seconds of movement
+and checks all four positions, ownership and tanker income. Its production
+clock runs faster than real time.
 
 Run the map survey, save round trip, production boundary and AI cases with
 the following commands.
 
 ```sh
-make build/bin/tests/kknd/test_{oil_patches,derrick_deploy,ai,runtime_sprites}
+make build/bin/tests/kknd/test_{oil_patches,derrick_deploy,mobile_base,ai,runtime_sprites}
 export SDL_VIDEODRIVER=dummy
 build/bin/tests/kknd/test_oil_patches --survey
 build/bin/tests/kknd/test_oil_patches
 build/bin/tests/kknd/test_derrick_deploy
+build/bin/tests/kknd/test_mobile_base
 build/bin/tests/kknd/test_ai
 build/bin/tests/kknd/test_runtime_sprites
 ```

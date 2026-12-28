@@ -60,6 +60,8 @@ bool P_BuildingCellClear(uint16_t type, ivec2_t cell, const mobj_t *builder) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
         if (replace && other->type_id == replace) continue;
+        /* A vehicle unfolding into its own building vacates this footprint. */
+        if (other == builder && other->info && other->info->deploy.type == type) continue;
         if (other->remove || other->hp <= 0 ||
             (other->traits & (MF_FLY | MF_MISSILE | MF_NOBLOCKMAP))) continue;
         irect_t bounds = P_MobjCells(other);
