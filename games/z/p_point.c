@@ -11,7 +11,7 @@
  * `point_throw` with its own copy of the point (0x753d4..0x753f8). */
 
 enum { MODE_ATTACK = 1, MODE_MOVE = 2, MODE_VEHICLE = 3, MODE_APC_GROUND = 4 };
-enum { PHASE_THROWING = 1, PHASE_APPROACH = 2, TOUGH_SHOTS = 2 };
+enum { PHASE_THROWING = 1, PHASE_APPROACH = 2, PHASE_BURNING = 3, TOUGH_SHOTS = 2 };
 
 static const int throw_states[] = {
 #define Z_UNIT(t, type, ...) S_##type##_THROW,
@@ -32,8 +32,8 @@ static const int stand_states[] = {
 static bool live(const mobj_t *mo) { return mo && !mo->remove && mo->hp > 0; }
 
 /* Classes 0 and 0x10 (Grunt, Sniper, Psycho, Laser) take the grenade path
- * at 0x753bb; Tough (class 3) the launcher action 0x13 at 0x752bc. The Pyro
- * (0x752ff) still needs its separate terrain ray and launch path. */
+ * at 0x753bb. Tough uses its launcher. Pyro checks the terrain class
+ * at 0x752ff before choosing a flame or a grenade. */
 static bool grenadier(int type) {
     return type == MT_UNIT_GRUNT - MT_UNITS || type == MT_UNIT_SNIPER - MT_UNITS ||
            type == MT_UNIT_PSYCHO - MT_UNITS || type == MT_UNIT_LASER - MT_UNITS;
@@ -49,7 +49,7 @@ static bool tank(int type) {
 
 bool Z_PointCanAttack(const mobj_t *unit) {
     int type = Z_UnitType(unit);
-    return live(unit) && type >= 0 && (grenadier(type) || type == MT_UNIT_TOUGH - MT_UNITS || tank(type));
+    return live(unit) && type >= 0 && (grenadier(type) || tough(unit) || unit->type_id == MT_UNIT_PYRO || tank(type));
 }
 
 bool Z_PointVehicle(const mobj_t *unit) { int type = Z_UnitType(unit); return type >= 0 && tank(type); }
@@ -75,30 +75,73 @@ static const uint8_t robot_terrain[67] = {
     1,1,1,0,0,1,0,0,0,0,0,1,1,0,1,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0
 };
 
-/* 0x29fd8 (an intact bridge rectangle), then 0x193f0 (the terrain under the
- * point). 0x4a03b, which also accepts a point on a destructible map object,
- * is not ported. */
-bool Z_PointAttackable(ivec2_t point) {
-    const zmap_t *map = level.native_data;
-    if (!map || point.x < 0 || point.y < 0 || point.x >= Z_MAP_STRIDE * Z_TILE || point.y >= Z_MAP_STRIDE * Z_TILE)
-        return false;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        const mobj_t *bridge = (const mobj_t *)th;
-        if (th->function == P_MobjThinker && bridge->type_id == MT_BRIDGE && live(bridge) &&
-            bridge->z.bridge && irect_contains(map->bridges[bridge->z.bridge - 1].bounds, point)) return true;
+/* 0x19433: 0x117214 without grenades, 0x11729a with grenades.
+ * Class 2 requires a grenade. Class 3 still uses the flame. */
+static const uint8_t pyro_terrain[2][67] = {
+    {
+        [8]=1, [16]=1, [26]=1, [27]=1, [28]=1, [31]=1, [32]=1, [33]=1,
+        [34]=1, [37]=1, [43]=1, [44]=1, [51]=1, [59]=1,
+    },
+    {
+        [1]=2, [2]=2, [3]=2, [4]=2, [5]=2, [6]=2, [8]=1, [11]=2,
+        [12]=2, [13]=2, [14]=2, [15]=2, [16]=3, [18]=2, [26]=3, [27]=3,
+        [28]=3, [31]=3, [32]=3, [33]=3, [34]=3, [37]=1, [43]=3, [44]=3,
+        [46]=2, [51]=1, [59]=1,
     }
+};
+
+static int terrain_class(const zmap_t *map, ivec2_t point, const uint8_t *table) {
+    if (!map || point.x < 0 || point.y < 0 || point.x >= Z_MAP_STRIDE * Z_TILE ||
+        point.y >= Z_MAP_STRIDE * Z_TILE) return 0;
     unsigned terrain = map->terrain[(point.y / Z_TILE) * Z_MAP_STRIDE + point.x / Z_TILE] & 0x7f;
-    return terrain < sizeof(robot_terrain) && robot_terrain[terrain];
+    return terrain < sizeof(robot_terrain) ? table[terrain] : 0;
 }
 
-/* 0x281da, then 0x75215: the CPU does not shoot at its own BUILD records. */
-static bool own_building_at(ivec2_t point) {
+bool Z_PointAttackable(ivec2_t point) {
+    return terrain_class(level.native_data, point, robot_terrain) || live(Z_PointBridge(point));
+}
+
+static int attack_class(const mobj_t *unit, ivec2_t point) {
+    if (unit->type_id != MT_UNIT_PYRO) return Z_PointAttackable(point);
+    if (live(Z_PointBridge(point))) return 1;
+    return terrain_class(level.native_data, point, pyro_terrain[Z_SquadGrenades(unit) != 0]);
+}
+
+bool Z_PyroPointActive(const mobj_t *unit) {
+    return unit->type_id == MT_UNIT_PYRO && unit->z.point_mode == MODE_ATTACK &&
+           unit->z.point_phase == PHASE_BURNING;
+}
+
+/* 0x76fe4 tests an 8-pixel square against each 16-pixel flame effect
+ * with inclusive edges. All seven descriptors are MT_GROUND_FIRE. */
+static bool open_spot(const zmap_t *map, ivec2_t at, const uint8_t *table) {
+    if (!terrain_class(map, at, table)) return false;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        const mobj_t *b = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || !b->z.building || !live(b) || b->team != 1 || !b->info) continue;
-        ivec2_t o = Z_BuildingOrigin(b);
-        if (point.x >= o.x && point.x <= o.x + b->info->footprint.w * Z_TILE &&
-            point.y >= o.y && point.y <= o.y + b->info->footprint.h * Z_TILE) return true;
+        const mobj_t *fire = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || fire->remove || fire->type_id != MT_GROUND_FIRE) continue;
+        ivec2_t start = fixed2_cell(fixed2_scale(fixed3_xy(fire->core.position), FIXED_FROM_INT(Z_TILE)));
+        if (at.x + 8 >= start.x && at.x <= start.x + 16 &&
+            at.y + 8 >= start.y && at.y <= start.y + 16) return false;
+    }
+    return true;
+}
+
+/* 0x76c3e runs once at launch and again at the end of each cycle.
+ * The 36 pairs at 0x14a930 are a row-major grid spaced eight pixels. */
+bool Z_PyroAim(const mobj_t *unit, ivec2_t *aim) {
+    zmap_t *map = level.native_data;
+    ivec2_t point = unit->z.point;
+    *aim = point;
+    const mobj_t *bridge = Z_PointBridge(point);
+    if (live(bridge) || Z_PointBuilding(point, false)) return true;
+    if (!map || bridge || Z_PointBuilding(point, true)) return false;
+    const uint8_t *table = pyro_terrain[Z_SquadGrenades(unit) != 0];
+    if (open_spot(map, point, table)) return true;
+    int roll = Z_NextRandom(&map->combat_seed) / (65535 / 36 + 1);
+    for (int i = -1; i < 36; ++i) {
+        int n = i < 0 ? roll : i;
+        ivec2_t at = {point.x + 8 * (n % 6 - 2), point.y + 8 * (n / 6 - 2)};
+        if (open_spot(map, at, table)) { *aim = at; return true; }
     }
     return false;
 }
@@ -210,6 +253,9 @@ bool Z_PointPhaseValid(const mobj_t *unit) {
         unit->z.point.y >= Z_MAP_STRIDE * Z_TILE) return false;
     if (Z_APCGroundActive(unit))
         return Z_APCGroundCapable(unit) && !unit->z.point_phase && !unit->z.point_shots && !flag;
+    if (Z_PyroPointActive(unit)) return !flag && !unit->z.point_shots;
+    if (unit->z.point_mode != MODE_ATTACK && (unit->z.point_phase || unit->z.point_shots)) return false;
+    if (unit->z.point_shots && !tough(unit)) return false;
     return unit->z.point_mode <= MODE_VEHICLE && unit->z.point_phase <= PHASE_APPROACH &&
            unit->z.point_shots <= TOUGH_SHOTS &&
            (unit->z.point_mode == MODE_VEHICLE ? tank(type) : Z_IsRobot(type));
@@ -241,7 +287,7 @@ static mobj_t *pick_carrier(const mobj_t *leader) {
 }
 
 bool Z_PointAttackOrder(mobj_t *leader, ivec2_t point) {
-    if (!Z_PointCanAttack(leader) || !Z_PointAttackable(point)) return false;
+    if (!Z_PointCanAttack(leader) || !attack_class(leader, point)) return false;
     Z_SquadOrder(leader, true);
     P_ClearMove(leader);
     leader->waypoints = (waypoints_t){0};
@@ -304,13 +350,18 @@ static void tough_tick(mobj_t *unit) {
 
 static void attack_tick(mobj_t *unit) {
     ivec2_t point = unit->z.point;
+    if (Z_PyroPointActive(unit)) return;
     if (!tough(unit) && unit->z.point_phase == PHASE_THROWING) {
         if (!unit->z.point_throw && !throwing(unit)) finish(unit);
         return;
     }
     if (!tough(unit) || !unit->z.point_throw) {
-        if (!Z_PointAttackable(point) || (unit->team == 1 && own_building_at(point))) { finish(unit); return; }
-        if (!Z_PointInRange(unit, point)) {
+        int kind = attack_class(unit, point);
+        const mobj_t *building = Z_PointBuilding(point, false);
+        if (!kind || (unit->team == 1 && building && building->team == 1)) { finish(unit); return; }
+        bool flame = unit->type_id == MT_UNIT_PYRO && kind != 2;
+        if (!Z_PointInRange(unit, point) ||
+            (flame && !Z_PyroLineClear(level.native_data, Z_AITopLeft(unit), point, building != NULL))) {
             if (P_HasMoveOrder(unit)) return;
             if (unit->z.point_phase == PHASE_APPROACH || !P_MoveUnitTo(&level, unit, pixel_goal(point))) {
                 finish(unit); /* The path ended short of range, or none exists. */
@@ -320,6 +371,13 @@ static void attack_tick(mobj_t *unit) {
             return;
         }
         if (P_HasMoveOrder(unit)) P_ClearMove(unit);
+        if (flame) {
+            if (unit->attack.cooldown_left_ms > 0) return;
+            unit->core.angle = facing(ivec2_sub(point, Z_AITopLeft(unit)));
+            unit->z.point_phase = PHASE_BURNING;
+            P_SetMobjState(unit, S_PYRO_FLAME);
+            return;
+        }
     }
     if (tough(unit)) { tough_tick(unit); return; }
     if (unit->z.grenades) { /* 0x753bb: the leader throws first, and then the order is over. */

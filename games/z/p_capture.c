@@ -397,6 +397,10 @@ static bool throws_at(const mobj_t *robot, const mobj_t *target) {
 }
 
 void A_PyroFlame(mobj_t *unit) {
+    if (Z_PyroPointActive(unit)) {
+        P_Attack(unit);
+        return;
+    }
     mobj_t *target = P_AttackTarget(unit);
     if (throws_at(unit, target)) {
         unit->attack.target = target;
@@ -407,6 +411,8 @@ void A_PyroFlame(mobj_t *unit) {
 }
 
 void A_PyroRecover(mobj_t *unit) {
+    ivec2_t aim;
+    if (Z_PyroPointActive(unit) && !Z_PyroAim(unit, &aim)) Z_PointCancel(unit);
     unit->attack.shots = (unit->attack.shots + 1) & 3;
     if (!unit->attack.shots)
         unit->core.tics = ((16 + 1) * RTS_TICRATE + Z_NATIVE_HZ - 1) / Z_NATIVE_HZ;
@@ -935,6 +941,15 @@ static bool launch_grenade(mobj_t *attacker, mobj_t *target, ivec2_t aim) {
 }
 
 bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
+    if (weapon && Z_PyroPointActive(attacker)) {
+        ivec2_t aim;
+        if (Z_PyroAim(attacker, &aim)) {
+            int facing = angle_to_direction(attacker->core.angle, 8, ANG90, true);
+            ivec2_t origin = Z_AITopLeft(attacker);
+            Z_LaunchFlame(attacker, ivec2_add(origin, pyro_muzzle[facing]), scatter_aim(attacker, origin, aim, 2));
+        }
+        return true;
+    }
     if (weapon && Z_AutonomousAPC(attacker))
         return Z_APCGroundActive(attacker) ? Z_APCGroundFire(attacker) : Z_APCScannerPyro(attacker);
     if (throws_at(attacker, target)) {
@@ -1035,10 +1050,8 @@ bool Z_ShellAtPoint(mobj_t *attacker, ivec2_t point) {
 }
 
 /* Shells use the native candidate box at the snapshotted impact point. */
-static mobj_t *native_building_at(ivec2_t point);
-
 static void blast_building(ivec2_t point, mobj_t *source, int damage) {
-    mobj_t *building_hit = native_building_at(point);
+    mobj_t *building_hit = Z_PointBuilding(point, false);
     if (building_hit) P_DamageMobj(building_hit, source, damage);
 }
 
@@ -1319,11 +1332,11 @@ void A_ZWater(mobj_t *water) {
     water->core.frame = water->z.water.sprite ? water->z.water.sprite : 1622 + (water->missile.age & 3);
 }
 
-static mobj_t *native_building_at(ivec2_t point) {
+mobj_t *Z_PointBuilding(ivec2_t point, bool destroyed) {
     mobj_t *found = NULL;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *building = (mobj_t *)th;
-        if (th->function != P_MobjThinker || !live(building) || !building->info ||
+        if (th->function != P_MobjThinker || building->remove || (building->hp <= 0) != destroyed || !building->info ||
             building->type_id <= MT_FORT || building->type_id >= MT_UNITS || !building->z.building) continue;
         ivec2_t origin = Z_BuildingOrigin(building);
         isize2_t size = building->info->footprint;
@@ -1334,26 +1347,26 @@ static mobj_t *native_building_at(ivec2_t point) {
     return found;
 }
 
-static bool ground_fire_bridge_at(ivec2_t point) {
+const mobj_t *Z_PointBridge(ivec2_t point) {
     const zmap_t *map = level.native_data;
-    if (!map) return false;
+    if (!map) return NULL;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *bridge = (mobj_t *)th;
-        if (th->function != P_MobjThinker || !live(bridge) || bridge->type_id != MT_BRIDGE ||
-            !bridge->z.bridge || bridge->z.bridge > Z_BRIDGES || bridge->hp <= 0) continue;
+        if (th->function != P_MobjThinker || bridge->remove || bridge->type_id != MT_BRIDGE ||
+            !bridge->z.bridge || bridge->z.bridge > Z_BRIDGES) continue;
         irect_t r = map->bridges[bridge->z.bridge - 1].bounds;
         if (point.x >= r.x && point.x <= r.x + r.w &&
-            point.y >= r.y && point.y <= r.y + r.h) return true;
+            point.y >= r.y && point.y <= r.y + r.h) return bridge;
     }
-    return false;
+    return NULL;
 }
 
 static void damage_ground_fire(const mobj_t *fire) {
     ivec2_t origin = fixed2_cell(fixed2_scale(fixed3_xy(fire->core.position), FIXED_FROM_INT(Z_TILE)));
     ivec2_t max = ivec2_add(origin, (ivec2_t){24,24});
     int damage = fire->z.fire.damage;
-    mobj_t *building = native_building_at(origin);
-    bool scaled = building || ground_fire_bridge_at(origin);
+    mobj_t *building = Z_PointBuilding(origin, false);
+    bool scaled = building || live(Z_PointBridge(origin));
     if (scaled) {
         damage = damage * 24 / 100;
         if (!damage) damage = 1;

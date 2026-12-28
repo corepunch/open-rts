@@ -7085,15 +7085,15 @@ Verification: `env SDL_VIDEODRIVER=dummy TEST_JOBS=4 TEST_BUDGET=120 make test-z
   port moves by a smooth average speed and takes 30 Hz tics, so the node index at a given tic has no
   retail counterpart. Any cursor would be an invented phase.
 
-**Pyro under command 5, traced, NOT implemented.** `0x7c872` always plans a path for class 0xf
+**Earlier Pyro command 5 trace.** `0x7c872` always plans a path for class 0xf
 (`0x756a1` clc). Action 8: after the range gate (`4*root < +4`) `0x752ff` runs the line trace `0x6e45e`
 (from +8,+8 to point +8, flame terrain heights `0x11714b`, or `0x11718e` over a BUILD); blocked means keep
 moving (`0x75090`); clear and point terrain (table `0x117214`, with grenades `0x11729a`) not 2 starts
 flame action 0x41 (`0x76098`), whose frame-2 shot `0x60ed5` calls `0x76c3e` (valid spot, jitter table
 `0x14a930`), scatters with `0x64250` (divisor 2 like grenades) and calls the flame creator `0x5a099`;
-the order ends at the cycle end when `0x76c3e` reports no valid spot. Not ported because the 3-D line
-trace cell walk (`0x6e6ee..0x6e830`, variant function `0x104070`) and `0x76fe4` were not traced and
-`Z_FireFlameFrom` takes a target mobj. Task 6 still skips Pyro squads. Next trace: `0x6e6ee..0x6e830`, `0x76fe4`.
+the order ends at the cycle end when `0x76c3e` reports no valid spot.
+See [Pyro point orders in LEVEL20](#pyro-point-orders-in-level20) for the
+completed terrain walk, fire search and task 6 tests.
 
 **Map objects `0x4a03b` and the 1.25 pre-test.** The 1.25 pre-test (`0x7c906`) is now ported for vehicles
 only. `0x4a03b` (200 records at `0x1c04d0`, 40 bytes, flag `+0x12 & 0x10`, box test) is not ported: the
@@ -7287,8 +7287,131 @@ The test checks the launch position, replay hash, body reload, impact
 position, Stop and rejection of a Grunt driver on a saved point order.
 The ordinary Tough unit-target path is unchanged. For bullet drivers
 `0x1ee09` instead enters `0x1ef90`, calls `0x75cc1` and reads +0x42/+0x44
-at `0x1f010` with an eight-pixel adjustment. How these aim fields are
-initialized for a ground command remains open.
+at `0x1f010` with an eight-pixel adjustment. The controlled slot test below
+identifies the source of those fields.
 
 Reproduce with `r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 34 @ 0x1eb94' -c 'pd 15 @ 0x1ede6' -c 'pd 37 @ 0x1eeb4' -c 'pd 31 @ 0x1effd' -c q data/Z/ZED.EXE`
 and `SDL_VIDEODRIVER=dummy build/bin/tests/z/test_apc_scan`.
+
+#### Pyro point orders in LEVEL20
+
+Executable SHA-256 `3635cb6960637eecd2298a84e8d6bdc4fe571ce88c716d3235151b7964184676`.
+Use the [LEVEL20 debugger setup](#level20-debugger-comparison-of-command-5-and-apc-gates)
+through the first AI stop at 160:2AA1E4. The following measurements use that
+session's relocation of 20F000, with hexadecimal debugger arguments. Each
+case enters a loaded game routine directly. Static addresses below omit the
+relocation.
+
+**Decision and line of sight.** Task 6 at `0x9a855..0x9a897` admits a Pyro
+(+0x79 = 0x0f) without a grenade, like a Tough. `0x19433` checks squad
+grenades via `0x7a776` and chooses the 67-byte terrain table at `0x117214`
+(none) or `0x11729a` (some). At `0x752ff` class 2 branches directly to the
+grenade check at `0x753bb`. Classes 1 and 3 can start flame action 0x41
+via `0x75375`. The ray at `0x75317..0x75354` checks a live BUILD via
+`0x281da`. The flag at `0x14aa50` selects `0x11718e` for that target and
+`0x11714b` otherwise. Add eight pixels to each coordinate at both ends.
+`0x6e45e` zeros both heights. The walker at `0x6e64b..0x6e8ae` swaps
+endpoints for x1 <= x0 and steps before comparing, including the end cell.
+
+**Fire and retirement.** On frame 2 of `0x60ed5`, `0x60f4b` calls
+`0x76c3e` to find a fire position. Scatter at `0x64250` uses divisor 2
+and the accuracy bonus. `0x60f9c` calls the flame creator `0x5a099`.
+At cycle end `0x76113` repeats the search. Failure retires the order at
+`0x76128`. The search accepts an intact bridge (`0x29fd8`) or live BUILD
+(`0x281da`) before rejecting a destroyed bridge (`0x2a01c`) or BUILD
+(`0x282ab`).
+
+For open ground `0x76fe4` calls `0x76f2d` to check the corners and centre
+of an eight-pixel candidate against 16-pixel effects. `0x2837d` includes
+the edges. The table at `0x1c04d0` has 200 records of 40 bytes. The seven
+fire descriptors 71 through 77 at `0xe6063..0xe60f9` have stride 25 and
+byte +0x12 = 1, so none have bit 0x10 set. A clear candidate also needs
+nonzero terrain classification from `0x193f0`. Try the original point,
+then one draw at `0x70e0e` divided by (65535 / 36 + 1), then the entire
+36-pair table at `0x14a930`. Offsets run from -16 to +24 in steps of
+eight, x first. For nonzero offsets the routine decrements +0x71 around
+the check and restores it. No read of that field was found in the covered
+checks. The final map-object path at `0x4a03b` remains part of #100.
+
+**Controlled radar run.** BUILD record 6 at 37AF0C is a type 08 radar
+with origin 0720/0210 and HP 05DC. With the earlier breakpoints cleared,
+enter the following debugger commands one per line.
+
+```text
+SR EBP 361AA8
+SMV 361B21 0F
+SMV 361AD4 0F 07 19 02
+SMV 361AF8 80 0D 37 07 19 02
+SMV 361B02 0FB
+SMV 3F0E03 01
+BP 160:284090
+BP 160:2843B8
+BP 160:2843BB
+BP 160:284375
+SR EIP 2842FF
+RUN
+```
+
+Stops were 284375 and, after another `RUN`, 2843B8. Set breakpoints
+in segment 160 at 285108, 285127, 285128, 269099 and 285140. Re-enter
+`SR EIP 285098` and `RUN` once per action step. Step four reached 269099,
+the flame creator. Resume the call, then two further steps reached 285127,
+continuing against the intact radar. With `SMV 37AF28 00 00`,
+`SR EIP 28510B` and `RUN`, the stop changed to 285128, retirement.
+Restore HP with `SMV 37AF28 0DC 05`.
+
+**APC driver comparison.** Keep EBP at 361AA8 and clear breakpoints.
+Set `SMV 361B33 03`, `SMV 361CB0 03` and `SR EAX 361C00`. Break at
+160:22DBB5 and 160:22DBF8. `SR EIP 22DB94` then `RUN` reached 22DBB5
+even at phase 4 for Tough. Enter the port dispatcher as follows.
+
+```text
+SMV 361AB0 00 1C 36 00
+SMV 361C27 0F
+SMV 361C23 0A
+SMV 31DD2B 01
+SMV 31DC22 37 07 00 00 19 02 00 00
+BP 160:268ED1
+BP 160:22DE09
+SR EIP 22DDE6
+RUN
+```
+
+Tough reached shell creation at 268ED1. For a bullet driver, set
+`SMV 361B33 00`, `SMV 361ADD 38`, `SMV 31DA5B 01`,
+`SMV 361B8C 2F 07 19 02`, `SMV 361BD9 00` and `BP 160:269F81`.
+Enter 22DDE6 again. The first stop was 22DE09 and the next was 269F81.
+Dump `MEMDUMPBIN 168:361AEA 4 AIM1.BIN`. Change only slot 1's position
+with `SMV 361B8C 1F 07 11 02` and repeat for AIM2.BIN. The two aim
+words changed from 072F/0219 to 071F/0211. In both runs
+`MEMDUMPBIN 168:31DC22 8 GROUND.BIN` held 0737/0219.
+
+Command 12's receiver (`0x14b0b8` → `0x7c506`) has no driver gate.
+But `0x1ee09..0x1ee1c` reads the scanner slot at `0x12da5b` with a
+184-byte unit stride. `0x1ef90` calls `0x75cc1` to read +0x2c/+0x2e and
+write +0x42/+0x44 at `0x75d32/36`. `0x1f010..0x1f01b` adds (8,8)
+before bullet creation at `0x5af81`. The port accepts ground orders for
+Pyro and Tough. Bullet driver order sources and invalid scanner slots are
+unverified. The task 6 tests cover mapped leaders. Native +0x30 values
+0x1a and 0x1b pass `0x9a879/0x9a88b` and fall through to action 9 at
+`0x7c962..0x7c994`. Their mapping to playable leaders is unknown.
+
+**Local comparison.** `tests/z/test_point.c` exercises task 6 with a
+ROBOTS.DAT Pyro leader (strength 609, task 6, flags 0x18), both terrain
+tables, blocked and clear rays, occupied spots, travel and retirement.
+A save with a flame in flight reproduced all 65 simulation hashes,
+ending at BFF85D58 with combat seed 8588 and BUILD HP 2000 → 1936.
+Restoring the enabled AI features matters here. Previously load changed
+the mask from 0 to 8 and diverged on the first tick. The engine uses its
+shared 30 Hz clock. Native action-step counts and engine tics measure
+different things. `test_apc_scan` checks scanner and ground volleys,
+including phase 4, stop, reload and replay.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true \
+  -c 'pd 48 @ 0x752ff' -c 'pd 33 @ 0x60f43' -c 'pd 56 @ 0x76098' \
+  -c 'pd 87 @ 0x76c3e' -c 'pd 64 @ 0x76f2d' -c 'px 288 @ 0x14a930' \
+  -c 'px 402 @ 0x11714b' -c 'pd 40 @ 0x7c506' -c 'pd 45 @ 0x1ef90' \
+  -c 'pd 36 @ 0x75cc1' -c q data/Z/ZED.EXE
+SDL_VIDEODRIVER=dummy make test-z
+```

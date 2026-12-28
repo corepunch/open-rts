@@ -44,9 +44,12 @@ static mobj_t *robot(int type, int team, ivec2_t pixel, int squad, int slot, int
     mo->z.squad = (uint8_t)squad;
     mo->z.squad_slot = (uint8_t)slot;
     mo->z.grenades = (uint8_t)grenades;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap && !mo->z.robot; th = th->next) { /* Native valuation needs the ROBOTS.DAT record. */
-        const mobj_t *other = (const mobj_t *)th;
-        if (th->function == P_MobjThinker && other != mo && other->type_id == type && other->z.robot) mo->z.robot = other->z.robot;
+    /* A squad need not already be present in LEVEL01 for the commander
+     * to use the matching ROBOTS.DAT leader record. */
+    for (int group = 0; group < 32; ++group) {
+        if (Z_GroupType(level.native_data, group, 0) != type - MT_UNITS) continue;
+        mo->z.robot = (uint16_t)(Z_GroupRobot(level.native_data, group, 0) + 1);
+        break;
     }
     return mo;
 }
@@ -276,6 +279,108 @@ static int test_tough(void) {
     return 0;
 }
 
+static int test_pyro_line(void) {
+    static zmap_t map;
+    ivec2_t origin = {0, 0}, east = {56, 0}, south = {0, 40};
+    map.terrain[0] = 16;
+    if (!Z_PyroLineClear(&map, origin, (ivec2_t){7, 7}, false) ||
+        !Z_PyroLineClear(&map, origin, east, false) || Z_PyroLineClear(&map, origin, south, false))
+        return fail("point ray checks the stepped cells, swapping endpoints at equal x");
+    map.terrain[0] = 0;
+    map.terrain[3 * Z_MAP_STRIDE] = 16;
+    map.terrain[2] = 16;
+    if (!Z_PyroLineClear(&map, origin, south, false) || Z_PyroLineClear(&map, origin, east, false) ||
+        !Z_PyroLineClear(&map, origin, east, true))
+        return fail("BUILD height table admits the intervening building cell");
+    map.terrain[2] = 1;
+    if (Z_PyroLineClear(&map, origin, east, true)) return fail("a cliff blocks even a BUILD point ray");
+    puts("PASS: z Pyro point ray and BUILD height table");
+    return 0;
+}
+
+static int test_pyro_spots(void) {
+    RtsGameModel *model = load();
+    if (!model) return fail("Pyro terrain load");
+    zmap_t *map = level.native_data;
+    ivec2_t point = {400, 400}, aim;
+    mobj_t *pyro = robot(MT_UNIT_PYRO, 0, (ivec2_t){360, 400}, 216, UINT8_MAX, 0);
+    if (!pyro || Z_PointBuilding(point, false) || Z_PointBridge(point)) return fail("Pyro terrain fixture");
+    int cell = 25 * Z_MAP_STRIDE + 25;
+    map->terrain[cell] = 1;
+    if (Z_PointAttackOrder(pyro, point)) return fail("a grenade-only point requires grenades");
+    pyro->z.grenades = 1;
+    if (!Z_PointAttackOrder(pyro, point) || !tick(model, 1) || !pyro->z.point_throw ||
+        Z_PyroPointActive(pyro)) return fail("terrain class 2 takes the grenade path");
+    if (!tick(model, 50) || pyro->z.grenades || Z_PointActive(pyro)) return fail("Pyro finishes the grenade order");
+
+    /* 0x14a930: the first candidate is -16,-16, the last is +24,+24. */
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) map->terrain[cell + y * Z_MAP_STRIDE + x] = 0;
+    map->terrain[cell] = 59;
+    if (!Z_PointAttackOrder(pyro, point) || !Z_PyroAim(pyro, &aim) || !ivec2_equal(aim, point))
+        return fail("Pyro-only terrain accepts the original point");
+    mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(fixed2_from_cell((ivec2_t){25, 25}), 0), MT_GROUND_FIRE);
+    if (!fire) return fail("existing fire fixture");
+    map->terrain[cell - Z_MAP_STRIDE - 1] = 59;
+    uint16_t seed = map->combat_seed;
+    Z_NextRandom(&seed);
+    if (!Z_PyroAim(pyro, &aim) || !ivec2_equal(aim, (ivec2_t){384, 384}) || seed != map->combat_seed)
+        return fail("existing fire redirects to the sole valid point with one draw");
+    map->terrain[cell - Z_MAP_STRIDE - 1] = 0;
+    if (Z_PyroAim(pyro, &aim)) return fail("fire covers every valid position");
+    puts("PASS: z Pyro terrain classes, fire exclusion and fallback search");
+    rts_game_model_destroy(model);
+    return 0;
+}
+
+static int test_pyro_burst(void) {
+    RtsGameModel *model = load();
+    if (!model) return fail("Pyro burst load");
+    mobj_t *building = first_building(-1);
+    if (!building) return fail("Pyro building");
+    ivec2_t point = aim_of(building);
+    mobj_t *pyro = robot(MT_UNIT_PYRO, 0, (ivec2_t){point.x - 40, point.y}, 216, UINT8_MAX, 2);
+    if (!pyro || !Z_PointAttackOrder(pyro, point) || !tick(model, 1)) return fail("Pyro attack BUILD");
+    uint32_t id = pyro->id, target = building->id;
+    int hp = building->hp;
+    if (!Z_PyroPointActive(pyro) || pyro->attack.target || pyro->z.grenades != 2 || !count_type(MT_PYRO_PROJECTILE))
+        return fail("class 3 uses a travelling flame even with grenades");
+    mobj_t invalid = *pyro;
+    invalid.z.point_shots = 1;
+    if (Z_PointPhaseValid(&invalid)) return fail("Pyro cannot own a Tough shot counter");
+    uint32_t hash = G_Consistency();
+    app_t app = {0}; hudtext_t hud = {0}; void *save = NULL; size_t size = 0;
+    if (!G_SaveGameBlob(&save, &size, "Point flame", &app, rts_game_model_ai(model), &hud))
+        return fail("save during flame flight");
+    if (!tick(model, 65) || building->hp >= hp || pyro->z.grenades != 2 || !Z_PyroPointActive(pyro))
+        return fail("repeated fire damages the live building without spending grenades");
+    uint32_t after = G_Consistency();
+    if (!G_LoadGameBlob(save, size, &app, rts_game_model_ai(model), &hud) || G_Consistency() != hash)
+        return fail("load Pyro attack during flame flight");
+    free(save);
+    pyro = P_MobjById(id);
+    building = P_MobjById(target);
+    if (!pyro || !building || !tick(model, 65) || G_Consistency() != after)
+        return fail("saved Pyro burst replays deterministically");
+    /* A live BUILD wins even when a destroyed bridge covers the same pixel. */
+    zmap_t *map = level.native_data;
+    mobj_t *bridge = P_SpawnMobj(building->core.position, MT_BRIDGE);
+    if (!bridge) return fail("overlapping bridge");
+    bridge->z.bridge = Z_BRIDGES;
+    bridge->hp = 0;
+    map->bridges[Z_BRIDGES - 1].bounds = (irect_t){point.x, point.y, 16, 16};
+    ivec2_t aim;
+    if (Z_PointBridge(point) != bridge || !Z_PyroAim(pyro, &aim) || !ivec2_equal(aim, point))
+        return fail("live BUILD precedes destroyed bridge");
+    building->hp = 0;
+    if (Z_PyroAim(pyro, &aim)) return fail("destroyed bridge and BUILD block fallback fire");
+    P_RemoveMobj(bridge);
+    if (!tick(model, 20) || Z_PointActive(pyro)) return fail("destroyed BUILD retires the flame cycle");
+    puts("PASS: z Pyro ground attack damages a BUILD, replays and retires");
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 static int test_save_mid_order(void) {
     RtsGameModel *model = load();
     if (!model) return fail("save load");
@@ -284,6 +389,12 @@ static int test_save_mid_order(void) {
     mobj_t *leader = robot(MT_UNIT_GRUNT, 0, (ivec2_t){aim.x - 60, aim.y}, 208, UINT8_MAX, 0);
     mobj_t *a = robot(MT_UNIT_GRUNT, 0, (ivec2_t){aim.x - 80, aim.y}, 208, 1, 3);
     if (!leader || !a) return fail("save fixture");
+    mobj_t invalid = *leader;
+    invalid.z.point_phase = 1;
+    if (Z_PointPhaseValid(&invalid)) return fail("orphaned point phase");
+    invalid.z.point_phase = 0;
+    invalid.z.point_shots = 1;
+    if (Z_PointPhaseValid(&invalid)) return fail("orphaned point shots");
     uint32_t leader_id = leader->id, a_id = a->id;
     if (!Z_PointAttackOrder(leader, aim) || !tick(model, 2)) return fail("save order");
     a = P_MobjById(a_id);
@@ -326,7 +437,7 @@ static int territory_of(const mobj_t *b) {
                                                          Z_BuildingOrigin(b).y * (FIXED_ONE / Z_TILE)});
 }
 
-static int task_six(bool destroy_first) {
+static int task_six(int type, bool destroy_first) {
     RtsGameModel *model = load();
     if (!model) return fail("task 6 load");
     P_AiSetFeatures(rts_game_model_ai(model), 0);
@@ -343,7 +454,8 @@ static int task_six(bool destroy_first) {
     if (destroy_first) { first->hp = 0; first->traits &= ~MF_SELECTABLE; }
     map->territories[t].importance = 200;
     ivec2_t flag = ivec2_scale(map->territories[t].flag, Z_TILE);
-    mobj_t *lead = robot(MT_UNIT_GRUNT, 1, (ivec2_t){flag.x + 24, flag.y + 8}, 209, UINT8_MAX, 2);
+    mobj_t *lead = robot(type, 1, (ivec2_t){flag.x + 24, flag.y + 8}, 209, UINT8_MAX,
+                         type == MT_UNIT_PYRO ? 0 : 2);
     mobj_t *human = robot(MT_UNIT_GRUNT, 0, (ivec2_t){flag.x + 64, flag.y - 64}, 210, UINT8_MAX, 0);
     if (!lead || !human) return fail("task 6 fixture");
     /* Start inside the no-scatter radius so the hit tests the BUILD aim. */
@@ -373,6 +485,14 @@ static int task_six(bool destroy_first) {
      * automatic targeting cannot interrupt the coordinate attack. */
     put(human, (ivec2_t){aim.x + 400, aim.y});
     int hp = first->hp, before = count_type(MT_GRENADE);
+    if (type == MT_UNIT_PYRO) {
+        if (!tick(model, 1) || !Z_PyroPointActive(lead) || !count_type(MT_PYRO_PROJECTILE) ||
+            !tick(model, 50) || first->hp >= hp || lead->z.grenades || count_type(MT_GRENADE) != before)
+            return fail("task 6 damages a BUILD with a grenade-less Pyro squad");
+        puts("PASS: z task 6 launches a Pyro burst at the first BUILD record");
+        rts_game_model_destroy(model);
+        return 0;
+    }
     bool thrown = false;
     for (int step = 0; step < 120; ++step) {
         if (!tick(model, 1)) return fail("tick task 6 point order");
@@ -564,6 +684,8 @@ static int test_vehicle_save(void) {
 int main(void) {
     return test_range_rule() || test_attackable_point() || test_leader_throw() || test_carrier_choice() ||
            test_approach() || test_unreachable_point() || test_no_grenade_move() || test_tough() || test_save_mid_order() ||
+           test_pyro_line() || test_pyro_spots() || test_pyro_burst() ||
            test_vehicle_reach() || test_vehicle_order() || test_vehicle_save() ||
-           task_six(false) || task_six(true) || task_six_filters() || task_six_tank();
+           task_six(MT_UNIT_GRUNT, false) || task_six(MT_UNIT_GRUNT, true) ||
+           task_six(MT_UNIT_PYRO, false) || task_six_filters() || task_six_tank();
 }
