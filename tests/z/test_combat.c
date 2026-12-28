@@ -794,7 +794,7 @@ static int test_pyro_cadence(void) {
 static int test_pyro_flame_lifecycle(void) {
     RtsGameModel *model = load();
     if (!model) return fail("load for Pyro flame lifecycle");
-    if (G_SaveLayout() != 34 || S_WATER != S_PYRO_RECOVER + 1 ||
+    if (G_SaveLayout() != 35 || S_WATER != S_PYRO_RECOVER + 1 ||
         S_PYRO_PROJECTILE != S_BULLET + 1 || S_GROUND_FIRE + 1 != NUMSTATES)
         return fail("Pyro states preserve prior IDs and version the Z save layout");
     fixed2_t at = fixed2_cell_center((ivec2_t){20, 20});
@@ -819,6 +819,8 @@ static int test_pyro_flame_lifecycle(void) {
         mobj_t *fire = nth(MT_GROUND_FIRE, -1, 0);
         if (fire && !saved_impact) {
             uint32_t fire_id = fire->id;
+            int effect_slot = fire->z.object_slot;
+            if (!effect_slot) return fail("ground fire acquires an effect slot");
             uint32_t native_begin = (uint32_t)((int64_t)(leveltime - 1) * Z_NATIVE_HZ / RTS_TICRATE);
             uint32_t native_end = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
             uint32_t saved_native_step = fire->z.fire.native_step;
@@ -833,7 +835,8 @@ static int test_pyro_flame_lifecycle(void) {
             free(save);
             target = P_MobjById(target_id);
             fire = P_MobjById(fire_id);
-            if (!target || !fire || fire->z.fire.native_step != saved_native_step ||
+            if (!target || !fire || fire->z.object_slot != effect_slot ||
+                fire->z.fire.native_step != saved_native_step ||
                 fire->z.fire.frame != saved_frame)
                 return fail("save preserves ground-fire phase at impact");
             saved_impact = true;
@@ -1786,7 +1789,10 @@ static int test_shell_grenade_box(void) {
     if (!shell) return fail("find box shell");
     shell->movement.goal = fixed2_scale(fixed2_from_cell(ivec2_add(origin, (ivec2_t){8,8})), FIXED_ONE / Z_TILE);
     shell->missile.damage = 1;
-    box->z.object_hp = 2; box->z.object_slot = 1; second->z.object_slot = 2;
+    box->z.object_hp = 2;
+    box->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    second->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    if (!second->z.object_slot) return fail("allocate unique slots for grenade boxes");
     A_ZBlastImpact(shell);
     if (box->remove || box->z.object_hp != 1) return fail("box survives first damage point");
     P_ExplodeMissile(shell);
@@ -1833,8 +1839,10 @@ static int test_shell_empty_object(void) {
     jeep->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(jeep_centre), FIXED_ONE / Z_TILE), 0);
     jeep->traits &= ~(MF_MOBILE | MF_ATTACK);
     P_SetMobjState(jeep, S_JEEP);
-    jeep->z.object = MT_JEEP; jeep->z.object_slot = 1; jeep->z.object_hp = 2;
-    box->z.object_slot = 2;
+    jeep->z.object = MT_JEEP; jeep->z.object_hp = 2;
+    jeep->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    box->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    if (!box->z.object_slot) return fail("allocate unique slots for jeep and crate");
     if (!Z_Attack(gun, &gun->info->attack, target)) return fail("launch empty-object shell");
     mobj_t *shell = nth(MT_SHELL, 0, 0);
     if (!shell) return fail("find empty-object shell");
@@ -1866,7 +1874,9 @@ static int test_shell_empty_object(void) {
     truck->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(truck_centre), FIXED_ONE / Z_TILE), 0);
     truck->traits &= ~(MF_MOBILE | MF_ATTACK);
     P_SetMobjState(truck, S_TRUCK);
-    truck->z.object = MT_TRUCK; truck->z.object_slot = 1; truck->z.object_hp = 3;
+    truck->z.object = MT_TRUCK; truck->z.object_hp = 3;
+    truck->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    if (!truck->z.object_slot) return fail("allocate slot for empty truck");
     if (Z_Enterable(truck)) return fail("empty truck is not boardable");
     A_ZBlastImpact(shell);
     if (truck->z.object_hp != 2 || truck->hp != 50 || box->remove)
@@ -3035,7 +3045,10 @@ static int test_shell_wreck_preemption(void) {
         mobj_t *shell = P_SpawnMobj(fixed3_from_fixed2(at, 0), MT_SHELL);
         if (!wreck || !box || !ordinary || !shell) return fail("spawn wreck impact fixture");
         shell->z.flight_slot = 1;
-        ordinary->z.object_slot = 1; wreck->z.object_slot = 2; box->z.object_slot = 3;
+        ordinary->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+        wreck->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+        box->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+        if (!box->z.object_slot) return fail("allocate unique slots for wreck and crates");
         wreck->z.object_hp = box->z.object_hp = 2;
         shell->movement.goal = fixed2_scale(fixed2_from_cell(ivec2_add(origin, (ivec2_t){33, 8})), FIXED_ONE / Z_TILE);
         shell->missile.damage = 1; shell->team = 1; shell->attack.target = wreck;
@@ -3086,7 +3099,7 @@ static int test_ejected_hull_impact(void) {
         RtsGameModel *model = load();
         if (!model) return fail("load ejected hull impact");
         fixed2_t at = fixed2_cell_center((ivec2_t){25, 25});
-        if (i == 5) for (int slot = 1; slot <= 200; ++slot) {
+        if (i == 5) for (int slot; (slot = Z_FreeObjectSlot()) != 0;) {
             mobj_t *occupied = blast_unit(MT_GRENADES, Z_NEUTRAL, fixed2_cell_center((ivec2_t){1, 1}), 1);
             if (!occupied) return fail("fill represented effect slots");
             occupied->z.object_slot = (uint8_t)slot;

@@ -1,8 +1,8 @@
 #include "z_local.h"
 #include "info.h"
 
-/* 34: live non-bullet projectiles retain their shared flight slot. */
-uint32_t G_SaveLayout(void) { return 34; }
+/* Layout 35 requires every live ground fire to own an effect slot. */
+uint32_t G_SaveLayout(void) { return 35; }
 
 /* 0x63900..0x63917 installs the boarding robot's range on an APC. */
 fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {

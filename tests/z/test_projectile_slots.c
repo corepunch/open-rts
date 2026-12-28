@@ -152,6 +152,54 @@ static int test_save_resume(void) {
     return 0;
 }
 
+static int test_ground_fire_slots(void) {
+    RtsGameModel *m = load();
+    if (!m) return fail("load ground fire pool");
+    mobj_t *pyro = unit(MT_UNIT_PYRO), *release = NULL;
+    int first = Z_FreeObjectSlot();
+    if (!pyro || !first) return fail("initial free effect slot");
+    for (int n; (n = Z_FreeObjectSlot()) != 0;) {
+        mobj_t *object = unit(MT_DESERT_HOUSE);
+        if (!object) return fail("fill effect pool with placed objects");
+        object->z.object_slot = (uint8_t)n;
+        if (n == first) release = object;
+    }
+    if (!release || Z_FreeObjectSlot()) return fail("fill last native effect slot");
+    zmap_t *map = level.native_data;
+    ivec2_t from = {40 * Z_TILE + 8, 40 * Z_TILE + 8}, origin = {from.x - 1, from.y - 3};
+    uint16_t seed = map->combat_seed = 0x1234;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) P_RemoveMobj(release);
+        if (!launch(pyro, from, 2, 0) || !slot(1)) return fail("launch at full or recycled effect pool");
+        unsigned choice = Z_NextRandom(&seed) & 7;
+        Z_NextRandom(&seed);
+        Z_NextRandom(&seed);
+        Z_RunProjectiles();
+        mobj_t *fire = fire_at(origin);
+        if (slot(1) || map->combat_seed != seed) return fail("impact releases flight and consumes all three rolls");
+        if (!pass) {
+            if (fire) return fail("full effect table refuses ground fire");
+            continue;
+        }
+        if (!fire || fire->z.object_slot != first || Z_FreeObjectSlot() ||
+            fire->z.fire.sprite != 70 + (choice ? choice : 1)) return fail("recycle first effect slot for fire");
+        mobj_t *pair[] = {pyro, fire};
+        if (!G_SavedObjectsValid(pair, 2)) return fail("valid flame effect slot");
+        pyro->z.object_slot = fire->z.object_slot;
+        if (G_SavedObjectsValid(pair, 2)) return fail("duplicate effect slot in save");
+        pyro->z.object_slot = 0;
+        fire->z.object_slot = 0;
+        if (G_SavedObjectsValid(pair, 2)) return fail("missing ground fire slot in save");
+        fire->z.object_slot = Z_OBJECT_SLOTS + 1;
+        if (G_SavedObjectsValid(pair, 2)) return fail("out-of-range ground fire slot in save");
+        fire->z.object_slot = (uint8_t)first;
+        P_RemoveMobj(fire);
+        if (Z_FreeObjectSlot() != first) return fail("release ground fire slot");
+    }
+    rts_game_model_destroy(m);
+    return 0;
+}
+
 static int test_same_step_order(void) {
     RtsGameModel *m = load();
     if (!m) return fail("load ordering fixture");
@@ -179,7 +227,8 @@ static int test_same_step_order(void) {
 }
 
 int main(void) {
-    if (test_capacity_reuse_validation() || test_save_resume() || test_same_step_order()) return 1;
+    if (test_capacity_reuse_validation() || test_save_resume() || test_same_step_order() ||
+        test_ground_fire_slots()) return 1;
     puts("PASS: Z projectile slots allocate, validate, save, resume and order impacts");
     return 0;
 }

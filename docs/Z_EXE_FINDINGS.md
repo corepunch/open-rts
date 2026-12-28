@@ -7914,3 +7914,39 @@ and replaying 32 now reaches the skip.
 `0x191ba8` also constrain the live population. Matching a specific
 playthrough still requires the preceding RNG state, movement and return
 timing, and the order of ambient and projectile updates.
+
+## Ground fire and shared effect capacity
+
+**Confirmed in ZED.EXE.** After the lifetime lookup at `0x595e6`, the
+call to `0x70d37` at `0x59623` picks the sprite. Mask the result with 7,
+replace zero with 1 and add 70. Two further calls at `0x59637` and
+`0x5964a` advance the generator. Clearing AX at `0x59643` and `0x59655`
+discards both offsets, so the origin stays three pixels left and above
+the impact. All three draws precede allocation.
+
+The call at `0x5966e` reaches `0x5969f`, which calls the shared allocator
+`0x4a5d7` at `0x596a5`. It scans 200 records of 40 bytes at `0x1c04d0`
+for the first negative leading word. With no free record, carry is set
+and `0x596af` branches to the return at `0x59705`.
+
+**Engine check.** The [projectile fixture](../tests/z/test_projectile_slots.c)
+fills the remaining LEVEL01 slots and lands a two-pixel Pyro shot. Starting
+from seed `0x1234`, the former implementation created a slotless fire and
+stopped at `0x32ea`. The corrected impact releases the flight slot, leaves
+no fire and reaches `0xfa2f`. Releasing the first filler lets the next
+impact reuse one-based slot 72 and reach `0xf103`. Removing the fire frees
+72 again. The [combat fixture](../tests/z/test_combat.c) checks identity
+across a save. Layout 35 requires every live fire to have a slot and rejects
+duplicate or out-of-range occupied slots.
+
+The engine counts represented actors using their existing object slots.
+Native effects without actors can still change capacity. The 400/300
+display limits, separate 100-record ambient table, Fire Truck nozzle
+initialization and live retail scene comparisons remain open in #100.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 35 @ 0x595e6' \
+   -c 'pd 16 @ 0x5969f' -c 'pd 13 @ 0x4a5d7' -c q data/Z/ZED.EXE
+SDL_VIDEODRIVER=dummy build/bin/tests/z/test_projectile_slots
+SDL_VIDEODRIVER=dummy build/bin/tests/z/test_combat
+```
