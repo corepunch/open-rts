@@ -953,6 +953,57 @@ static bool script_map(uint32_t id, unsigned loc) {
     return load_owned(t, loc ? whole : NULL, loc ? 1 : 0, (const uint8_t[12]){6, 5});
 }
 
+/* Position a unit at an exact collision-box gap from a fixed Marine. */
+static bool set_gap(mobj_t *a, mobj_t *b, int pixels) {
+    int dx = sc_unit(a)->bounds.x + sc_unit(a)->bounds.w - sc_unit(b)->bounds.x + pixels;
+    b->core.position = a->core.position;
+    b->core.position.x += SC_PIXELS(dx);
+    return sc_unit_distance(a, b) == pixels;
+}
+
+static int suir_range_case(int target_type, int gap, int upgrade, int owner, bool expect_skip) {
+    CHECK(script_map(0x52697553u, 0) && P_InitSight());
+    sc_mission_t *m = level.mission;
+    m->allies[0] = m->allies[1] = 0;
+    m->neutral_relations[0] = m->neutral_relations[1] = 0;
+    m->rng = 0;
+    mobj_t *rusher = spawn_at(MT_MARINE, 1, 8, 8);
+    mobj_t *target = spawn_at(target_type, 0, 9, 8);
+    mobj_t *closer = spawn_at(MT_MARINE, 0, 10, 8);
+    CHECK(rusher && target && closer && set_gap(rusher, target, gap) && set_gap(rusher, closer, 32));
+    if (owner >= 0) level.upgrades[upgrade][owner].weapon = 1;
+    rusher->attack.target = target;
+    P_UpdateSight();
+    CHECK(P_CanTarget(target, rusher) && P_VisibleTo(target, rusher));
+    sc_ai_suicide_rush(m, 1);
+    CHECK(m->rng == (expect_skip ? 0u : 1u));
+    CHECK(rusher->attack.target == (expect_skip ? target : closer));
+    unload();
+    return 0;
+}
+
+static int suir_illusion(void) {
+    CHECK(script_map(0x52697553u, 0) && P_InitSight());
+    sc_mission_t *m = level.mission;
+    m->allies[0] = m->allies[1] = 0;
+    m->neutral_relations[0] = m->neutral_relations[1] = 0;
+    mobj_t *rusher = spawn_at(MT_MARINE, 1, 8, 8);
+    mobj_t *illusion = spawn_at(MT_MARINE, 0, 11, 8);
+    mobj_t *closer = spawn_at(MT_MARINE, 0, 10, 8);
+    CHECK(rusher && illusion && closer);
+    sc_initial_hallucination(illusion);
+    P_UpdateSight();
+    rusher->attack.target = illusion;
+    m->rng = 0;
+    sc_ai_suicide_rush(m, 1);
+    CHECK(m->rng == 0 && rusher->attack.target == illusion);
+    --illusion->hp;
+    sc_ai_suicide_rush(m, 1);
+    CHECK(m->rng == 1 && rusher->attack.target == closer);
+    unload();
+    return 0;
+}
+
 /* The single-command utility scripts the retail gate lets a Computer run:
  * Rscu 0x483e30, Ally 0x483170, Enmy 0x483100 and EnBk 0x4a7520. */
 static int ai_effects(void) {
@@ -1033,6 +1084,19 @@ static int ai_effects(void) {
     tick(1);
     CHECK(!friend_unit->attack.target && !friend_unit->movement.order_id);
     unload();
+
+    /* The current enemy's return range gates the random draw. */
+    CHECK(!suir_range_case(MT_MARINE, 128, 0, -1, true));
+    CHECK(!suir_range_case(MT_MARINE, 129, 0, -1, false));
+    CHECK(!suir_range_case(MT_MARINE, 160, SC_UPGRADE_U238, 0, true));
+    CHECK(!suir_range_case(MT_MARINE, 161, SC_UPGRADE_U238, 0, false));
+    CHECK(!suir_range_case(MT_MARINE, 129, SC_UPGRADE_U238, 1, false));
+    CHECK(!suir_range_case(MT_GHOST, 150, 0, -1, true));
+    CHECK(!suir_range_case(MT_DRAGOON, 160, SC_UPGRADE_SINGULARITY, 0, true));
+    CHECK(!suir_range_case(MT_DRAGOON, 161, SC_UPGRADE_SINGULARITY, 0, false));
+    CHECK(!suir_range_case(MT_HYDRALISK, 160, SC_UPGRADE_GROOVED_SPINES, 0, true));
+    CHECK(!suir_range_case(MT_HYDRALISK, 161, SC_UPGRADE_GROOVED_SPINES, 0, false));
+    CHECK(!suir_illusion());
 
     return 0;
 }

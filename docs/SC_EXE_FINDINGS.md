@@ -3909,7 +3909,7 @@ Traced effects:
 | Rscu | owner type := 3; both relation row and column of the player := 1 for all 12 owners; every unit of the player gets AI and target state cleared (0x4a3900, 0x47c330, 0x4a8dd0, +0x11c := 0) and order 161. Order 161 handler 0x483ec0: when a unit of a human (type 2) player is within 64 px, the unit changes owner (0x420ed0) to that player and takes its default order | traced; implemented 2026-11-16 (`sc_ai_switch_rescue`, order `SC_ORDER_RESCUE`, `sc_rescue_transfer`) |
 | Enmy / Ally | for each unit in the rectangle with owner != player: relation[player][owner] := 0 / 2 (one direction) | traced; implemented 2026-11-16 (`sc_ai_relation`) |
 | EnBk | for each unit of the player in the rectangle: if the player owns a Bunker (0x40e4a0 type 125), take the nearest same-owner Bunker by approximate distance 0x4b58eb (0x42e4d0 via 0x43ec70, callback 0x42e500, no range limit, completed or not); if 0x4326d0 allows it (bunker complete and enabled, same owner, Terran infantry with space 1, room left) issue order 92 (Enter Transport) at it; mirrors `sc_can_board` | traced; implemented 2026-11-16 (`sc_ai_enter_bunker` over `sc_board`) |
-| SuiR (byte 1) | 0x479230(player,1) clears the AI attack arrays, then 0x4a6e00 per unit of the player (alive, not a subunit, sprite not hidden, can move, and 0x41ba50 = not already inside its current target's weapon range): pick a random enemy player (0x46f200, 54) among players whose first unit is an enemy, nearest attackable enemy unit of that player (0x418390 can-attack); then 0x483070 releases the unit from AI and it gets attack-unit (0x419dc0) if it has a weapon, otherwise Move (order 6) to the target; then 0x479490(player,5) sets the attack timer | traced except weapon-range detail of 0x41ba50 (0x41c390); not implemented (needs the AI attack arrays) |
+| SuiR (byte 1) | 0x479230(player,1) clears the AI attack arrays, then 0x4a6e00 per unit of the player (alive, not a subunit, sprite not hidden, can move, and 0x41ba50 = not already inside its current target's weapon range): pick a random enemy player (0x46f200, 54) among players whose first unit is an enemy, nearest attackable enemy unit of that player (0x418390 can-attack); then 0x483070 releases the unit from AI and it gets attack-unit (0x419dc0) if it has a weapon, otherwise Move (order 6) to the target; then 0x479490(player,5) sets the attack timer | [Stationary return-fire check](#suir-return-fire-and-target-retention) and ordinary rush orders implemented. Native AI array resets and movement effects remain open. |
 | Suic (byte 0) | same wrapper, but the units are bound to AI regions as guard nodes (0x4a4f40, 0x479690, 0x4a5dd0) | AI region planner state; effect not traced |
 | MvTe | each living Dark Templar (type 74): released from AI (0x483070), bound as a guard node of the AI region containing the rectangle center (0x4a4f40) and sent there with order 157 (0x4a5030) | needs AI regions; not implemented |
 | VluA | AI region at the center: if its byte +5 < 5, 0x4a1330, then region words +0xc and +0xe raised to at least 200 | AI region data; not implemented |
@@ -3925,7 +3925,8 @@ non-planner effects are implemented; `ai_scripts()` and `save_state()` now
 use Computer-owned triggers and the mission fixture runs `EnBk` instead of
 the absent id `0x74657374`. Still open: the campaign segments (Rscu 2
 records, EnBk 6, in the zerg and protoss CHKs the table lists) and the
-trace of 0x41c390 for SuiR. The save layout is 27, not 25: no field was
+range test later covered in the [SuiR trace](#suir-return-fire-and-target-retention).
+The save layout is 27, not 25: no field was
 added for this change, but `owners[]` became runtime-mutable and is now
 hashed and validated.
 
@@ -4009,7 +4010,7 @@ skipped".
   the saved state: `G_ConsistencyExtra` hashes all 12 bytes and
   `G_LoadExtra` rejects `owners[i] > 8`. The save layout stays 27.
 
-**Unknowns.** SuiR's weapon-range predicate 0x41c390; the AI region and
+**Unknowns.** Moving SuiR targets, the AI region and
 attack-wave state behind 0x1f, 0x26, 0x2a and 0x2f; whether retail's silent
 "absent id" should ever be made visible in a shipping build; integration of
 the traced door orders with passability and closing-door overlap behavior.
@@ -4036,17 +4037,17 @@ the absent id `0x74657374`, because the gate is applied.
 
 Issue #98. `sc_ai_suicide_rush` (`p_trig.c`, called from `p_aiscript.c`
 through `run_one`, opcode 0x1f with operand byte 1) implements the traced
-0x4a6e00 path: every live mobile non-building unit of the Computer owner that
-is not loaded goes at the nearest attackable unit (squared center distance)
+0x4a6e00 path. After the [return-fire check](#suir-return-fire-and-target-retention)
+excludes units already engaged, each remaining eligible mobile unit
+goes at the nearest attackable unit (squared center distance)
 of an enemy player chosen as `random % enemy_count` (retail `0x46f200(54)`),
 trying the following enemy player while the chosen one has no attackable
 unit. An armed unit takes attack-unit (a `TC_ATTACK` ticcmd through
 `G_RunTiccmd`, which checks `P_CanTarget`); an unarmed one takes Move to the
 target position (retail order 6). Operand 0 (`Suic`) is still reported and
-skipped: it binds units to AI regions. Not reproduced: the skip for a unit
-already inside its target's weapon range (`0x41ba50`, range predicate
-`0x41c390` untraced), and the AI attack array/timer resets (`0x479230`,
-`0x479490`), which the engine has no counterpart for. Enemy players are those
+skipped because it binds units to AI regions. The engine has no equivalent
+of the AI attack array and timer resets at `0x479230` and `0x479490`.
+Enemy players are those
 with a live unit that `target_is_enemy_for_owner` accepts (retail tests the
 first unit of the player's list with `0x422f00`).
 Test: `tests/starcraft/test_triggers.c::ai_effects` (nearest of two enemy
@@ -4435,3 +4436,95 @@ blocker uses 5×5 or 5×4 placement cells. A door's 70×38 pixel collision
 box has asymmetric extents. Toggling that large cell rectangle would
 alter unrelated paths. The next comparison needs two units near the
 same door and the candidate coordinates from 0x428eb0 through 0x428676.
+
+## SuiR return fire and target retention
+
+For #98, `0x4a6e4e` pushes zero and calls `0x41ba50` with the rushing
+unit in ECX. A nonzero result at `0x4a6e57` skips the order and the
+random draw at `0x4a6ed0`. EDI holds the rusher. ESI comes from the
+rusher's current target at +0x5C. After `0x422f00` checks the enemy
+relation, a hallucination must still have full combined health. At
+`0x41bac5` HP rounds up, while the shield value rounds down.
+
+The direction of the test matters. `0x418390` checks whether the target
+can attack the rusher. On failure, a Bunker is checked separately for
+occupants at `0x4322a0`. On success, `0x41d550` checks the rusher's
+detection and sprite visibility for the target owner. The weapon comes
+from the target or its turret at +0x70, indexed by the rusher's air flag.
+After these gates, weapon 100 returns true directly at `0x41bb46`.
+
+For a direct weapon, `0x41bb59..0x41bbdd` adds 64 for status 0x20
+and 32 for a nonzero upgrade byte on type 0, 38 or 66. The upgrade
+table uses the target owner's 46-byte stride. In particular a Dragoon
+receives 32 pixels here. The ordinary attack path's bonus is 64.
+`0x41c390` resolves a turret to its parent, computes gaps between
+units.dat boxes using right and bottom plus one, and accepts equality
+with the maximum reach. The distance at `0x4b58eb` matches
+`sc_unit_distance`. For larger gap X and smaller gap Y it returns X if
+`X / 4 >= Y`. Otherwise it evaluates
+`X - X / 16 - X / 64 + 3 * Y / 8 + 3 * Y / 256` with integer division.
+
+### Controlled execution
+
+Run these commands in `r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true data/STARCRAFT/install/files/starcraft.exe`.
+The supplied records represent two stationary Marines. The rusher belongs
+to player 1 at (160,160), the current target to player 0 at (305,160).
+
+```text
+aei; aeim 0x7000000 0x10000; aer esp=0x700f000
+wv4 0x7003000 @ 0x700100c; wv4 0x7004000 @ 0x700200c; wv4 0x7002000 @ 0x700105c
+wx a000a000 @ 0x7003014; wx 3101a000 @ 0x7004014
+wx 0800090008000a00 @ 0x68fcc0; wv4 0 @ 0x690780; wx 00 @ 0x68e928; wv4 128 @ 0x691a10; wx 00 @ 0x4fdfd8
+wx 01 @ 0x700104c; wx 00 @ 0x4fe358; wx 01 @ 0x700300c
+aer esp=0x700f000; aer ebp=0x7001000; aer eip=0x4a6e4e; aesu 0x4a6e57; aer eax
+```
+
+Repeat the final line after each cumulative edit. EAX was measured on
+return to the caller, before the branch that skips reassignment.
+
+| Edit | Gap in pixels | EAX |
+|---|---:|---:|
+| Initial records | 128 | 1 |
+| `wx 3201a000 @ 0x7004014` | 129 | 0 |
+| `wx 01 @ 0x4fe006` (rusher upgrade) | 129 | 0 |
+| `wx 01 @ 0x4fdfd8` (target upgrade) | 129 | 1 |
+| `wx 5101a000 @ 0x7004014` | 160 | 1 |
+| `wx 5201a000 @ 0x7004014` | 161 | 0 |
+| `wx 00 @ 0x700300c` and `wx 3101a000 @ 0x7004014` | 128, hidden | 0 |
+| `wx 01 @ 0x700300c` and `wx 01 @ 0x4fe358` | 128, allied | 0 |
+
+For a hallucination repeat from the initial records with status
+0x40000000 at 0x70020dc, 0x2800 at 0x68c330 and byte 0 at 0x68c248.
+HP at 0x7002008 of 0x2800, 0x2701 and 0x2700 returned 1, 1 and 0.
+For the other two range upgrades use the following replacements on
+fresh records. Each input names a type byte at 0x7002064, four bounds
+words at `0x68fcc0 + 8 * type`, ground weapon byte at `0x68e928 + type`,
+range dword 128 at `0x691a10 + 4 * weapon` and the indicated upgrade
+byte set to 1. Clear the flags at `0x690780 + 4 * type`.
+
+| Type and weapon | Bounds | Upgrade byte | Target X returning 1 / 0 |
+|---|---|---|---|
+| Hydralisk 38 | 10,10,10,12 | 0x4fdfe6 | 339 / 340 |
+| Dragoon 66 | 15,15,16,16 | 0x4fdfe9 | 344 / 345 |
+
+### Engine coverage and limits
+
+Before the change a visible Marine at gap 128 lost its current target
+to a closer enemy and changed the mission RNG from 0 to 1.
+[Trigger tests](../tests/starcraft/test_triggers.c) now confirm retention
+and unchanged RNG at 128, reassignment and one draw at 129, both
+upgrade boundaries for all three types, ownership of the upgrade, a
+longer-ranged Ghost, and the health gate on a hallucination.
+`make test-starcraft` passed all 39 cases with dummy video, dummy audio
+and loopback access. `build/bin/starcraft --check` passed Terran01.
+
+The measured range cases are stationary. If the target's movement
+flags at +0x20 contain mask 0x02 and the rusher is stationary or their
+headings differ by more than 32, `0x41bc0a` adds the stopping distance
+from `0x405930` shifted right by eight. It uses movement type, speed,
+acceleration and the flingy stopping table. The engine does not model
+this term or the +0xDC status 0x20 range bonus here. For a current target
+that fails the skip, `0x4a6e6f` can seed the search with the target itself
+and follow +0x6C. The engine still searches owners in its usual order.
+Exact list history, moving engagements and the AI attack arrays remain
+open.

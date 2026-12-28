@@ -1190,18 +1190,45 @@ void sc_ai_enter_bunker(sc_mission_t *m, int player, uint32_t loc) {
     }
 }
 
-/* send_suicide with operand 1, the SuiR script (0x48aa88 -> 0x4a6e00). Every
- * live, mobile unit of the owner that is not a subunit is released from the
+/* SuiR calls 0x41ba50 with the rusher in ECX and a null override.
+ * Its current target supplies the return weapon, vision and upgrades.
+ * 0x41c390 compares the inclusive maximum with the collision-box gap. */
+static bool rush_engaged(const mobj_t *unit) {
+    const mobj_t *enemy = unit->attack.target;
+    const sc_unit_t *type = sc_unit(enemy);
+    if (!type || enemy->remove || enemy->hp <= 0 || !target_is_enemy_for_owner(unit, enemy)) return false;
+    if (enemy->sc.flags & SC_HALLUCINATION) {
+        int shields = enemy->sc.flags & SC_STARTED ? enemy->sc.shields >> 8 : type->shields;
+        if (enemy->hp + shields != type->hp + type->shields) return false;
+    }
+    if (!P_CanTarget(enemy, unit) || (unit->sc.flags & SC_INVINCIBLE))
+        return enemy->type_id == MT_BUNKER && sc_cargo_space(enemy) > 0;
+    if (!P_VisibleTo(enemy, unit)) return false;
+
+    if ((unsigned)type->subunit < SC_TYPES && (sc_units[type->subunit].flags & SC_UNIT_TURRET))
+        type = &sc_units[type->subunit];
+    const sc_weapon_t *weapon = sc_weapon(unit->traits & MF_FLY ? type->air_weapon : type->ground_weapon);
+    if (!weapon) return true; /* 0x41bb40: can attack without a direct weapon. */
+    int reach = weapon->max_range;
+    /* This classic AI test adds 32 pixels for all three upgrades,
+     * including Singularity Charge (0x41bb6a..0x41bbca). */
+    if ((enemy->type_id == MT_MARINE && sc_upgrade_level(enemy->owner, SC_UPGRADE_U238)) ||
+        (enemy->type_id == MT_HYDRALISK && sc_upgrade_level(enemy->owner, SC_UPGRADE_GROOVED_SPINES)) ||
+        (enemy->type_id == MT_DRAGOON && sc_upgrade_level(enemy->owner, SC_UPGRADE_SINGULARITY)))
+        reach += 32;
+    return sc_unit_distance(enemy, unit) <= reach;
+}
+
+/* send_suicide with operand 1, the SuiR script (0x48aa88 -> 0x4a6e00). Each
+ * unengaged mobile unit of the owner is released from the
  * AI and sent at the nearest attackable unit of a randomly chosen enemy
  * player: a random start index modulo the enemy count (0x46f200 with 54),
  * walking on to the next enemy player while the chosen one has no
  * attackable unit. A unit with a weapon takes attack-unit (0x419dc0);
  * without one it takes Move (order 6) to the target. Operand 0 (Suic) binds
- * the units to AI regions the engine does not have and is not run. Not
- * reproduced: the 0x41ba50 skip for a unit already within range of its
- * target, whose range predicate (0x41c390) was not traced, and the clearing
- * of the AI attack arrays (0x479230) and attack timer (0x479490), which
- * have no counterpart here. */
+ * the units to AI regions the engine does not have and is not run.
+ * The attack arrays (0x479230), attack timer (0x479490) and optional
+ * flingy stopping distance (0x405930) have no counterpart here. */
 void sc_ai_suicide_rush(sc_mission_t *m, int player) {
     if (!m || player < 0 || player >= 8) return;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -1210,6 +1237,7 @@ void sc_ai_suicide_rush(sc_mission_t *m, int player) {
         if (mo->owner != player || mo->remove || mo->hp <= 0 || (mo->sc.flags & SC_LOADED) ||
             mo->type_id == MT_INTERCEPTOR || mo->type_id == MT_SCARAB ||
             !(mo->traits & MF_MOBILE) || (sc_unit(mo)->flags & (SC_UNIT_BUILDING | SC_UNIT_TURRET))) continue;
+        if (rush_engaged(mo)) continue;
         mobjtype_t weapons = {0};
         sc_unit_weapons(mo->type_id, &weapons);
         bool armed = weapons.attack.damage || weapons.air_attack.damage;
