@@ -8,7 +8,7 @@ build/dc_sight_gen: $(DC_SIGHT_GEN_SOURCES)
 CC ?= cc
 AR ?= ar
 PKG_CONFIG ?= pkg-config
-CMAKE ?= cmake
+CMAKE ?= $(firstword $(wildcard reference/packages/cmake-*/CMake.app/Contents/bin/cmake) cmake)
 PLATFORM ?= sdl
 
 RF_FONT_SOURCES := $(sort $(shell find tools/rf_font -name '*.c'))
@@ -665,7 +665,6 @@ starcraft-catalog: $(BIN_DIR)/starcraft
 	$(BIN_DIR)/starcraft --map catalog
 SC_IMPORT_SOURCES := $(sort $(shell find tools/sc_import -name '*.c'))
 SC_CATALOG_SOURCES := $(sort $(shell find tools/sc_catalog -name '*.c'))
-CMAKE ?= $(firstword $(wildcard reference/packages/cmake-*/CMake.app/Contents/bin/cmake) cmake)
 build/stormlib/libstorm.a: reference/StormLib/CMakeLists.txt
 	$(CMAKE) -S reference/StormLib -B build/stormlib -DSTORM_SKIP_INSTALL=ON -DCMAKE_BUILD_TYPE=Release
 	$(CMAKE) --build build/stormlib --parallel
