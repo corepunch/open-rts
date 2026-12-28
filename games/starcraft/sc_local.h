@@ -254,7 +254,13 @@ enum {
 };
 unsigned sc_terrain_flags(fixed2_t position);
 uint32_t sc_random(void);
-enum { SC_DOODAD_OFF = 128 };
+enum { SC_DOODAD_OFF = 128, SC_AI_CALL_DEPTH = 8 };
+typedef struct {
+    uint32_t id, pc; /* Zero id is idle. PC is relative to the script. */
+    int wait_ms;
+    uint32_t stack[SC_AI_CALL_DEPTH]; /* Absolute return offsets in the script bank. */
+    int depth;
+} sc_ai_thread_t;
 typedef struct {
     blob_t file;
     sc_terrain_t *terrain; /* Native minitile heights and megatile cover. */
@@ -304,6 +310,8 @@ typedef struct {
     uint16_t portrait_unit;
     int portrait_ms;
     sc_ai_script_t ai_script[8];
+    sc_ai_thread_t ai_thread[8];
+    uint32_t ai_rng;
     uint32_t ai_fallback[SC_AI_FALLBACK_LOG];
     int ai_fallback_count;
     /* Set Doodad State: ids of the units a trigger has disabled. */
@@ -324,6 +332,7 @@ void sc_doodad_door_note(sc_mission_t *m);
 void sc_aiscript_root(const char *root);
 void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t location);
 void sc_aiscript_tick(sc_mission_t *m, int dt_ms);
+bool sc_aiscript_valid(const sc_mission_t *m, int owner);
 /* The Rscu, Enmy, Ally and EnBk effects and order 161 (p_trig.c). */
 void sc_ai_switch_rescue(sc_mission_t *m, int player);
 void sc_ai_relation(sc_mission_t *m, int player, uint32_t loc, bool ally);

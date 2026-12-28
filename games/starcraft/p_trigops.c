@@ -93,7 +93,7 @@ void sc_ai_script_fallback(sc_mission_t *m, uint32_t id) {
     for (int i = 0; i < m->ai_fallback_count; i++) if (m->ai_fallback[i] == id) return;
     if (m->ai_fallback_count < SC_AI_FALLBACK_LOG) m->ai_fallback[m->ai_fallback_count++] = id;
     m->trigger_warnings++;
-    fprintf(stderr, "starcraft: AI script '%c%c%c%c' has no native implementation; "
-            "its commands are skipped\n", (char)id, (char)(id >> 8), (char)(id >> 16),
+    fprintf(stderr, "starcraft: skipped unsupported commands in AI script '%c%c%c%c'\n",
+            (char)id, (char)(id >> 8), (char)(id >> 16),
             (char)(id >> 24));
 }

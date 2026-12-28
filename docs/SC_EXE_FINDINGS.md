@@ -4210,3 +4210,73 @@ Local comparisons use `test_placement`, `test_transport` and the disabled
 Bunker in `test_units`. Both the status-bit interpretation and passenger
 cooldown rules are cross-checked against the pinned
 [OpenBW unload path](SC_TRANSPORT_FINDINGS.md#evidence-and-scope).
+
+## Command and Bring player selection
+
+For #98 the retail dispatchers above take different inputs to the same
+counter routine. Command at `0x4aeba0` calls `0x4af2a0` to populate
+counter banks. Bring at `0x4aebf0` prepares the location at `0x4af2f0`.
+Both load ECX from condition +4 and DX from +12, then call `0x4af8d0`.
+For At Most the flag supplied on the stack is zero. The specific-unit
+path at `0x4af9dd` reads `0x686488 + 48 * unit + 4 * player`.
+The completed bank at `0x4af968` uses the same indexing at `0x688f50`.
+
+The jump table at `0x4afc4c` distinguishes Current Player (13,
+`0x4af8eb`) from All Players (17, `0x4afb8b`). The latter gets each
+player from `0x4a9c60` / `0x4a9b70`, passes the returned index in ECX
+to the recursive call at `0x4afba8`, adds the result and then includes
+slots 8 through 11 at `0x4afbbd`. Reproduce against the installed EXE.
+
+```sh
+r2 -q -e bin.relocs.apply=true -c 'pd 70 @ 0x4aeba0' -c 'pd 24 @ 0x4af2a0' \
+  -c 'pxw 56 @ 0x4afc4c' -c 'pd 105 @ 0x4af8d0' -c 'pd 33 @ 0x4afb8b' \
+  -c q data/STARCRAFT/install/files/starcraft.exe
+```
+
+**Observed in the engine.** The old specific-unit At Most rule counted
+the trigger owner's units repeatedly. On the first tick of Terran04,
+trigger 22 for player 0 started a 1,000 ms defeat wait even though
+player 2 (Rescue Passive) held a living Raynor, unit 20 with 200 HP.
+Protoss06 trigger 7 for player 7 did the same with unit 79 at 80 HP,
+also owned by player 2. Both reported defeat by tick 240. Using the
+selected owners, both remained active through that checkpoint.
+`tests/starcraft/test_mission.c` exercises both installed CHKs, removes
+the protected hero and checks both waits, the Terran-only pause and
+defeat. It also exercises Zerg05 trigger 1 for player 3. After the
+7,719 ms transmission, speech resumes and switch 1 is set at tick 235.
+These are controlled trigger runs. Live retail outcome and event order
+comparisons remain open.
+
+## Campaign AI script checkpoints
+
+The former per-process interpreter array survived mission changes with
+the same asset root. Only the last requested script ID, location and
+run count were part of the mission. Layout 31 now saves the PC, wait,
+absolute return offsets and depth for the active script of each owner.
+The mission owns the branch random stream. It and AI enablement enter
+the consistency hash. Restore checks script identity, wait range,
+instruction boundaries and return sites before applying the mission.
+Old layouts are rejected.
+
+The installed `native/scripts/aiscript.bin` contains 23 occurrences of
+`set_attacks` (0x4f, one operand byte) and no `wait_train` (0x4e,
+three operand bytes) in a linear scan using the inventory widths.
+Both widths were zero in the interpreter. `test_triggers` uses stop
+bytes as operands to catch accidental execution, a random jump,
+a call and a two-tick wait. At the checkpoint the relative PC is 18,
+the return address is 7, the remaining wait is 84 ms and the random
+state is 1013904223. The test replays the return, tries malformed
+cursors and restores a running thread before starting a fresh mission.
+
+On Terran03, owner 4 starts `Ter3` at location 6. The installed script
+begins at offset 6698 and spans 320 bytes. The mission test saves at
+tick 2 (PC 4, wait 42 ms) and reaches the same consistency value at
+tick 60 after restore (PC 82, wait 29784 ms). Skipped orders now report
+once per script ID. The interpreter still supports only one active
+thread per owner and the shared planner supplies production and waves.
+The engine wait conversion and random stream need retail comparisons.
+
+```sh
+SDL_VIDEODRIVER=dummy make test-starcraft
+build/bin/tests/starcraft/test_aiscript_inventory --table
+```
