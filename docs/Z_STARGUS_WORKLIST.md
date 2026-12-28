@@ -181,7 +181,8 @@ earlier entries.
   preserve active scripts and random state through save/load.
   [Concurrent AI scripts](SC_EXE_FINDINGS.md#concurrent-campaign-ai-scripts)
   capture their initial rectangles and run newest first at 24 Hz.
-  StarCraft saves now require layout 34.
+  [Random jumps](SC_EXE_FINDINGS.md#campaign-ai-random-jumps) use the
+  shared mission draw and take equality. StarCraft saves require layout 35.
   [THG2 loading](SC_EXE_FINDINGS.md#thg2-ownership-and-trap-initialization)
   assigns neutral door ownership and disables authored traps.
   [Door orders](SC_EXE_FINDINGS.md#door-signals-and-collision-in-the-installation-missions)

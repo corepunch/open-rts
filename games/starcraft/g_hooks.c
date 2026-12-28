@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 34 saves the ordered AI threads, captured areas and frame clock. */
-uint32_t G_SaveLayout(void) { return 34; }
+/* Layout 35 drops the separate AI seed. Script jumps use the mission RNG. */
+uint32_t G_SaveLayout(void) { return 35; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 
@@ -47,7 +47,6 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
         /* Rscu rewrites an owner's CHK type at run time, so the types are
          * part of the saved state rather than level data alone. */
         for (int i = 0; i < 12; ++i) hash = G_HashValue(hash, m->owners[i]);
-        hash = G_HashValue(hash, m->ai_rng);
         for (int i = 0; i < m->trig_count * 8; ++i) hash = G_HashValue(hash, m->rt[i].pauser);
         for (int i = 0; i < 8; ++i) {
             hash = G_HashValue(hash, (uint32_t)lb->value[i]);

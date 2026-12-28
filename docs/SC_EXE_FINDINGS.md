@@ -4238,8 +4238,8 @@ three operand bytes) in a linear scan using the inventory widths.
 Both widths were zero in the interpreter. `test_triggers` uses stop
 bytes as operands to catch accidental execution, a random jump,
 a call and a two-tick wait. At the checkpoint the relative PC is 18,
-the return address is 7, the remaining wait is two frames and the random
-state is 1013904223. The test replays the return, tries malformed
+the return address is 7, the remaining wait is two frames and the mission
+random state is 22695478. The test replays the return, tries malformed
 cursors and restores a running thread before starting a fresh mission.
 
 On Terran03, owner 4 starts `Ter3` at location 6. The installed script
@@ -4248,8 +4248,9 @@ tick 2 (PC 4, one frame left) and reaches the same consistency value
 at tick 60 after restore (PC 82, 707 frames left). The original
 millisecond approximation and one-thread limit have been replaced
 by the [ordered script list](#concurrent-campaign-ai-scripts). The
-planner still supplies production and waves. The random stream needs
-retail comparison.
+planner still supplies production and waves. The [branch test](#campaign-ai-random-jumps)
+checks the random operation in isolation. Draw order over a complete
+mission still needs retail comparison.
 
 ```sh
 SDL_VIDEODRIVER=dummy make test-starcraft
@@ -4596,3 +4597,39 @@ r2 -q -e bin.cache=true -e bin.relocs.apply=true \
   -c 'pd 24 @ 0x4418aa' -c 'pd 8 @ 0x4419d0' -c 'pd 4 @ 0x482fb0' \
   -c q data/STARCRAFT/install/files/starcraft.exe
 ```
+
+## Campaign AI random jumps
+
+**Confirmed from starcraft.exe.** The dispatch table at `0x48af5c`
+selects `0x48a39c` for opcode `0x30`. After reading the threshold and
+destination, `0x48a3c4` calls `0x46f200` with source 52. With the
+simulation gate at `0x634654` enabled, that function increments the
+source and total draw counters, advances the common state at `0x634648`
+by `state * 22695477 + 1` modulo 2³² and returns bits 16–30. The
+comparison at `0x48a3d8` falls through only for a low byte greater
+than the threshold. Equality takes the jump.
+
+**Controlled check.** In ESIL, enable the gate, set the state to 1 and
+ECX to 52, then step from `0x46f200` to its return. With 90 at
+`[esp+0x2c]`, step five instructions from `0x48a3c9` after each draw.
+
+| Draw | State | Result | Low byte | Next instruction |
+| --- | ---: | ---: | ---: | --- |
+| First | 22695478 | 346 | 90 | `0x48a3e0` masks the destination before the write at `0x48a3e6` |
+| Second | 2156045615 | 130 | 130 | `0x48a0bc` reads the next opcode |
+
+The [trigger test](../tests/starcraft/test_triggers.c) saves after the
+first branch, replays the second and checks that the next simulation
+draw gives 10982. Layout 35 drops the separate AI seed. Earlier saves
+are rejected. This matches the individual draw and comparison. Full
+mission draw order depends on other consumers, including unimplemented
+AI commands.
+
+**Other branch limits.** The race branch at `0x48a4bc` passes the
+pointer at thread +0x2c to `0x47d800`. That routine looks up an actor
+and uses the owner's race, returning 1 on lookup failure. The ground
+branch at `0x48a381` calls `0x47dc70`, which filters actors and calls
+`0x4852b0` with coordinates from the thread. The engine's owner race
+and unconditional ground assumption still require work. Trace the
+selection and reachability checks in a mission with separated land
+masses before treating either branch as verified.

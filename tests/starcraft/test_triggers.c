@@ -419,7 +419,8 @@ static int ai_thread_state_case(const char *root) {
     sc_aiscript_frame(m);
     sc_ai_thread_t *thread = &m->ai_thread[0];
     CHECK(thread->id == AIS_TEST_ID && thread->pc == 18 && thread->wait_frames == 2);
-    CHECK(thread->depth == 1 && thread->stack[0] == 7 && m->ai_rng == 1013904223u);
+    /* Seed 1 gives 346. Its low byte exactly matches the threshold. */
+    CHECK(thread->depth == 1 && thread->stack[0] == 7 && m->rng == 22695478u);
     CHECK(m->ai_fallback_count == 1 && m->ai_fallback[0] == AIS_TEST_ID);
 
     uint32_t hash = G_ConsistencyExtra(0);
@@ -429,7 +430,7 @@ static int ai_thread_state_case(const char *root) {
     thread->wait_frames++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
     thread->depth = 0; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
     thread->stack[0]++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
-    m->ai_rng ^= 1; CHECK(G_ConsistencyExtra(0) != hash); m->ai_rng ^= 1;
+    m->rng ^= 1; CHECK(G_ConsistencyExtra(0) != hash); m->rng ^= 1;
     m->ai_on[1] = false; CHECK(G_ConsistencyExtra(0) != hash); m->ai_on[1] = true;
 
     size_t size = G_SaveExtraSize();
@@ -439,7 +440,7 @@ static int ai_thread_state_case(const char *root) {
     uint32_t end_hash = 0;
     for (int pass = 0; pass < 2; ++pass) {
         if (pass) {
-            m->ai_rng = 0;
+            m->rng = 0;
             m->ai_on[1] = false;
             CHECK(G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == hash);
         }
@@ -448,6 +449,12 @@ static int ai_thread_state_case(const char *root) {
         sc_aiscript_frame(m);
         sc_aiscript_frame(m);
         CHECK(!m->ai_thread_count && !thread->id && !thread->depth && !thread->wait_frames && m->ai_fallback_count == 1);
+        /* The next draw is 130, so the same script falls through to stop.
+         * A subsequent simulation consumer must see the third draw. */
+        sc_ai_script_start(m, 1, AIS_TEST_ID, 0);
+        sc_aiscript_frame(m);
+        CHECK(!m->ai_thread_count && m->rng == 2156045615u);
+        CHECK(sc_random() == 10982);
         if (!pass) end_hash = G_ConsistencyExtra(0);
         else CHECK(G_ConsistencyExtra(0) == end_hash);
     }
@@ -481,7 +488,7 @@ static int ai_thread_state_case(const char *root) {
     sc_aiscript_root(root);
     m = level.mission;
     sc_aiscript_frame(m);
-    CHECK(!m->ai_rng && !m->ai_thread[0].id && !m->ai_on[1]);
+    CHECK(m->rng == 1 && !m->ai_thread[0].id && !m->ai_on[1]);
     return 0;
 }
 
@@ -497,7 +504,7 @@ static int ai_thread_state(void) {
     /* Call the random branch. The branch skips a stop. The operands of
      * wait_train and set_attacks are also stops if decoded at bad widths. */
     uint8_t bytes[AIS_TABLE + 20] = {
-        AIS_TABLE, 0, 0, 0, 0x40, 8, 0, 0x24, 0x30, 255, 13, 0, 0x24,
+        AIS_TABLE, 0, 0, 0, 0x40, 8, 0, 0x24, 0x30, 90, 13, 0, 0x24,
         0x4e, 0x24, 0x24, 0x24, 0x4f, 0x24, 0x02, 2, 0, 0x41
     };
     put_u32(bytes + AIS_TABLE, AIS_TEST_ID);
@@ -1073,7 +1080,7 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 34);
+    CHECK(G_SaveLayout() == 35);
     unload();
     return 0;
 }

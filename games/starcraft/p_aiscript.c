@@ -18,12 +18,6 @@
  * Production and attack waves still belong to the shared planner. Report
  * skipped instructions even when other parts of a script can run. */
 
-/* random_jump has a separate stream. Its next draw affects the mission. */
-static uint8_t ais_rand(sc_mission_t *m) {
-    m->ai_rng = m->ai_rng * 1664525u + 1013904223u;
-    return (uint8_t)(m->ai_rng >> 24);
-}
-
 /* Operand byte count per opcode (indices 0x00-0x4f).
  * 255 marks the debug opcode whose operands are a u16 followed by a
  * NUL-terminated string. */
@@ -234,7 +228,8 @@ static void run_thread(sc_mission_t *m, sc_ai_thread_t *s) {
             *s = (sc_ai_thread_t){0};
             return;
         case 0x30: /* random_jump */
-            if (ais_rand(m) >= arg[0]) continue;
+            /* 0x48a3c4 uses the shared simulation draw, inclusive at equality. */
+            if ((sc_random() & 0xff) > arg[0]) continue;
             dest = read_u16_le(arg + 1);
             break;
         case 0x39: { /* race_jump */
