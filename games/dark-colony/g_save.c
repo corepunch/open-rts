@@ -2,13 +2,12 @@
 #include "dc_local.h"
 #include "i_platform.h"
 #include "info.h"
-#include <stddef.h>
 
 /* Doom p_saveg.c: archive thinkers, reconstruct their functions and info from
  * tables, then link individually allocated mobjs. IDs preserve RTS references.
  * These versioned engine saves are deliberately distinct from retail saves. */
 
-enum { SAVE_VERSION = 13 };
+enum { SAVE_VERSION = 14 };
 
 typedef struct {
     char          magic[8];
@@ -29,9 +28,6 @@ typedef struct {
     AiContext     ai;
     hudtext_t     hud;
 } save_t;
-
-// version 12 fills two padding bytes in the original ORTSDC1 header.
-_Static_assert(offsetof(save_t, peace) == offsetof(save_t, random) + 4, "legacy save header layout");
 
 typedef struct {
     mobj_t object;
@@ -88,66 +84,15 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     return unit->native_type_id == DC_TYPE_HYYK || unit->special.guard_order <= DC_GUARD_ARRIVING;
 }
 
-// the expansion images immediately followed the base set in each archive
-static int  sprite_boundary(uint32_t version)                                       {
-    return version == 1 ? SPR_ARTF : version < 7 ? SPR_SAWS : version < 8 ? NUM_DC_V7_SPRITES : version < 11 ? NUM_DC_V10_SPRITES : NUM_DC_V12_SPRITES;
-}
-
-static bool save_signature(const char *path, uint32_t version, uint32_t *signature) {
+static bool save_signature(const char *path, uint32_t *signature) {
     blob_t file;
     if (!W_ReadFile(path, &file)) return false;
     uint32_t hash = checksum(file.bytes, file.size);
     W_FreeFile(&file);
-    const int count = version >= 10 ? NUM_DC_STATES : version >= 9 ? NUM_DC_V9_STATES : version >= 8 ? NUM_DC_V8_STATES : version >= 7 ? NUM_DC_V7_STATES : version >= 3 ? NUM_DC_V6_STATES : version == 2 ? NUM_DC_V2_STATES : DC_CouncilMap(path) ? NUM_COUNCIL_STATES : NUMSTATES;
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; i < NUM_DC_STATES; ++i) {
         const state_t *state = &states[i];
-        state_t legacy;
-        if (version < 9 && (i == S_SLUG_WORK1 || i == S_BEAC_STAND1 || i == S_BEEK_IDLE)) {
-            // reproduce the earlier frame ranges and delays when verifying an archive
-            static const int16_t beacon_tics[] = {2, 4};
-            legacy = *state;
-            if (i == S_SLUG_WORK1) {
-                legacy           = states[S_SLUG_RETRACT1];
-                legacy.nextstate = S_SLUG_WORK1;
-            } else if (i == S_BEAC_STAND1) {
-                legacy.frame      = 2;
-                legacy.tics       = 0;
-                legacy.frame_tics = beacon_tics;
-            } else {
-                legacy.frame = 66;
-            }
-            state = &legacy;
-        }
-        if (version < 7 && i >= S_LENS_IDLE && i <= S_PORT_MOVE) {
-            legacy            = *state;
-            legacy.count      = 1;
-            legacy.tics       = -1;
-            legacy.action     = NULL;
-            legacy.frame_tics = NULL;
-            state             = &legacy;
-        }
-        if (version < 11 && i == S_ALIEN_RSCHIVE_STND) {
-            // the old single picture was RSCHHIVDIE0 in ALBU
-            legacy        = *state;
-            legacy.sprite = SPR_ALBU;
-            legacy.frame  = 40;
-            legacy.count  = 1;
-            legacy.tics   = -1;
-            state         = &legacy;
-        }
         int fields[] = {i, state->sprite, state->frame, state->count, state->tics,
                         state->nextstate, state->group};
-        if (version < 10) {
-            // old city rows selected the next module's art on ALBU.
-            if (i == S_ALIEN_MINDHIVE_STND || i == S_ALIEN_MINDHIVE3_STND) {
-                fields[2] = 33;
-            } else if (i == S_ALIEN_MINDHIVE2_STND) {
-                fields[2] = 35;
-            }
-        }
-        if (version < 13 && fields[1] >= SPR_VATO) {
-            fields[1] -= NUMSPRITES - sprite_boundary(version);
-        }
         hash = (hash ^ checksum(fields, sizeof(fields))) * UINT32_C(16777619);
         for (int j = 0; j < P_StateFrames(state); ++j)
             hash = (hash ^ (uint32_t)P_StateTics(state, j)) * UINT32_C(16777619);
@@ -160,7 +105,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     if (!W_ReadFile(path, file)) return false;
     if (file->size < sizeof(*save)) goto fail;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSDC1", 8) || (save->version < 1 || save->version > SAVE_VERSION) || (save->version >= 12 && save->slot_end > MAX_OBJECTS) ||
+    if (memcmp(save->magic, "ORTSDC1", 8) || save->version != SAVE_VERSION || save->slot_end > MAX_OBJECTS ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -174,20 +119,18 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     size_t expected = cells * (sizeof(uint32_t) + 1) +
         (size_t)save->vents * sizeof(resourcevent_t) +
         (size_t)save->objects * sizeof(savedmobj_t) + save->mission_size;
-    if (save->version >= 6) {
-        expected += sizeof(dc_history_t);
-        if (expected != save->body_size) {
+    expected += sizeof(dc_history_t);
+    if (expected != save->body_size) {
+        goto fail;
+    }
+    dc_history_t history;
+    memcpy(&history, file->bytes + file->size - sizeof(history), sizeof(history));
+    if (history.count > DC_HISTORY_SIZE || history.cursor > history.count) {
+        goto fail;
+    }
+    for (int i = 0; i < history.count; ++i) {
+        if (history.items[i].color > 7) {
             goto fail;
-        }
-        dc_history_t history;
-        memcpy(&history, file->bytes + file->size - sizeof(history), sizeof(history));
-        if (history.count > DC_HISTORY_SIZE || history.cursor > history.count) {
-            goto fail;
-        }
-        for (int i = 0; i < history.count; ++i) {
-            if (history.items[i].color > 7) {
-                goto fail;
-            }
         }
     }
     if ((unsigned)save->hud.count > RTS_MAX_HUD_MESSAGES) {
@@ -198,8 +141,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
     memcpy(&checked, save, sizeof(checked));
     checked.checksum = 0;
     /* The checksum covers header fields as well as object and mission data. */
-    if (expected != save->body_size ||
-        (checksum(&checked, sizeof(checked)) ^
+    if ((checksum(&checked, sizeof(checked)) ^
          checksum(file->bytes + sizeof(*save), save->body_size)) != stored) goto fail;
     const bool council = DC_CouncilMap(save->info.map);
     const uint8_t *records = file->bytes + sizeof(*save) + cells * 5 +
@@ -208,13 +150,6 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         savedmobj_t record;
         memcpy(&record, records + (size_t)i * sizeof(record), sizeof(record));
         const mobj_t *object = &record.object;
-        if (save->version < 8 && object->type_id != MT_DROPSHIP) {
-            // v7 had two alignment bytes in place of the simulation slot
-            record.object.special.slot = 0;
-            if (object->type_id == MT_VENT) {
-                record.object.special.dock_ticks = 0;
-            }
-        }
         if (record.production && (unsigned)record.queue.queue_count > RTS_MAX_PRODUCTION_QUEUE) {
             goto fail;
         }
@@ -233,7 +168,7 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         }
     }
     uint32_t signature;
-    if (!save_signature(save->info.map, save->version, &signature) || signature != save->signature ||
+    if (!save_signature(save->info.map, &signature) || signature != save->signature ||
         !DC_ValidateMissionArchive(records + (size_t)save->objects * sizeof(savedmobj_t),
                                   save->mission_size)) goto fail;
     return true;
@@ -263,7 +198,7 @@ bool DC_SaveGame(const char *path, const char *name, const app_t *app,
     save.ai.game = NULL;
     snprintf(save.info.name, sizeof(save.info.name), "%s", name);
     snprintf(save.info.map, sizeof(save.info.map), "%s", level.map_path);
-    if (!save_signature(level.map_path, save.version, &save.signature)) {
+    if (!save_signature(level.map_path, &save.signature)) {
         return false;
     }
     const dc_skirmish_t *setup = DC_LevelSkirmish(&level);
@@ -345,97 +280,7 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
         objects[i] = malloc(sizeof(*objects[i]));
         if (!objects[i]) goto done;
         *objects[i] = record.object;
-        mobj_t *unit = objects[i];
-        if (save.version < 12 && unit->type_id != MT_DROPSHIP && (unit->traits & MF_FLY)) {
-            // the old direct-flight counter occupied the rejoin byte
-            unit->special.rejoin = 0;
-        }
-        if (save.version == 1) {
-            unit->trip_cell  = 0;
-            unit->capturable = DC_CAPTURE_NONE;
-        }
-        if (save.version < 13) {
-            int boundary = sprite_boundary(save.version);
-            if (unit->core.sprite_id >= boundary) {
-                unit->core.sprite_id += NUMSPRITES - boundary;
-            }
-            if (save.version < 11 && unit->core.state_id == S_ALIEN_RSCHIVE_STND) {
-                const state_t *state = &states[S_ALIEN_RSCHIVE_STND];
-                unit->core.sprite_id = state->sprite;
-                unit->core.frame     = state->frame;
-                unit->core.tics      = state->tics;
-            }
-        }
-        if (save.version < 7 && unit->type_id != MT_DROPSHIP) {
-            // v6 reserved these last eight bytes for dropships only
-            memset((uint8_t *)&unit->special + offsetof(dc_special_t, guard_wait), 0, sizeof(dc_special_t) - offsetof(dc_special_t, guard_wait));
-        }
-        if (save.version < 7 && unit->core.state_id >= S_LENS_IDLE && unit->core.state_id <= S_PORT_MOVE) {
-            unit->core.tics = P_StateTics(&states[unit->core.state_id], 0);
-            unit->core.position.z = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE;
-        }
-        if (save.version == 1 && !save.info.skirmish && unit->team < DC_PLAYER_COUNT && unit->allegiance != ALLEGIANCE_NEUTRAL) {
-            unit->owner = unit->team;
-        }
-        if (save.version == 1 && unit->native_type_id >= DC_TYPE_HUMAN_COMMANDER && unit->native_type_id <= DC_TYPE_GRAY_COMMANDER_MAX) {
-            unit->type_id = unit->native_type_id < DC_TYPE_GRAY_COMMANDER ? MT_HUMAN_COMMANDER : MT_GRAY_COMMANDER;
-            unit->speed   = type_info(unit->type_id)->speed;
-        }
-        unit->info = type_info(unit->type_id);
-        if (save.version < 10) {
-            // a scripted city replacement keeps the city slot's elevation.
-            if (unit->type_id == MT_PIMPTOWR && ivec2_equal(unit->core.render_offset, (ivec2_t){0})) {
-                unit->core.position.z = mobjinfo[MT_PIMPTOWR].spawnz;
-            }
-            if (unit->core.state_id == S_ALIEN_MINDHIVE_STND || unit->core.state_id == S_ALIEN_MINDHIVE2_STND || unit->core.state_id == S_ALIEN_MINDHIVE3_STND) {
-                unit->core.frame = states[unit->core.state_id].frame + unit->core.state_frame % states[unit->core.state_id].count;
-            }
-        }
-        if (save.version < 9 && unit->type_id == MT_DROPSHIP) {
-            unit->team       = DC_TEAM_NEUTRAL;
-            unit->allegiance = ALLEGIANCE_NEUTRAL;
-        }
-        if (save.version < 9 && unit->type_id != MT_DROPSHIP) {
-            if (unit->native_type_id != DC_TYPE_FIELD) {
-                unit->special.transition    = 0;
-                unit->special.blood_pending = 0;
-                unit->special.blood_wait    = 0;
-                unit->special.active_x      = (uint16_t)(unit->movement.goal.x / DC_NATIVE_SCALE);
-                unit->special.active_y      = (uint16_t)(unit->movement.goal.y / DC_NATIVE_SCALE);
-            }
-            if (unit->type_id == MT_SCOUT || unit->type_id == MT_ORTU || unit->type_id == MT_MEDI_CRAFT || unit->type_id == MT_ZISP || unit->type_id == MT_AVII || unit->type_id == MT_AIRD || unit->type_id == MT_SHRI || unit->type_id == MT_VATO || unit->type_id == MT_URUR) {
-                unit->core.position.z = DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE;
-            }
-            unit->special.rejoin     = 0;
-            unit->movement.path.goal = unit->movement.goal;
-            if (unit->core.state_id == S_SLUG_WORK1 || unit->core.state_id == S_BEAC_STAND1 || unit->core.state_id == S_BEEK_IDLE) {
-                const state_t *state   = &states[unit->core.state_id];
-                unit->core.state_frame = (unsigned)unit->core.state_frame % P_StateFrames(state);
-                unit->core.frame       = state->frame + unit->core.state_frame;
-                unit->core.tics        = P_StateTics(state, unit->core.state_frame);
-            }
-        }
-        if (save.version < 8 && unit->type_id != MT_DROPSHIP) {
-            unit->special.slot = 0;
-            if (unit->type_id == MT_VENT) {
-                unit->special.dock_ticks = 0;
-            }
-        }
-        if (save.version < 7 && unit->type_id == MT_DROPSHIP) {
-            unit->traits             = MF_RENDERABLE | MF_FLY | MF_NOBLOCKMAP;
-            unit->speed              = unit->info->speed;
-            unit->movement.order_id  = 0;
-            unit->drop.stage         = unit->drop.payload_index < unit->drop.payload_count ? DC_SHIP_ALIGN : DC_SHIP_ASCEND;
-            unit->core.state_id      = S_DROP_MOVE1;
-            unit->core.state_frame   = 0;
-            unit->core.tics          = P_StateTics(&states[S_DROP_MOVE1], 0);
-        }
-        if (unit->type_id == MT_EXPLOITER && unit->speed == FIXED_LIT(3.5)) {
-            unit->speed = unit->info->speed;
-        }
-        if (save.info.skirmish && unit->waypoints.count) {
-            DC_PreparePatrol(unit);
-        }
+        objects[i]->info = type_info(objects[i]->type_id);
         objects[i]->thinker.function = record.removed ? NULL : P_MobjThinker;
         if (record.production) {
             objects[i]->production = malloc(sizeof(record.queue));
@@ -454,11 +299,8 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
     if (!DC_RestoreMission(next, save.mission_size)) goto done;
     dc_history_t *history = DC_History();
     if (history) {
-        *history = (dc_history_t){0};
-        if (save.version >= 6) {
-            memcpy(history, next + save.mission_size, sizeof(*history));
-            history->start = (uint32_t)I_GetTicks() - history->start;
-        }
+        memcpy(history, next + save.mission_size, sizeof(*history));
+        history->start = (uint32_t)I_GetTicks() - history->start;
     }
     P_FreeThinkers();
     for (int i = 0; i < save.objects; ++i) P_AddThinker(&objects[i]->thinker);
@@ -473,7 +315,7 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
     app->cam = save.camera;
     level.daylight = save.daylight;
     level.random_index = save.random;
-    level.slot_end     = save.version >= 12 ? save.slot_end : 0;
+    level.slot_end = save.slot_end;
     level.next_mobj_id = save.next_id;
     level.next_move_order_id = save.next_order;
     P_NavFree(&level);
@@ -487,6 +329,7 @@ bool DC_LoadGame(const char *path, app_t *app, AiContext *ai, hudtext_t *hud) {
     memcpy(level.purchases, save.purchases, sizeof(save.purchases));
     *ai = save.ai;
     P_AiAttachGame(ai, G_AiInterface());
+    P_AiSetFeatures(ai, save.ai.features);
     *hud = save.hud;
     G_ClearTiccmds();
     ok = true;

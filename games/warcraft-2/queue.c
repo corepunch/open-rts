@@ -93,8 +93,7 @@ bool           w2_idle(const mobj_t *unit) {
     return (!p || (!p->state.exploring && !p->state.count)) && finished(unit);
 }
 
-/* save exactly the words that define the simulation, in ascending actor
- * order. A pre-queue save loads with an empty list. */
+/* Save the simulation state in ascending actor order. */
 size_t         W2_OrdersSize(void) {
     size_t size = 0;
     for (const plan_t *p = plans; p; p = p->next) {
@@ -198,7 +197,7 @@ bool            w2_restore_session(const void *data, size_t size, const void *ex
         }
     }
     /* validate and allocate every pending task before replacing the map */
-    if (extra && !w2_load_extra(extra, extra_size, false)) {
+    if (extra && !G_LoadExtra(extra, extra_size)) {
         goto fail;
     }
     W2_ClearOrders();

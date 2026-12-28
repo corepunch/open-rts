@@ -56,6 +56,28 @@ static void tick(AiContext *ai, hudtext_t *hud) {
     P_FreeMobjList(&objects);
 }
 
+static uint32_t checksum(const uint8_t *bytes, size_t count) {
+    uint32_t hash = UINT32_C(2166136261);
+    for (size_t i = 0; i < count; ++i) hash = (hash ^ bytes[i]) * UINT32_C(16777619);
+    return hash;
+}
+
+/* Rewrite the version in a test save and keep both checksums valid. */
+static void set_version(const char *path, uint32_t version) {
+    blob_t file;
+    assert(W_ReadFile(path, &file) && file.size >= 28);
+    uint32_t header;
+    memcpy(&header, file.bytes + 12, 4);
+    assert(header >= 28 && header <= file.size);
+    memcpy(file.bytes + 8, &version, 4);
+    memset(file.bytes + 24, 0, 4);
+    uint32_t hash = checksum(file.bytes, header) ^ checksum(file.bytes + header, file.size - header);
+    memcpy(file.bytes + 24, &hash, 4);
+    FILE *out = fopen(path, "wb");
+    assert(out && fwrite(file.bytes, 1, file.size, out) == file.size && !fclose(out));
+    W_FreeFile(&file);
+}
+
 int main(void) {
     char directory[] = "/private/tmp/open-rts-menu-XXXXXX";
     assert(mkdtemp(directory));
@@ -155,6 +177,17 @@ int main(void) {
     FILE *mapfile = fopen(menumap, "rb");
     assert(mapfile && !fclose(mapfile));
     menumap = NULL; g_loadfile[0] = 0;
+    /* Reattaching the game on load must preserve an explicitly disabled AI. */
+    P_AiSetFeatures(&ai, 0);
+    assert(DC_SaveGame(g_savefile, g_savename, &app, &ai, &hud));
+    P_AiAttachGame(&ai, G_AiInterface());
+    assert(ai.features && DC_LoadGame(g_savefile, &app, &ai, &hud) && !ai.features);
+    before = G_Consistency();
+    set_version(g_savefile, 13);
+    assert(!DC_SaveInfo(g_savefile, &info) && !DC_LoadGame(g_savefile, &app, &ai, &hud));
+    assert(G_Consistency() == before);
+    set_version(g_savefile, 14);
+    assert(DC_SaveInfo(g_savefile, &info));
     FILE *file = fopen(g_savefile, "r+b");
     assert(file && !fseek(file, -1, SEEK_END));
     int byte = fgetc(file);

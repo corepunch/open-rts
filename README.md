@@ -308,9 +308,12 @@ does.
 
 A game that must save more than the level and its objects defines
 `G_SaveExtraSize`, `G_SaveExtra`, and `G_LoadExtra`. The engine copies are
-weak and store nothing. Dark Colony uses its own saver, because a Dark Colony
-save also stores the mission script. A game with retail audio fills a
-`soundinfo_t` and points `gameinfo_t.sound` at it.
+weak and store nothing. Dark Colony uses its own saver to include the mission
+script. Both loaders accept only the current format. When a stored layout or
+its meaning changes, bump the save version or the game's `G_SaveLayout` tag.
+Leave older files on disk and reject them without changing the running match.
+
+A game with retail audio fills a `soundinfo_t` and points `gameinfo_t.sound` at it.
 
 <a id="the-six-games"></a>
 ## The games

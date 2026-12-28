@@ -28,33 +28,34 @@ static int programs(void) {
     G_SaveExtra(data);
     size_t tail = size - sizeof(initial);
     mission->progress.countdown = 0;
-    CHECK(G_LoadExtra(data, tail) && G_Consistency() == clean && mission->progress.countdown == 157);
+    mission->scripts = initial;
+    CHECK(!G_LoadExtra(data, tail) && mission->progress.countdown == 0);
     CHECK(!memcmp(&mission->scripts, &initial, sizeof(initial)));
+    uint32_t unchanged = G_Consistency();
     data[tail] ^= 1;
-    CHECK(!G_LoadExtra(data, size) && G_Consistency() == clean);
+    CHECK(!G_LoadExtra(data, size) && G_Consistency() == unchanged);
     data[tail] ^= 1;
-    CHECK(G_LoadExtra(data, size) && mission->scripts.player[2].wait == 4321);
+    CHECK(G_LoadExtra(data, size) && mission->scripts.player[2].wait == 4321 && mission->progress.countdown == 157);
     w2_scripts_t bad = mission->scripts;
     bad.player[2].pc = 0;
     CHECK(!w2_scripts_restore(&bad));
     bad.player[2].pc = UINT16_MAX;
     CHECK(!w2_scripts_restore(&bad));
-    CHECK(G_LoadExtra(data, tail) && !memcmp(&mission->scripts, &initial, sizeof(initial)));
-    /* accept a pre-timer snapshot with the AI block directly after the map */
+    unchanged = G_Consistency();
     size_t old = tail - sizeof(mission->progress);
     memmove(data + old, data + tail, sizeof(initial));
-    CHECK(G_LoadExtra(data, old + sizeof(initial)));
-    CHECK(mission->progress.countdown == 2 && mission->scripts.player[2].wait == 4321);
-    CHECK(G_LoadExtra(data, old) && mission->progress.countdown == 2);
+    CHECK(!G_LoadExtra(data, old + sizeof(initial)));
+    CHECK(!G_LoadExtra(data, old) && G_Consistency() == unchanged);
+    CHECK(!W2_PrepareMatch(data, old) && !W2_LoadMatch(data, old));
     free(data);
+    mission->scripts = initial;
     return 0;
 }
 
-/* restore both sides of a felled tree. A save without the REGM block
- * must reconstruct changes from the original map and saved tile plane. */
+/* Region changes are mandatory on maps with a REGM plane. */
 static int regions(void) {
     w2_pud_t *pud = level.native_data;
-    CHECK(pud && pud->regions && pud->initial_regions);
+    CHECK(pud && pud->regions);
     app_t      app    = {.win = {640, 480}};
     AiContext  ai     = {0};
     hudtext_t  hud    = {0};
@@ -82,7 +83,7 @@ static int regions(void) {
     }
     CHECK(tree >= 0);
     w2_remove_tree(L_Cell(&level, tree));
-    CHECK(pud->regions[tree] == 0x4000 && pud->initial_regions[tree] == 0xfffe);
+    CHECK(pud->regions[tree] == 0x4000);
     G_SaveExtra(after);
     uint32_t cleared = G_ConsistencyExtra(0);
     CHECK(cleared != original);
@@ -91,7 +92,7 @@ static int regions(void) {
     CHECK(G_LoadExtra(after, size) && pud->regions[tree] == 0x4000 && G_ConsistencyExtra(0) == cleared);
     CHECK(G_LoadExtra(before, size));
     memmove(after + offset, after + offset + bytes, size - offset - bytes);
-    CHECK(G_LoadExtra(after, size - bytes) && pud->regions[tree] == 0x4000);
+    CHECK(!G_LoadExtra(after, size - bytes) && pud->regions[tree] == 0xfffe);
     CHECK(G_LoadGameBlob(backup, length, &app, &ai, &hud) && G_ConsistencyExtra(0) == original);
     free(backup);
     free(after);
@@ -277,8 +278,7 @@ int        main(void) {
     CHECK(ship && ship->transport.unloading && ship->transport.unload_one == leader_id);
     CHECK(W2_PassengerIds(ship, seats, 2) == 2 && seats[0] == leader_id && seats[1] == escort_id);
 
-    /* preserve the remaining fraction in an old half-complete queue.
-     * A duration from neither timing model still fails validation. */
+    /* Both obsolete Footman timings must be rejected without conversion. */
     mobj_t *barracks = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14, 14), 0), MT_HUMAN_BARRACKS);
     CHECK(barracks);
     uint32_t      id    = barracks->id;
@@ -291,14 +291,17 @@ int        main(void) {
     queue->time_ms       = 12000;
     queue->time_left_ms  = 6000;
     queue->pending[0]    = (productionitem_t){MT_FOOTMAN, RTS_PRODUCT_UNIT, MT_FOOTMAN, 12000};
-    CHECK(G_SaveGame(path, "Earlier build", &app, &ai, &hud) && G_LoadGame(path, &app, &ai, &hud));
-    queue = by_id(id)->production;
-    CHECK(queue && queue->time_ms == 355 * RTS_TICK_MS && queue->time_left_ms == (queue->time_ms + 1) / 2);
-    CHECK(queue->pending[0].time_ms == queue->time_ms);
+    CHECK(G_SaveGame(path, "Earlier build", &app, &ai, &hud) && !G_LoadGame(path, &app, &ai, &hud));
+    CHECK(by_id(id)->production == queue && queue->time_ms == 12000 && queue->time_left_ms == 6000);
     queue->time_ms            = 613 * RTS_TICK_MS;
     queue->time_left_ms       = queue->time_ms / 3;
     queue->pending[0].time_ms = queue->time_ms;
-    CHECK(G_SaveGame(path, "CD clock", &app, &ai, &hud) && G_LoadGame(path, &app, &ai, &hud));
+    CHECK(G_SaveGame(path, "CD clock", &app, &ai, &hud) && !G_LoadGame(path, &app, &ai, &hud));
+    CHECK(by_id(id)->production == queue && queue->time_ms == 613 * RTS_TICK_MS);
+    queue->time_ms            = 355 * RTS_TICK_MS;
+    queue->time_left_ms       = queue->time_ms / 3;
+    queue->pending[0].time_ms = queue->time_ms;
+    CHECK(G_SaveGame(path, "Current queue", &app, &ai, &hud) && G_LoadGame(path, &app, &ai, &hud));
     queue = by_id(id)->production;
     CHECK(queue && queue->time_ms == 355 * RTS_TICK_MS && queue->time_left_ms == queue->time_ms / 3);
     CHECK(queue->pending[0].time_ms == queue->time_ms);

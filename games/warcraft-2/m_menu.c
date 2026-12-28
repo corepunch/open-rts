@@ -1732,8 +1732,6 @@ static void open_load(menu_t *menu, menuitem_t *item, menuaction_t action) {
 typedef struct { uint32_t dice; int campaign_orc, campaign_level, launch_resources; uint64_t research[8]; w2_tally_t tally[8]; } extra_t;
 
 /* The changed map planes follow the fixed record. */
-/* a tagged REGM block precedes the optional progress and AI data.
- * The former layout starts directly with one of those records. */
 static size_t region_bytes(void) {
     const w2_pud_t *pud = level.native_data;
     return pud && pud->regions ? (size_t)level.width * level.height * sizeof(*pud->regions) : 0;
@@ -1772,62 +1770,37 @@ void          G_SaveExtra(void *out) {
 }
 
 bool          G_LoadExtra(const void *data, size_t size) {
-    return w2_load_extra(data, size, true);
-}
-
-bool          w2_load_extra(const void *data, size_t size, bool migrate) {
     extra_t extra;
-    if (size < sizeof(extra)) return false;
+    if (!data || !level.mission || size != G_SaveExtraSize()) return false;
     memcpy(&extra, data, sizeof(extra));
     if (extra.campaign_level < 0 || extra.campaign_level > W2_LAST_LEVEL) return false;
     if (extra.campaign_level > W2_CAMPAIGN_LEVELS && (!art.expansion || !w2_expansion_strings())) return false;
     const uint8_t *map = (const uint8_t *)data + sizeof(extra);
     size_t map_size = W2_MapStateSize();
-    if (size - sizeof(extra) < map_size || !W2_MapStateValid(map, map_size) || !level.mission) {
+    if (!W2_MapStateValid(map, map_size)) {
         return false;
     }
-    size_t         tail     = size - sizeof(extra) - map_size;
-    const uint8_t *regions  = NULL;
-    w2_progress_t  progress = {.countdown = 2};
-    if (tail >= 4 && !memcmp(map + map_size, "REGM", 4)) {
-        size_t bytes = region_bytes();
-        if (!bytes || tail < 4 + bytes) {
-            return false;
-        }
-        regions   = map + map_size + 4;
-        map_size += 4 + bytes;
-        tail     -= 4 + bytes;
+    const uint8_t *tail = map + map_size;
+    const uint8_t *regions = NULL;
+    size_t bytes = region_bytes();
+    if (bytes) {
+        if (memcmp(tail, "REGM", 4)) return false;
+        regions = tail + 4;
+        tail = regions + bytes;
     }
-    /* old skirmishes have no progress block. Preserve the same objective
-     * tic on both peers when a running UDP match restores a snapshot. */
-    if (tail == sizeof(progress) || tail == sizeof(progress) + sizeof(w2_scripts_t)) {
-        memcpy(&progress, map + map_size, sizeof(progress));
-        tail -= sizeof(progress);
-        if (progress.countdown < 0 || progress.countdown > W2_OBJECTIVE_PERIOD || progress.circle_wait < 0 || progress.circle_wait > W2_CIRCLE_PERIOD) {
-            return false;
-        }
-    } else if (extra.campaign_level && tail) {
-        return false;
-    }
-    if (tail) {
+    w2_progress_t progress;
+    memcpy(&progress, tail, sizeof(progress));
+    if (progress.countdown < 0 || progress.countdown > W2_OBJECTIVE_PERIOD ||
+        progress.circle_wait < 0 || progress.circle_wait > W2_CIRCLE_PERIOD) return false;
+    w2_mission_t *mission = level.mission;
+    if (mission->scripts.signature) {
         w2_scripts_t saved;
-        if (tail != sizeof(saved)) {
-            return false;
-        }
-        memcpy(&saved, (const uint8_t *)data + size - tail, sizeof(saved));
-        if (migrate && extra.campaign_level == 8 && !extra.campaign_orc) {
-            w2_migrate_rebels(&saved);
-        }
-        if (!w2_scripts_restore(&saved)) {
-            return false;
-        }
-    } else if (!w2_scripts_restore(NULL)) {
-        return false;
+        memcpy(&saved, tail + sizeof(progress), sizeof(saved));
+        if (!w2_scripts_restore(&saved)) return false;
     }
     W2_SetCombatState(extra.dice);
     memcpy(level.w2_research, extra.research, sizeof(level.w2_research));
     memcpy(level.w2_tally, extra.tally, sizeof(level.w2_tally));
-    w2_mission_t *mission = level.mission;
     mission->campaign = (w2_campaign_t){extra.campaign_level, extra.campaign_orc != 0};
     W2_VictoryReset();
     mission->progress = progress;

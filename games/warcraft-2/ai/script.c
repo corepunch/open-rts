@@ -169,30 +169,10 @@ void        w2_scripts_load(w2_archive_t *archive, level_t *map) {
     mission->scripts.signature = program_signature(pud, active);
 }
 
-/* the original human 8 save has no instruction pointer for the rebels.
- * Carry over the old armies only when their original program bank matches. */
-void        w2_migrate_rebels(w2_scripts_t *saved) {
-    const w2_mission_t *mission = level.mission;
-    const w2_pud_t     *pud     = level.native_data;
-    if (!mission || !pud || mission->campaign.orc || mission->campaign.number != 8 || saved->player[4].pc || !mission->scripts.player[4].pc) {
-        return;
-    }
-    unsigned active = 0;
-    for (int p = 0; p < AI_MAX_TEAMS; ++p) {
-        if (p != 4 && G_AiInterface()->player_level(&level, p) != AI_LEVEL_NONE) {
-            active |= 1u << p;
-        }
-    }
-    if (saved->signature == program_signature(pud, active)) {
-        saved->signature = mission->scripts.signature;
-        w2_script_start(&pud->programs, pud->ai[4], &saved->player[4]);
-    }
-}
-
 bool        w2_scripts_restore(const w2_scripts_t *saved) {
     const w2_pud_t *pud     = level.native_data;
     w2_mission_t   *mission = level.mission;
-    if (!mission || !pud || (saved && (!saved->signature || saved->signature != mission->scripts.signature))) {
+    if (!mission || !pud || !saved || !saved->signature || saved->signature != mission->scripts.signature) {
         return false;
     }
     w2_scripts_t restored = {.signature = mission->scripts.signature};
@@ -200,15 +180,12 @@ bool        w2_scripts_restore(const w2_scripts_t *saved) {
         if (mission->scripts.signature && G_AiInterface()->player_level(&level, p) != AI_LEVEL_NONE) {
             w2_script_start(&pud->programs, pud->ai[p], &restored.player[p]);
         }
-        if (saved) {
-            unsigned pc = saved->player[p].pc;
-            if (!!pc != !!restored.player[p].pc || (pc && (pc < 2 * W2_SCRIPT_COUNT || pc >= pud->programs.size))) {
-                return false;
-            }
+        unsigned pc = saved->player[p].pc;
+        if (!!pc != !!restored.player[p].pc || (pc && (pc < 2 * W2_SCRIPT_COUNT || pc >= pud->programs.size))) {
+            return false;
         }
     }
-    /* saves predating this extension have no instruction pointer */
-    mission->scripts = saved ? *saved : restored;
+    mission->scripts = *saved;
     return true;
 }
 

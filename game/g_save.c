@@ -23,6 +23,9 @@ static inline bool local_checkpoint(void) {
  * A game with state of its own adds it through the G_SaveExtra hooks. */
 char g_savefile[1200], g_loadfile[1200], g_savename[33];
 
+enum { SAVE_VERSION = 2 };
+static const char save_magic[8] = "ORTSV2";
+
 typedef struct {
     char magic[8];
     uint32_t version, header_size, object_size, body_size, checksum, signature;
@@ -129,16 +132,14 @@ static bool save_signature(const char *path, uint32_t *signature) {
     W_FreeFile(&file);
     int shape[] = {num_actor_types, gameinfo ? gameinfo->state_count : 0, (int)sizeof(mobj_t),
                    (int)G_SaveLayout()};
-    /* A game with a plain layout keeps the signature older saves carry. */
-    size_t shape_size = G_SaveLayout() ? sizeof(shape) : sizeof(shape) - sizeof(int);
-    *signature = (hash ^ checksum(shape, shape_size)) * UINT32_C(16777619);
+    *signature = (hash ^ checksum(shape, sizeof(shape))) * UINT32_C(16777619);
     return true;
 }
 
 static bool parse_save(const blob_t *file, save_t *save) {
     if (file->size < sizeof(*save)) return false;
     memcpy(save, file->bytes, sizeof(*save));
-    if (memcmp(save->magic, "ORTSV1", 7) || save->version != 1 ||
+    if (memcmp(save->magic, save_magic, sizeof(save_magic)) || save->version != SAVE_VERSION ||
         save->header_size != sizeof(*save) || save->object_size != sizeof(savedmobj_t) ||
         save->body_size != file->size - sizeof(*save) || save->width <= 0 ||
         save->height <= 0 || save->width > 4096 || save->height > 4096 ||
@@ -225,7 +226,7 @@ bool W2_PrepareSave(const char *path, saveinfo_t *info) {
 bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *app,
                     const AiContext *ai, const hudtext_t *hud) {
     if (!level.map_path[0] || !level.blocked || !level.sight.cells) return false;
-    save_t save = {.magic = "ORTSV1", .version = 1, .header_size = sizeof(save),
+    save_t save = {.version = SAVE_VERSION, .header_size = sizeof(save),
         .object_size = sizeof(savedmobj_t), .width = level.width, .height = level.height,
         .time = leveltime, .speed = game_speed, .vents = level.resource_vent_count,
         .paused = paused, .camera = app->cam, .daylight = level.daylight,
@@ -239,6 +240,7 @@ bool G_SaveGameBlob(void **data, size_t *length, const char *name, const app_t *
         .outcome = level.outcome, .sides = level.sides, .foes = level.foes,
         .ai = *ai, .hud = *hud};
     memcpy(save.side_stats, level.side_stats, sizeof(save.side_stats));
+    memcpy(save.magic, save_magic, sizeof(save.magic));
     save.ai.game = NULL;
     snprintf(save.info.name, sizeof(save.info.name), "%s", name);
     snprintf(save.info.map, sizeof(save.info.map), "%s", level.map_path);
@@ -347,9 +349,6 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         objects[i]->info = type_info(objects[i]->type_id);
         objects[i]->thinker.function = record.removed ? NULL : P_MobjThinker;
         if (record.production) {
-#ifdef RTS_MODULE_WARCRAFT_2
-            W2_RestoreQueueClock(&record.queue);
-#endif
             if (!saved_production_durations_match(&record.queue)) {
                 goto done;
             }
@@ -368,8 +367,6 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     if (!G_SavedObjectsValid(objects, save.objects)) goto done;
     next += (size_t)save.objects * sizeof(savedmobj_t);
 #ifdef RTS_MODULE_WARCRAFT_2
-    bool old_memory = save.extra_size < 4 || memcmp(next, "W2M3", 4);
-    bool old_sight  = old_memory && (save.extra_size < 4 || memcmp(next, "W2M2", 4));
     if (!W2_LoadMatch(next, save.extra_size)) {
         goto done;
     }
@@ -381,13 +378,6 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     memcpy(level.blocked, file.bytes + sizeof(save), cells);
     memcpy(level.sight.cells, file.bytes + sizeof(save) + cells, cells * 4);
 #ifdef RTS_MODULE_WARCRAFT_2
-    if (old_sight && (unsigned)consoleplayer < 8) {
-        for (size_t i = 0; i < cells; ++i) {
-            if (level.sight.cells[i] & SIGHT_EXPLORED) {
-                level.sight.cells[i] |= UINT32_C(0x8000) >> consoleplayer;
-            }
-        }
-    }
     W2_RefreshExplored();
 #endif
     free(level.resource_vents);
@@ -406,7 +396,7 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     memcpy(level.income_scale, save.income_scale, sizeof(save.income_scale));
     memcpy(level.sight.allies, save.vision, sizeof(save.vision));
 #ifdef RTS_MODULE_WARCRAFT_2
-    w2_refresh_memory(old_memory);
+    w2_refresh_memory();
 #endif
     memcpy(level.upgrades, save.upgrades, sizeof(save.upgrades));
     level.outcome = save.outcome;
@@ -424,10 +414,6 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         && !G_Resyncing()
 #endif
     ) {
-#ifdef RTS_MODULE_WARCRAFT_2
-        /* older saves can contain a mixed selection */
-        w2_filter_selection(objects, save.objects, NULL);
-#endif
         G_ClearTiccmds();
     }
     ok = true;

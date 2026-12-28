@@ -3519,9 +3519,9 @@ coast neighbours. The probes include map edges and remote cells with
 the same label. The earlier immutable REGM assumption could leave
 workers standing in 0xfffe after cutting through a forest.
 
-**Engine behaviour.** An optional tagged REGM block preserves the
-changed regions alongside the map planes. Older saves rebuild cleared
-forest and rock cells from the saved terrain and the original PUD.
+**Engine behaviour.** Maps with regions require a tagged REGM block
+alongside the saved map planes. The loader rejects missing region data
+before changing the active map.
 The running region digest participates in lockstep. The larger navigation
 footprint of ships remains an adaptation. The CD's failure path for an
 entirely sealed exit is not reproduced for workers already in play.

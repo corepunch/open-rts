@@ -110,26 +110,7 @@ bool   w2_load_memory(const uint8_t *in, size_t bytes, bool apply) {
     return true;
 }
 
-void   w2_refresh_memory(bool old) {
-    if (old && !G_Resyncing()) {
-        memory_count = 0;
-        /* old saves have explored tiles but no enemy history. Restore only
-         * known natural mines using the idle frame, never guess enemy bases. */
-        if (!level.w2_match.setup.reveal && !W2_Legacy()) {
-            for (thinker_t *th = thinkercap.next; th != &thinkercap && memory_count < SIGHT_MEMORY_MAX; th = th->next) {
-                const mobj_t *unit = (const mobj_t *)th;
-                if (th->function != P_MobjThinker || unit->type_id != MT_GOLD_MINE || unit->remove || unit->hp <= 0) {
-                    continue;
-                }
-                ivec2_t cell = fixed2_cell(fixed3_xy(unit->core.position));
-                if (P_SightBrightness(&level, cell) == 10) {
-                    sightmemory_t *mine = &memory[memory_count++];
-                    *mine = (sightmemory_t){.id = unit->id, .type_id = MT_GOLD_MINE, .owner = unit->owner, .team = unit->team, .core = unit->core};
-                    mine->core.frame = 0;
-                }
-            }
-        }
-    }
+void w2_refresh_memory(void) {
     if (G_Resyncing() && !net_checkpoint) {
         int kept = 0;
         for (int i = 0; i < memory_count; ++i) {
@@ -138,8 +119,6 @@ void   w2_refresh_memory(bool old) {
             }
         }
         memory_count = kept;
-    }
-    if (old) {
         update_memory();
     }
 }
