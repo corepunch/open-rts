@@ -7,115 +7,120 @@
 #include <string.h>
 #include <stdarg.h>
 
-static const StaticProductDefinition DARK_REIGN_FG_PRODUCTS[] = {
-#define BUILD(ui_, label_, cost_, type_, p0_, p1_) \
-    { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_BUILDING, (type_), 0, \
-      { (p0_), (p1_) }, ((p1_) == 0 ? ((p0_) == 0 ? 0 : 1) : 2), { MT_FG_CONSTRUCTION_CREW }, 1, {0}, false }
-#define UNIT(ui_, label_, cost_, type_, p0_, p1_, m0_, m1_) \
-    { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_UNIT, (type_), 0, \
+typedef struct {
+    StaticProductDefinition product;
+    int training_seconds;
+} dr_product_row_t;
+
+static const dr_product_row_t DARK_REIGN_FG_PRODUCTS[] = {
+#define BUILD(ui_, label_, cost_, type_, p0_, p1_, seconds_) \
+    { { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_BUILDING, (type_), 0, \
+      { (p0_), (p1_) }, ((p1_) == 0 ? ((p0_) == 0 ? 0 : 1) : 2), { MT_FG_CONSTRUCTION_CREW }, 1, {0}, false }, (seconds_) }
+#define UNIT(ui_, label_, cost_, type_, p0_, p1_, m0_, m1_, seconds_) \
+    { { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_UNIT, (type_), 0, \
       { (p0_), (p1_) }, ((p1_) == 0 ? ((p0_) == 0 ? 0 : 1) : 2), \
-      { (m0_), (m1_) }, ((m1_) == 0 ? 1 : 2), {0}, false }
+      { (m0_), (m1_) }, ((m1_) == 0 ? 1 : 2), {0}, false }, (seconds_) }
 /* Three SetPrereqs (an HQ tier on top of a factory and a facility). */
-#define UNIT3(ui_, label_, cost_, type_, p0_, p1_, p2_, m0_, m1_) \
-    { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_UNIT, (type_), 0, \
-      { (p0_), (p1_), (p2_) }, 3, { (m0_), (m1_) }, 2, {0}, false }
+#define UNIT3(ui_, label_, cost_, type_, p0_, p1_, p2_, m0_, m1_, seconds_) \
+    { { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_UNIT, (type_), 0, \
+      { (p0_), (p1_), (p2_) }, 3, { (m0_), (m1_) }, 2, {0}, false }, (seconds_) }
 /* An IsUpgradeOf building: bought on the building it replaces (SetMaker()
  * is empty in BUILD.TXT; the old tier stands in as maker). */
-#define UPGRADE(ui_, label_, cost_, type_, p0_, p1_, from_) \
-    { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_BUILDING, (type_), 0, \
-      { (p0_), (p1_) }, ((p1_) == 0 ? ((p0_) == 0 ? 0 : 1) : 2), { (from_) }, 1, {0}, false }
-#define BUILD_IMP(ui_, label_, cost_, type_, p0_, p1_) \
-    { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_BUILDING, (type_), 0, \
-      { (p0_), (p1_) }, ((p1_) == 0 ? ((p0_) == 0 ? 0 : 1) : 2), { MT_IMP_CONSTRUCTION_CREW }, 1, {0}, false }
-    BUILD(10001, "FG HQ 1", 750, 10001, 0, 0),
-    UPGRADE(10002, "FG HQ 2", 1000, 10002, 10004, 10006, MT_FG_HQ1),
-    UPGRADE(10003, "FG HQ 3", 1250, 10003, 10005, 10007, MT_FG_HQ2),
-    BUILD(10004, "Barracks", 1500, 10004, 10001, 0),
-    UPGRADE(10005, "Advanced Barracks", 750, 10005, 10002, 0, MT_FG_BARRACKS),
-    BUILD(10006, "Vehicle Factory", 2200, 10006, 10001, 0),
-    UPGRADE(10007, "Advanced Vehicle Factory", 2500, 10007, 10002, 0, MT_FG_VEHICLE_FACTORY),
-    BUILD(10008, "Field Hospital", 500, 10008, 10004, 0),
-    BUILD(10009, "Repair Bay", 800, 10009, 10006, 0),
-    BUILD(10010, "Camera Tower", 200, 10010, 10002, 0),
-    BUILD(10011, "Rearming Deck", 1000, 10011, 10003, 0),
-    BUILD(10012, "Anti-Air Site", 1000, 10012, 10002, 0),
-    BUILD(10013, "Guard Tower", 500, 10013, 10001, 0),
-    BUILD(10014, "Advanced Guard Tower", 1700, 10014, 10002, 0),
-    BUILD(10015, "Phase Factory 1", 1200, 10015, 10001, 0),
-    UPGRADE(10016, "Phase Factory 2", 1200, 10016, 10002, 0, MT_FG_PHASE_FACTORY_1),
-    BUILD(10019, "Life Plant", 2500, 10019, 0, 0),
-    BUILD(10020, "Power Plant", 2000, 10020, 0, 0),
-    BUILD(10040, "Small Horizontal Bridge", 100, 10040, 0, 0),
-    BUILD(10041, "Small Vertical Bridge", 100, 10041, 0, 0),
-    BUILD(10042, "Small Centre Bridge", 150, 10042, 0, 0),
-    { 11, 11, "Construction Rig", 300, 0, RTS_PRODUCT_UNIT, 11, 0,
-      { 10001 }, 1, { MT_FG_HQ1, MT_FG_HQ2, MT_FG_HQ3 }, 3, {0}, false },
-    UNIT(9, "Raider", 150, 9, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(10, "Mercenary", 300, 10, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(8, "Sniper", 700, 8, 10005, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(6, "Scout", 300, 6, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(7, "Medic", 500, 7, 10004, 10008, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(3, "Saboteur", 800, 3, 10005, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(2, "Mechanic", 500, 2, 10004, 10009, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(5, "Martyr", 600, 5, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(4, "Spy", 1000, 4, 10005, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS),
-    UNIT(1, "Spider Bike", 500, 1, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(15, "RAT", 450, 15, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(20, "Skirmish Tank", 600, 20, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(17, "Tank Hunter", 700, 17, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(21, "Phase Tank", 600, 21, 10006, 10015, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(12, "Flak Jack", 500, 12, 10002, 10006, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(16, "Triple Rail Tank", 1300, 16, 10007, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(19, "Hellstorm Artillery", 1100, 19, 10007, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(23, "Sky Bike", 800, 23, 10006, 10011, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(24, "Outrider", 1400, 24, 10006, 10011, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT3(18, "Shockwave", 4000, 18, 10006, 10003, 10016, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(30, "Water Contaminator", 10000, 30, 10007, 10003, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(13, "Freighter", 1000, 13, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
-    UNIT(14, "Hover Freighter", 1500, 14, 10007, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY),
+#define UPGRADE(ui_, label_, cost_, type_, p0_, p1_, from_, seconds_) \
+    { { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_BUILDING, (type_), 0, \
+      { (p0_), (p1_) }, ((p1_) == 0 ? ((p0_) == 0 ? 0 : 1) : 2), { (from_) }, 1, {0}, false }, (seconds_) }
+#define BUILD_IMP(ui_, label_, cost_, type_, p0_, p1_, seconds_) \
+    { { (ui_), (ui_), (label_), (cost_), 0, RTS_PRODUCT_BUILDING, (type_), 0, \
+      { (p0_), (p1_) }, ((p1_) == 0 ? ((p0_) == 0 ? 0 : 1) : 2), { MT_IMP_CONSTRUCTION_CREW }, 1, {0}, false }, (seconds_) }
+    BUILD(10001, "FG HQ 1", 750, 10001, 0, 0, 22),
+    UPGRADE(10002, "FG HQ 2", 1000, 10002, 10004, 10006, MT_FG_HQ1, 30),
+    UPGRADE(10003, "FG HQ 3", 1250, 10003, 10005, 10007, MT_FG_HQ2, 37),
+    BUILD(10004, "Barracks", 1500, 10004, 10001, 0, 45),
+    UPGRADE(10005, "Advanced Barracks", 750, 10005, 10002, 0, MT_FG_BARRACKS, 23),
+    BUILD(10006, "Vehicle Factory", 2200, 10006, 10001, 0, 66),
+    UPGRADE(10007, "Advanced Vehicle Factory", 2500, 10007, 10002, 0, MT_FG_VEHICLE_FACTORY, 75),
+    BUILD(10008, "Field Hospital", 500, 10008, 10004, 0, 15),
+    BUILD(10009, "Repair Bay", 800, 10009, 10006, 0, 24),
+    BUILD(10010, "Camera Tower", 200, 10010, 10002, 0, 6),
+    BUILD(10011, "Rearming Deck", 1000, 10011, 10003, 0, 30),
+    BUILD(10012, "Anti-Air Site", 1000, 10012, 10002, 0, 30),
+    BUILD(10013, "Guard Tower", 500, 10013, 10001, 0, 22),
+    BUILD(10014, "Advanced Guard Tower", 1700, 10014, 10002, 0, 51),
+    BUILD(10015, "Phase Factory 1", 1200, 10015, 10001, 0, 36),
+    UPGRADE(10016, "Phase Factory 2", 1200, 10016, 10002, 0, MT_FG_PHASE_FACTORY_1, 36),
+    BUILD(10019, "Life Plant", 2500, 10019, 0, 0, 37),
+    BUILD(10020, "Power Plant", 2000, 10020, 0, 0, 30),
+    BUILD(10040, "Small Horizontal Bridge", 100, 10040, 0, 0, 3),
+    BUILD(10041, "Small Vertical Bridge", 100, 10041, 0, 0, 3),
+    BUILD(10042, "Small Centre Bridge", 150, 10042, 0, 0, 5),
+    { { 11, 11, "Construction Rig", 300, 0, RTS_PRODUCT_UNIT, 11, 0,
+      { 10001 }, 1, { MT_FG_HQ1, MT_FG_HQ2, MT_FG_HQ3 }, 3, {0}, false }, 9 },
+    UNIT(9, "Raider", 150, 9, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 5),
+    UNIT(10, "Mercenary", 300, 10, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 9),
+    UNIT(8, "Sniper", 700, 8, 10005, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 21),
+    UNIT(6, "Scout", 300, 6, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 9),
+    UNIT(7, "Medic", 500, 7, 10004, 10008, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 15),
+    UNIT(3, "Saboteur", 800, 3, 10005, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 24),
+    UNIT(2, "Mechanic", 500, 2, 10004, 10009, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 15),
+    UNIT(5, "Martyr", 600, 5, 10004, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 18),
+    UNIT(4, "Spy", 1000, 4, 10005, 0, MT_FG_BARRACKS, MT_FG_ADV_BARRACKS, 30),
+    UNIT(1, "Spider Bike", 500, 1, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 15),
+    UNIT(15, "RAT", 450, 15, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 14),
+    UNIT(20, "Skirmish Tank", 600, 20, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 18),
+    UNIT(17, "Tank Hunter", 700, 17, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 21),
+    UNIT(21, "Phase Tank", 600, 21, 10006, 10015, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 18),
+    UNIT(12, "Flak Jack", 500, 12, 10002, 10006, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 15),
+    UNIT(16, "Triple Rail Tank", 1300, 16, 10007, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 39),
+    UNIT(19, "Hellstorm Artillery", 1100, 19, 10007, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 33),
+    UNIT(23, "Sky Bike", 800, 23, 10006, 10011, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 24),
+    UNIT(24, "Outrider", 1400, 24, 10006, 10011, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 42),
+    UNIT3(18, "Shockwave", 4000, 18, 10006, 10003, 10016, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 120),
+    UNIT(30, "Water Contaminator", 10000, 30, 10007, 10003, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 150),
+    UNIT(13, "Freighter", 1000, 13, 10006, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 30),
+    UNIT(14, "Hover Freighter", 1500, 14, 10007, 0, MT_FG_VEHICLE_FACTORY, MT_FG_ADV_VEHICLE_FACTORY, 45),
     /* --- Imperium buildings (BUILD.TXT costs/prereqs, maker = Imp rig) --- */
-    BUILD_IMP(11001, "Imp HQ 1", 750, 11001, 0, 0),
-    UPGRADE(11002, "Imp HQ 2", 1000, 11002, 11004, 11006, MT_IMP_HQ1),
-    UPGRADE(11003, "Imp HQ 3", 1250, 11003, 11005, 11007, MT_IMP_HQ2),
-    BUILD_IMP(11004, "Imp Training Facility", 1500, 11004, 11001, 0),
-    UPGRADE(11005, "Imp Advanced Training", 750, 11005, 11002, 0, MT_IMP_BARRACKS),
-    BUILD_IMP(11006, "Imp Assembly Plant", 2200, 11006, 11001, 0),
-    UPGRADE(11007, "Imp Advanced Assembly", 2500, 11007, 11002, 0, MT_IMP_VEHICLE_FACTORY),
-    BUILD_IMP(11009, "Imp Field Hospital", 500, 11009, 11004, 0),
-    BUILD_IMP(11010, "Imp Repair Station", 800, 11010, 11006, 0),
-    BUILD_IMP(11011, "Imp Camera Tower", 200, 11011, 11002, 0),
-    BUILD_IMP(11012, "Imp Rearming Deck", 1000, 11012, 11003, 0),
-    BUILD_IMP(11013, "Imp Air Defense", 1000, 11013, 11002, 0),
-    BUILD_IMP(11014, "Imp Guard Tower", 500, 11014, 11001, 0),
-    BUILD_IMP(11015, "Imp Neutron Accelerator", 1700, 11015, 11002, 0),
-    BUILD_IMP(11008, "Imp Temporal Gate", 1800, 11008, 11002, 0),
-    BUILD_IMP(11021, "Imp Rift Creator", 8000, 11021, 11003, 11008),
-    BUILD_IMP(11040, "Imp Small Horizontal Bridge", 100, 11040, 0, 0),
-    BUILD_IMP(11041, "Imp Small Vertical Bridge", 100, 11041, 0, 0),
-    BUILD_IMP(11042, "Imp Small Centre Bridge", 150, 11042, 0, 0),
-    BUILD_IMP(11019, "Imp Launch Pad", 2500, 11019, 0, 0),
-    BUILD_IMP(11020, "Imp Power Generator", 2000, 11020, 0, 0),
-    { 1005, 1005, "Imp Construction Rig", 300, 0, RTS_PRODUCT_UNIT, 1005, 0,
-      { 11001 }, 1, { MT_IMP_HQ1, MT_IMP_HQ2, MT_IMP_HQ3 }, 3, {0}, false },
-    UNIT(1002, "Guardian", 150, 1002, 11004, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS),
-    UNIT(1003, "Bion", 350, 1003, 11004, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS),
-    UNIT(1004, "Exterminator", 500, 1004, 11005, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS),
-    UNIT(1001, "Imp Spy", 1000, 1001, 11005, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS),
-    UNIT(1010, "Scout Tank", 500, 1010, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1009, "Invader Transport", 600, 1009, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1011, "Plasma Tank", 700, 1011, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1008, "Amper", 500, 1008, 11006, 11009, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1013, "Imp MAD", 800, 1013, 11006, 11002, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1019, "Recon Drone", 400, 1019, 11006, 11002, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1015, "Shredder", 700, 1015, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1014, "Hostage Taker", 600, 1014, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1012, "Tachyon Tank", 1500, 1012, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1017, "S.C.A.R.A.B.", 1300, 1017, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT3(1020, "Cyclone", 1500, 1020, 11006, 11012, 11003, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT3(1018, "Sky Fortress", 2500, 1018, 11006, 11012, 11003, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1016, "Imp Contaminator", 10000, 1016, 11007, 11003, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1006, "Imp Freighter", 1000, 1006, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
-    UNIT(1007, "Imp Hover Freighter", 1500, 1007, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY),
+    BUILD_IMP(11001, "Imp HQ 1", 750, 11001, 0, 0, 22),
+    UPGRADE(11002, "Imp HQ 2", 1000, 11002, 11004, 11006, MT_IMP_HQ1, 30),
+    UPGRADE(11003, "Imp HQ 3", 1250, 11003, 11005, 11007, MT_IMP_HQ2, 37),
+    BUILD_IMP(11004, "Imp Training Facility", 1500, 11004, 11001, 0, 45),
+    UPGRADE(11005, "Imp Advanced Training", 750, 11005, 11002, 0, MT_IMP_BARRACKS, 23),
+    BUILD_IMP(11006, "Imp Assembly Plant", 2200, 11006, 11001, 0, 66),
+    UPGRADE(11007, "Imp Advanced Assembly", 2500, 11007, 11002, 0, MT_IMP_VEHICLE_FACTORY, 75),
+    BUILD_IMP(11009, "Imp Field Hospital", 500, 11009, 11004, 0, 15),
+    BUILD_IMP(11010, "Imp Repair Station", 800, 11010, 11006, 0, 24),
+    BUILD_IMP(11011, "Imp Camera Tower", 200, 11011, 11002, 0, 6),
+    BUILD_IMP(11012, "Imp Rearming Deck", 1000, 11012, 11003, 0, 30),
+    BUILD_IMP(11013, "Imp Air Defense", 1000, 11013, 11002, 0, 30),
+    BUILD_IMP(11014, "Imp Guard Tower", 500, 11014, 11001, 0, 22),
+    BUILD_IMP(11015, "Imp Neutron Accelerator", 1700, 11015, 11002, 0, 51),
+    BUILD_IMP(11008, "Imp Temporal Gate", 1800, 11008, 11002, 0, 54),
+    BUILD_IMP(11021, "Imp Rift Creator", 8000, 11021, 11003, 11008, 240),
+    BUILD_IMP(11040, "Imp Small Horizontal Bridge", 100, 11040, 0, 0, 3),
+    BUILD_IMP(11041, "Imp Small Vertical Bridge", 100, 11041, 0, 0, 3),
+    BUILD_IMP(11042, "Imp Small Centre Bridge", 150, 11042, 0, 0, 5),
+    BUILD_IMP(11019, "Imp Launch Pad", 2500, 11019, 0, 0, 45),
+    BUILD_IMP(11020, "Imp Power Generator", 2000, 11020, 0, 0, 30),
+    { { 1005, 1005, "Imp Construction Rig", 300, 0, RTS_PRODUCT_UNIT, 1005, 0,
+      { 11001 }, 1, { MT_IMP_HQ1, MT_IMP_HQ2, MT_IMP_HQ3 }, 3, {0}, false }, 9 },
+    UNIT(1002, "Guardian", 150, 1002, 11004, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS, 5),
+    UNIT(1003, "Bion", 350, 1003, 11004, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS, 11),
+    UNIT(1004, "Exterminator", 500, 1004, 11005, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS, 15),
+    UNIT(1001, "Imp Spy", 1000, 1001, 11005, 0, MT_IMP_BARRACKS, MT_IMP_ADV_BARRACKS, 30),
+    UNIT(1010, "Scout Tank", 500, 1010, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 15),
+    UNIT(1009, "Invader Transport", 600, 1009, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 18),
+    UNIT(1011, "Plasma Tank", 700, 1011, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 21),
+    UNIT(1008, "Amper", 500, 1008, 11006, 11009, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 15),
+    UNIT(1013, "Imp MAD", 800, 1013, 11006, 11002, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 24),
+    UNIT(1019, "Recon Drone", 400, 1019, 11006, 11002, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 12),
+    UNIT(1015, "Shredder", 700, 1015, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 21),
+    UNIT(1014, "Hostage Taker", 600, 1014, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 18),
+    UNIT(1012, "Tachyon Tank", 1500, 1012, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 45),
+    UNIT(1017, "S.C.A.R.A.B.", 1300, 1017, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 39),
+    UNIT3(1020, "Cyclone", 1500, 1020, 11006, 11012, 11003, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 45),
+    UNIT3(1018, "Sky Fortress", 2500, 1018, 11006, 11012, 11003, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 75),
+    UNIT(1016, "Imp Contaminator", 10000, 1016, 11007, 11003, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 150),
+    UNIT(1006, "Imp Freighter", 1000, 1006, 11006, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 30),
+    UNIT(1007, "Imp Hover Freighter", 1500, 1007, 11007, 0, MT_IMP_VEHICLE_FACTORY, MT_IMP_ADV_VEHICLE_FACTORY, 45),
 #undef BUILD
 #undef BUILD_IMP
 #undef UPGRADE
@@ -124,8 +129,18 @@ static const StaticProductDefinition DARK_REIGN_FG_PRODUCTS[] = {
 };
 
 static int product_count(void) {
-    return (int)(sizeof(DARK_REIGN_FG_PRODUCTS) /
-                 sizeof(DARK_REIGN_FG_PRODUCTS[0]));
+    return (int)(sizeof(DARK_REIGN_FG_PRODUCTS) / sizeof(*DARK_REIGN_FG_PRODUCTS));
+}
+
+static const dr_product_row_t *product_row_for(const StaticProductDefinition *product) {
+    if (!product) return NULL;
+    for (int i = 0; i < product_count(); ++i) {
+        const dr_product_row_t *row = &DARK_REIGN_FG_PRODUCTS[i];
+        if (row->product.ui_id == product->ui_id &&
+            row->product.product_type == product->product_type &&
+            row->product.product_class == product->product_class) return row;
+    }
+    return NULL;
 }
 
 bool DR_ProductInTech(int type) {
@@ -165,29 +180,8 @@ int G_ModelBuildingStateForProduct(const gameinfo_t *game_info,
 }
 
 int G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
-    if (!product) return 0;
-    static const struct { int type; int seconds; } times[] = {
-        {10001,22},{10002,30},{10003,37},{10004,45},{10005,23},
-        {10006,66},{10007,75},{10008,15},{10009,24},{10010,6},
-        {10011,30},{10012,30},{10013,22},{10014,51},{10015,36},{10016,36},
-        {10019,37},{10020,30},{10040,3},{10041,3},{10042,5},
-        {11,9},{9,5},{10,9},{8,21},{6,9},{7,15},{3,24},{2,15},
-        {5,18},{4,30},{1,15},{15,14},{20,18},{17,21},{21,18},
-        {12,15},{16,39},{19,33},{23,24},{24,42},{18,120},{30,150},
-        {13,30},{14,45},
-        /* Imperium build times are the SetCost seconds from UNITS.TXT/BUILD.TXT. */
-        {11001,22},{11002,30},{11003,37},{11004,45},{11005,23},
-        {11006,66},{11007,75},{11009,15},{11010,24},{11011,6},
-        {11012,30},{11013,30},{11014,22},{11015,51},{11008,54},{11021,240},
-        {11019,45},{11020,30},{11040,3},{11041,3},{11042,5},
-        {1005,9},{1002,5},{1003,11},{1004,15},{1001,30},
-        {1010,15},{1009,18},{1011,21},{1008,15},{1013,24},
-        {1019,12},{1015,21},{1014,18},{1012,45},{1017,39},
-        {1020,45},{1018,75},{1016,150},{1006,30},{1007,45},
-    };
-    for (size_t i = 0; i < sizeof(times) / sizeof(times[0]); ++i)
-        if (times[i].type == product->product_type) return times[i].seconds * 1000;
-    return 0;
+    const dr_product_row_t *row = product_row_for(product);
+    return row ? row->training_seconds * 1000 : 0;
 }
 
 int G_ModelGetProducts(const RtsGameModel *model, int owner,
@@ -196,7 +190,7 @@ int G_ModelGetProducts(const RtsGameModel *model, int owner,
     if (!out || max_products <= 0) return 0;
     int count = product_count();
     if (count > max_products) count = max_products;
-    memcpy(out, DARK_REIGN_FG_PRODUCTS, (size_t)count * sizeof(StaticProductDefinition));
+    for (int i = 0; i < count; ++i) out[i] = DARK_REIGN_FG_PRODUCTS[i].product;
     return count;
 }
 
@@ -204,8 +198,8 @@ const StaticProductDefinition *G_ModelProductByUIId(const RtsGameModel *model, i
     (void)model;
     int count = product_count();
     for (int i = 0; i < count; ++i) {
-        if (DARK_REIGN_FG_PRODUCTS[i].ui_id == ui_id)
-            return &DARK_REIGN_FG_PRODUCTS[i];
+        if (DARK_REIGN_FG_PRODUCTS[i].product.ui_id == ui_id)
+            return &DARK_REIGN_FG_PRODUCTS[i].product;
     }
     return NULL;
 }
@@ -216,9 +210,9 @@ const StaticProductDefinition *G_ModelProductByClassType(const RtsGameModel *mod
     (void)model;
     int count = product_count();
     for (int i = 0; i < count; ++i) {
-        if ((int)DARK_REIGN_FG_PRODUCTS[i].product_class == product_class &&
-            DARK_REIGN_FG_PRODUCTS[i].product_type == product_type)
-            return &DARK_REIGN_FG_PRODUCTS[i];
+        if ((int)DARK_REIGN_FG_PRODUCTS[i].product.product_class == product_class &&
+            DARK_REIGN_FG_PRODUCTS[i].product.product_type == product_type)
+            return &DARK_REIGN_FG_PRODUCTS[i].product;
     }
     return NULL;
 }
@@ -273,8 +267,9 @@ bool DR_IsUpgrade(const StaticProductDefinition *product) { return is_upgrade(pr
 
 uint16_t DR_UpgradeOf(uint16_t type) {
     for (int i = 0; i < product_count(); ++i)
-        if (is_upgrade(&DARK_REIGN_FG_PRODUCTS[i]) && DARK_REIGN_FG_PRODUCTS[i].makers[0] == type)
-            return G_ModelActorIdForProduct(&DARK_REIGN_FG_PRODUCTS[i]);
+        if (is_upgrade(&DARK_REIGN_FG_PRODUCTS[i].product) &&
+            DARK_REIGN_FG_PRODUCTS[i].product.makers[0] == type)
+            return G_ModelActorIdForProduct(&DARK_REIGN_FG_PRODUCTS[i].product);
     return MT_NULL;
 }
 
@@ -346,7 +341,7 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
     int button_index = 0;
     int available_product_count = product_count();
     for (int i = 0; i < available_product_count; ++i) {
-        const StaticProductDefinition *product = &DARK_REIGN_FG_PRODUCTS[i];
+        const StaticProductDefinition *product = &DARK_REIGN_FG_PRODUCTS[i].product;
         bool is_maker = false;
         for (int m = 0; m < product->maker_count; ++m) {
             if (product->makers[m] == (int)producer_type) {
@@ -393,8 +388,8 @@ static int owned(int owner, int ui_id) {
         uint16_t next = DR_UpgradeOf(G_ModelActorIdForProduct(p));
         p = NULL;
         for (int i = 0; next && i < product_count(); ++i)
-            if (G_ModelActorIdForProduct(&DARK_REIGN_FG_PRODUCTS[i]) == next) {
-                p = &DARK_REIGN_FG_PRODUCTS[i];
+            if (G_ModelActorIdForProduct(&DARK_REIGN_FG_PRODUCTS[i].product) == next) {
+                p = &DARK_REIGN_FG_PRODUCTS[i].product;
                 count += G_AiCatalogOwned(owner, p->ui_id);
                 break;
             }

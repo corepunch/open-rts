@@ -84,7 +84,7 @@ int main(void) {
         ++checked;
     }
     CHECK(failures == 0);
-    CHECK(checked > 60);
+    CHECK(checked == count);
     printf("PASS: %d products match retail cost, build time and prerequisites\n", checked);
     return 0;
 }
