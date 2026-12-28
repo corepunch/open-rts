@@ -244,7 +244,21 @@ static int test_defense(void) {
     P_AiSetFeatures(&ctx, AI_FEATURE_DEFENSE);
     run(&ctx, 8);
     REQUIRE(guard->attack.target == intruder, "idle fighters rally on an intruder near the base");
-    REQUIRE(P_AiStats(&ctx, 3)->defense_rallies >= 1, "rallies are counted");
+    guard->movement.order_arrived = true;
+    run(&ctx, 8);
+    REQUIRE(P_AiStats(&ctx, 3)->defense_rallies == 1 && !P_HasMoveOrder(guard),
+            "arrival while fighting an intruder must not reissue the rally");
+    mobj_t *second = add(1, MF_ATTACK | MF_MOBILE, 13, 11, ALLEGIANCE_ENEMY);
+    mobj_t *other = add(3, MF_ATTACK | MF_MOBILE, 11, 10, ALLEGIANCE_PLAYER);
+    run(&ctx, 4);
+    REQUIRE(guard->attack.target == intruder && other->attack.target == intruder &&
+            P_AiStats(&ctx, 3)->defense_rallies == 2,
+            "a new guard joins the first intruder without redirecting the engaged guard");
+    intruder->hp = 0;
+    other->movement.order_arrived = true;
+    run(&ctx, 4);
+    REQUIRE(guard->attack.target == second && other->attack.target == second &&
+            P_AiStats(&ctx, 3)->defense_rallies == 3, "new threats rally guards after the first intruder dies");
     return 0;
 }
 

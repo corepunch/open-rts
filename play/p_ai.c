@@ -219,49 +219,50 @@ bool P_AiIsAlly(const level_t *map, const AiTeamState *team, int owner, const mo
         (allies[owner] & (UINT32_C(0x40000000) >> other->team)));
 }
 
+static bool ai_intruder(const level_t *map, const AiTeamState *team, int owner, const mobj_t *enemy) {
+    if (!enemy || enemy->hp <= 0 || enemy->remove ||
+        enemy->owner >= AI_MAX_TEAMS || (enemy->traits & MF_NOBLOCKMAP)) return false;
+#ifdef RTS_MODULE_WARCRAFT_2
+    /* Prisoners waiting to change hands are not intruders. */
+    if (enemy->allegiance == ALLEGIANCE_NEUTRAL || (map->native_data && !G_PlayerSide(enemy->owner)))
+        return false;
+#endif
+    return !P_AiIsAlly(map, team, owner, enemy) &&
+           fixed2_distance_squared64(fixed3_xy(enemy->core.position), team->base_position) <= fixed_sq64(AI_DEFENSE_RADIUS);
+}
+
 static void ai_tick_defense(AiContext *ctx, AiTeamState *team, int owner,
-                             level_t *map, mobj_t *const *units, int unit_count,
-                             const gameinfo_t *game_info) {
-    (void)game_info;
-    if (!team || !team->has_base || !map) return;
+                            level_t *map, mobj_t *const *units, int unit_count) {
+    if (!team->has_base) return;
+    int first = 0;
+    while (first < unit_count && !ai_intruder(map, team, owner, units[first])) ++first;
+    if (first == unit_count) return;
 
     int rallied = 0;
-    for (int i = 0; i < unit_count; ++i) {
-        mobj_t *enemy = units[i];
-        if (enemy->hp <= 0 || enemy->remove) continue;
-        if (enemy->owner >= AI_MAX_TEAMS || (enemy->traits & MF_NOBLOCKMAP)) continue;
+    for (int j = 0; j < unit_count; ++j) {
+        mobj_t *defender = units[j];
+        if (defender->hp <= 0 || defender->remove || defender->owner != owner) continue;
+        if (!(defender->traits & MF_ATTACK) || !(defender->traits & MF_MOBILE) ||
+            (defender->traits & MF_NOAUTOTARGET) || P_AiIsBusy(ctx, defender) ||
+            defender->harvest.phase != HARVEST_PHASE_NONE || P_HasMoveOrder(defender)) continue;
+        /* Reaching the rally point ends movement, but combat can still be active. */
+        mobj_t *enemy = defender->attack.target;
 #ifdef RTS_MODULE_WARCRAFT_2
-        /* prisoners waiting to change hands are not intruders */
-        if (enemy->allegiance == ALLEGIANCE_NEUTRAL || (map->native_data && !G_PlayerSide(enemy->owner))) {
+        if (defender->w2.stand_ground) continue;
+        if (ai_intruder(map, team, owner, enemy) && P_CanTarget(defender, enemy) && P_VisibleTo(defender, enemy))
             continue;
-        }
+        int i = first;
+        while (i < unit_count && (!ai_intruder(map, team, owner, units[i]) ||
+               !P_CanTarget(defender, units[i]) || !P_VisibleTo(defender, units[i]))) ++i;
+        if (i == unit_count) continue;
+        enemy = units[i];
+#else
+        if (ai_intruder(map, team, owner, enemy)) continue;
+        enemy = units[first];
 #endif
-        if (P_AiIsAlly(map, team, owner, enemy)) continue;
-
-        int64_t dist2 = fixed2_distance_squared64(fixed3_xy(enemy->core.position), team->base_position);
-        if (dist2 > fixed_sq64(AI_DEFENSE_RADIUS)) continue;
-
-        for (int j = 0; j < unit_count; ++j) {
-            mobj_t *defender = units[j];
-            if (defender->hp <= 0 || defender->remove) continue;
-            if (defender->owner != owner) continue;
-            if ((defender->traits & MF_ATTACK) == 0) continue;
-            /* Cowards (Warcraft workers) and units on a game job never rally. */
-            if ((defender->traits & MF_NOAUTOTARGET) || P_AiIsBusy(ctx, defender)) continue;
-#ifdef RTS_MODULE_WARCRAFT_2
-            if (defender->w2.stand_ground || !P_CanTarget(defender, enemy) || !P_VisibleTo(defender, enemy)) {
-                continue;
-            }
-#endif
-            if (!(defender->traits & MF_MOBILE)) continue;
-            if (defender->harvest.phase != HARVEST_PHASE_NONE) continue;
-            if (!P_HasMoveOrder(defender)) {
-                defender->attack.target = units[i];
-                fixed2_t enemy_pos = fixed3_xy(enemy->core.position);
-                P_MoveUnitTo(map, defender, enemy_pos);
-                rallied++;
-            }
-        }
+        defender->attack.target = enemy;
+        P_MoveUnitTo(map, defender, fixed3_xy(enemy->core.position));
+        rallied++;
     }
     if (rallied > 0) {
         team->stats.defense_rallies++;
@@ -519,6 +520,7 @@ static void ai_census(const AiContext *ctx, AiTeamState *team, const level_t *ma
 
 void P_AiTick(AiContext *ctx, level_t *map, mobj_t *const *units, int unit_count,
               const gameinfo_t *game_info, int dt_ms) {
+    (void)game_info;
     if (!ctx || !ctx->initialized || !map || !units || unit_count <= 0) return;
     ctx->clock_ms += dt_ms;
     const AiGameInterface *game = ctx->game;
@@ -556,7 +558,7 @@ void P_AiTick(AiContext *ctx, level_t *map, mobj_t *const *units, int unit_count
             ai_tick_production(ctx, team, t, map, elapsed_ms);
         }
         if (ctx->features & AI_FEATURE_DEFENSE)
-            ai_tick_defense(ctx, team, t, map, units, unit_count, game_info);
+            ai_tick_defense(ctx, team, t, map, units, unit_count);
         if (!scripted && (ctx->features & AI_FEATURE_ATTACK)) {
             P_AiCheckRetreat(ctx, team, t, map, units, unit_count);
             ai_tick_attack_game(ctx, team, t, map, units, unit_count, elapsed_ms);
