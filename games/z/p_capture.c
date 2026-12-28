@@ -780,6 +780,41 @@ static ivec2_t lead_aim(const mobj_t *attacker, ivec2_t source, const mobj_t *ta
     return Z_LeadAim(map->square_roots.bytes, source, aim, speed >> 2, facing, 15);
 }
 
+/* Build a transient view of the live thinkers, indexed by native slot. */
+static int index_bullets(mobj_t *slots[Z_BULLET_SLOTS]) {
+    int end = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *mo = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || mo->type_id != MT_BULLET) continue;
+        int n = mo->z.water.bullet_slot;
+        if (n < 1 || n > Z_BULLET_SLOTS) continue;
+        slots[n - 1] = (mobj_t *)th;
+        if (n > end) end = n;
+    }
+    return end;
+}
+
+/* The allocator at 0x5b021 reuses the lowest vacant record, even when
+ * a younger bullet is already in flight. Store a one-based slot on the mobj. */
+static int free_bullet_slot(void) {
+    mobj_t *slots[Z_BULLET_SLOTS] = {0};
+    index_bullets(slots);
+    for (int i = 0; i < Z_BULLET_SLOTS; ++i) if (!slots[i]) return i + 1;
+    return 0;
+}
+
+bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
+    bool used[Z_BULLET_SLOTS] = {false};
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *mo = objects[i];
+        if (!mo->thinker.function || mo->type_id != MT_BULLET) continue;
+        int n = mo->z.water.bullet_slot;
+        if (n < 1 || n > Z_BULLET_SLOTS || used[n - 1]) return false;
+        used[n - 1] = true;
+    }
+    return true;
+}
+
 static void fire_bullet(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
     static const ivec2_t apc_port[] = {{5,-4},{14,-4},{21,3},{17,11},{11,14},{3,15},{-4,8},{-1,1}};
     ivec2_t origin = Z_AITopLeft(attacker);
@@ -797,13 +832,13 @@ static void fire_bullet(mobj_t *attacker, const weapondef_t *weapon, mobj_t *tar
         aim = ivec2_add(scatter_aim(attacker, origin, aim, 4), (ivec2_t){8,8});
     }
     ivec2_t delta = ivec2_sub(aim, start);
-    int dx = abs(delta.x), dy = abs(delta.y), count = 0;
+    int dx = abs(delta.x), dy = abs(delta.y);
     if (!dx && !dy) return;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
-        if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_BULLET && !((mobj_t *)th)->remove) ++count;
-    if (count >= 200) return;
+    int slot = free_bullet_slot();
+    if (!slot) return;
     mobj_t *bullet = P_SpawnMobj(fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(start), FIXED_ONE / Z_TILE), 0), MT_BULLET);
     if (!bullet) return;
+    bullet->z.water.bullet_slot = (uint8_t)slot;
     bullet->target = attacker;
     bullet->team = attacker->team;
     bullet->owner = attacker->owner;
@@ -1176,7 +1211,7 @@ static bool bullet_hit(mobj_t *bullet, ivec2_t at) {
     return false;
 }
 
-void A_ZBullet(mobj_t *bullet) {
+void Z_BulletStep(mobj_t *bullet) {
     const zmap_t *map = level.native_data;
     if (bullet->z.water.speed <= 0 || bullet->z.water.speed > 255 || bullet->z.water.major <= 0 ||
         bullet->z.water.major > 65535 || bullet->z.water.minor < 0 || bullet->z.water.minor > bullet->z.water.major ||
@@ -1187,36 +1222,44 @@ void A_ZBullet(mobj_t *bullet) {
         bullet->z.water.start.y < 0 || bullet->z.water.start.y > 65535 ||
         bullet->z.water.direction.x < -1 || bullet->z.water.direction.x > 1 ||
         bullet->z.water.direction.y < -1 || bullet->z.water.direction.y > 1) { P_RemoveMobj(bullet); return; }
-    for (int steps = Z_NativeSteps(leveltime, Z_NATIVE_HZ); steps-- > 0;) {
-        ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(bullet->core.position), FIXED_FROM_INT(Z_TILE)));
-        int limit = bullet->z.water.speed;
-        bool finished = false;
-        for (int pass = 0; pass < 2; ++pass) {
-            for (int i = 0; i < limit && bullet->z.water.remaining > 0; ++i) {
-                bullet->z.water.error -= bullet->z.water.minor;
-                if (bullet->z.water.vertical) at.y += bullet->z.water.direction.y;
-                else at.x += bullet->z.water.direction.x;
-                if (bullet->z.water.error < 0) {
-                    bullet->z.water.error += bullet->z.water.major;
-                    if (bullet->z.water.vertical) at.x += bullet->z.water.direction.x;
-                    else at.y += bullet->z.water.direction.y;
-                }
-                --bullet->z.water.remaining;
+    ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(bullet->core.position), FIXED_FROM_INT(Z_TILE)));
+    int limit = bullet->z.water.speed;
+    bool finished = false;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < limit && bullet->z.water.remaining > 0; ++i) {
+            bullet->z.water.error -= bullet->z.water.minor;
+            if (bullet->z.water.vertical) at.y += bullet->z.water.direction.y;
+            else at.x += bullet->z.water.direction.x;
+            if (bullet->z.water.error < 0) {
+                bullet->z.water.error += bullet->z.water.major;
+                if (bullet->z.water.vertical) at.x += bullet->z.water.direction.x;
+                else at.y += bullet->z.water.direction.y;
             }
-            finished = bullet->z.water.remaining == 0;
-            bullet->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
-            if (at.x < 0 || at.y < 0 || !L_Contains(&level, at.x / Z_TILE, at.y / Z_TILE)) { P_RemoveMobj(bullet); return; }
-            if (!pass && !finished && ivec2_distance_squared64(at, bullet->z.water.start) >=
-                (int64_t)bullet->z.water.range * bullet->z.water.range) { P_RemoveMobj(bullet); return; }
-            bool hit = bullet_hit(bullet, at);
-            if (pass) { P_RemoveMobj(bullet); return; }
-            if (!finished) {
-                if (hit || (map && Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > bullet->z.water.height)) { P_RemoveMobj(bullet); return; }
-                break;
-            }
-            bullet->z.water.remaining = 16;
+            --bullet->z.water.remaining;
         }
+        finished = bullet->z.water.remaining == 0;
+        bullet->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
+        if (at.x < 0 || at.y < 0 || !L_Contains(&level, at.x / Z_TILE, at.y / Z_TILE)) { P_RemoveMobj(bullet); return; }
+        if (!pass && !finished && ivec2_distance_squared64(at, bullet->z.water.start) >=
+            (int64_t)bullet->z.water.range * bullet->z.water.range) { P_RemoveMobj(bullet); return; }
+        bool hit = bullet_hit(bullet, at);
+        if (pass) { P_RemoveMobj(bullet); return; }
+        if (!finished) {
+            if (hit || (map && Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > bullet->z.water.height)) { P_RemoveMobj(bullet); return; }
+            break;
+        }
+        bullet->z.water.remaining = 16;
     }
+}
+
+/* The native 70 Hz pass visits occupied slots in ascending order each step.
+ * Thinkers own the projectiles. This transient index is rebuilt each tic. */
+void Z_RunBullets(void) {
+    mobj_t *slots[Z_BULLET_SLOTS] = {0};
+    int end = index_bullets(slots);
+    for (int steps = Z_NativeSteps(leveltime, Z_NATIVE_HZ); steps-- > 0;)
+        for (int i = 0; i < end; ++i)
+            if (slots[i] && !slots[i]->remove) Z_BulletStep(slots[i]);
 }
 
 /* 0x5a4c8 and 0x59b63: advance each native update with an accelerating

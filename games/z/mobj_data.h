@@ -2,6 +2,7 @@
 #define __MOBJ_DATA__
 
 enum { Z_CREW_MAX = 21 }; /* ROBOTS.DAT group has 21 member slots. */
+enum { Z_BULLET_SLOTS = 200 }; /* ZED.EXE 0x5b021. */
 enum { Z_GUN_STOCK = 4 }; /* Native building +0x4b..+0x4e. */
 typedef struct { int hp; uint16_t robot; uint8_t type, grenades, home, flame_phase, zero; bool manufactured; } zcrew_t;
 typedef struct { fixed3_t position; uint32_t target; int order; } zroute_step_t;
@@ -46,7 +47,7 @@ typedef struct {
     uint32_t rating; /* Native building +0x0c production technology. */ \
     int32_t rebuild_stock; uint16_t rebuild_setting; /* BUILD +0x45 / +0x49. */ \
     struct { ivec2_t origin, position, velocity; int height, rise, ticks; uint8_t kind, samples; } debris; \
-    struct { ivec2_t start, direction; int remaining, major, minor, error, height, speed, range, sprite; bool vertical; } water; \
+    struct { ivec2_t start, direction; int remaining, major, minor, error, height, speed, range, sprite; bool vertical; uint8_t bullet_slot; } water; \
     zgrenade_t grenade; \
     zflame_t flame; \
     zfire_t fire; \
@@ -89,6 +90,7 @@ typedef struct {
     HASH((mo)->z.debris.velocity.x); HASH((mo)->z.debris.velocity.y); \
     HASH((mo)->z.debris.height); HASH((mo)->z.debris.rise); HASH((mo)->z.debris.ticks); \
     HASH((mo)->z.debris.kind); HASH((mo)->z.debris.samples); \
+    HASH((mo)->z.water.bullet_slot); \
     HASH((mo)->z.water.start.x); HASH((mo)->z.water.start.y); \
     HASH((mo)->z.water.direction.x); HASH((mo)->z.water.direction.y); HASH((mo)->z.water.remaining); \
     HASH((mo)->z.water.major); HASH((mo)->z.water.minor); HASH((mo)->z.water.error); \

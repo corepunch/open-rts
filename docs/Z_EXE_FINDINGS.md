@@ -6962,6 +6962,34 @@ The implementation does not substitute the apparent intended lookup.
 Recheck with the disassembly command above and
 `SDL_VIDEODRIVER=dummy build/bin/tests/z/test_apc_scan`.
 
+### Bullet allocation and update order (issue #96, 2026-12-28)
+
+**Confirmed.** In `data/Z/ZED.EXE` (SHA-256
+`3635cb6960637eecd2298a84e8d6bdc4fe571ce88c716d3235151b7964184676`),
+`0x5b021` scans 200 records from `0x18e9a8` in strides of 28 bytes.
+The first word equal to `0xffff` marks the first free record. Exhaustion
+returns carry set. The update loop at `0x5a8ec..0x5a90a` walks the same
+table in ascending order, calling `0x5a90d` once per occupied record.
+
+**Implemented.** Each bullet thinker keeps its one-based slot. At the end
+of each world tic the port builds a temporary index and visits all live
+slots once per 70 Hz step. The slot is hashed. Z save layout 31 rejects
+earlier layouts and duplicate, missing or out-of-range live slots before
+replacing the world. A removed thinker can share its successor's slot.
+
+**Observed locally.** After slot 1 is released and reused, simultaneous hits
+consume the newer shot in slot 1 while the older shot in slot 2 remains in
+flight. Moving the first shot back by 15 pixels reverses the result, because
+slot 2 takes its first step before slot 1 takes a second. Save and replay
+produce the same consistency value. A full table refuses shot 201.
+This resolves the ordering question above. Actor and effect ordering, the
+phase of shots within a world tic and live retail playback remain open.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 17 @ 0x5b021' -c 'pd 15 @ 0x5a8e6' -c q data/Z/ZED.EXE
+SDL_VIDEODRIVER=dummy build/bin/tests/z/test_combat
+```
+
 ### Moving-target lead records (issue #96, batch three)
 
 **Confirmed** in `ZED.EXE` (SHA-256 `3635cb69...4676`). `0x7628f` has five callers

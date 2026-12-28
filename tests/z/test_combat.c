@@ -250,12 +250,90 @@ static int test_bullet_terrain_gate(void) {
         bullet->z.water.speed = 1; bullet->z.water.height = 255;
         map->terrain[40 * Z_MAP_STRIDE + 40] = cases[i].here;
         map->terrain[41 * Z_MAP_STRIDE + 40] = cases[i].below;
-        A_ZBullet(bullet);
+        Z_BulletStep(bullet);
         if ((target->hp == 500) != cases[i].blocked)
             return fail("bullet terrain gate precedes unit collision and checks lower half");
         P_RemoveMobj(bullet);
     }
     rts_game_model_destroy(model);
+    return 0;
+}
+
+/* A younger shot reuses a lower slot. The first shot to hit a one-HP
+ * robot is consumed. The other passes through the now-empty position. */
+static int test_bullet_slots(void) {
+    RtsGameModel *model = load();
+    if (!model) return fail("load bullet slots");
+    zmap_t *map = level.native_data;
+    fixed2_t at = fixed2_cell_center((ivec2_t){40, 40});
+    mobj_t *shooter = blast_unit(MT_UNIT_GRUNT, 0, pixel_at(at, -64, 0), 500);
+    mobj_t *target = blast_unit(MT_UNIT_GRUNT, 1, at, 1);
+    if (!shooter || !target) return fail("spawn bullet slot fixture");
+    for (int x = 37; x <= 44; ++x) map->terrain[40 * Z_MAP_STRIDE + x] = 0;
+    for (int i = 0; i < 2; ++i)
+        if (!Z_Attack(shooter, &shooter->info->attack, target)) return fail("fill bullet slots");
+    mobj_t *first = nth(MT_BULLET, 0, 0), *old = nth(MT_BULLET, 0, 1);
+    if (!first || !old || first->z.water.bullet_slot != 1 || old->z.water.bullet_slot != 2)
+        return fail("initial bullet slots");
+    P_RemoveMobj(first);
+    if (!Z_Attack(shooter, &shooter->info->attack, target)) return fail("reuse bullet slot");
+    mobj_t *young = nth(MT_BULLET, 0, 1);
+    if (!young || young->z.water.bullet_slot != 1 || young->id <= old->id)
+        return fail("lowest vacant bullet slot reused before older shot");
+    mobj_t *shots[] = {young, old};
+    for (int i = 0; i < 2; ++i) {
+        mobj_t *shot = shots[i];
+        shot->core.position = fixed3_from_fixed2(pixel_at(at, -15, 0), 0);
+        shot->z.water.start = fixed2_cell(fixed2_scale(fixed3_xy(shot->core.position), FIXED_FROM_INT(Z_TILE)));
+        shot->z.water.direction = (ivec2_t){1, 0};
+        shot->z.water.major = shot->z.water.remaining = 90;
+        shot->z.water.vertical = false;
+        shot->z.water.minor = 0;
+        shot->z.water.error = 45;
+        shot->z.water.height = 255;
+    }
+    app_t app = {0}; hudtext_t hud = {0}; void *save = NULL; size_t bytes = 0;
+    uint32_t hash = G_Consistency();
+    young->z.water.bullet_slot = 2;
+    if (G_Consistency() == hash || !G_SaveGameBlob(&save, &bytes, "Duplicate slot", &app, rts_game_model_ai(model), &hud))
+        return fail("save duplicate slot fixture");
+    young->z.water.bullet_slot = 0;
+    if (G_SavedObjectsValid(shots, 2)) return fail("missing live bullet slot");
+    young->z.water.bullet_slot = Z_BULLET_SLOTS + 1;
+    if (G_SavedObjectsValid(shots, 2)) return fail("out of range bullet slot");
+    young->z.water.bullet_slot = 1;
+    if (G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(model), &hud) || G_Consistency() != hash)
+        return fail("duplicate slot load must preserve the world");
+    free(save);
+    uint32_t old_id = old->id, young_id = young->id, target_id = target->id, shooter_id = shooter->id;
+    if (!G_SaveGameBlob(&save, &bytes, "Reused bullet slot", &app, rts_game_model_ai(model), &hud))
+        return fail("save reused slot");
+    Z_RunBullets();
+    if (P_MobjById(young_id) || !P_MobjById(old_id) || target->hp > 0) return fail("simultaneous bullet slot order");
+    hash = G_Consistency();
+    if (!G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(model), &hud)) return fail("load reused slot");
+    Z_RunBullets();
+    if (G_Consistency() != hash) return fail("slot replay after reload");
+    if (!G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(model), &hud)) return fail("load bullet substep");
+    free(save);
+    young = P_MobjById(young_id);
+    target = P_MobjById(target_id);
+    shooter = P_MobjById(shooter_id);
+    if (!young || !target || !shooter) return fail("restore slot participants");
+    young->core.position.x -= 15 * (FIXED_ONE / Z_TILE);
+    young->z.water.start.x -= 15;
+    Z_RunBullets();
+    if (P_MobjById(old_id) || !P_MobjById(young_id) || target->hp > 0)
+        return fail("each native step visits all slots before advancing again");
+    target = blast_unit(MT_UNIT_GRUNT, 1, at, 500);
+    if (!target) return fail("spawn bullet capacity target");
+    for (int i = 1; i <= Z_BULLET_SLOTS; ++i)
+        if (!Z_Attack(shooter, &shooter->info->attack, target)) return fail("fill bullet table");
+    mobj_t *last = nth(MT_BULLET, 0, Z_BULLET_SLOTS - 1);
+    if (!last || last->z.water.bullet_slot != Z_BULLET_SLOTS || nth(MT_BULLET, 0, Z_BULLET_SLOTS))
+        return fail("full native bullet table rejects the next allocation");
+    rts_game_model_destroy(model);
+    puts("PASS: Z bullet slot reuse, native step order, simultaneous impacts and save replay");
     return 0;
 }
 
@@ -283,7 +361,7 @@ static int test_bullet_range_order(void) {
         bullet->z.water.major = bullet->z.water.remaining = i >= 2 ? 15 : 90;
         bullet->z.water.minor = 0; bullet->z.water.error = bullet->z.water.major / 2;
         bullet->z.water.speed = i == 0 ? 14 : 15; bullet->z.water.range = 15;
-        A_ZBullet(bullet);
+        Z_BulletStep(bullet);
         if ((target->hp == 500) != (i == 1))
             return fail("bullet range boundary precedes unit collision");
         P_RemoveMobj(bullet);
@@ -711,7 +789,7 @@ static int test_pyro_cadence(void) {
 static int test_pyro_flame_lifecycle(void) {
     RtsGameModel *model = load();
     if (!model) return fail("load for Pyro flame lifecycle");
-    if (G_SaveLayout() != 30 || S_WATER != S_PYRO_RECOVER + 1 ||
+    if (G_SaveLayout() != 31 || S_WATER != S_PYRO_RECOVER + 1 ||
         S_PYRO_PROJECTILE != S_BULLET + 1 || S_GROUND_FIRE + 1 != NUMSTATES)
         return fail("Pyro states preserve prior IDs and version the Z save layout");
     fixed2_t at = fixed2_cell_center((ivec2_t){20, 20});
@@ -1138,7 +1216,7 @@ static int test_gun_drivers(void) {
         if (!P_Attack(shooter)) return fail("fire at gun driver");
         mobj_t *bullet = nth(MT_BULLET, 0, 0);
         if (!bullet) return fail("sniper launches gun driver shot");
-        A_ZBullet(bullet);
+        Z_BulletStep(bullet);
         if (!gun->z.driver && gun->hp != (before / 25 ? before / 25 : 1) * 25)
             return fail("fatal driver hit quantizes remaining gun body health");
     }
@@ -1258,7 +1336,7 @@ static int test_apc_bullet_salvo(void) {
         jeep->z.crew[0] = (zcrew_t){.hp = 1, .type = MT_UNIT_GRUNT - MT_UNITS};
         if (!Z_Attack(apc, &apc->info->attack, jeep)) return fail("launch fatal APC salvo");
         for (int t = 0; t < 24 && nth(MT_BULLET, 0, 0) && !neutral; ++t) {
-            A_ZBullet(nth(MT_BULLET, 0, 0));
+            Z_BulletStep(nth(MT_BULLET, 0, 0));
             neutral = jeep->team == Z_NEUTRAL;
         }
         if (neutral) {
@@ -1279,7 +1357,7 @@ static int test_apc_bullet_salvo(void) {
             remaining->z.water.minor = 0;
             remaining->z.water.error = 45;
             for (int t = 0; t < 8 && P_MobjById(remaining_id); ++t)
-                A_ZBullet(P_MobjById(remaining_id));
+                Z_BulletStep(P_MobjById(remaining_id));
             if (P_MobjById(remaining_id) || jeep->hp != hp || control->hp >= 500)
                 return fail("remaining bullet crosses neutralized Jeep and hits control target");
         }
@@ -3039,6 +3117,7 @@ static int test_ejected_hull_impact(void) {
 }
 
 int main(void) {
+    if (test_bullet_slots()) return 1;
     if (test_jeep_bullet() || test_gatling_bullet() || test_specialist_bullets() || test_grunt_bullet() || test_orphan_bullet_armour() || test_bullet_terrain_gate() || test_bullet_range_order() || test_bullet_launch_height() || test_shell_wreck_preemption() || test_ejected_hull_impact() || test_bad_crew_combat() || test_apc_driver_cooldown() || test_apc_driver_range() || test_apc_firing_intervals() || test_apc_bullet_salvo() || test_flame_fire_truck() || test_apc_pyro_phase() || test_apc_scanner_pyro() || test_apc_shell_salvo() || test_death() || test_ordered_target() || test_alert() || test_pyro_cadence() || test_pyro_flame_lifecycle() || test_pyro_fire_geometry_and_byte_lifetime() || test_pyro_building_bridge_damage_scale() || test_grenade_cooldown() || test_gun_drivers() || test_shell_blast() || test_shell_building_contact() || test_shell_grenade_box() || test_shell_empty_object() || test_grenade_impact() || test_grenade_speed() || test_grenade_terrain() || test_grenade_launch() || test_grenade_scatter() || test_fire_truck_water() || test_water_terrain() || test_water_directions() || test_water_launch() || test_body_slowdown() ||
         test_gun_muzzle() || test_tank_aim() || test_tank_muzzle() || test_tank_shell_arc() || test_gun_aim() || test_rocket_salvos() || test_shell_terrain() || test_shell_flight() || test_shell_aim() || test_shell_speed()) return 1;
     return 0;

@@ -365,6 +365,7 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
         objects[i]->attack.target = reference(objects, save.objects, record.attack);
         objects[i]->harvest.base = reference(objects, save.objects, record.base);
     }
+    if (!G_SavedObjectsValid(objects, save.objects)) goto done;
     next += (size_t)save.objects * sizeof(savedmobj_t);
 #ifdef RTS_MODULE_WARCRAFT_2
     bool old_memory = save.extra_size < 4 || memcmp(next, "W2M3", 4);
