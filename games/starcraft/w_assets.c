@@ -107,11 +107,11 @@ bad:
 }
 
 bool sc_load_tiles(const char *root,const level_t *map,tileset_t *out) {
-    blob_t vx={0},vr={0},cv={0},pal={0}; bool ok=false;
-    const char *extensions[]={"vx4","vr4","cv5","wpe"};
-    blob_t *files[]={&vx,&vr,&cv,&pal};
+    blob_t vx={0},vr={0},cv={0},pal={0},grp={0}; bool ok=false;
+    const char *extensions[]={"vx4","vr4","cv5","wpe","grp"};
+    blob_t *files[]={&vx,&vr,&cv,&pal,&grp};
     memset(out,0,sizeof(*out));
-    for(int i=0;i<4;i++) {
+    for(size_t i=0;i<sizeof(files)/sizeof(files[0]);i++) {
         char path[128]; snprintf(path,sizeof(path),"tileset/%s.%s",map->tileset_name,extensions[i]);
         if(!sc_read(root,path,files[i])) goto done;
     }
@@ -141,9 +141,15 @@ bool sc_load_tiles(const char *root,const level_t *map,tileset_t *out) {
         unsigned id=map->tile_ids[i];
         if(id>=(unsigned)out->tile_lookup_count) goto done;
     }
+    /* CV5 group 1 supplies the thirteen interior variants. */
+    if(out->tile_lookup_count<29) goto done;
+    out->transitions=calloc(1,sizeof(*out->transitions));
+    if(!out->transitions || !sc_decode_grp(&grp,out->palette,false,out->transitions) ||
+       out->transitions->numimages!=37 || out->transitions->frame_size.w!=32 ||
+       out->transitions->frame_size.h!=32) goto done;
     ok=true;
 done:
-    for(int i=0;i<4;i++) W_FreeFile(files[i]);
+    for(size_t i=0;i<sizeof(files)/sizeof(files[0]);i++) W_FreeFile(files[i]);
     if(!ok) R_FreeTileset(out);
     return ok;
 }

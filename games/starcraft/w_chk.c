@@ -65,6 +65,7 @@ bool G_LoadLevelData(const char *root, level_t *map) {
     for(size_t i=0;i<cells;i++)map->tile_ids[i]&=0x7fff;
     free(mission->terrain);mission->terrain=terrain;terrain=NULL;
     sc_creep_reset(mission);
+    sc_init_creep_art(map);
     ok=true;
 done:
     free(terrain);W_FreeFile(&cv);W_FreeFile(&vf);

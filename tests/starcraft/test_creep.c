@@ -255,6 +255,7 @@ static int recession(void) {
     tick();
     CHECK(native==0&&total()==200&&sc_creep_receding_count()==200);
     CHECK(sc_creep_receding((ivec2_t){20,15})&&has(25,15));
+    CHECK(sc_visible_creep(&level,25,15));
     static const struct { int frame, x, y; } order[]={{1,25,15},{11,28,23},{21,27,24},{31,17,26},{41,12,16},{51,11,17}};
     int gone=0;
     for(int i=0;i<6;i++) {
@@ -279,6 +280,7 @@ static int recession(void) {
     CHECK(total()==1&&sc_creep_receding_count()==1);
     until(1991);
     CHECK(total()==0&&sc_creep_receding_count()==0);
+    CHECK(!sc_visible_creep(&level,25,15));
     return 0;
 }
 
@@ -413,6 +415,8 @@ static int save_load(void) {
         CHECK(G_LoadExtra(blob,size));
         uint8_t back[W*W];snapshot(back);
         CHECK(same(mid,back)&&G_ConsistencyExtra(0)==saved_hash);
+        for(int y=0;y<W;y++)for(int x=0;x<W;x++)
+            CHECK(sc_visible_creep(&level,x,y)==(mid[y*W+x]&1));
         leveltime=saved_time;native=saved_native;
         until(500);
         snapshot(resumed);

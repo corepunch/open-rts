@@ -2836,7 +2836,9 @@ static void minimap(const menu_t *menu, const menuitem_t *item, irect_t rect) {
     if (!tiles || !tiles->indices || !level.tile_ids || level.width<1 || level.height<1 || rect.w<1 || rect.h<1) return;
     irect_t clip=V_GetClip();V_SetClip(rect);
     for (int y=0;y<rect.h;y++) for (int x=0;x<rect.w;x++) {
-        int tile=level.tile_ids[(y*level.height/rect.h)*level.width+x*level.width/rect.w];
+        int cx=x*level.width/rect.w,cy=y*level.height/rect.h;
+        int tile=sc_creep_tile(&level,cx,cy);
+        if (tile<0) tile=level.tile_ids[L_Index(&level,cx,cy)];
         tile=tiles->tile_lookup[tile];
         V_DrawPoint(ivec2_add((ivec2_t){rect.x,rect.y},(ivec2_t){x,y}),tiles->indices[tile*1024+16*32+16]);
     }

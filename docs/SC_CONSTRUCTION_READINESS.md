@@ -154,9 +154,34 @@ add-on frozen.
 
 Creep is per-map tile state in `games/starcraft/p_creep.c`, ported from the
 pinned OpenBW functions named below. The old stateless predicate (instant radius
-10 and 5 circles) is gone; placement (`sc_ground_ok`) reads `sc_creep_at`. The
-renderer has no creep art to rewire: the world draws terrain tiles only, and the
-MTXM creep bit stays masked, so nothing there reads the state.
+10 and 5 circles) is gone. Placement, terrain and the minimap read the tile
+flag. A receding cell stays visible until its removal frame. Before the
+simulation has initialized the grid, drawing reads the same CV5 flags and
+bottom strips without allocating game state.
+
+### Terrain art
+
+The [pinned OpenBW renderer](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L782-L848)
+uses group 1 slots 0 through 12 on creep. Bare neighbors use the eight bits
+SE, S, SW, E, W, NE, N, NW. Sorting the distinct edge keys gives 38 ranks,
+including blank at zero. The other ranks select one-based frames of the
+tileset GRP. All five installed sheets have 37 cropped frames on a 32 by
+32 canvas. Interior pixels are opaque and edge index zero preserves the
+underlying terrain. The minimap uses the same interior slot and retains
+the port's center-pixel sampling.
+
+OpenBW seeds its separate cosmetic sequence from the clock. Here a hash of
+the loaded tile IDs makes the two draws per tile repeatable across loads.
+Four percent of first draws select slots 6 through 12, the rest slots 0
+through 5. This choice never advances mission RNG or adds save fields.
+
+`test_creep_art` checks all 256 masks, selected orientations, every crop
+header, a 96 by 96 patch on each tileset and a camera offset of (-9,-11).
+`test_creep` checks removal and restored visibility during growth and
+recession. These comparisons cover the native files and reference algorithm.
+Retail frame capture and the exact cosmetic seed remain unverified.
+
+### Growth rules
 
 Rules, all confirmed in `bwgame.h`:
 
