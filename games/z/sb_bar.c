@@ -545,7 +545,7 @@ static void draw_product(int type, irect_t box) {
         irect_t part = turret->cells[gun].bounds;
         part.x += mount.x;
         part.y += mount.y;
-        SDL_UnionRect(&bounds, &part, &bounds);
+        bounds = irect_union(bounds, part);
     } else gun = -1;
     ivec2_t origin = {box.x + (box.w - bounds.w) / 2 - bounds.x,
                      box.y + (box.h - bounds.h) / 2 - bounds.y};
@@ -594,7 +594,7 @@ static void draw_window(const menu_t *menu, const menuitem_t *item, irect_t rect
     if (busy) {
         ivec2_t meter = ivec2_add(at, (ivec2_t){53,21});
         window_piece(4710, meter);
-        int height = queue->time_ms > 0 ? 37 * (queue->time_ms - queue->time_left_ms) / queue->time_ms : 0;
+        int height = HU_ProductionProgress(queue, 37);
         irect_t clip = V_GetClip();
         if (height > 0) {
             V_SetClip((irect_t){meter.x, meter.y, 16, height});

@@ -375,7 +375,8 @@ static void minimap_marker(const level_t *map, irect_t clip, fixed3_t position, 
     }
     int x = (cell.x * clip.w + map->width / 2) / map->width;
     int y = (L_ScreenY(map, cell.y) * clip.h + map->height / 2) / map->height;
-    V_DrawPoint((ivec2_t){clip.x + SDL_min(x, clip.w - 1), clip.y + SDL_min(y, clip.h - 1)}, index);
+    V_DrawPoint((ivec2_t){clip.x + (x < clip.w ? x : clip.w - 1),
+                         clip.y + (y < clip.h ? y : clip.h - 1)}, index);
 }
 
 static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *units, int unit_count, irect_t rect) {
@@ -580,8 +581,8 @@ static void refresh(menu_t *menu)                                               
     } else if (h->product_mode) {
         const production_t *making = h->selected ? h->selected->production : NULL;
         if (making && making->queue_count > 0 && making->time_ms > 0) {
-            int percent = (making->time_ms - making->time_left_ms) * 100 / making->time_ms;
-            snprintf(label, 40, "%s%d %d%%", DC_Caption("Training x", "СБОРКА X"), making->queue_count, SDL_clamp(percent, 0, 100));
+            snprintf(label, 40, "%s%d %d%%", DC_Caption("Training x", "СБОРКА X"),
+                     making->queue_count, HU_ProductionProgress(making, 100));
         } else {
             snprintf(label, 40, "%s", dc_selected_building_label(h->selected));
         }

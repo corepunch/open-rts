@@ -445,13 +445,13 @@ static bool compose_pieces(const zmap_t *map, spritesheet_t *sheet, int image_in
         isize2_t size;
         if (!Z_SpriteSize(map, pieces[i].sprite, &size)) return false;
         irect_t rect = {pieces[i].at.x,pieces[i].at.y,size.w,size.h};
-        SDL_UnionRect(&bounds, &rect, &bounds);
+        bounds = irect_union(bounds, rect);
     }
     if (centered) {
         /* The no-blockmap renderer places the canvas midpoint at the mobj. */
         irect_t opposite = {2 * anchor.x - bounds.x - bounds.w, 2 * anchor.y - bounds.y - bounds.h,
                             bounds.w, bounds.h};
-        SDL_UnionRect(&bounds, &opposite, &bounds);
+        bounds = irect_union(bounds, opposite);
     }
     isize2_t size = {bounds.w,bounds.h};
     uint8_t *out = calloc((size_t)size.w * size.h, 1);
@@ -584,7 +584,7 @@ static bool blit_parts(const zmap_t *map, const zpart_t *parts, bool turret, int
         isize2_t size;
         if (!Z_SpriteSize(map, sprite, &size) || !blit(map, sprite, out, canvas, to)) return false;
         irect_t rect = {to.x, to.y, size.w, size.h};
-        SDL_UnionRect(bounds, &rect, bounds);
+        *bounds = irect_union(*bounds, rect);
     }
     return true;
 }

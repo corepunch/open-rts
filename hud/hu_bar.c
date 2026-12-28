@@ -6,6 +6,13 @@
  * places them; these draw and act. */
 hudview_t hudview;
 
+/* A single bounded countdown serves percentage labels and native meter art. */
+int HU_ProductionProgress(const production_t *queue, int span) {
+    if (!queue || span <= 0 || queue->time_ms <= 0 || queue->time_left_ms >= queue->time_ms) return 0;
+    if (queue->time_left_ms <= 0) return span;
+    return (int)((int64_t)(queue->time_ms - queue->time_left_ms) * span / queue->time_ms);
+}
+
 static void draw_digit(int x, int y, int digit, uint32_t argb) {
     static const unsigned char segments[10] = {
         0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f,
