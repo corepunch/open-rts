@@ -605,6 +605,33 @@ static menuitem_t *pipeline_slot(int slot) {
     return NULL;
 }
 
+static menuitem_t *progress_bar(void) {
+    for(int i=0;i<hudmenu->numitems;i++) {
+        menuitem_t *item=&hudmenu->items[i];
+        if(item->visible&&item->ownerdraw&&item->rect.x==278&&item->rect.y==422&&
+           item->rect.w==108&&item->rect.h==9)return item;
+    }
+    return NULL;
+}
+static bool progress_advances(production_t *work,const char *label,const char *capture) {
+    bool caption=false;
+    for(int i=0;i<hudmenu->numitems;i++)
+        caption|=hudmenu->items[i].visible&&!strcmp(hudmenu->items[i].text,label);
+    menuitem_t *bar=progress_bar();
+    if(!bar||!caption||screens[0].w!=640||screens[0].h!=480)return false;
+    irect_t r=bar->rect;
+    uint8_t before[108*9];
+    draw(NULL);M_MenuDrawer(hudmenu);
+    if(capture&&!save(capture))return false;
+    for(int y=0;y<r.h;y++)
+        memcpy(before+y*r.w,screens[0].pixels+(r.y+y)*screens[0].w+r.x,r.w);
+    work->time_left_ms=work->time_ms/2;
+    draw(NULL);M_MenuDrawer(hudmenu);
+    for(int y=0;y<r.h;y++)
+        if(memcmp(before+y*r.w,screens[0].pixels+(r.y+y)*screens[0].w+r.x,r.w))return true;
+    return false;
+}
+
 /* Open a build page of the selected worker and look for a structure. */
 static menuitem_t *on_page(mobj_t *worker, const char *page, const char *tip) {
     menuitem_t *open = card(page, &worker, 1);
@@ -686,7 +713,15 @@ static int tech_card(void) {
     G_ProductionTicker(RTS_TICK_MS);
     CHECK(sc_addon_building(other) && usable(card("Cancel Addon", &other, 1)));
     CHECK(!card(name(MT_VULTURE), &other, 1) && !card("Lift Off", &other, 1));
-    CHECK(sc_cancel_production(other, -1) && !sc_addon_of(other));
+    mobj_t *shop=sc_addon_building(other);
+    CHECK(shop&&shop->production&&!other->production);
+    CHECK(pipeline_slot(0)&&pipeline_slot(0)->enabled&&!pipeline_slot(1));
+    CHECK(progress_advances(shop->production,"Constructing",NULL));
+    mouse_click(pipeline_slot(0));
+    CHECK(!sc_addon_of(other)&&!sc_addon_building(other)&&!other->production);
+    CHECK(level.player_resources[consoleplayer][0]==987&&level.player_resources[consoleplayer][1]==987);
+    hudmenu->refresh(hudmenu);
+    CHECK(!progress_bar()&&!pipeline_slot(0));
     level.player_resources[consoleplayer][0] = minerals; level.player_resources[consoleplayer][1] = gas;
     CHECK(usable(card(name(MT_MACHINE_SHOP), &other, 1)));
     beside(MT_ARMORY, hall, 0, -6);
@@ -900,22 +935,7 @@ static int command_card(void) {
     hudmenu->refresh(hudmenu);
     for(int slot=0;slot<5;slot++)CHECK(pipeline_slot(slot)&&
         pipeline_slot(slot)->enabled==(slot<3));
-    bool progress_shown=false,building_shown=false;
-    for(int i=0;i<hudmenu->numitems;i++) {
-        progress_shown|=hudmenu->items[i].visible&&hudmenu->items[i].ownerdraw&&
-            hudmenu->items[i].rect.x==278&&hudmenu->items[i].rect.w==108;
-        building_shown|=hudmenu->items[i].visible&&!strcmp(hudmenu->items[i].text,"Building");
-    }
-    CHECK(progress_shown&&building_shown);
-    draw(NULL);M_MenuDrawer(hudmenu);CHECK(save("/private/tmp/starcraft-queue.bmp"));
-    uint8_t empty_bar[108*9];
-    for(int y=0;y<9;y++)memcpy(empty_bar+y*108,screens[0].pixels+(422+y)*640+278,108);
-    hall->production->time_left_ms=hall->production->time_ms/2;
-    draw(NULL);M_MenuDrawer(hudmenu);
-    bool bar_advanced=false;
-    for(int y=0;y<9;y++)
-        bar_advanced|=memcmp(empty_bar+y*108,screens[0].pixels+(422+y)*640+278,108)!=0;
-    CHECK(bar_advanced);
+    CHECK(progress_advances(hall->production,"Building","/private/tmp/starcraft-queue.bmp"));
     mouse_click(pipeline_slot(2));
     CHECK(hall->production&&hall->production->queue_count==2&&
           level.player_resources[consoleplayer][0]==100);

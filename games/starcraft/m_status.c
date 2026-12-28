@@ -38,11 +38,20 @@ static void draw_equipment(const menu_t *menu,const menuitem_t *item,irect_t rec
     R_DrawSprite(&frame,SC_EQUIPMENT_FRAME,-1,NULL,&rect,0,16);
 }
 
+/* BuildAddon leaves the countdown on the attached site. The selected
+ * parent remains the recipient of Cancel Addon. */
+static const production_t *status_queue(void) {
+    if(!shown||shown->owner!=consoleplayer)return NULL;
+    if(shown->production)return shown->production;
+    const mobj_t *site=sc_addon_building(shown);
+    return site&&site->owner==shown->owner?site->production:NULL;
+}
+
 static void draw_queue(const menu_t *menu,const menuitem_t *item,irect_t rect) {
     (void)menu;
-    if(!shown||!shown->production)return;
+    const production_t *queue=status_queue();
+    if(!queue)return;
     int slot=item->value;
-    const production_t *queue=shown->production;
     irect_t border=frame.cells[SC_QUEUE_FRAME].rect;
     R_DrawSprite(&frame,SC_QUEUE_FRAME,-1,&border,&rect,0,16);
     productionitem_t queued=P_ProductionItem(queue,slot<queue->queue_count?slot:0);
@@ -62,14 +71,10 @@ static void draw_queue(const menu_t *menu,const menuitem_t *item,irect_t rect) {
 
 static void draw_progress(const menu_t *menu,const menuitem_t *item,irect_t rect) {
     (void)menu;(void)item;
-    if(!shown||!shown->production)return;
-    const production_t *queue=shown->production;
+    const production_t *queue=status_queue();
+    if(!queue)return;
     R_DrawSprite(&bar_empty,0,-1,NULL,&rect,0,16);
-    if(queue->time_ms<=0)return;
-    int done=queue->time_ms-queue->time_left_ms;
-    if(done<0)done=0;
-    if(done>queue->time_ms)done=queue->time_ms;
-    irect_t src={0,0,done*bar_full.frame_size.w/queue->time_ms,bar_full.frame_size.h};
+    irect_t src={0,0,HU_ProductionProgress(queue,bar_full.frame_size.w),bar_full.frame_size.h};
     if(src.w>0) {
         irect_t dst={rect.x,rect.y,src.w*rect.w/bar_full.frame_size.w,rect.h};
         R_DrawSprite(&bar_full,0,-1,&src,&dst,0,16);
@@ -78,8 +83,8 @@ static void draw_progress(const menu_t *menu,const menuitem_t *item,irect_t rect
 
 static void cancel_slot(menu_t *menu,menuitem_t *item,menuaction_t action) {
     (void)menu;
-    if(action!=MA_ACTIVATE||!shown||!shown->production||
-       item->value>=shown->production->queue_count||shown->owner!=consoleplayer)return;
+    const production_t *queue=status_queue();
+    if(action!=MA_ACTIVATE||!queue||item->value>=queue->queue_count)return;
     ticcmd_t cmd={.order=TC_CANCEL_PRODUCTION,.product=item->value,
                   .count=1,.units={shown->id}};
     G_QueueTiccmd(&cmd);
@@ -202,15 +207,15 @@ void sc_status_refresh(const mobj_t *selected,int selection_count) {
             sizeof(status_items[equipment_level[i]].text),"%d",
             sc_upgrade_level(shown->owner,i?weapon->upgrade:unit->armor_upgrade));
     }
-    const production_t *queue=unit&&shown->owner==consoleplayer&&
-        ((unit->flags&SC_UNIT_BUILDING)||!(shown->traits&MF_HARVESTER))?shown->production:NULL;
+    const production_t *queue=unit&&((unit->flags&SC_UNIT_BUILDING)||!(shown->traits&MF_HARVESTER))?
+        status_queue():NULL;
     if(queue&&queue->queue_count<=0)queue=NULL;
     for(int slot=0;slot<SC_QUEUE_SLOTS;slot++) {
         menuitem_t *item=&status_items[slot_start+slot];
         bool training=queue&&queue->product_class==RTS_PRODUCT_UNIT&&
             shown->type_id!=MT_EGG&&shown->type_id!=MT_COCOON;
         bool construction_site=queue&&queue->placed&&queue->product_class==RTS_PRODUCT_BUILDING&&
-            queue->actor_id==shown->type_id;
+            (queue->actor_id==shown->type_id||queue!=shown->production);
         item->visible=queue&&(!queue->placed||construction_site)&&(training||slot==0);
         item->enabled=queue&&slot<queue->queue_count&&(!queue->placed||construction_site)&&
             shown->owner==consoleplayer;
