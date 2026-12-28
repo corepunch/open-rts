@@ -674,11 +674,18 @@ void G_ModelUpdateConstruction(RtsGameModel *m,mobj_t *site,const StaticProductD
     bool modelled=hand_over>0;
     if(!modelled)hand_over=maker==MT_PROBE?1:2;
     for(int f=0;f<frames;f++) {
-        /* State 4 sees the zero timer. The next frame (state 5)
-         * runs AlmostBuilt on the Zerg construction image. */
-        if(maker==MT_DRONE&&!remaining&&stage==1) {
-            int almost_built=sc_construction_site_states[site->type_id-1][3];
-            if(almost_built)P_SetMobjState(site,almost_built);
+        /* 0x437148 and 0x437210 test strictly below each threshold before
+         * decrementing. The next order update actually starts the loop.
+         * The timer already records this progress through save/load. */
+        if(maker==MT_DRONE) {
+            int phase = 0;
+            if(!remaining && stage==1) phase=3;
+            else if(remaining>0 && remaining+2==type->build_time*3/4) phase=1;
+            else if(remaining>0 && remaining+2==type->build_time/2) phase=2;
+            if(phase) {
+                int state_id=sc_construction_site_states[site->type_id-1][phase];
+                if(state_id)P_SetMobjState(site,state_id);
+            }
         }
         bool done=false,step=true;
         if(maker==MT_SCV) {

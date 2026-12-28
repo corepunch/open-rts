@@ -4703,3 +4703,44 @@ unsupported commands.
 r2 -q -c 'pd 20 @ 0x48a3ee' -c 'pd 14 @ 0x48ace2' -c 'pd 16 @ 0x48a080' \
    -c 'pd 24 @ 0x4b41c9' -c q data/STARCRAFT/install/files/starcraft.exe
 ```
+
+## Zerg construction image transitions
+
+The installed `starcraft.exe` units.dat descriptors at `0x4ea188` and
+`0x4ea338` point to the construction image dwords at `0x68d510` and build
+time words at `0x68ddd8`. At `0x436b3d` unit 149 takes the Extractor path.
+Both that path (`0x436ba4`) and ordinary construction (`0x436c31`) pass 1
+to `0x41dd20`. The image lookup at `0x41dd75` leads through `0x410650`
+and `0x409010` to animation 0 at `0x4090d2..0x4090da`.
+
+The order dispatch at `0x4370f0` uses the seven entries at `0x437340`.
+States 0 and 2 compare the remaining word at +0xac strictly below
+floor(3 × build time / 4) and floor(build time / 2) respectively
+(`0x437148`, `0x437210`). The order then ticks construction via
+`0x43716b` and `0x415cf0`, which decrements the word at `0x415d26`.
+States 1 and 3 start animations 13 and 14 on the following order update
+(`0x437201`, `0x437236`). State 1 also removes image 345 on the Extractor.
+State 4 observes zero, state 5 starts animation 15 at `0x437262`, and
+state 6 waits for order signal bit 4.
+
+The installed images.dat and iscript.bin give these decimal byte offsets.
+
+| Image | Script | Init | SpecialState1 | SpecialState2 | AlmostBuilt |
+|---|---|---|---|---|---|
+| 102 | 64 | 22117 | 22044 | 22044 | 22097 |
+| 103 | 63 | 21928 | 21991 | 22044 | 22097 |
+| 104 | 62 | 21702 | 21775 | 21775 | 21828 |
+| 105 | 61 | 21568 | 21588 | 21588 | 21641 |
+
+Image 102 shows frames 1–3 with two-frame waits before jumping to its
+first loop. AlmostBuilt shows frames 28–30 and signals bit 4. The
+[construction fixtures](SC_CONSTRUCTION_FINDINGS.md#zerg-final-construction-phase)
+check the main construction image. The separate image 106 underlay
+requested by images 103–105, other overlay transitions and a live retail
+frame comparison remain open in #99.
+
+```sh
+r2 -q -c 'pd 85 @ 0x436b3d' -c 'pd 32 @ 0x41dd5b' -c 'pd 13 @ 0x4090c0' \
+   -c 'pxw 28 @ 0x437340' -c 'pd 110 @ 0x4370f0' -c 'pd 19 @ 0x415cf0' \
+   -c q data/STARCRAFT/install/files/starcraft.exe
+```

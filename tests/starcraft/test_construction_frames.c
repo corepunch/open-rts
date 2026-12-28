@@ -231,6 +231,11 @@ static int zerg_steps_and_cancel(void) {
     CHECK(raw(site)==33600&&site->hp==132&&site->sc.wound==192);
     int start=leveltime;
     P_DamageMobj(site,NULL,10);
+    const int *art=sc_construction_site_states[MT_SPAWNING_POOL-1];
+    CHECK(art[0]&&art[1]&&art[2]&&art[3]);
+    CHECK(until_frames(site,898)&&site->core.state_id!=art[1]);
+    CHECK(until_frames(site,897)&&site->core.state_id==art[1]);
+    CHECK(until_frames(site,597)&&site->core.state_id==art[2]);
     for(int i=0;i<4000&&site->production;i++)tick();
     /* order_IncompleteMorphing steps while the timer runs (1100 more frames) and
      * on the two frames after it (states 4 and 5); state 6 then waits for the
@@ -356,11 +361,16 @@ static int extractor_build(bool cancel) {
     int steps=600-site->sc.construction.frames;
     CHECK(steps<=1&&raw(site)==(int64_t)site->max_hp*256/10+(int64_t)steps*
           (((int64_t)site->max_hp*256*9/10+599)/600));
-    int almost=sc_construction_site_states[MT_EXTRACTOR-1][3];
-    CHECK(almost>0&&states[almost].sprite>=SC_TYPES&&
-          !strcmp(sprnames[states[almost].sprite],"sc-img-102"));
-    CHECK(site->core.state_id==mobjinfo[MT_EXTRACTOR].spawnstate);
+    const int *art=sc_construction_site_states[MT_EXTRACTOR-1];
+    int almost=art[3];
+    CHECK(art[0]&&art[1]&&art[2]==art[1]&&almost);
+    CHECK(states[almost].sprite>=SC_TYPES&&!strcmp(sprnames[states[almost].sprite],"sc-img-102"));
+    CHECK(site->core.state_id==art[0]&&states[art[0]].frame==1);
+    CHECK(states[art[1]].frame==22&&states[almost].frame==28);
+    CHECK(until_frames(site,448)&&site->core.state_id!=art[1]);
+    CHECK(until_frames(site,447)&&site->core.state_id==art[1]);
     if(!cancel) {
+        CHECK(until_frames(site,297)&&site->core.state_id==art[2]);
         CHECK(until_frames(site,0));
         int start=leveltime;
         CHECK(site->core.state_id!=almost);

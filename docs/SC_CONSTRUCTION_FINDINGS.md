@@ -213,20 +213,25 @@ mechanical foundations and Stasis targets and stop if a target enters Stasis.
 
 ## Zerg final construction phase
 
-The native construction-image column of units.dat starts at byte 1332.
-A morph reaching state 5 now uses animation 15 (AlmostBuilt) of that
-image. The [construction test](../tests/starcraft/test_construction_frames.c)
-loads native graphics and builds an Extractor on a geyser. Its site
-keeps the existing body when the countdown first reaches zero. The
-next two native updates enter states 4 and 5. Image 102 starts on
-the second update, and the completed actor returns to its regular
-state eight updates after the countdown reached zero. Cancellation
-restores the Drone art and full HP.
+The units.dat construction-image column starts at byte 1332.
+[The order dispatch and script offsets](SC_EXE_FINDINGS.md#zerg-construction-image-transitions)
+show when to start Init, SpecialState1, SpecialState2 and AlmostBuilt.
+The order checks each threshold before decrementing the timer and starts
+the new loop on the next update. In the engine the timer then reads two
+below the threshold. No extra per-site counter is needed.
 
-The loader shares the same immutable sequence across units with the
-same image. On the installed data the initial implementation required
-4,199 states and 68 effect sprites. Sharing and skipping images without
-animation 15 reduced that to 4,135 states and 67 sprites. The prior
-build used 4,119 states and 64 sprites. The full StarCraft suite and
-smoke test passed. The earlier morph presentation and live retail
-frame comparison remain open in #99.
+The [construction test](../tests/starcraft/test_construction_frames.c)
+builds an Extractor on a geyser and a Spawning Pool from a Drone. The first
+loop changes at 448 → 447 remaining frames for the Extractor and 898 → 897
+for the Pool. The second starts at 297 and 597 respectively. Damage leaves
+these boundaries intact. After reaching zero, the Extractor starts
+AlmostBuilt on the second update and returns to the regular body on the
+eighth. Cancellation restores the Drone art and full HP.
+[Save replay](../tests/starcraft/test_iscript.c) crosses the Pool's first
+transition from 898 frames and compares the consistency hash.
+
+Units sharing an image reuse its sequences. Identical adjacent animation
+offsets also share a sequence. On the installed data the additional
+loops raise the state count from 4,135 to 4,235 with 67 effect sprites
+in both builds. Layout 36 rejects earlier saves because state IDs changed.
+Underlays and live retail frame comparisons remain open in #99.
