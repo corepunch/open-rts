@@ -315,8 +315,8 @@ typedef struct {
 void sc_trigger_note(sc_mission_t *m, bool action, unsigned id);
 bool sc_trigger_reported(const sc_mission_t *m, bool action, unsigned id);
 void sc_ai_script_fallback(sc_mission_t *m, uint32_t id);
-/* Set Doodad State on a door, whose Open and Close Door path is not traced
- * (p_trigops.c). */
+/* Set Doodad State on a door; order mechanics are traced, but closing-door
+ * overlap and passability remain unsupported (p_trigops.c). */
 void sc_doodad_door_note(sc_mission_t *m);
 /* Run AI Script (p_aiscript.c): the retail owner gate 0x489eb0, the
  * aiscript.bin lookup and the bytecode the engine can carry out.
