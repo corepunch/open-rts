@@ -415,6 +415,9 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     memcpy(level.side_stats, save.side_stats, sizeof(save.side_stats));
     *ai = save.ai;
     P_AiAttachGame(ai, G_AiInterface());
+    /* Rebind the interface and rebuild pointer-backed plans, but keep the
+     * session's enabled features instead of restarting the default AI. */
+    P_AiSetFeatures(ai, save.ai.features);
     *hud = save.hud;
     if (!local_checkpoint()
 #ifdef RTS_ROLLBACK
