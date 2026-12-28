@@ -5963,7 +5963,7 @@ BUILD (`0x281da`, `+8 & 3`) ends at `0x75423` (stop, `+0x5a = 0`). Then
 `0x29fd8`, `0x4a03b`, `0x193f0` store the class in `0x200e03`; class 0 with no
 effect ends at `0x75254` (`0x46d37` speech, stops, `0x7cdaf`, `0x79049`,
 `0x62e3c`). Range (`0x7527a`): `0x60bb2` squares the 16-pixel cell offsets
-(`sar 4`, **8-bit** `imul al`), fails above 0x400 (carry -> out of range), else
+(`sar 4`, **8-bit** `imul al`), fails at or above 0x400 (carry -> out of range), else
 returns SQROOT.BIN[sum]; the throw starts only when `4 * root < [+4]` (`jae`
 rejects), `+4` being twice `(range >> 3)`. Out of range the action runs the
 generic move step `0x75547` toward the destination (0x75090..0x750f4); a unit
@@ -7035,10 +7035,9 @@ the last level change, but open-rts moves units by a smooth average speed and ke
 cursor; any phase would be invented. Also missing: the action 7/8 state. Next trace: where
 else +0x20 is reset (stop/turn) to confirm the phase is purely a step count.
 
-**Not traced this batch (stopped by instruction):** bullet slot order (allocator `0x5b021`
-first free of 200 records, pass `0x5a8e6` ascending, already documented above; iteration
-direction and observable difference vs thinker order not worked out), and Laser tracer
-tables (sprites 1364/1365 and angle path documented above; direction table not decoded).
+**Follow-up.** The layout 31 regression above now covers first-free bullet
+slot reuse and its effect on simultaneous hits. The direction table for
+Laser tracer sprites 1364/1365 still needs a separate trace.
 
 Verification: `env SDL_VIDEODRIVER=dummy TEST_JOBS=4 TEST_BUDGET=120 make test-z` -> 30 tests,
 0 failed. Reproduce with `r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 90 @
@@ -7167,3 +7166,105 @@ ten tiles beyond the BUILD aim. The squad retires the order out of
 range with both grenades intact and no damage. This checks local path
 failure. The ESIL fixture isolates the firing gates and reload, leaving
 retail navigation and whole-session outcomes unverified.
+
+#### Command 5 throw range comparison in ESIL
+
+For a Grunt at (400,400) with range field +4 set to 30, the original
+`0x7527a` call through `0x60bb2` and the jump at `0x75291` agree with
+`test_range_rule` on all six probes. An instrumented read of the installed
+`WARDATA.PAC` member `SQROOT.BIN` gave 7, 8, 7 and 9 at indices 49, 64,
+50 and 72. The fixture supplies those four bytes at a scratch table
+address. Each row uses ECX and EDX as the point coordinates.
+
+| Aim | Index | Four times the root | Next EIP |
+| --- | ---: | ---: | --- |
+| (273,400) | 49 | 28 | `0x75297` throw branch |
+| (272,400) | 64 | 32 | `0x75090` approach |
+| (512,400) | 49 | 28 | `0x75297` throw branch |
+| (513,400) | 64 | 32 | `0x75090` approach |
+| (320,320) | 50 | 28 | `0x75297` throw branch |
+| (304,304) | 72 | 36 | `0x75090` approach |
+
+```sh
+steps=$(printf 'aes; %.0s' $(seq 1 26))
+for xy in '273 400' '272 400' '512 400' '513 400' '320 320' '304 304'; do
+  r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+    -c "aei; aeim 0x7000000 0x10000; aer esp=0x700f000; aer ebp=0x7001000; wv2 400 @ 0x700102c; wv2 400 @ 0x700102e; wv1 30 @ 0x7001004; wv4 0x7003000 @ 0x104028; wv1 7 @ 0x7003031; wv1 8 @ 0x7003040; wv1 7 @ 0x7003032; wv1 9 @ 0x7003048; aer ecx=${xy% *}; aer edx=${xy#* }; aer eip=0x7527a; $steps aer eip; aer eax" \
+    -c q data/Z/ZED.EXE
+done
+```
+
+#### LEVEL20 debugger comparison of command 5 and APC gates
+
+On 2026-12-28 DOSBox-X 2026.10.01 loaded the same ZED.EXE from a
+disposable copy of the supplied game. The checks below enter the actual
+routines with controlled inputs at the first LEVEL20 AI update. They
+exercise the loaded tables, stack and allocator. The debugger supplies
+the order and registers, so they do not measure autonomous task choice,
+elapsed wall time, or a full mission.
+
+Launch from a scratch directory with the copy mounted as C. Keep debugger
+dumps in that directory. All debugger numbers below are hexadecimal.
+
+```sh
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy dosbox-x -defaultconf -nogui \
+  -nolog -fastlaunch -break-start -set 'sdl output=surface' \
+  -set 'sbtype=sbpro2' -set 'irq=5' -set 'dma=1' \
+  -set 'cpu core=normal' -set 'cpu cycles=fixed 50000' \
+  -c "MOUNT C $PWD/zdos" -c 'C:' -c 'ZED.EXE /CD' -c 'EXIT'
+```
+
+1. Set `BPINT 31`, then `RUN`. At the protected-mode stop use
+   `BPDEL *`, `BPINT 21 3D` and `RUN` until CS is 0160 and DS is 0168.
+   After `BPDEL *`, check the code relocation before using any address.
+   In this session `MEMDUMPBIN 168:100000 300000 LIVE.BIN` followed by
+   `r2 -n -q -c '/x 803d........020f8442460000803d' -c q LIVE.BIN`
+   located the New Game test at dump offset 161062. Its linear address
+   261062 is static 52062 plus 20F000. Its operand points to 3361D9.
+2. Set `BP 160:261062`, `BP 160:265739` and `BP 160:2AA1E4`. At the
+   first stop use `SMV 3361D9 02`, then `RUN`. At the second use
+   `SMV 2F3D63 14`, then `RUN`. At the third clear the breakpoints.
+   The first unit at 361AA8 has +4 = 1E and +2C/+2E = 0130/0650.
+3. Set `SR EBP 361AA8`, `BP 160:284297` and `BP 160:284090`.
+   For each pair below set `SR ECX x`, `SR EDX y`, `SR EIP 28427A`
+   then `RUN`. Pairs 0B1/650, 1A0/650 and 0E0/600 stopped at 284297
+   with AX 071C. Pairs 0B0/650, 1A1/650 and 0D0/5F0 stopped at 284090
+   with AX 0820, 0820 and 0924. All six agree with the relative offsets
+   in `test_range_rule` and the ESIL table above.
+4. To follow the leader throw, clear breakpoints and use
+   `SMV 361AF8 80 0D 0B1 00 50 06`, `SMV 361B02 0FB` and
+   `SMV 361B3D 02` for the sentinel, aim, command and grenade count.
+   Set `BP 160:28445B` and repeat the 0B1/650 probe. At that return
+   set breakpoints at 160:272638, 160:272637, 160:272627 and 160:269205.
+   For each action step use `SR EIP 27260E` and `RUN`. On step nine
+   resume once from the grenade creator at 269205 to the return at
+   272637. Read `MEMDUMPBIN 168:361AA8 B8 UNIT.BIN` at each checkpoint.
+
+| Action steps | +35 action | +32 frame | +5A command | +95 grenades |
+| ---: | --- | --- | --- | --- |
+| 0 | 31 | 00 | FB | 02 |
+| 9 | 31 | 03 | FB | 01 |
+| 12 | 01 | 01 | 00 | 01 |
+
+This confirms one grenade and command retirement. In the port's
+`task_six` fixture a sighting at the flag triggers the command and
+then leaves the area. At (112,960), the leader aims at (152,960) and
+spends one of two grenades. The live first BUILD drops from 2000 to
+1950 HP and the destroyed first BUILD stays at zero. Both orders end,
+then capture retires the task. Keeping the sighted opponent nearby can
+let automatic targeting interrupt the point order. The independent
+`test_leader_throw` checks that the follower retains its grenades.
+These tests use engine tics and do not assert native frame timing.
+
+For the APC gates, stop at the same first AI update and use scratch
+fields in the disposable session. Set `SR EBP 361AA8`, `SMV 361B33 0F`
+and `SR EAX 361C00`. Break at 160:22DBB5 and 160:22DBF8 for ground,
+160:22DACD and 160:22DAEF for scanner. Use `SMV 361CB0 phase` before
+each `SR EIP 22DB94` (ground) or `SR EIP 22DAAC` (scanner) and `RUN`.
+Inputs 02/03/0F yielded fire/skip/fire for ground. Inputs 08/09/0F
+yielded fire/skip/fire for scanner. The last phase byte wrapped to 00.
+With `SMV 361AB0 00 1C 36 00`, `SMV 361C20 4C`, `BP 160:22DC12`,
+`SR EIP 22DC07` and `RUN`, the byte at 361B20 was 18 (24 decimal).
+These results confirm the threshold and reload checks in
+`test_apc_scan`. Port targeting, flight and impact have local tests.
+A complete retail salvo against a moving target remains unverified.
