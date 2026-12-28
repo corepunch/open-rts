@@ -34,6 +34,78 @@ static bool aims_at(const mobj_t *shot, ivec2_t at) {
     return shot && ivec2_equal(at, fixed2_cell(fixed2_scale(shot->movement.goal, FIXED_FROM_INT(Z_TILE))));
 }
 
+static int coordinate_salvo(zmap_t *map) {
+    ivec2_t origin = {320, 260}, point = {389, 291};
+    mobj_t *apc = spawn(MT_UNIT_APC, 0, origin);
+    CHECK(apc);
+    apc->z.driver = MT_UNIT_PYRO - MT_UNITS + 1;
+    apc->z.crew_count = 15;
+    apc->z.crew[0].flame_phase = 3;  /* 4: skipped */
+    apc->z.crew[1].flame_phase = 15; /* wraps to 0 */
+    apc->z.crew[2].flame_phase = 2;  /* 3: last firing phase */
+    apc->z.body_tracked = true;
+    apc->z.body_fire = 76;
+    uint32_t id = apc->id;
+    ticcmd_t cmd = {.order = TC_ATTACK_GROUND, .count = 1, .units = {id},
+                    .position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(point), FIXED_ONE / Z_TILE), 0)};
+    G_RunTiccmd(1, &cmd);
+    CHECK(!Z_PointActive(apc));
+    G_RunTiccmd(0, &cmd);
+    CHECK(Z_APCGroundActive(apc) && ivec2_equal(apc->z.point, point) && !apc->attack.target);
+    CHECK(Z_APCFireReady(apc)); /* No enemy in this fixture. */
+    uint32_t hash = G_Consistency();
+    apc->z.point.x++;
+    CHECK(G_Consistency() != hash);
+    apc->z.point.x--;
+    apc->z.point_phase = 1;
+    CHECK(!Z_PointPhaseValid(apc));
+    apc->z.point_phase = 0;
+    cmd.position.x = -1;
+    G_RunTiccmd(0, &cmd);
+    CHECK(G_Consistency() == hash);
+    app_t app = {0};
+    hudtext_t hud = {0};
+    static AiContext ai;
+    void *save = NULL;
+    size_t size = 0;
+    CHECK(G_SaveGameBlob(&save, &size, "APC ground fire", &app, &ai, &hud));
+    uint16_t seed = map->combat_seed;
+    A_Look(apc);
+    CHECK(apc->core.state_id == S_APC_FIRE);
+    CHECK(P_TickMobjState(apc) && P_TickMobjState(apc) && apc->core.state_id == S_APC_SHOT);
+    CHECK(apc->z.crew[0].flame_phase == 4 && apc->z.crew[1].flame_phase == 0 &&
+          apc->z.crew[2].flame_phase == 3 && apc->z.crew[14].flame_phase == 1);
+    for (int i = 0; i < 14; ++i) {
+        ivec2_t aim = point;
+        aim.x += (Z_NextRandom(&seed) & 15) - 8;
+        aim.y += (Z_NextRandom(&seed) & 15) - 8;
+        const mobj_t *shot = flame(i);
+        CHECK(aims_at(shot, aim) && shot->z.flame.remaining > 0);
+        CHECK(ivec2_equal(fixed2_cell(fixed2_scale(fixed3_xy(shot->core.position), FIXED_FROM_INT(Z_TILE))), origin));
+    }
+    CHECK(!flame(14) && map->combat_seed == seed && !P_Attack(apc));
+    CHECK(apc->attack.cooldown_left_ms == 24 * 1000 / Z_NATIVE_HZ);
+    hash = G_Consistency();
+    CHECK(G_LoadGameBlob(save, size, &app, &ai, &hud));
+    free(save);
+    apc = P_MobjById(id);
+    CHECK(apc && Z_APCGroundActive(apc));
+    A_Look(apc);
+    CHECK(P_TickMobjState(apc) && P_TickMobjState(apc) && G_Consistency() == hash);
+    CHECK(flame(0));
+    mobj_t *shot = P_MobjById(flame(0)->id);
+    for (int i = 0; i < 40 && !shot->remove; ++i) A_ZPyroFlame(shot);
+    CHECK(shot->remove && !shot->z.flame.remaining);
+    int fires = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_GROUND_FIRE) ++fires;
+    CHECK(fires == 1);
+    cmd.order = TC_STOP;
+    G_RunTiccmd(0, &cmd);
+    CHECK(!Z_PointActive(apc) && !Z_APCFireReady(apc));
+    return 0;
+}
+
 int main(void) {
     static zmap_t map;
     static uint8_t blocked[Z_MAP_STRIDE * Z_MAP_STRIDE];
@@ -109,17 +181,17 @@ int main(void) {
     apc->attack.cooldown_left_ms = 0;
     CHECK(!P_Attack(apc) && apc->z.crew[0].flame_phase == 10 && !apc->attack.cooldown_left_ms);
     put(east, (ivec2_t){448, 260});
-    CHECK(Z_APCScannerReady(apc));
+    CHECK(Z_APCFireReady(apc));
     mobj_t *out_of_reach = spawn(MT_UNIT_GRUNT, 1, (ivec2_t){449, 260});
     CHECK(out_of_reach);
-    CHECK(!Z_APCScannerReady(apc)); /* Later tied rank wins, then fails reach. */
+    CHECK(!Z_APCFireReady(apc)); /* Later tied rank wins, then fails reach. */
     P_RemoveMobj(out_of_reach);
     /* The ray uses the terrain plane. Its class-1 source samples height at
      * +8 but traces from +16, so the chosen blocker is strictly between. */
     map.terrain[17 * Z_MAP_STRIDE + 26] = 6;
-    CHECK(Z_APCScannerReady(apc)); /* Adjacent row to the actual ray. */
+    CHECK(Z_APCFireReady(apc)); /* Adjacent row to the actual ray. */
     map.terrain[16 * Z_MAP_STRIDE + 26] = 6;
-    CHECK(!Z_APCScannerReady(apc));
+    CHECK(!Z_APCFireReady(apc));
     map.terrain[16 * Z_MAP_STRIDE + 26] = 0;
 
     /* The closest enemy is the 33rd indexed entry of its bin. Allied
@@ -133,11 +205,16 @@ int main(void) {
     }
     east = spawn(MT_UNIT_GRUNT, 1, (ivec2_t){400, 260});
     CHECK(east);
-    CHECK(!Z_APCScannerReady(apc));
+    CHECK(!Z_APCFireReady(apc));
     P_RemoveMobj(first);
-    CHECK(Z_APCScannerReady(apc));
+    CHECK(Z_APCFireReady(apc));
 
     P_FreeThinkers();
-    puts("PASS: Z APC bin and slot order, cap, reach, terrain, and phase-gated multi-target fire");
+    P_InitThinkers();
+    level.sight.cells = sight;
+    RTS_RUN(coordinate_salvo(&map));
+    level.sight.cells = NULL;
+    P_FreeThinkers();
+    puts("PASS: Z APC scanner and coordinate salvos, phase gates, reload, impact and save replay");
     return 0;
 }

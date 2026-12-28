@@ -7071,3 +7071,37 @@ trace cell walk (`0x6e6ee..0x6e830`, variant function `0x104070`) and `0x76fe4` 
 **Map objects `0x4a03b` and the 1.25 pre-test.** The 1.25 pre-test (`0x7c906`) is now ported for vehicles
 only. `0x4a03b` (200 records at `0x1c04d0`, 40 bytes, flag `+0x12 & 0x10`, box test) is not ported: the
 port has no equivalent destructible-object list; unit `+0xad` records its hit for commands 2/5 (`0x47b72`).
+
+### Pyro APC ground fire and scanner separation (issue #97)
+
+**Confirmed by static inspection.** ZED.EXE SHA-256
+`3635cb6960637eecd2298a84e8d6bdc4fe571ce88c716d3235151b7964184676`.
+Command 12 sets unit +0x67 bit 5 at `0x7c515`. At `0x7cdcb..0x7cdd5`
+the dispatcher retires command byte +0x5a while leaving that bit set.
+A replacement order clears the bit at `0x47bf4`. With bit 7 clear and
+reload +0x78 zero, `0x58040..0x580a8` passes the point at +0x50/+0x52
+to `0x1eb04` for an APC (type 0x20). The ordinary scanner and the CPU's
+task 6 are separate paths.
+
+The loop at `0x1eb86` advances each crew member's +0xb0 modulo 16. For
+class 15 it skips phases 4 through 15. Each accepted member consumes two
+`0x70d37` draws, applies signed offsets from -8 through 7 to the original
+point and restores both coordinates after its shot. `0x1ef4a..0x1ef84`
+launches from the APC's unadjusted +0x2c/+0x2e. `0x1ec07` writes 100
+minus body +0x20 as reload even when every phase skipped. This differs
+from the scanner's twelve port attempts, phase cutoff of ten, port origins
+and unit-based reload.
+
+**Implemented.** Z maps the shared `TC_ATTACK_GROUND` command to this
+Pyro APC path. The current point mode and coordinates, crew phases,
+reload, projectiles and random state use the existing save and consistency
+fields. A damaged APC with body fire 76 reloads in 24 native steps.
+The focused fixture issues the command without a target, verifies fourteen
+shots from fifteen members, follows a flame to impact, replays a save and
+checks the effect of Stop. No retail mouse gesture is inferred. Other driver
+types and a live retail session comparison remain open.
+
+Reproduce with `r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 7 @
+0x7c506' -c 'pd 17 @ 0x7cdaf' -c 'pd 33 @ 0x58040' -c 'pd 79 @ 0x1eb04'
+-c 'pd 14 @ 0x1ef4a' -c q data/Z/ZED.EXE` and
+`SDL_VIDEODRIVER=dummy build/bin/tests/z/test_apc_scan`.

@@ -1,7 +1,6 @@
-/* APC scanner-mode salvo. ZED.EXE action 0x38 (0x1e9dc) runs the scanner
- * 0x1ea0d; a Pyro driver's accepted ports create travelling flames through
- * 0x5a099 (0x1f111), the creator solo Pyros use. Details and the parts that
- * are not modeled are in docs/Z_EXE_FINDINGS.md. */
+/* ZED.EXE action 0x38 runs scanner 0x1ea0d. Command 12 latches a
+ * coordinate for 0x1eb04. Both Pyro branches create travelling flames
+ * through 0x5a099. See docs/Z_EXE_FINDINGS.md for the native evidence. */
 #include "z_local.h"
 #include "info.h"
 
@@ -73,7 +72,7 @@ static mobj_t *scan_sector(const zmap_t *map, const mobj_t *apc, const scan_bin_
     return best && ivec2_distance_squared64(best->at, from) <= range * range ? best->unit : NULL;
 }
 
-bool Z_UsesAPCScanner(const mobj_t *apc) {
+bool Z_PyroAPC(const mobj_t *apc) {
     return apc->type_id == MT_UNIT_APC && apc->z.driver == MT_UNIT_PYRO - MT_UNITS + 1 &&
            apc->z.crew_count <= Z_CREW_MAX;
 }
@@ -110,8 +109,9 @@ static bool scan_targets(const mobj_t *apc, int facing, ivec2_t from, mobj_t *ta
     return found;
 }
 
-bool Z_APCScannerReady(const mobj_t *apc) {
+bool Z_APCFireReady(const mobj_t *apc) {
     if (!level.native_data) return false;
+    if (Z_APCGroundActive(apc)) return true;
     int facing = angle_to_direction(apc->core.angle, 8, ANG90, true);
     mobj_t *targets[4];
     return scan_targets(apc, facing, Z_AITopLeft(apc), targets);
@@ -128,6 +128,24 @@ void Z_APCAdvancePhases(mobj_t *apc) {
         uint8_t *phase = phase_of(apc, i);
         *phase = (*phase + 1) & 15;
     }
+}
+
+/* 0x1eb86 walks the entire crew, including members beyond scanner port 12.
+ * Only eligible phases draw the two offsets, always from the original point. */
+bool Z_APCGroundPyro(mobj_t *apc) {
+    zmap_t *map = level.native_data;
+    if (!map || !Z_PyroAPC(apc) || !Z_APCGroundActive(apc)) return false;
+    ivec2_t from = Z_AITopLeft(apc);
+    int count = apc->z.crew_count ? apc->z.crew_count : 1;
+    Z_APCAdvancePhases(apc);
+    for (int member = 0; member < count; ++member) {
+        if (*phase_of(apc, member) >= 4) continue;
+        ivec2_t aim = apc->z.point;
+        aim.x += (Z_NextRandom(&map->combat_seed) & 15) - 8;
+        aim.y += (Z_NextRandom(&map->combat_seed) & 15) - 8;
+        Z_LaunchFlame(apc, from, aim);
+    }
+    return true;
 }
 
 /* One scanner pass (0x1ea5c..0x1eb02) with independent port targets. */

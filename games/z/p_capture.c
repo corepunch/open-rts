@@ -302,6 +302,7 @@ bool Z_EjectCrew(mobj_t *vehicle) {
         robot->z.squad = vehicle->z.squad;
     }
     Z_SquadEjected(spawned, count);
+    Z_PointCancel(vehicle);
     vehicle->z.crew_count = vehicle->z.driver = vehicle->z.squad = vehicle->z.crew_hurt = 0;
     vehicle->z.object = (uint8_t)(t == MT_UNIT_APC - MT_UNITS ? MT_A_P_C :
                         t == MT_UNIT_LIGHT_GUN - MT_UNITS ? MT_GUN :
@@ -836,11 +837,17 @@ bool Z_FireFlameFrom(mobj_t *attacker, mobj_t *target, const ivec2_t *port) {
     int facing = angle_to_direction(attacker->core.angle, 8, ANG90, true);
     ivec2_t origin = Z_AITopLeft(attacker);
     ivec2_t start = port ? *port : ivec2_add(origin, pyro_muzzle[facing]);
-    ivec2_t launch_cell = {origin.x / Z_TILE, origin.y / Z_TILE};
-    if (origin.x < 0 || origin.y < 0 || !L_Contains(&level, launch_cell.x, launch_cell.y)) return false;
     ivec2_t aim = Z_AITopLeft(target);
     if (target->info && (target->info->traits & MF_TURRET)) aim.x += 8;
-    aim = scatter_aim(attacker, origin, aim, 4);
+    return Z_LaunchFlame(attacker, start, scatter_aim(attacker, origin, aim, 4));
+}
+
+bool Z_LaunchFlame(mobj_t *attacker, ivec2_t start, ivec2_t aim) {
+    const zmap_t *map = level.native_data;
+    if (!map || !live(attacker)) return false;
+    ivec2_t origin = Z_AITopLeft(attacker);
+    ivec2_t launch_cell = {origin.x / Z_TILE, origin.y / Z_TILE};
+    if (origin.x < 0 || origin.y < 0 || !L_Contains(&level, launch_cell.x, launch_cell.y)) return false;
     ivec2_t delta = ivec2_sub(aim, start);
     int dx = abs(delta.x), dy = abs(delta.y);
     if (!dx && !dy) return true;
@@ -850,7 +857,8 @@ bool Z_FireFlameFrom(mobj_t *attacker, mobj_t *target, const ivec2_t *port) {
     if (!flame) return true;
     flame->team = attacker->team;
     flame->owner = attacker->owner;
-    flame->missile.damage = (port && P_ActorType(MT_UNIT_PYRO) ? P_ActorType(MT_UNIT_PYRO)->attack.damage : attacker->info->attack.damage);
+    const mobjtype_t *pyro = P_ActorType(MT_UNIT_PYRO);
+    flame->missile.damage = attacker->type_id == MT_UNIT_APC && pyro ? pyro->attack.damage : attacker->info->attack.damage;
     flame->z.flame.direction = (ivec2_t){(delta.x > 0) - (delta.x < 0), (delta.y > 0) - (delta.y < 0)};
     flame->z.flame.vertical = dy > dx;
     flame->z.flame.major = flame->z.flame.remaining = dy > dx ? dy : dx;
@@ -891,7 +899,8 @@ static bool launch_grenade(mobj_t *attacker, mobj_t *target, ivec2_t aim) {
 }
 
 bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
-    if (weapon && Z_UsesAPCScanner(attacker)) return Z_APCScannerPyro(attacker);
+    if (weapon && Z_PyroAPC(attacker))
+        return Z_APCGroundActive(attacker) ? Z_APCGroundPyro(attacker) : Z_APCScannerPyro(attacker);
     if (throws_at(attacker, target)) {
         int target_type = Z_UnitType(target);
         ivec2_t aim;
