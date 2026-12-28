@@ -62,9 +62,44 @@ __attribute__((weak)) bool G_ModelCanProgressConstruction(mobj_t *site,
     return true;
 }
 
+static void refresh_objects(mobjlist_t *objects) {
+    P_FreeMobjList(objects);
+    *objects = P_ListMobjs();
+}
+
 static void refresh_model_objects(RtsGameModel *model) {
-    P_FreeMobjList(&model->objects);
-    model->objects = P_ListMobjs();
+    refresh_objects(&model->objects);
+}
+
+/* Both the driver and the headless model use the same order. Missions can
+ * unfreeze the world, so their clock keeps running through a scripted pause. */
+tickresult_t G_SimulationTick(mobjlist_t *objects, AiContext *ai, hudtext_t *hud,
+                              int dt_ms, bool cinematic) {
+    tickresult_t result = {0};
+    bool frozen = !cinematic && G_WorldFrozen();
+    bool after = ai->game->after_production;
+    if (!frozen) P_Ticker();
+    refresh_objects(objects);
+    if (!cinematic) {
+        if (!frozen && !after)
+            P_AiTick(ai, &level, objects->items, objects->count, gameinfo, dt_ms);
+        int before = objects->count;
+        G_MissionTicker(&level, objects->items, &objects->count, hud, dt_ms);
+        refresh_objects(objects);
+        result.mission_changed = before != objects->count;
+        G_OutcomeTicker(objects->items, objects->count);
+    }
+    if (!frozen) {
+        int before = objects->count;
+        result.production_changed = G_ProductionTicker(dt_ms);
+        refresh_objects(objects);
+        if (!cinematic && after) {
+            P_AiTick(ai, &level, objects->items, objects->count, gameinfo, dt_ms);
+            refresh_objects(objects);
+        }
+        result.production_changed |= before != objects->count;
+    }
+    return result;
 }
 
 static void model_set_error(RtsGameModel *model, const char *fmt, ...) {
@@ -777,25 +812,7 @@ bool rts_game_model_tick(RtsGameModel *model, int dt_ms) {
         old_state[i]   = unit->core.state_id;
         old_arrived[i] = unit->movement.order_arrived;
     }
-    bool frozen = G_WorldFrozen();
-    if (!frozen) P_Ticker();
-    refresh_model_objects(model);
-    bool after_production = model->ai.game && model->ai.game->after_production;
-    if (!frozen && !after_production) {
-        P_AiTick(&model->ai, &level, model->objects.items, model->objects.count, gameinfo, dt_ms);
-    }
-    G_MissionTicker(&level, model->objects.items, &model->objects.count,
-                    &model->hud, dt_ms);
-    refresh_model_objects(model);
-    G_OutcomeTicker(model->objects.items, model->objects.count);
-    if (!frozen) {
-        G_ProductionTicker(dt_ms);
-    }
-    refresh_model_objects(model);
-    if (!frozen && after_production) {
-        P_AiTick(&model->ai, &level, model->objects.items, model->objects.count, gameinfo, dt_ms);
-        refresh_model_objects(model);
-    }
+    G_SimulationTick(&model->objects, &model->ai, &model->hud, dt_ms, false);
     HU_Ticker(&model->hud, (float)dt_ms / 1000.0f);
     HU_Ticker(&chat_text, (float)dt_ms / 1000.0f);
     for (int i = 0; i < old_count; ++i) {

@@ -2979,11 +2979,13 @@ typedef struct AiGameInterface {
     int         think_interval_tics; /* zero uses AI_THINK_INTERVAL_TICKS */
     bool        after_production;    /* include this turn's releases in the decision */
     bool        script_idle;         /* visit idle seats in script order without assigning them a plan */
-    /* AI_LEVEL_NONE owners never run the generic controller. */
+    /* NULL runs non-human owners with a base. AI_LEVEL_NONE disables the controller. */
     int  (*player_level)(const level_t *map, int owner);
     /* Optional override of the owner's goal ladder. NULL builds it from
      * g_ruleset.factions[g_ruleset.faction_of(owner)] (R_FactionPlan). */
     bool (*plan)(const level_t *map, int owner, int level, AiPlan *out);
+    /* Rebuild a loaded plan on this think without resetting the wave clock. */
+    bool (*should_replan)(const level_t *map, int owner);
     /* The next three are optional; NULL selects the catalog implementation
      * (G_AiCatalogOwned / the requirement-vector can_purchase / G_AiCatalogPurchase).
      * A game keeps one only for what the catalog cannot say. */
@@ -3000,8 +3002,7 @@ typedef struct AiGameInterface {
      * the default is MF_RESOURCE_BASE. */
     bool (*is_base)(const mobj_t *unit);
     /* Structures that anchor defense and are the targets of attack waves.
-     * Optional; the default is is_base. Games whose drop-offs are a small
-     * subset of their buildings (Dark Reign, KKnD) widen it to all structures. */
+     * The default is any selectable, immobile structure. */
     bool (*is_anchor)(const mobj_t *unit);
     /* Optional. Units a game's own jobs occupy (Warcraft builders on their
      * way to a site): the economy, defense and attack waves leave them alone. */
@@ -3078,7 +3079,7 @@ typedef struct {
 
 typedef struct {
     int vent_index;
-    int slug_unit_index;
+    uint32_t unit_id;
 } AiHarvestAssignment;
 
 typedef struct {
@@ -3116,7 +3117,7 @@ typedef struct {
 typedef struct AiContext {
     AiTeamState teams[AI_MAX_TEAMS];
     bool initialized;
-    const AiGameInterface *game; /* NULL keeps the legacy generic behavior. */
+    const AiGameInterface *game;
     uint32_t features;           /* Active mask; defaults to the game's. */
     int clock_ms;
     int think_counter;
@@ -3164,12 +3165,15 @@ void P_AiPlanAdd(AiPlan *plan, int product, int count);
 int  P_AiLevelNonHuman(const level_t *map, int owner);
 
 void P_AiInit(AiContext *ctx);
-/* Attaches a game's interface and adopts its feature mask (NULL detaches). */
+/* NULL restores the generic interface and its feature mask. */
 void P_AiAttachGame(AiContext *ctx, const AiGameInterface *game);
 /* Runtime toggles, e.g. for a difficulty menu or tests. */
 void P_AiSetFeatures(AiContext *ctx, uint32_t features);
 void P_AiTick(AiContext *ctx, level_t *map, mobj_t *const *units, int unit_count,
               const gameinfo_t *game_info, int dt_ms);
+typedef struct { bool mission_changed, production_changed; } tickresult_t;
+tickresult_t G_SimulationTick(mobjlist_t *objects, AiContext *ai, hudtext_t *hud,
+                              int dt_ms, bool cinematic);
 
 /* The attached game's owned / can_purchase / product_actor, else the catalog's. */
 int  P_AiOwned(const AiContext *ctx, int owner, int product);

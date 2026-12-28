@@ -402,7 +402,6 @@ static const AiGameInterface dr_ai_interface = {
     .features = AI_FEATURE_ECONOMY | AI_FEATURE_PRODUCTION |
                 AI_FEATURE_DEFENSE | AI_FEATURE_ATTACK | AI_FEATURE_DOCTRINE,
     .player_level = P_AiLevelNonHuman,
-    .is_anchor = G_AiIsStructure,
     .owned = owned,
 };
 
