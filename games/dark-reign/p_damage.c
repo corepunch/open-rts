@@ -151,6 +151,9 @@ static mobj_t *mobj_by_id(uint32_t id) {
  * so the blast spares nobody on the layer it lands on. */
 static void impact(mobj_t *source, uint32_t source_id, fixed2_t at, int offense, int strength, int area,
                    mobj_t *direct, bool flying) {
+    /* Retail's 6-cell minimum only widens candidate enumeration (0x44a3ca);
+     * 0x449cf0 applies the weapon's original area to exact damage falloff.
+     * Walking the thinker ring already enumerates every possible candidate. */
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *victim = (mobj_t *)th;
         if (th->function != P_MobjThinker || victim->remove || victim->hp <= 0 ||
