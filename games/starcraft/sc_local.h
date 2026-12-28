@@ -262,12 +262,13 @@ enum {
 };
 unsigned sc_terrain_flags(fixed2_t position);
 uint32_t sc_random(void);
-enum { SC_AI_CALL_DEPTH = 8 };
+enum { SC_AI_CALL_DEPTH = 8, SC_AI_THREADS = 100 };
 typedef struct {
-    uint32_t id, pc; /* Zero id is idle. PC is relative to the script. */
-    int wait_ms;
-    uint32_t stack[SC_AI_CALL_DEPTH]; /* Absolute return offsets in the script bank. */
-    int depth;
+    uint32_t id, pc; /* PC is relative to the script. */
+    int left, top, right, bottom; /* Snapshot the rectangle on start. */
+    uint32_t stack[SC_AI_CALL_DEPTH]; /* Absolute offsets in a bank with 32-bit entry points. */
+    uint16_t wait_frames;
+    uint8_t owner, location, depth;
 } sc_ai_thread_t;
 typedef struct {
     blob_t file;
@@ -319,7 +320,8 @@ typedef struct {
     uint16_t portrait_unit;
     int portrait_ms;
     sc_ai_script_t ai_script[8];
-    sc_ai_thread_t ai_thread[8];
+    sc_ai_thread_t ai_thread[SC_AI_THREADS]; /* Oldest first, executed in reverse. */
+    uint8_t ai_thread_count, ai_phase;
     uint32_t ai_rng;
     uint32_t ai_fallback[SC_AI_FALLBACK_LOG];
     int ai_fallback_count;
@@ -336,12 +338,13 @@ void sc_doodad_door_note(sc_mission_t *m);
  * sc_aiscript_root binds the asset root before the first script runs. */
 void sc_aiscript_root(const char *root);
 void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t location);
-void sc_aiscript_tick(sc_mission_t *m, int dt_ms);
-bool sc_aiscript_valid(const sc_mission_t *m, int owner);
+void sc_aiscript_frame(sc_mission_t *m);
+bool sc_aiscript_valid(const sc_mission_t *m);
+void sc_ai_snapshot_location(const sc_mission_t *m, sc_ai_thread_t *thread);
 /* The Rscu, Enmy, Ally and EnBk effects and order 161 (p_trig.c). */
 void sc_ai_switch_rescue(sc_mission_t *m, int player);
-void sc_ai_relation(sc_mission_t *m, int player, uint32_t loc, bool ally);
-void sc_ai_enter_bunker(sc_mission_t *m, int player, uint32_t loc);
+void sc_ai_relation(sc_mission_t *m, const sc_ai_thread_t *thread, bool ally);
+void sc_ai_enter_bunker(const sc_ai_thread_t *thread);
 void sc_ai_suicide_rush(sc_mission_t *m, int player);
 void sc_rescue_transfer(mobj_t *mo);
 /* Score inputs: deaths and kills by type, income and spending since the start. */

@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 33 saves door orders, their IScript signal and collision state. */
-uint32_t G_SaveLayout(void) { return 33; }
+/* Layout 34 saves the ordered AI threads, captured areas and frame clock. */
+uint32_t G_SaveLayout(void) { return 34; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 
@@ -56,10 +56,20 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
             hash = G_HashValue(hash, m->ai_script[i].location);
             hash = G_HashValue(hash, m->ai_script[i].runs);
             hash = G_HashValue(hash, m->ai_on[i]);
+        }
+        hash = G_HashValue(hash, m->ai_phase);
+        hash = G_HashValue(hash, m->ai_thread_count);
+        for (int i = 0; i < m->ai_thread_count; ++i) {
             const sc_ai_thread_t *s = &m->ai_thread[i];
+            hash = G_HashValue(hash, s->owner);
+            hash = G_HashValue(hash, s->location);
+            hash = G_HashValue(hash, s->left);
+            hash = G_HashValue(hash, s->top);
+            hash = G_HashValue(hash, s->right);
+            hash = G_HashValue(hash, s->bottom);
             hash = G_HashValue(hash, s->id);
             hash = G_HashValue(hash, s->pc);
-            hash = G_HashValue(hash, s->wait_ms);
+            hash = G_HashValue(hash, s->wait_frames);
             hash = G_HashValue(hash, s->depth);
             for (int j = 0; j < s->depth; ++j) hash = G_HashValue(hash, s->stack[j]);
         }
