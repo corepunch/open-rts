@@ -12,7 +12,12 @@ int main(void) {
     RtsGameModelConfig config={.data_root="data/Z"};
     CHECK(model&&rts_game_model_load(model,&config));
     zmap_t *map=level.native_data;
-    int houses=0; ivec2_t house_cell={0};
+    /* LEVEL01 places the Desert Houses in OBJECT order. The ambient
+     * startup pass scans their allocated object slots in that order. */
+    blob_t placed={0};
+    CHECK(W_ReadFile("data/Z/LEVEL01/OBJECT01.DAT",&placed)&&placed.size==150*10);
+    int houses=0,previous_slot=0; size_t cursor=0;
+    ivec2_t house_cell={0};
     for (thinker_t *th=thinkercap.next;th!=&thinkercap;th=th->next) {
         mobj_t *mo=(mobj_t *)th;
         if (th->function!=P_MobjThinker || (mo->type_id!=MT_DESERT_HOUSE && mo->type_id!=MT_JUNGLE_HOUSE &&
@@ -20,12 +25,19 @@ int main(void) {
         isize2_t size; CHECK(Z_SpriteSize(map,states[mo->core.state_id].frame,&size));
         ivec2_t centre=fixed2_cell(fixed2_scale(fixed3_xy(mo->core.position),FIXED_FROM_INT(Z_TILE)));
         ivec2_t origin=ivec2_sub(centre,(ivec2_t){size.w/2,size.h/2});
+        while(cursor<placed.size&&(read_u16_le(placed.bytes+cursor)==0xffff||
+              placed.bytes[cursor+4]!=11))cursor+=10;
+        CHECK(cursor<placed.size&&mo->type_id==MT_DESERT_HOUSE);
+        CHECK(states[mo->core.state_id].frame==2937&&mo->z.object_slot>previous_slot);
+        CHECK(origin.x==read_u16_le(placed.bytes+cursor)&&origin.y==read_u16_le(placed.bytes+cursor+2));
+        cursor+=10; previous_slot=mo->z.object_slot;
         ivec2_t cell={origin.x/Z_TILE,origin.y/Z_TILE};
         CHECK(L_Contains(&level,cell.x,cell.y));
         CHECK((map->ground_attr[cell.y*Z_MAP_STRIDE+cell.x]&0x7f)==0x11);
         house_cell=cell; houses++;
     }
-    CHECK(houses>0);
+    CHECK(houses==15);
+    W_FreeFile(&placed);
     uint8_t saved=map->ground_attr[house_cell.y*Z_MAP_STRIDE+house_cell.x];
     uint32_t hash=G_Consistency(); app_t app={0}; hudtext_t hud={0}; void *blob=NULL; size_t bytes=0;
     CHECK(G_SaveGameBlob(&blob,&bytes,"House terrain",&app,rts_game_model_ai(model),&hud));

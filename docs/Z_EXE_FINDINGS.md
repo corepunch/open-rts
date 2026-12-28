@@ -7881,3 +7881,36 @@ still needs to establish which particle pass first visits the new slot,
 the cadence relative to simulation updates, the landing coordinates and
 which ambient inhabitants exist at that time. The engine does not yet
 spawn these records or apply the chained damage.
+
+## House occupant attempts at world start
+
+**Confirmed from ZED.EXE.** The placed-object pass at `0x18418..0x1844d`
+reads 150 ten-byte records, skipping absent X coordinates (`0xffff`) and
+type `0x25`. The type at +4 selects a descriptor via `0x4a184` and
+`0xe5974`. The allocator at `0x4a5d7` takes the first free 40-byte record
+at `0x1c04d0` and stores the descriptor pointer at +4. The later call at
+`0x13846` scans all 200 slots in order. The first-sprite check at `0x87591`
+selects types 11, 12, 17, 18 and 19 (Desert, Jungle, Volcano, City and
+Arctic). The [terrain fixture](../tests/z/test_terrain_speed.c) checks
+all 15 LEVEL01 Desert Houses against their original OBJECT01.DAT pixel
+origins, sprite 2937 and increasing runtime slots.
+
+After linking the house, `0x874ee` initializes the word at `0x14c1ce` to
+1. Counts 6 through 3 always take the attempt path. Each attempt advances
+the mask to `(mask << 1) | 1` at `0x8751b`, yielding 3, 7, 15 and 31.
+For counts 2 and 1, the draw from `0x70d37` must have zero bits in common
+with the mask. Skipping leaves the mask alone. Thus the last check uses
+31 after a skip or 63 after an attempt. A separate draw selects the
+32–42 delay before the species draw at `0x87553`.
+
+To check the branches with ESIL, step the initialization and four mask
+updates in `data/Z/ZED.EXE`, then enter `0x8750a` with EAX set to 16
+and 32 in turn. The first reaches the skip at `0x87516`, the second the
+update at `0x8751b`. Stepping that update changes the mask from 31 to 63
+and replaying 32 now reaches the skip.
+
+**Limits.** LEVEL01 therefore makes 60–90 constructor calls. The gate at
+`0x103f17` and availability of a free slot in the 100-record table at
+`0x191ba8` also constrain the live population. Matching a specific
+playthrough still requires the preceding RNG state, movement and return
+timing, and the order of ambient and projectile updates.
