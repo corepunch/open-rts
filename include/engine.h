@@ -1904,6 +1904,9 @@ void P_SyncBuildingBlocking(void);
  * owner, place and selection, takes the new type's actor and state, and
  * keeps its share of hit points. */
 bool P_MorphMobj(mobj_t *mo, uint16_t type);
+/* The caller provides space for up to unit_count commands. */
+int R_UnitDrawCommands(const app_t *app, const level_t *map, mobj_t *const *units,
+                       int unit_count, drawcommand_t *commands);
 void R_RenderPlayerView(app_t *app, const level_t *map, const tileset_t *tileset,
                         mobj_t *const *units, int unit_count, const spritesheet_t *fallback_sprite,
                         const spritecache_t *cache, const gameinfo_t *game_info, uint32_t ticks);
