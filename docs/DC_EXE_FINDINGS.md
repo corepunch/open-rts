@@ -7716,7 +7716,11 @@ env SDL_VIDEODRIVER=dummy build/bin/dark-colony data/DCOLONY SCENARIO/HUMAN/HUMA
 make dark-colony-human02
 ```
 
-### Current fog policy: retail distances and 10 Hz refresh (2026-10-03)
+### Superseded fog policy: retail distances and 10 Hz refresh (2026-10-03)
+
+The refresh rate below was later corrected by the December 19 native-turn
+measurements in “World turns, orders and fog in DC and The Council Wars.”
+Retain this section only as the history of the earlier implementation.
 
 **User-requested revision:** this supersedes the 2x radius and 30 Hz fog
 refresh described above. Actor OBS_DAY/OBS_NIGHT values now reach traversal
@@ -10021,7 +10025,8 @@ discards the previous picture. A depleted vent loses its marker on
 rediscovery. An operating extractor takes precedence. draw_sprites
 0x44ff01 draws the first standing pose under fog and gates type 37 on
 the observer's research module. A remembered actor cannot be attacked
-or selected. The minimap uses the same history and the team palette.
+or selected. The minimap's remembered actor markers use the same history
+and the team palette; this does not establish how the minimap terrain is fogged.
 building_visible 0x45f278 tests each square of the city slot. Cache the
 last observed type for that slot in the unused codes above six. These
 additional city codes are a port representation of the separate original
@@ -11131,3 +11136,50 @@ in the ten small glyphs and the ten pictures beginning at the scount
 75 base (104 in both MAINE files). Keep shades 138 through 141 and
 the real zero glyph. Use the full font color for purchase quantities.
 This is a contrast preference. Run test_hud to check both digit sets.
+
+### Visibility checks for issue #13 (2026-12-28)
+
+The December 19 EXP trace establishes a full sweep every 16 native turns
+(about 1.056 seconds at 66 ms per turn). Each reserved move also marks
+both endpoints immediately. A per-frame sweep as requested in #13 would
+change the measured duration of sight around a departing actor.
+`DC_SIGHT_PERIOD` and the movement step implement those two rules.
+
+The world renderer submits visible actors before applying the fog
+compositor. The HUD follows that pass. The same player sight check gates
+picking, inspection, live minimap markers and world overlays. The AI
+checks the observer's own team mask. A peace offer leaves sight unchanged,
+accepting a sight offer adds the other team's bit, and withdrawing peace
+preserves the separate sight agreement.
+
+Reproduce with the following headless tests. The fog fixture checks enemy
+picking with independent observer masks and the three minimap shades.
+The diplomacy fixture checks the separate sharing agreements. The HUMAN03
+model fixture checks the draw list for unseen aliens.
+
+```sh
+export SDL_VIDEODRIVER=dummy
+make -sj3 build/bin/tests/dark-colony/test_fog \
+  build/bin/tests/dark-colony/test_diplomacy \
+  build/bin/tests/dark-colony/test_game_model_headless
+build/bin/tests/dark-colony/test_fog
+build/bin/tests/dark-colony/test_diplomacy
+build/bin/tests/dark-colony/test_game_model_headless
+```
+
+### Minimap terrain remains unconfirmed (2026-12-28)
+
+The December 19 EXP trace of `draw_sprites` at `0x44ff01` establishes
+remembered actor markers and their team palette. The supplied
+`data/DCOLONY/DC.EXE` has SHA-256
+`008052f5bc7fadfbf3809187256b000dd0115aaef1ab4fd0a9c26dfe93661f5a`.
+The runtime comparison used the UK image
+`65028ee7dca7db0fffd32160e282a5b360d8cf505fd55b53d1002063357a582b`.
+
+In the supplied image the calls at `0x409c05` and `0x409c53` inside the
+input dispatcher convert minimap clicks to map coordinates. They leave
+terrain shading unresolved. Inspect them with
+`r2 -q -c 'pd 24 @ 0x4097f8' -c 'pd 28 @ 0x409c05' -c q data/DCOLONY/DC.EXE`.
+The local `R_DrawMinimapFog` applies brightness levels 0, 10 and 16 to
+terrain. The three-pixel test checks this behavior. Confirming the retail
+palette still requires sampling the same terrain in all three sight states.

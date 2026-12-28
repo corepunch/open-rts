@@ -57,6 +57,53 @@ static void check_refresh(void) {
     P_FreeThinkers();
 }
 
+static void check_hidden_ui_and_minimap(void) {
+    P_InitThinkers();
+    level.daylight.weight = 0;
+    level.sight.allies[0] = PLAYER;
+    level.sight.allies[1] = ENEMY;
+    clear_sight();
+    mobj_t *friendly = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(8.5, 8.5), 0), MT_TROOPER);
+    mobj_t *hidden = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 8.5), 0), MT_GREY);
+    assert(friendly && hidden);
+    hidden->team = hidden->owner = 1;
+    friendly->traits |= MF_SELECTABLE;
+    hidden->traits |= MF_SELECTABLE;
+    level.sight.cells[L_Index(&level, 8, 8)] = PLAYER | SIGHT_EXPLORED;
+    level.sight.cells[L_Index(&level, 8, 8)] |= ENEMY;
+    level.sight.cells[L_Index(&level, 14, 8)] = ENEMY | SIGHT_EXPLORED;
+    assert(P_VisibleTo(hidden, friendly)); /* Team one's current sight is independent. */
+    assert(!P_VisibleToPlayer(hidden));
+
+    app_t app = {.win = {640, 480}, .cell = {32, 32}, .cam = {0, -1000}};
+    float sx, sy;
+    R_MapPositionToScreen(&app, &level, hidden->core.position, &sx, &sy);
+    mobj_t *units[] = {friendly, hidden};
+    assert(R_PickUnit(&app, &level, units, 2, NULL, NULL, NULL,
+                      (int)floorf(sx), (int)floorf(sy), -1) == -1);
+    level.sight.cells[L_Index(&level, 14, 8)] |= PLAYER;
+    assert(R_PickUnit(&app, &level, units, 2, NULL, NULL, NULL,
+                      (int)floorf(sx), (int)floorf(sy), -1) == 1);
+
+    uint32_t palette[256];
+    for (int i = 0; i < 256; ++i) palette[i] = 0xff000000u | (unsigned)i * 0x010101u;
+    I_SetPalette(palette);
+    V_AllocScreen(3, 1);
+    memset(screens[0].pixels, 200, 3);
+    level.sight.cells[L_Index(&level, 0, 47)] = 0;
+    level.sight.cells[L_Index(&level, 16, 47)] = SIGHT_EXPLORED;
+    level.sight.cells[L_Index(&level, 32, 47)] = PLAYER | SIGHT_EXPLORED;
+    R_DrawMinimapFog(&level, (irect_t){0, 0, 3, 1});
+    assert(screens[0].pixels[0] == 0);
+    assert(screens[0].pixels[1] > 0 && screens[0].pixels[1] < 200);
+    assert(screens[0].pixels[2] == 200);
+    V_FreeScreen();
+    P_FreeThinkers();
+    level.sight.allies[0] = PLAYER;
+    level.sight.allies[1] = ENEMY;
+    clear_sight();
+}
+
 static int reference_corner(ivec2_t corner) {
     int sum = 0;
     for (int y = corner.y - 1; y <= corner.y; ++y)
@@ -494,6 +541,7 @@ int main(void) {
     assert(R_FogSample(diagonal, (ivec2_t){30, 30}) == 14);
     check_render();
     check_render_equivalence();
+    check_hidden_ui_and_minimap();
     check_memory();
     P_FreeLevel(&level);
     assert(!level.sight.cells && !level.tile_flags);
