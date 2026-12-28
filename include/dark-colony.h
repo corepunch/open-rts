@@ -10,6 +10,7 @@
 struct level_s;
 struct mobjtype_s;
 struct app_s;
+void DC_DrawMinimapTerrain(const level_t *map, irect_t rect);
 void DC_OpenQuitDialog(struct app_s *app);
 void DC_OpenOptionsDialog(struct app_s *app);
 void DC_OpenObjectives(struct app_s *app);

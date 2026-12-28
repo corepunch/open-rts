@@ -1,5 +1,6 @@
 #include "t_local.h"
 #include "engine.h"
+#include "dark-colony.h"
 #include "info.h"
 #include "gamestat.h"
 #include "dc_local.h"
@@ -102,6 +103,39 @@ static void check_hidden_ui_and_minimap(void) {
     level.sight.allies[0] = PLAYER;
     level.sight.allies[1] = ENEMY;
     clear_sight();
+}
+
+static void check_native_minimap_ovh(void) {
+    assert(G_DoLoadLevel("data/DCOLONY/SCENARIO/HUMAN/HUMAN03.MAP", &level));
+    assert(level.width == 112 && level.height == 98 && P_InitSight());
+    blob_t ovh;
+    assert(W_ReadFile("data/DCOLONY/SCENARIO/HUMAN/HUMAN03.OVH", &ovh));
+    assert(ovh.size == 2 * 96 * 84);
+    V_AllocScreen(96, 84);
+
+    /* Each group starts with unseen, remembered, our sight and team one's
+     * sight. The first four cells match the DC.EXE sample in the trace. */
+    const uint32_t states[] = {0, SIGHT_EXPLORED, PLAYER | SIGHT_EXPLORED, ENEMY | SIGHT_EXPLORED};
+    for (int y = 0; y < level.height; ++y)
+        for (int x = 0; x < level.width; ++x)
+            level.sight.cells[L_Index(&level, x, y)] = states[(97 - y + x) & 3];
+    for (int shared = 0; shared <= 1; ++shared) {
+        level.sight.allies[consoleplayer] = PLAYER | (shared ? ENEMY : 0);
+        for (int step = 1; step <= 2; ++step) {
+            DC_DrawMinimapTerrain(&level, (irect_t){0, 0, 96 / step, 84 / step});
+            for (int y = 0; y < 84; y += step) {
+                for (int x = 0; x < 96; x += step) {
+                    int state = (x * 112 / 96 + y * 98 / 84) & 3;
+                    int plane = state == 1 || (state == 3 && !shared);
+                    uint8_t want = state ? ovh.bytes[(plane * 84 + y) * 96 + x] : 0;
+                    assert(screens[0].pixels[y / step * screens[0].w + x / step] == want);
+                }
+            }
+        }
+    }
+    V_FreeScreen();
+    W_FreeFile(&ovh);
+    P_FreeLevel(&level);
 }
 
 static int reference_corner(ivec2_t corner) {
@@ -545,6 +579,7 @@ int main(void) {
     check_memory();
     P_FreeLevel(&level);
     assert(!level.sight.cells && !level.tile_flags);
+    check_native_minimap_ovh();
     assert(G_DoLoadLevel("data/DCOLONY/SCENARIO/HUMAN/HUMAN01.MAP", &level));
     assert(level.daylight.phase == 0 && level.daylight.weight == 0);
     assert(level.daylight.duration == 6750 && level.daylight.tics == 1500 &&

@@ -251,14 +251,8 @@ alpha blending, or a separate dark tileset requires executable analysis.
 
 ## Minimap behavior
 
-**Unknown:** The minimap fog-of-war behavior cannot be determined from
-available assets. Typical RTS implementations show:
-- Unexplored areas as solid black
-- Explored areas as darkened terrain
-- Visible areas as full brightness
-
-The minimap rendering is likely handled by the same visibility buffer but
-with different compositing rules for the smaller scale.
+The [indexed minimap trace](#indexed-minimap-terrain-2026-12-28)
+establishes how the three sight states select native overview pixels.
 
 ## Unit visibility at fog boundary
 
@@ -11167,19 +11161,55 @@ build/bin/tests/dark-colony/test_diplomacy
 build/bin/tests/dark-colony/test_game_model_headless
 ```
 
-### Minimap terrain remains unconfirmed (2026-12-28)
+### Indexed minimap terrain (2026-12-28)
 
-The December 19 EXP trace of `draw_sprites` at `0x44ff01` establishes
-remembered actor markers and their team palette. The supplied
-`data/DCOLONY/DC.EXE` has SHA-256
+**Confirmed.** The supplied `data/DCOLONY/DC.EXE` has SHA-256
 `008052f5bc7fadfbf3809187256b000dd0115aaef1ab4fd0a9c26dfe93661f5a`.
-The runtime comparison used the UK image
-`65028ee7dca7db0fffd32160e282a5b360d8cf505fd55b53d1002063357a582b`.
+The addresses here refer to this build. At `0x437533` the extension
+string at `0x4713b8` is `ovh`. The loader at `0x437550` reads `0x3f00`
+bytes. The generator at `0x437118` writes two 96 by 84 indexed images,
+which the game caches through `0x437582`. The lookup at
+`0x43759e..0x437621` maps each overview pixel (x,y) to the cell
+`(x * width / 96, height - 1 - y * height / 84)` using integer division.
+The pointers occupy the table at `0x4e33cc`.
 
-In the supplied image the calls at `0x409c05` and `0x409c53` inside the
-input dispatcher convert minimap clicks to map coordinates. They leave
-terrain shading unresolved. Inspect them with
-`r2 -q -c 'pd 24 @ 0x4097f8' -c 'pd 28 @ 0x409c05' -c q data/DCOLONY/DC.EXE`.
-The local `R_DrawMinimapFog` applies brightness levels 0, 10 and 16 to
-terrain. The three-pixel test checks this behavior. Confirming the retail
-palette still requires sampling the same terrain in all three sight states.
+With fog enabled the terrain blit at `0x436c61` starts at offset
+`0x1107` on a 640-byte scanline, or (519,6). At `0x436ca8` a clear
+exploration bit 31 yields index zero. With bit 31 set, the current sight
+test at `0x436cb6` selects the top image for visible terrain and the
+second image, 84 rows below, for remembered terrain. Both paths copy one
+byte directly. The alternate path at `0x436ceb` copies the top image.
+The calls to `0x4097f8` at `0x409c05` and `0x409c98` handle input.
+
+**Reproduction.** The HUMAN03 map has 112 by 98 cells. Its OVH file
+(SHA-256 `f48703577e72cc7a903197ac8bbfbc0b5d099019ea7e6bd63e374ba452905779`)
+starts with four `e7` bytes in the visible plane and four `bf` bytes at
+offset 8064. The following radare2 6.2.4 ESIL run supplies those samples,
+four cell pointers, and a single observer bit to the original x86 loop.
+The observed output for unseen, explored, seen by the observer and seen
+only by another team was `00 bf e7 bf`. Adding the second team to the
+observer mask (`0x03000000`) yields `00 bf e7 e7`.
+
+```sh
+r2 -q -c 'ps @ 0x4713b8' -c 'pd 72 @ 0x437550' -c 'pd 76 @ 0x436c4d' -c q data/DCOLONY/DC.EXE
+r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+  -c 'aei; aeim 0x7000000 0x10000; aer ebp=0x700f000; aer esi=0x7001000' \
+  -c 'aer ecx=0x7004000; wv4 1 @ 0x700eff4; wv4 4 @ 0x700efec; wv4 640 @ 0x700eff0' \
+  -c 'wx e7e7e7e7 @ 0x7001000; wx bfbfbfbf @ 0x7002f80; wv4 0x01000000 @ 0x700f018' \
+  -c 'wx 0060000704600007086000070c600007 @ 0x4e33cc' \
+  -c 'wx 00000000000000800000008100000082 @ 0x7006000' \
+  -c 'aer eip=0x436c6f; aesu 0x436d1a; p8 4 @ 0x7004000' \
+  -c q data/DCOLONY/DC.EXE
+```
+
+**Port.** The scenario owns the indexed data and releases it on unload.
+The HUD uses the level palette directly. The original loader treated
+pairs of bytes as RGB565 on MTG maps and skipped the file on MAP maps.
+Of 99 supplied overviews, 97 contain the full two images. TEST/ATRAIN4
+and TEST/ATRAIN7 are shorter than one image. Their encoding is unknown.
+The port keeps its generic shaded background for missing or incomplete
+images. Retail regeneration of absent data is outside this comparison.
+
+`test_route_movement` checks both endpoints on the reservation turn.
+Repeat the map smoke check with
+`env SDL_VIDEODRIVER=dummy build/bin/dark-colony --check data/DCOLONY SCENARIO/HUMAN/HUMAN03.MAP SPRITES/TROOPER1.SPR`.

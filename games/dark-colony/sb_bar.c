@@ -103,10 +103,6 @@ irect_t G_WorldViewport(const app_t *app) {
     return (irect_t){0, 0, w > 0 ? w : 1, h > 0 ? h : 1};
 }
 
-static void dc_ui_fill(irect_t rect, uint32_t argb) {
-    V_FillRect(rect, V_NearestIndex(argb));
-}
-
 static void dc_ui_stroke(irect_t rect, uint32_t argb) {
     V_DrawRectOutline(rect, V_NearestIndex(argb));
 }
@@ -379,21 +375,34 @@ static void minimap_marker(const level_t *map, irect_t clip, fixed3_t position, 
                          clip.y + (y < clip.h ? y : clip.h - 1)}, index);
 }
 
-static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *units, int unit_count, irect_t rect) {
-    if (!app || !map || map->width <= 0 || map->height <= 0) return;
-    dc_ui_fill(rect, 0xff040809u);
-    irect_t clip = { rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6 };
-    if (clip.w <= 0 || clip.h <= 0) return;
-    for (int py = 0; py < clip.h; ++py) {
-        int screen_y = py * map->height / clip.h;
-        int gy = L_ScreenY(map, screen_y);
-        for (int px = 0; px < clip.w; ++px) {
-            int gx = px * map->width / clip.w;
-            uint32_t color = map->cell_colors ? map->cell_colors[L_Index(map, gx, gy)] : 0xff202820u;
-            V_DrawPoint((ivec2_t){clip.x + px, clip.y + py}, V_NearestIndex(color));
+/* DC.EXE 0x43759e builds the cell lookup on the 96 by 84 overview grid.
+ * At 0x436ca8 unexplored pixels are black. Sight selects one of two
+ * authored palette indices, even when the map has more cells than pixels. */
+void DC_DrawMinimapTerrain(const level_t *map, irect_t rect) {
+    if (!map || map->width <= 0 || map->height <= 0 || rect.w <= 0 || rect.h <= 0) return;
+    const uint8_t *overview = DC_Overview(map);
+    if (!overview) {
+        V_FillRect(rect, V_NearestIndex(0xff202820u));
+        R_DrawMinimapFog(map, rect);
+        return;
+    }
+    for (int py = 0; py < rect.h; ++py) {
+        int y = py * DC_OVH_HEIGHT / rect.h;
+        int gy = L_ScreenY(map, y * map->height / DC_OVH_HEIGHT);
+        for (int px = 0; px < rect.w; ++px) {
+            int x = px * DC_OVH_WIDTH / rect.w;
+            int gx = x * map->width / DC_OVH_WIDTH;
+            int sight = P_SightBrightness(map, (ivec2_t){gx, gy});
+            int offset = y * DC_OVH_WIDTH + x;
+            if (sight == 10) offset += DC_OVH_PLANE;
+            V_DrawPoint((ivec2_t){rect.x + px, rect.y + py}, sight ? overview[offset] : 0);
         }
     }
-    R_DrawMinimapFog(map, clip);
+}
+
+static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *units, int unit_count, irect_t clip) {
+    if (!app || !map || map->width <= 0 || map->height <= 0 || clip.w <= 0 || clip.h <= 0) return;
+    DC_DrawMinimapTerrain(map, clip);
     const sightmemory_t *images = NULL;
     int                  count  = P_SightMemory(&images);
     for (int i = 0; i < count; ++i) {
@@ -416,14 +425,14 @@ static void dc_ui_draw_minimap(app_t *app, const level_t *map, mobj_t *const *un
     if (vh < 3) vh = 3;
     irect_t view = { vx, vy, vw, vh };
     dc_ui_stroke(view, 0xdca4eccbu);
-    dc_ui_stroke(rect, 0xff485b58u);
 }
 
-/* 0x4097f8: the click area is (519,7), 96x84; the picture sits 3 pixels in. */
-static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r)                                    {
+/* The 96 by 84 input area starts at (519,7). The terrain blit starts at
+ * byte 0x1107 of the 640-wide surface, one row higher (0x436c61). */
+static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r) {
     (void)item;
-    dc_ui_draw_minimap(menu->app, &level, hudview.units, hudview.unit_count,
-                       (irect_t){r.x + 3, r.y, r.w - 4, r.h - 4});
+    --r.y;
+    dc_ui_draw_minimap(menu->app, &level, hudview.units, hudview.unit_count, r);
 }
 
 // the two darkest cyan shades mark unlit segments in MFONTO7 and MAINBUT
@@ -775,7 +784,7 @@ menu_t *G_InitHUD(app_t *app, const char *data_root) {
         .anchor = MANCHOR_BOTTOM, .sheet = &h->background,
         .look = {{.part = {0, 455, 516, 25}, .palette = -1}}};
     h->items[MINIMAP] = (menuitem_t){.kind = MI_MINIMAP, .visible = true, .enabled = true,
-        .rect = {519, 7, 96, 84}, .anchor = MANCHOR_RIGHT, .ownerdraw = draw_minimap};
+        .rect = {519, 7, DC_OVH_WIDTH, DC_OVH_HEIGHT}, .anchor = MANCHOR_RIGHT, .ownerdraw = draw_minimap};
     h->items[STATUS] = (menuitem_t){.visible = true, .rect = {524, 456, 72, 17},
         .anchor = MANCHOR_RIGHT, .ownerdraw = draw_status};
     for (int f = 0; f < NUMFIELDS; ++f) {
