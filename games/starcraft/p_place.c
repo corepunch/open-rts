@@ -208,8 +208,7 @@ bool sc_unload_position(mobj_t *unit, const mobj_t *container, fixed2_t at) {
     p.by1 = pos.y + 127 >= p.map_h - 32 ? p.map_h - 32 - 1 : pos.y + 127;
     const mobj_t *origin_building = NULL;
     const mobj_t *blocker = blocker_at(&p, pos.x, pos.y, &origin_building);
-    bool in_map = pos.x - p.left >= 0 && pos.x + p.right <= p.map_w && pos.y - p.top >= 0 && pos.y + p.bottom <= p.map_h - 32;
-    if (!blocker && in_map) {
+    if (!blocker && in_valid_bounds(&p, pos.x, pos.y)) {
         /* Terrain at the container's own spot decides: no search from it. */
         if (!terrain_fits(unit, at)) return false;
         unit->core.position = fixed3_with_xy(unit->core.position, at);
