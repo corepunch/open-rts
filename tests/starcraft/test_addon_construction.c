@@ -81,6 +81,18 @@ static int site_from_start(void) {
     /* Damage is never healed back. */
     P_DamageMobj(shop,NULL,40);
     CHECK(shop->hp>0&&raw(shop)==19200+288*100-40*256);
+    /* A damaged add-on stays under the Factory's control until complete. */
+    mobj_t *scv=spawn(MT_SCV,FIXED2_LIT(10.5,6.5),0);
+    CHECK(scv);
+    ticcmd_t repair={.order=TC_REPAIR,.target=shop->id,.count=1,.units={scv->id}};
+    G_RunTiccmd(0,&repair);
+    CHECK(scv->sc.order.kind==SC_ORDER_NONE&&!scv->target&&sc_addon_building(factory)==shop);
+    ticcmd_t context=repair;
+    context.order=TC_ORDER;
+    context.position=shop->core.position;
+    G_RunTiccmd(0,&context);
+    CHECK(scv->sc.order.kind!=SC_ORDER_REPAIR&&scv->sc.queue.active!=TC_CONSTRUCT);
+    CHECK(shop->target!=scv&&sc_addon_building(factory)==shop);
     for(int i=0;i<400&&shop->sc.construction.frames>400;i++)tick();
     CHECK(raw(shop)==19200+288*200-40*256);
     /* resume_building_unit adds one more step on the completing frame. */
@@ -88,6 +100,8 @@ static int site_from_start(void) {
     CHECK(!shop->production&&!sc_foundation(shop));
     CHECK(raw(shop)==19200+288*601-40*256);
     CHECK(sc_addon_ready(factory)==shop&&shop->sc.parent==factory->id);
+    G_RunTiccmd(0,&repair);
+    CHECK(scv->sc.order.kind==SC_ORDER_REPAIR&&scv->sc.order.target==shop->id);
     CHECK(G_ModelProducerHasTech(factory,product(MT_VULTURE)));
     CHECK(sc_product_lock(0,factory,product(MT_SIEGE_TANK),why,sizeof(why))==SC_LOCK_OPEN);
     return 0;
