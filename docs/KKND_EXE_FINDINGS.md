@@ -643,3 +643,11 @@ build/bin/tests/kknd/test_building_placement` and `test_ai` (both computer-playe
 oil economies must still grow). Placement also ignores aircraft, rejects live
 ground mobiles and occupied/reserved foundation cells, and frees reservations
 when the producer's queue is removed.
+
+`tests/kknd/test_derrick_deploy.c` checks the current engine conversion
+for both factions. Products 55 and 56 take 75 × 40 ms. At 2,999 ms the
+mobile unit has no deposit. At 3,000 ms the same unit ID, owner, team and
+position identify a drill rig. The world ticker registers one deposit
+and does not duplicate it on the next tick. This records the engine's
+behavior only. Retail oil-site restrictions, stock and draw rates remain
+unverified.
