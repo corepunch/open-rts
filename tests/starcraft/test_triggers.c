@@ -644,13 +644,21 @@ static int door_transition(unsigned row, int action_id, bool starts_open, int si
     app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
     void *blob = NULL; size_t size = 0;
     CHECK(G_SaveGameBlob(&blob, &size, "Door", &app, &ai, &hud));
+    void *extra = malloc(G_SaveExtraSize());
+    CHECK(extra);
+    G_SaveExtra(extra);
+    CHECK(!((sc_mission_t *)extra)->has_doors);
+    CHECK(G_LoadExtra(extra, G_SaveExtraSize()) && ((sc_mission_t *)level.mission)->has_doors);
+    free(extra);
     door->sc.order.time = 1;
     CHECK(!G_SavedObjectValid(door) && G_Consistency() != hash);
     door->sc.order.time = 0;
     uint32_t finished = 0;
     for (int pass = 0; pass < 2; ++pass) {
         if (pass) {
+            ((sc_mission_t *)level.mission)->has_doors = false;
             CHECK(G_LoadGameBlob(blob, size, &app, &ai, &hud));
+            CHECK(((sc_mission_t *)level.mission)->has_doors);
             door = P_MobjById(door_id);
             marine = P_MobjById(marine_id);
             CHECK(door && marine && G_Consistency() == hash);
