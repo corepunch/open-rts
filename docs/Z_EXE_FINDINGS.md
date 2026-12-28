@@ -5488,10 +5488,11 @@ before any unit hit test.
 *Why not implemented.* **Unknown/not confirmed:** the lifecycle needed to
 have records at all (creation timing at world start, the 32..42 and
 160..287 delays, movement, return-home, recreation) is only partly traced
-(see the house-animal notes above), and the chained `an_shrap` blast delay
-is not measured. open-rts has no such records, no ordinary mobj stands for
-them and the placed map objects (houses, rocks, trees) are not scanned by
-any of these routines, so applying the 16/24-pixel tests to ordinary map
+(see the house-animal notes above). The [chained blast probe](#ambient-burst-landing-and-chained-damage)
+isolates the landing branch. Its timing relative to world updates remains
+unknown. The engine has no corresponding actors. Placed objects such as
+houses, rocks and trees are excluded from these scans, so applying
+the 16/24-pixel tests to ordinary map
 objects, crates or vehicles would invent behavior. No bullet/flame
 map-object damage was added. The bullet scan at `0x5aa49` and the chained
 blast remain the first pieces to port once inhabitants exist.
@@ -7816,3 +7817,67 @@ Fire Truck boarding direction and the renderer's ground-fire limit.
 With dummy SDL video and audio and local UDP access,
 `TEST_JOBS=5 TEST_BUDGET=30 make -o Makefile -sj6 test-z` passed all
 36 cases. `build/bin/z --check` passed the LEVEL01 smoke check.
+
+## Ambient burst landing and chained damage
+
+**Confirmed from ZED.EXE, 2026-12-28 (#100).** After a hit frees an
+ambient slot, 0x8796B sets 0x10F32D to 0x0C and 0x10F32E to zero.
+It passes a particle count of one to 0x6C292 at 0x879A9. Suppression at
+0x6D093 or failure to allocate a 44-byte particle at 0x6E0F1 can end
+the path here. This particle belongs to a different table from the 100
+ambient records and the 50 projectile slots.
+
+The initializer zeros height at +4 and copies 0x0C into +0x18. At
+0x6B91A–0x6B925 a random low pair of bits produces a vertical speed
+of −2 through −5. The subtraction at 0x6C2BF shifts it to −4 through
+−7. The same initializer writes the callback 0x6C2EE at +0x14, lifetime
+400 at +0x12 and both decay bytes at +0x0D and +0x0E to 4.
+
+Each vertical update adds signed speed to the height word at 0x6DD79.
+Height zero continues. A positive value with bounce bit 0 clear takes
+0x6DEFE. Decay decrements +0x0E at 0x6DDD1 and reloads 4 on underflow.
+With bit 6 clear at +0x18, 0x6DEAA increments speed every fifth update,
+after the height change. The callback comparison at 0x6DFF4 selects
+the indirect call at 0x6E060. The handler at 0x6C2EE calls 0x86963
+with strength 10 at 0x6C327.
+
+**Isolated ESIL results.** For initial speed −k, the sum of five steps
+each at speeds −k through +k is zero. At that boundary the next speed
+is k + 1 and the next step takes the landing branch.
+
+| Initial speed | Last update at height zero | Next speed | Landing update |
+|---:|---:|---:|---:|
+| −4 | 45 | 5 | 46 |
+| −5 | 55 | 6 | 56 |
+| −6 | 65 | 7 | 66 |
+| −7 | 75 | 8 | 76 |
+
+**Reproduction.** This isolates the arithmetic and callback dispatch.
+It advances the speed instruction on the five-update cadence established
+above and omits the horizontal, rendering and map-boundary paths.
+
+```sh
+probe='aei; aeim 0x7000000 0x10000; aer esp=0x700f000; aer ebp=0x7001000; wv1 12 @ 0x7001018; wv4 0x6c2ee @ 0x7001014;'
+for k in 4 5 6 7; do
+    probe="$probe wv2 0 @ 0x7001004; wv1 $((256-k)) @ 0x700100c;"
+    for ((i=1; i<=5*(2*k+1); ++i)); do
+        probe="$probe aer eip=0x6dd79; aes 4;"
+        if ((i%5==0)); then probe="$probe aer eip=0x6dea4; aes 3;"; fi
+    done
+    probe="$probe aer eip; p8 2 @ 0x7001004; p8 1 @ 0x700100c; aer eip=0x6dd79; aes 7; aer eip;"
+done
+r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+   -c "$probe aer eip=0x6dff4; aes; aes; aer eip; aes; aer eip" -c q data/Z/ZED.EXE
+```
+
+All four runs printed 0x6DEAD, height 0000, the listed next speed and
+0x6DEFE. The separate dispatch printed 0x6E060 then 0x6C2EE. Radare2
+warned about relocation type 48. The compared bytes at 0x6DFF4 were
+`81 7D 14 EE C2 06 00 74 63`.
+
+**Unknown.** These counts assume a surviving in-bounds particle.
+Boundary removal at 0x6E0E6 can bypass the callback. A live comparison
+still needs to establish which particle pass first visits the new slot,
+the cadence relative to simulation updates, the landing coordinates and
+which ambient inhabitants exist at that time. The engine does not yet
+spawn these records or apply the chained damage.
