@@ -2,6 +2,7 @@
 #include "kknd.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,29 +82,42 @@ lumpnum_t KK_LevelLump(const char *path, const char *type, int index, size_t *se
                          type, (size_t)offset + 8, *segment_size - offset, 8);
 }
 
-static bool cplc_node_ok(uint32_t offset, uint32_t cplc_end, size_t size) {
-    return offset >= 20 && offset < cplc_end &&
-           range_ok(size, offset, 64) && offset + 64 <= cplc_end;
+/* The oil handler is distinct from the multiplayer start markers, even
+ * though both carry the UNIT_DUMMY name. Coordinates are 24.8 pixels. */
+static bool add_oil_patch(level_t *map, const uint8_t *record, size_t *capacity) {
+    ivec2_t centre = {(int)(read_u32_le(record + 4) >> 13),
+                      (int)(read_u32_le(record + 8) >> 13)};
+    if (!L_Contains(map, centre.x, centre.y)) return false;
+    if ((size_t)map->resource_vent_count == *capacity) {
+        size_t next = *capacity ? *capacity * 2 : 16;
+        if (next > INT_MAX || next > SIZE_MAX / sizeof(resourcevent_t)) return false;
+        resourcevent_t *sites = realloc(map->resource_vents, next * sizeof(*sites));
+        if (!sites) return false;
+        map->resource_vents = sites;
+        *capacity = next;
+    }
+    map->resource_vents[map->resource_vent_count++] = (resourcevent_t){
+        .cell = {centre.x - 1, centre.y - 1}, .attachment = fixed2_cell_center(centre),
+        .footprint = {3, 3}, .amount = read_u16_le(record + 60) * 500,
+        .rate = KK_DRILLRIG_RATE, .fixed_site = true,
+    };
+    return true;
 }
 
-int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
-    if (!out || max_units <= 0) return 0;
-
+/* Return the number of units written, or -1 on malformed input. Map load
+ * collects oil sites. Thing placement later uses the same four CPLC lists. */
+static int load_kknd_cplc(const char *path, KkndMapUnit *out, int max_units, level_t *map) {
     const uint8_t *segment;
     size_t size;
-    if (!open_lvl(path, &segment, &size)) return 0;
-
+    if (!open_lvl(path, &segment, &size)) return -1;
     uint32_t cplc, mapd;
-    bool ok = lvl_asset(segment, size, "CPLC", 0, &cplc) &&
-              lvl_asset(segment, size, "MAPD", 0, &mapd) &&
-              cplc < mapd && range_ok(size, cplc, 20);
-    if (!ok) {
-        return 0;
-    }
-
+    if (!lvl_asset(segment, size, "CPLC", 0, &cplc)) return 0;
+    if (!lvl_asset(segment, size, "MAPD", 0, &mapd) || cplc >= mapd ||
+        !range_ok(mapd, cplc, 20)) return -1;
+    size_t capacity = 0;
     uint32_t cplc_size = read_u32_le(segment + cplc);
     if (cplc_size < 20 || cplc_size > mapd - cplc) {
-        return 0;
+        return -1;
     }
     /* The header's file_size covers the structured data, but its strings are
        stored in the space before the following MAPD asset. */
@@ -112,7 +126,7 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
     size_t visited_size = (size_t)cplc_end;
     uint8_t *visited = calloc(visited_size, 1);
     if (!visited) {
-        return 0;
+        return -1;
     }
 
     int count = 0;
@@ -120,22 +134,27 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
      * authored units from another edition or from a custom map. */
     KkndMapUnit starts[7];
     int num_starts = 0;
-    bool lan = netgame && !strncmp(M_FileName(path), "MLTI_", 5);
+    bool lan = out && netgame && !strncmp(M_FileName(path), "MLTI_", 5);
     for (int list = 0; list < 4; ++list) {
         uint32_t node = read_u32_le(segment + cplc + 4 + (size_t)list * 4);
         while (node != 0) {
-            if (!cplc_node_ok(node, cplc_end, size)) {
+            if (node < cplc + 20 || !range_ok(cplc_end, node, 64)) {
                 fprintf(stderr, "%s has an invalid CPLC node at 0x%x\n", path, node);
                 free(visited);
-                return 0;
+                return -1;
             }
             size_t visit = node;
             if (visited[visit]) break;
             visited[visit] = 1;
 
             const uint8_t *record = segment + node;
+            if (map && read_u32_le(record) == 123 && read_u32_le(record + 32) == 51 &&
+                !add_oil_patch(map, record, &capacity)) {
+                free(visited);
+                return -1;
+            }
             uint32_t name_offset = read_u32_le(record + 52);
-            if (name_offset < cplc_end && name_offset >= cplc &&
+            if (out && name_offset < cplc_end && name_offset >= cplc &&
                 range_ok(size, name_offset, 1)) {
                 size_t name_size = cplc_end - name_offset;
                 size_t name_length = strnlen((const char *)segment + name_offset, name_size);
@@ -174,4 +193,14 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
         count += num_starts;
     }
     return count > max_units ? max_units : count;
+}
+
+int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
+    if (!out || max_units <= 0) return 0;
+    int count = load_kknd_cplc(path, out, max_units, NULL);
+    return count > 0 ? count : 0;
+}
+
+bool load_kknd_map_vents(const char *path, level_t *out) {
+    return out && load_kknd_cplc(path, NULL, 0, out) >= 0;
 }

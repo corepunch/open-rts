@@ -335,6 +335,7 @@ void G_ConsistencyVector(uint32_t out[CONSISTENCY_COUNT]) {
         for (int r = 0; r < RTS_MAX_RESOURCES; ++r) HASH(level.player_resources[p][r]);
     for (int i = 0; i < level.resource_vent_count; ++i) {
         HASH(level.resource_vents[i].amount); HASH(level.resource_vents[i].active);
+        if (level.resource_vents[i].fixed_site) HASH(level.resource_vents[i].source_id);
     }
     out[CONSISTENCY_RESOURCES] = hash;
     BEGIN();

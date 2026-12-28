@@ -767,6 +767,8 @@ static void render_decoration_sprite(app_t *app, const level_t *map,
 static void render_decoration(app_t *app, const level_t *map,
                               const mapdecoration_t *dec, const spritecache_t *cache) {
     if (dec->hidden) return;
+    if (dec->resource_site > 0 && (dec->resource_site > map->resource_vent_count ||
+        map->resource_vents[dec->resource_site - 1].amount <= 0)) return;
     render_decoration_sprite(app, map, dec, R_CacheLookup(cache, dec->shadow_name),
                              dec->frame_index, dec->render_flags, dec->render_selector,
                              dec->frame_index);

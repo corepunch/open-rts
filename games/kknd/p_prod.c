@@ -68,7 +68,31 @@ const StaticProductDefinition *G_ModelProductByClassType(const RtsGameModel *mod
     return NULL;
 }
 
+static bool kk_is_drillrig(uint16_t type) {
+    return type == MT_SURV_DRILLRIG || type == MT_MUTE_DRILLRIG;
+}
+
+static bool kk_is_derrick(uint16_t type) {
+    return type == MT_SURV_MOBILE_DERRICK || type == MT_MUTE_MOBILE_DERRICK;
+}
+
+static bool available_patch(const resourcevent_t *patch) {
+    return patch->fixed_site && !patch->source_id && patch->amount > 0;
+}
+
+static resourcevent_t *deploy_site(const mobj_t *derrick) {
+    if (P_HasMoveOrder(derrick)) return NULL;
+    ivec2_t cell = fixed2_cell(fixed3_xy(derrick->core.position));
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        resourcevent_t *patch = &level.resource_vents[i];
+        if (available_patch(patch) && ivec2_equal(cell, fixed2_cell(patch->attachment))) return patch;
+    }
+    return NULL;
+}
+
 bool G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinition *product) {
+    if (kk_is_drillrig(product->product_type))
+        return kk_is_derrick(producer->type_id) && !producer->production && deploy_site(producer);
     for (int i = 0; i < product_count(); ++i)
         if (rules[i].id == product->ui_id) return producer->research.level >= rules[i].level;
     return false;
@@ -129,14 +153,6 @@ int G_ModelProductTrainingTimeMs(const StaticProductDefinition *product) {
     return 0;
 }
 
-static bool kk_is_drillrig(uint16_t type) {
-    return type == MT_SURV_DRILLRIG || type == MT_MUTE_DRILLRIG;
-}
-
-static bool kk_is_derrick(uint16_t type) {
-    return type == MT_SURV_MOBILE_DERRICK || type == MT_MUTE_MOBILE_DERRICK;
-}
-
 static const mobjtype_t *kk_actor_type(uint16_t type) {
     for (int i = 0; i < num_actor_types; ++i)
         if (actor_types[i].id == type) return &actor_types[i];
@@ -154,7 +170,14 @@ bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
     if (!producer || !kk_is_derrick(producer->type_id) || !kk_is_drillrig(actor_id)) return false;
     const mobjtype_t *rig = kk_actor_type(actor_id);
     if (!rig) return false;
+    /* A move or another rig may have invalidated the site during planting.
+     * The deployment is free. Consume that order without spawning a rig. */
+    resourcevent_t *patch = deploy_site(producer);
     P_FreeMobjProduction(producer);
+    if (!patch) return true;
+    patch->source_id = producer->id;
+    patch->active = true;
+    producer->core.position = fixed3_from_fixed2(patch->attachment, 0);
     P_ClearMove(producer);
     producer->movement.order_id = 0;
     producer->attack.target = NULL;
@@ -265,9 +288,44 @@ static int kk_ai_owned(int owner, int ui_id) {
 
 static int kk_ai_can_purchase(const level_t *map, int owner, int ui_id) {
     int derrick = kk_derrick_for_rig(ui_id);
-    if (derrick && G_AiCatalogCanPurchase(map, owner, ui_id) == AI_BUY_BLOCKED)
+    const StaticProductDefinition *product = G_ModelProductByUIId(NULL, ui_id);
+    /* The tech planner can also ask for the mobile producer directly. */
+    if (derrick || (product && kk_is_derrick(product->product_type))) {
+        bool oil = false;
+        for (int i = 0; i < map->resource_vent_count; ++i)
+            if (available_patch(&map->resource_vents[i])) { oil = true; break; }
+        if (!oil) return AI_BUY_BLOCKED;
+    }
+    int status = G_AiCatalogCanPurchase(map, owner, ui_id);
+    if (derrick && status == AI_BUY_BLOCKED && !G_AiCatalogOwned(owner, derrick))
         return G_AiCatalogCanPurchase(map, owner, derrick);
-    return G_AiCatalogCanPurchase(map, owner, ui_id);
+    return status;
+}
+
+/* Route idle derricks before the common planner considers a rig purchase.
+ * The ordinary production path deploys only after the derrick arrives. */
+static bool route_derricks(AiContext *ctx, level_t *map, int owner, mobj_t *const *units,
+                           int count, bool think) {
+    if (!think || !(ctx->features & AI_FEATURE_PRODUCTION)) return false;
+    for (int i = 0; i < count; ++i) {
+        mobj_t *u = units[i];
+        if (!kk_is_derrick(u->type_id) || u->owner != owner || u->remove || u->hp <= 0 ||
+            u->production || P_HasMoveOrder(u) || deploy_site(u)) continue;
+        fixed2_t at = fixed3_xy(u->core.position);
+        const resourcevent_t *best = NULL;
+        int64_t distance = INT64_MAX;
+        for (int v = 0; v < map->resource_vent_count; ++v) {
+            const resourcevent_t *patch = &map->resource_vents[v];
+            if (!available_patch(patch)) continue;
+            int64_t d = fixed2_distance_squared64(at, patch->attachment);
+            if (d >= distance || !P_NavReachable(map, u->info->move_class, fixed2_cell(at),
+                                                  fixed2_cell(patch->attachment))) continue;
+            best = patch;
+            distance = d;
+        }
+        if (best) P_MoveUnitTo(map, u, best->attachment);
+    }
+    return false;
 }
 
 static bool ready(const mobj_t *u) {
@@ -359,6 +417,7 @@ static const AiGameInterface kk_ai_interface = {
     .name = "kknd",
     .features = AI_FEATURE_ALL,
     .player_level = P_AiLevelNonHuman,
+    .script = route_derricks,
     .owned = kk_ai_owned,
     .can_purchase = kk_ai_can_purchase,
     .purchase = kk_ai_purchase,

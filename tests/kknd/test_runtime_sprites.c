@@ -53,6 +53,42 @@ static int check_anchors(const spritecache_t *cache) {
     return 0;
 }
 
+/* SURV_01 has no oil. MUTE_02 has one patch at the center of (14,30). */
+static int check_oil_patch(spritecache_t *cache) {
+    level_t map = {0};
+    CHECK(G_DoLoadLevel("data/KKND/LEVELS/640/MUTE_02.LVL", &map));
+    CHECK(map.decoration_count == 1 && map.resource_vent_count == 1);
+    const mapdecoration_t *patch = map.decorations;
+    CHECK(patch->center_anchor && !patch->solid && !strcmp(patch->sprite_name, "51"));
+    CHECK(R_InitSprites("data/KKND", &map, NULL, 0, cache));
+    const spritesheet_t *sprite = R_CacheLookup(cache, patch->sprite_name);
+    CHECK(sprite && sprite->numimages > 0);
+    int count = cache->count;
+    CHECK(R_InitSprites("data/KKND", &map, NULL, 0, cache) && cache->count == count);
+    const spritecell_t *frame = &sprite->cells[0];
+    app_t app = {.win = {256,256}, .cell = {32,32}, .cam = {128 - 464, 128 - 976}};
+    irect_t dst = {128 - frame->ground_point.x, 128 - frame->ground_point.y,
+                   frame->rect.w, frame->rect.h};
+    V_AllocScreen(256, 256);
+    CHECK(screens[0].pixels && screens[0].w == 256 && screens[0].h == 256);
+    I_SetPalette(sprite->source_palette);
+    V_BeginFrame(0xff000000u);
+    uint8_t expected[256 * 256];
+    CHECK(R_DrawSprite(sprite, 0, 0, NULL, &dst, 0, 16));
+    CHECK(I_ReadScreen(expected));
+    V_BeginFrame(0xff000000u);
+    CHECK(memcmp(expected, screens[0].pixels, sizeof(expected)));
+    R_DrawDecorations(&app, &map, cache);
+    CHECK(!memcmp(expected, screens[0].pixels, sizeof(expected)));
+    map.resource_vents[0].amount = 0;
+    V_BeginFrame(0xff000000u);
+    CHECK(I_ReadScreen(expected));
+    R_DrawDecorations(&app, &map, cache);
+    CHECK(!memcmp(expected, screens[0].pixels, sizeof(expected)));
+    P_FreeLevel(&map);
+    return 0;
+}
+
 int main(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {.data_root = "data/KKND"};
@@ -71,7 +107,7 @@ int main(void) {
         CHECK(P_SpawnMobj(fixed3_zero(), actor_types[i].id));
     units = P_ListMobjs();
     CHECK(R_InitSprites(config.data_root, &level, units.items, units.count, cache));
-    CHECK(cache->count == NUMSPRITES + 1); /* and the Pickup's own gun */
+    CHECK(cache->count == NUMSPRITES + 1); /* Pickup gun */
     CHECK(check_anchors(cache) == 0);
     CHECK(R_StateSprite(cache, gameinfo, SPR_SURV_RIFLEMAN, NULL)->images[0].indices == retained);
     const spritesheet_t *derrick = R_StateSprite(cache, gameinfo, SPR_SURV_MOBILE_DERRICK, NULL);
@@ -99,6 +135,8 @@ int main(void) {
     CHECK(failures == 0);
     CHECK(R_InitSprites(config.data_root, &level, units.items, units.count, cache));
     CHECK(cache->count == NUMSPRITES + 1);
+    R_FreeSpriteCache(cache);
+    RTS_RUN(check_oil_patch(cache));
     R_FreeSpriteCache(cache);
     free(cache);
     P_FreeMobjList(&units);

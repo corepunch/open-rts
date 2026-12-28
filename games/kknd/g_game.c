@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "kknd.h"
 #include "info.h"
+#include <stdlib.h>
 
 #define SPR(idx) "LEVELS/640/SPRITES.LVL|" #idx ".mobd"
 
@@ -143,14 +144,12 @@ static const mobjtype_t ACTOR_TYPES[] = {
       .armor_class = KK_ARMOR_VEHICLE,
     },
     /* === Survivor Buildings === */
-    /* Oil loop: tankers load at a drill rig (the deposit) and unload at a
-     * power station (the drop-off). */
+    /* A drill rig opens the authored oil patch beneath it. */
     { .id = MT_SURV_DRILLRIG, .name = "Drill Rig",
       .footprint = {5, 5}, .foundation = "=======x===xxx===x=======",
       .sprite_name = SPR(75),
       .traits = MF_SELECTABLE | MF_RENDERABLE | MF_RESOURCE_SOURCE,
       .max_hp = 4000, .armor_class = KK_ARMOR_STRUCTURE,
-      .deposit = { .amount = KK_DRILLRIG_OIL, .rate = KK_DRILLRIG_RATE },
     },
     { .id = MT_SURV_POWER_STATION, .name = "Power Station",
       .footprint = {4, 3}, .foundation = "xxxxxxxx====",
@@ -339,7 +338,6 @@ static const mobjtype_t ACTOR_TYPES[] = {
       .sprite_name = SPR(50),
       .traits = MF_SELECTABLE | MF_RENDERABLE | MF_RESOURCE_SOURCE,
       .max_hp = 4000, .armor_class = KK_ARMOR_STRUCTURE,
-      .deposit = { .amount = KK_DRILLRIG_OIL, .rate = KK_DRILLRIG_RATE },
     },
     { .id = MT_MUTE_POWER_STATION, .name = "Mutant Power Station",
       .footprint = {4, 3}, .foundation = "xxxxxxx=====",
@@ -531,6 +529,31 @@ static int lan_forces(const char *path, const KkndMapUnit *objects, int count) {
     return spawned;
 }
 
+uint32_t G_SaveLayout(void) { return 1; } /* CPLC oil stock and rig bindings */
+
+/* Preplaced rigs snap to the nearest oil patch within ten cells, using
+ * Manhattan distance (OpenKKND oilspot_list_407090). */
+static void attach_initial_rig(mobj_t *rig) {
+    fixed2_t at = fixed3_xy(rig->core.position);
+    resourcevent_t *best = NULL;
+    int64_t distance = FIXED_FROM_INT(10);
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        resourcevent_t *site = &level.resource_vents[i];
+        if (!site->fixed_site || site->source_id) continue;
+        int64_t d = llabs((int64_t)at.x - site->attachment.x) +
+                    llabs((int64_t)at.y - site->attachment.y);
+        if (d < distance) {
+            distance = d;
+            best = site;
+        }
+    }
+    if (best) {
+        rig->core.position = fixed3_from_fixed2(best->attachment, 0);
+        best->source_id = rig->id;
+        best->active = best->amount > 0;
+    }
+}
+
 int P_LoadThings(const char *path) {
     KkndMapUnit native[128];
     int native_count = load_kknd_map_units(path, native,
@@ -548,6 +571,7 @@ int P_LoadThings(const char *path) {
         if (!unit) continue;
         bool player = native[i].native_team == player_team;
         unit->core.position = fixed3_from_fixed2(native[i].position, 0);
+        if (type == MT_SURV_DRILLRIG || type == MT_MUTE_DRILLRIG) attach_initial_rig(unit);
         unit->owner = player ? 0 : 1;
         unit->team = unit->owner;
         unit->allegiance = player ? ALLEGIANCE_PLAYER : ALLEGIANCE_ENEMY;

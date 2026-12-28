@@ -414,6 +414,7 @@ typedef struct mapdecoration_s {
     bool solid;
     bool hidden;
     bool center_anchor;
+    int resource_site; /* One-based vent index. Hide its marker when depleted. */
     /* Optional authored sprite pivot.  When set, (pivot_x, pivot_y) in the
        sprite canvas is attached directly to the decoration's (gx, gy) world
        point.  This lets a game plugin preserve its native placement convention
@@ -453,6 +454,7 @@ typedef struct resourcevent_s {
     int rate;
     bool active;
     bool exhausts_source; /* Remove a finite patch when its contents run out. */
+    bool fixed_site; /* Map stock survives the loss of its extractor. */
     int resource_type; /* 0-based index into player_resources[][resource_type] */
     /* Structure that yields this deposit (mobj id), or 0 for a terrain vent.
        Neutral deposits or the structure's allies may harvest it; it closes when the

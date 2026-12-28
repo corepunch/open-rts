@@ -121,8 +121,8 @@ these records to the common actor types and divides native pixel coordinates by
 32 to obtain world cells. The initial camera is the centroid of the player
 formation. This camera rule is **inferred** from the native player positions
 and the expected first view; a distinct retail camera record has not yet been
-identified. Starting resources remain the existing 5000-per-side gameplay
-value; resource-node and BOXD decoding are still **unknown**.
+identified. Starting credits remain the existing 5000 per side.
+See the later CPLC oil survey for resource nodes. BOXD remains undecoded.
 
 The old two-base setup was synthetic: it placed drill rigs, tankers, buildings,
 units, and vents at map-quarter positions. It is removed. A focused check is:
@@ -634,7 +634,7 @@ acceptance and completes the building at that location. Mobile derricks keep
 the existing in-place drill-rig conversion. Their harvesting/navigation rules
 are unchanged. An attempted reuse of all these placement masks as dynamic
 path obstacles exposed incompatibility with the existing central drill-rig
-and power-station docking model; that change was rejected rather than silently
+and power-station docking model. That change was rejected to avoid
 changing docking rules. Physical footprint blocking is enabled only for the
 new 7th Legion buildings, whose construction support is introduced here.
 
@@ -646,8 +646,77 @@ when the producer's queue is removed.
 
 `tests/kknd/test_derrick_deploy.c` checks the current engine conversion
 for both factions. Products 55 and 56 take 75 × 40 ms. At 2,999 ms the
-mobile unit has no deposit. At 3,000 ms the same unit ID, owner, team and
-position identify a drill rig. The world ticker registers one deposit
-and does not duplicate it on the next tick. This records the engine's
-behavior only. Retail oil-site restrictions, stock and draw rates remain
-unverified.
+mobile unit has no active deposit. At 3,000 ms the same unit ID, owner
+and team identify a rig at the patch center. This timing and identity
+describe the engine's existing production model.
+
+## Oil patches and rig deployment (issue #36)
+
+**DOS map data.** Across the 15 SURV, 15 MUTE and 10 MLTI levels under
+`data/KKND/LEVELS/640`, 36 maps contain 336 oil patches. Three have zero
+stock. The four CPLC lists contain records with little-endian handler 123
+at +0 and MOBD 51 at +32. All carry the name `UNIT_DUMMY`, also used for
+multiplayer starts. Those starts use handler 84 and MOBD 20. TRPS supplies
+image data. The reader needs neither TRPS nor BOXD to identify a deposit.
+
+X and Y at +4 and +8 are 24.8 pixels. Shifting each right 13 bits yields
+the 32-pixel cell. In `MLTI_01.LVL` the record at segment offset `0x538`
+has raw coordinates 19456 and 241152, giving cell (2, 29). The unsigned
+word at +60 is 100. At 500 oil per unit this gives 50,000 oil. The level
+has 21 patches. `MUTE_02.LVL` has one with 10,000 at (14, 30).
+`MUTE_13.LVL` includes an empty patch at (9, 12). The SHA-256 of
+`MLTI_01.LVL` is
+`1b20ae4cff60d9aa1bad52ea0e31a8a0ea2c157ccbc2a9f8adb15f88b13e9185`.
+
+**Reference behavior.** The pinned OpenKKND Extreme reconstruction in
+`REFERENCES.md` names MOBD 51 and the +60 parameter in `kknd.h`.
+`kknd.cpp` lines 4706–4750 center patches and multiply the parameter by
+500. Lines 4602–4664 and 4819–4827 distinguish same-cell lookup from
+initial rig placement, which snaps to the nearest patch within ten cells
+by Manhattan distance. Of 54 preplaced DOS rigs, 53 start on their patch.
+A Survivor rig in `MUTE_11.LVL` starts in (22, 6) beside its 100,000-oil
+patch in (23, 6). The loader binds all 54, including that rig.
+
+**Simulation.** A mobile derrick must be stopped on an unclaimed, stocked
+patch to start and finish planting. The AI sends it to the nearest
+reachable free patch. The map retains the remaining oil when a rig dies.
+Only the new rig's allies can draw it after rebuilding. The existing
+save format for resource vents carries the patch and rig ID. KKnD layout
+1 rejects earlier saves. The consistency hash includes the rig binding.
+
+**Display.** MOBD 51 is a centered, nonblocking decoration. The marker
+reads its stock from the corresponding vent each frame, so exhaustion or
+a restored save changes visibility without a second copy of the amount.
+The reference signals the patch script on depletion (lines 4680–4702)
+and hides the draw job after the wait (lines 4749–4751). The indexed
+rendering test compares the stocked marker to a direct sprite draw and
+checks that the depleted marker leaves the frame untouched.
+
+**Limits.** The reference mobile derrick checks the patch cell, turns and
+plants a new entity (lines 4472–4539). The engine still converts in place.
+The reference tanker takes one unit per loading invocation up to 500
+(lines 32341–32392). The DOS callback frequency is unverified. The engine
+retains its 100-capacity tanker and rate of 10 per second. The engine's
+3×3 docking footprint and AI distance policy also remain adaptations.
+
+The Mobile Outpost and Clan Hall Wagon are separate. The Extreme command
+checks the target building footprint on a self-click, plants a new base
+on the same side and copies HP. The successful path sets its next mode
+to `427C30` and waits for an animation event. The two 30-tick waits in
+`427BB0` and `427BF0` do not establish this path's duration. After spawning
+the building, the script waits ten ticks before removing the vehicle.
+OpenKrush assigns subsequent building production to the deployed base.
+The current port still uses the mobile unit as producer.
+
+Run the map survey, save round trip, production boundary and AI cases with
+the following commands.
+
+```sh
+make build/bin/tests/kknd/test_{oil_patches,derrick_deploy,ai,runtime_sprites}
+export SDL_VIDEODRIVER=dummy
+build/bin/tests/kknd/test_oil_patches --survey
+build/bin/tests/kknd/test_oil_patches
+build/bin/tests/kknd/test_derrick_deploy
+build/bin/tests/kknd/test_ai
+build/bin/tests/kknd/test_runtime_sprites
+```

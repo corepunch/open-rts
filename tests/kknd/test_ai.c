@@ -43,6 +43,7 @@ static int count(int owner, uint16_t type) {
 
 static void run(AiContext *ai, int ticks) {
     for (int t = 0; t < ticks; ++t) {
+        P_Ticker();
         mobjlist_t list = P_ListMobjs();
         P_AiTick(ai, &level, list.items, list.count, gameinfo, 1000);
         P_FreeMobjList(&list);
@@ -60,6 +61,15 @@ int main(void) {
     level.width = level.height = 96;
     level.blocked = calloc(96 * 96, 1);
     CHECK(level.blocked && G_AiInterface());
+    level.resource_vent_count = 4;
+    level.resource_vents = calloc(level.resource_vent_count, sizeof(*level.resource_vents));
+    CHECK(level.resource_vents);
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        ivec2_t cell = {40 + i % 2 * 30, 20 + i / 2 * 5};
+        level.resource_vents[i] = (resourcevent_t){.fixed_site = true,
+            .cell = {cell.x - 1, cell.y - 1}, .footprint = {3, 3},
+            .attachment = fixed2_cell_center(cell), .amount = 50000, .rate = KK_DRILLRIG_RATE};
+    }
     /* A human Survivor, a Survivor computer player and a Mutant computer player,
      * each with only the mobile outpost that unpacks the base. */
     CHECK(spawn_owner(MT_SURV_MOBILE_OUTPOST, 0, FIXED2_LIT(10, 10)));
@@ -81,6 +91,11 @@ int main(void) {
     CHECK(count(1, MT_SURV_POWER_STATION) == 1 && count(1, MT_SURV_DRILLRIG) >= 1);
     CHECK(count(1, MT_SURV_MOBILE_DERRICK) == 0);
     CHECK(count(2, MT_MUTE_POWER_STATION) == 1 && count(2, MT_MUTE_DRILLRIG) >= 1);
+    for (int i = 0; i < level.resource_vent_count; ++i) {
+        const resourcevent_t *patch = &level.resource_vents[i];
+        mobj_t *rig = P_MobjById(patch->source_id);
+        CHECK(rig && rig->owner == i % 2 + 1 && fixed2_equal(fixed3_xy(rig->core.position), patch->attachment));
+    }
     /* The Mutants follow their own column of the shared ladder. */
     CHECK(count(2, MT_MUTE_CLANHALL) == 1 && count(2, MT_MUTE_BLACKSMITH) == 1);
     CHECK(count(2, MT_MUTE_BERSERKER) >= 3 && count(2, MT_MUTE_OIL_TANKER) >= 1);
