@@ -143,10 +143,10 @@ Torrasque (script 29) and Zealot and Fenix (script 163). The inventory
 counts repeated sounds in the same frame separately. None of the unit
 or projectile paths sampled above played two sounds on the same frame.
 The compiled path can retain one ordinary cue and one melee cue per wait.
-Separate air animations, conditional branches and the timing of damage
-within multi-hit attacks still need comparison. The Zealot's damage is
-still combined into one strike. These checks use installed script data
-and the reference implementation. Live retail playback remains unverified.
+The [melee dispatch](SC_EXE_FINDINGS.md#melee-hits-within-one-attack)
+applies a hit before each of the Zealot and Fenix impact sounds. Separate
+air animations, conditional branches and live retail playback still need
+comparison.
 
 Reproduce the inventory and the attack checks with the installed data.
 

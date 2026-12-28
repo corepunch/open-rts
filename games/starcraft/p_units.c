@@ -110,6 +110,7 @@ static bool suicide(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target)
 /* A Carrier sends out every docked interceptor and turns back the ones on
  * their way home; a Reaver fires one scarab, if it has one. */
 bool sc_launch(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
+    if (sc_script_melee_hit(attacker, weapon, target)) return true;
     if (suicide(attacker, weapon, target)) return true;
     if (sc_hangar_type(attacker->type_id) == MT_INTERCEPTOR) {
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {

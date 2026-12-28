@@ -555,6 +555,7 @@ extern void (*sc_script_play)(const mobj_t *actor, int row);
 int sc_iscript_sounds(const blob_t *script, unsigned id, int anim, uint16_t *out, int max);
 int sc_attack_opening_sound(const mobj_t *unit);
 bool sc_attack_has_script_sound(const mobj_t *unit);
+bool sc_script_melee_hit(mobj_t *unit, const weapondef_t *weapon, mobj_t *target);
 actionf_p1 sc_attack_action(int id);
 /* waitrand's compiled wait (w_assets.c names it on the state): the roll, and
  * the roll plus the animation group's own action where one would otherwise

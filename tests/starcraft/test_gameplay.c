@@ -247,7 +247,7 @@ static int animations(void) {
         if (states[s].nextstate == 1) break;
     }
     CHECK(strike);
-    /* ZealotGndAttkRpt's two attackmelee are one attack of two hits (weapondef_t.hits). */
+    /* A single cooldown starts both blades. test_iscript checks each impact. */
     int strikes = 0, zealot = MT_ZEALOT - 1;
     for (int s = 1 + SC_TYPES * 2 + zealot, n = 0; n < 64; s = states[s].nextstate, n++) {
         if (sc_attack_action(s) == A_Attack) ++strikes;
