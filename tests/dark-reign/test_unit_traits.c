@@ -26,7 +26,8 @@ static const internal_type_t internal_types[] = {
 enum { INTERNAL_COUNT = sizeof(internal_types) / sizeof(*internal_types) };
 
 typedef struct {
-    int definitions, mapped;
+    int definitions, mapped, attackers, vulnerable, rundown;
+    int attack, defence;
     int seen[INTERNAL_COUNT], links[INTERNAL_COUNT][2];
 } catalog_audit_t;
 
@@ -56,6 +57,18 @@ static int check_definition(catalog_audit_t *audit, int id, const char *name, un
     CHECK(id >= 0);
     if (id >= 40000 && id < 41000) return 0; /* Tutorial variants. */
     ++audit->definitions;
+    /* The native test is strict. Missing pairs cannot be treated as zeros. */
+    if (audit->attack != -1 || audit->defence != -1) {
+        ++audit->rundown;
+        CHECK(audit->defence == 20 || audit->defence == 100);
+        if (id == 1015 || id == 1115) { /* Shredder and its decoy */
+            CHECK(audit->attack == 50 && audit->defence == 100);
+            ++audit->attackers;
+        } else CHECK(audit->attack == 0);
+        if (audit->defence < 50) ++audit->vulnerable;
+    }
+    if (id == 7) CHECK(audit->defence == 20);      /* Medic */
+    if (id == 1008) CHECK(audit->defence == 100);  /* Amper */
     if (*alternate) CHECK(!audit_link(audit, RTS_PRODUCT_UNIT, id, alternate));
     const mobjtype_t *type = type_for_native(id);
     for (int i = 0; i < INTERNAL_COUNT; ++i) {
@@ -91,10 +104,13 @@ static int audit_traits(void) {
             CHECK(!check_definition(&audit, id, name, traits, alternate));
             CHECK(sscanf(p, "DefineUnitType(%63[^)])", name) == 1);
             id = -1; traits = 0; alternate[0] = 0;
+            audit.attack = audit.defence = -1;
         }
         /* CanAlternate precedes the type field on the SCARAB. */
         if (sscanf(p, "CanAlternate(%63[^ )]", alternate) == 1) continue;
         if (sscanf(p, "SetType(%d)", &id) == 1) continue;
+        if (sscanf(p, "SetAttack(%d)", &audit.attack) == 1) continue;
+        if (sscanf(p, "SetDefence(%d)", &audit.defence) == 1) continue;
         if (!strncmp(p, "SetMoveMode(Fly)", 16)) traits |= MF_FLY;
         if (!strncmp(p, "IsHuman()", 9)) traits |= MF_HUMAN;
         if (!strncmp(p, "NoAutoTarget()", 14)) traits |= MF_NOAUTOTARGET;
@@ -103,6 +119,7 @@ static int audit_traits(void) {
     CHECK(!check_definition(&audit, id, name, traits, alternate));
     fclose(file);
     CHECK(audit.definitions == 71);
+    CHECK(audit.rundown == 56 && audit.attackers == 2 && audit.vulnerable == 20);
 
     file = fopen("data/REIGN/dark/deftxt/BUILD.TXT", "r");
     CHECK(file);
