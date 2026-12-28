@@ -1,5 +1,6 @@
 #include "t_local.h"
 #include "../../games/kknd/info.h"
+#include "kknd.h"
 #include "engine.h"
 
 #include <math.h>
@@ -20,6 +21,57 @@ static int count_owner_type(const RtsRenderSnapshot *s, uint8_t owner, uint16_t 
     for (int i = 0; i < s->unit_count; ++i)
         if (s->units[i].owner == owner && s->units[i].type_id == type) n++;
     return n;
+}
+
+static int check_products(RtsGameModel *model, int owner,
+                          const StaticProductDefinition *catalog, int catalog_count,
+                          int faction) {
+    StaticProductDefinition products[64];
+    int count = G_ModelGetProducts(model, owner, products, 64);
+    int expected_count = 0;
+    for (int i = 0; i < catalog_count; ++i)
+        if (faction < 0 || catalog[i].faction == faction) ++expected_count;
+    if (expected_count <= 0 || count != expected_count) return fail("faction product count and fallback");
+    for (int i = 0, expected = 0; i < catalog_count; ++i) {
+        if (faction >= 0 && catalog[i].faction != faction) continue;
+        if (products[expected++].ui_id != catalog[i].ui_id) return fail("faction product order");
+    }
+    return 0;
+}
+
+static int test_product_faction_lookup(void) {
+    RtsGameModel *model = rts_game_model_create();
+    RtsGameModelConfig config = { .data_root = "data/KKND" };
+    if (!model || !rts_game_model_load(model, &config)) return fail("load for faction lookup");
+    StaticProductDefinition catalog[64];
+    int catalog_count = G_ModelGetProducts(model, 7, catalog, 64);
+    int survivor_count = 0, mutant_count = 0;
+    for (int i = 0; i < catalog_count; ++i) {
+        survivor_count += catalog[i].faction == 1;
+        mutant_count += catalog[i].faction == 2;
+    }
+    if (catalog_count <= 0 || survivor_count <= 0 || mutant_count <= 0)
+        return fail("unowned catalog contains both factions");
+    if (KK_OwnerFaction(0) != 1 || KK_OwnerFaction(1) != 2 ||
+        check_products(model, 0, catalog, catalog_count, 1) ||
+        check_products(model, 1, catalog, catalog_count, 2))
+        return fail("native owners select their faction product order");
+
+    mobj_t *survivor = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(20, 20), 0), MT_SURV_RIFLEMAN);
+    mobj_t *mutant = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(30, 30), 0), MT_MUTE_BERSERKER);
+    if (!survivor || !mutant) return fail("spawn faction lookup fixtures");
+    survivor->owner = mutant->owner = 7;
+    if (KK_OwnerFaction(7) != 1 || check_products(model, 7, catalog, catalog_count, 1))
+        return fail("first live product unit determines faction");
+    survivor->owner = 0;
+    if (KK_OwnerFaction(7) != 2 || check_products(model, 7, catalog, catalog_count, 2))
+        return fail("ownership transfer reveals next faction unit");
+    P_RemoveMobj(mutant);
+    if (KK_OwnerFaction(7) != -1 || check_products(model, 7, catalog, catalog_count, -1))
+        return fail("removal restores unknown-owner product fallback");
+    printf("PASS: kknd product faction lookup follows live ownership\n");
+    rts_game_model_destroy(model);
+    return 0;
 }
 
 static int test_map_and_units(void) {
@@ -237,6 +289,7 @@ static int test_metadata_consistency(void) {
 }
 
 int main(void) {
+    RTS_RUN(test_product_faction_lookup());
     RTS_RUN(test_map_and_units());
     RTS_RUN(test_select_and_move());
     RTS_RUN(test_native_start_has_no_production());

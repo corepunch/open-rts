@@ -15,6 +15,11 @@ static const StaticProductDefinition KKND_PRODUCTS[] = {
 #undef KK_PRODUCT
     {0}, /* Sentinel also permits an empty native product table in C11. */
 };
+static const uint8_t kk_type_faction[NUMMOBJTYPES] = {
+#define KK_PRODUCT(id,faction,category,kind,type,maker,cost,ticks,tech,limit,label) [type] = (faction),
+#include "products.inc"
+#undef KK_PRODUCT
+};
 static const struct { int id, ticks, level, limit; } rules[] = {
 #define KK_PRODUCT(id,faction,category,kind,type,maker,cost,ticks,tech,limit,label) \
     {(id),(ticks),(tech),(limit)},
@@ -29,18 +34,15 @@ static int product_count(void) {
     return (int)(sizeof(KKND_PRODUCTS) / sizeof(KKND_PRODUCTS[0])) - 1;
 }
 
+static int catalog_faction(uint16_t type_id) {
+    return type_id < NUMMOBJTYPES ? kk_type_faction[type_id] : 0;
+}
+
 int G_ModelGetProducts(const RtsGameModel *model, int owner,
                        StaticProductDefinition *out, int max_products) {
     (void)model;
     if (!out || max_products <= 0) return 0;
-    int faction = -1;
-    for (thinker_t *th = thinkercap.next; th && th != &thinkercap && faction < 0; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
-        const mobj_t *u = (mobj_t *)th;
-        if (u->owner != owner || u->hp <= 0 || u->remove) continue;
-        for (int i = 0; i < product_count(); ++i)
-            if (KKND_PRODUCTS[i].product_type == u->type_id) { faction = KKND_PRODUCTS[i].faction; break; }
-    }
+    int faction = KK_OwnerFaction(owner);
     int count = 0;
     for (int i = 0; i < product_count() && count < max_products; ++i)
         if (faction < 0 || faction == KKND_PRODUCTS[i].faction) out[count++] = KKND_PRODUCTS[i];
@@ -224,10 +226,10 @@ void G_ModelBuildUIScript(const RtsGameModel *model,
 int KK_OwnerFaction(int owner) {
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
-        const mobj_t *u = (mobj_t *)th;
-        if (u->owner != owner || u->hp <= 0 || u->remove) continue;
-        for (int i = 0; i < product_count(); ++i)
-            if (KKND_PRODUCTS[i].product_type == u->type_id) return KKND_PRODUCTS[i].faction;
+        const mobj_t *unit = (const mobj_t *)th;
+        if (unit->owner != owner || unit->hp <= 0 || unit->remove) continue;
+        int faction = catalog_faction(unit->type_id);
+        if (faction) return faction;
     }
     return -1;
 }
