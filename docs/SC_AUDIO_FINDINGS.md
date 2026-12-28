@@ -118,10 +118,16 @@ first frames differ. It measures the script, independent of port playback.
 The installed `scripts/iscript.bin` for the Ultralisk (script 29, Ground
 Attack Init) places `playsndrand` rows 891–893 after `wait 1`, then
 `attackmelee` rows 894–895 after two more waits of two frames each.
-The interpreter records sounds at frames 1 and 5. The corresponding
-compiled states run at engine ticks 1 and 7 after rounding each wait to
-30 Hz. For the Zealot, the windup selects row 662 or 663 at frame 1,
-then each of the two melee opcodes plays row 664 at frames 4 and 6.
+The interpreter records sounds at frames 1 and 5. At 30 Hz, rounding
+each wait separately delayed the second cue and hit until tick 7.
+Compiled attacks now carry the fractional tick across consecutive fixed
+waits, placing the cues at ticks 1 and 6. A random wait starts a new
+rounding interval. This is a compile-time conversion with no extra
+per-unit timer.
+
+For the Zealot, the windup selects row 662 or 663 at frame 1, then each
+melee opcode plays row 664 at frames 4 and 6. These map to ticks 1, 5
+and 8. Previously they played at ticks 1, 4 and 6.
 
 OpenBW `bwgame.h` at revision `4b046d5f65302b10cb0a745f0fecd37ec85b20a8`,
 lines 14707–14714 and 14883–14886, applies melee damage before selecting
@@ -132,6 +138,10 @@ and suppress duplicate weapon sounds only for the matching target class.
 Ultralisk draws in the interpreter, saves the compiled attack between cues,
 checks the restored hash and impact, and verifies all three Zealot cues.
 
+The four ground sequences with multiple sounds are Ultralisk and
+Torrasque (script 29) and Zealot and Fenix (script 163). The inventory
+counts repeated sounds in the same frame separately. None of the unit
+or projectile paths sampled above played two sounds on the same frame.
 The compiled path can retain one ordinary cue and one melee cue per wait.
 Separate air animations, conditional branches and the timing of damage
 within multi-hit attacks still need comparison. The Zealot's damage is

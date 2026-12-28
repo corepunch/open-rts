@@ -319,13 +319,16 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             int ticks=arg[0]; if(ticks<1) ticks=1;
             int ticks_max=op==6&&arg[1]>arg[0]?arg[1]:0;
             /* Native script waits count 24 Hz frames; engine ticks are 30 Hz. */
-            /* Carry the fractional tick across an effect's fixed waits.
-             * Twelve wait-1 poses last half a second at 24 Hz. */
-            if(once&&sprite>=SC_TYPES&&op==5) {
+            /* Round elapsed script time across consecutive fixed waits.
+             * Attack hits, sound cues and effect poses share that clock. */
+            if(op==5&&(group==SC_GROUP_ATTACK||(once&&sprite>=SC_TYPES))) {
                 int scaled=ticks*RTS_TICRATE+wait_remainder;
                 ticks=scaled/24;
                 wait_remainder=scaled%24;
-            } else ticks=(ticks*RTS_TICRATE+12)/24;
+            } else {
+                if(group==SC_GROUP_ATTACK) wait_remainder=12;
+                ticks=(ticks*RTS_TICRATE+12)/24;
+            }
             if(ticks_max) ticks_max=(ticks_max*RTS_TICRATE+12)/24;
             actionf_p1 action=group==SC_GROUP_ATTACK?(strike?A_Attack:NULL):group==SC_GROUP_WALK?A_Chase:
                               group==SC_GROUP_IDLE?A_Look:NULL;
