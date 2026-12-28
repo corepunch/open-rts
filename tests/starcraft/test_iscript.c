@@ -770,6 +770,46 @@ static bool loads_with_cursor(const void *data, size_t length, uint32_t id, sc_s
     return loaded;
 }
 
+/* Reload on the frame between the threshold check and SpecialState1.
+ * Use a real map and graphics cache so the restored state must resolve. */
+static int morph_save(void) {
+    clear_level();
+    ivec2_t cell = {8, 8};
+    mobj_t *pool = spawn(MT_SPAWNING_POOL, P_BuildingPosition(MT_SPAWNING_POOL, cell), 0);
+    const int *art = sc_construction_site_states[MT_SPAWNING_POOL - 1];
+    CHECK(pool && art[0] && art[1]);
+    pool->production = calloc(1, sizeof(*pool->production));
+    CHECK(pool->production);
+    *pool->production = (production_t){.actor_id = MT_SPAWNING_POOL, .product_type = MT_SPAWNING_POOL,
+        .product_class = RTS_PRODUCT_BUILDING, .queue_count = 1, .placed = true,
+        .cell = cell, .time_ms = 50000, .time_left_ms = (898 * 1000 + 23) / 24};
+    pool->sc.construction = (sc_construction_t){.worker_hp = 17, .frames = 898};
+    pool->hp = 244;
+    CHECK(P_SetMobjState(pool, art[0]));
+    P_SyncBuildingBlocking();
+    uint32_t id = pool->id, hash = G_Consistency();
+    app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+    void *save = NULL; size_t length = 0;
+    CHECK(G_SaveGameBlob(&save, &length, "morph", &app, &ai, &hud));
+    uint32_t advanced = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+            pool = P_MobjById(id);
+            CHECK(pool && pool->core.state_id == art[0] && G_Consistency() == hash);
+        }
+        for (int i = 0; i < 2 && pool->sc.construction.frames == 898; ++i) {
+            step(pool);
+            G_ProductionTicker(RTS_TICK_MS);
+        }
+        CHECK(pool->sc.construction.frames == 897 && pool->core.state_id == art[1]);
+        if (pass) CHECK(G_Consistency() == advanced);
+        else advanced = G_Consistency();
+    }
+    free(save);
+    return 0;
+}
+
 static int saves(void) {
     clear_level();
     sc_script_play = record;
@@ -839,7 +879,7 @@ int main(int argc, char **argv) {
     if (compiled_fields()) return 1;
     P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
     if (argc == 2 && !strcmp(argv[1], "--audio-inventory")) return audio_inventory();
-    if (opening_sounds() || delayed_attack_sound() || real_scripts() || missile_sounds() || worker_swings() || saves()) return 1;
+    if (opening_sounds() || delayed_attack_sound() || real_scripts() || missile_sounds() || worker_swings() || morph_save() || saves()) return 1;
     puts("PASS: IScript timing, branches, random draws, sounds and cursor saves");
     return 0;
 }

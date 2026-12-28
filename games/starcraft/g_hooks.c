@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 35 drops the separate AI seed. Script jumps use the mission RNG. */
-uint32_t G_SaveLayout(void) { return 35; }
+/* Layout 36 changes compiled state indices for Zerg morphs and later assets. */
+uint32_t G_SaveLayout(void) { return 36; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 
