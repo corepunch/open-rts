@@ -209,6 +209,13 @@ static fixed2_t pixel_goal(ivec2_t pixel) {
 
 bool Z_PointActive(const mobj_t *unit) { return unit->z.point_mode || unit->z.point_throw; }
 
+/* Robot action 8 includes a stationary leader polling for a carrier.
+ * Throwing, launching and burning have their own non-leadable actions. */
+bool Z_PointOrdering(const mobj_t *unit) {
+    return unit->z.point_mode == MODE_ATTACK && !unit->z.point_throw && !unit->z.point_shots &&
+           (!unit->z.point_phase || unit->z.point_phase == PHASE_APPROACH);
+}
+
 void Z_PointCancel(mobj_t *unit) {
     unit->z.point_mode = unit->z.point_phase = unit->z.point_shots = 0;
 }

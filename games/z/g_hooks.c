@@ -1,8 +1,8 @@
 #include "z_local.h"
 #include "info.h"
 
-/* 32: live bullets carry their slot and Laser sprite across saves and resyncs. */
-uint32_t G_SaveLayout(void) { return 32; }
+/* 33: each unit carries its native movement pattern for fixed-gun lead. */
+uint32_t G_SaveLayout(void) { return 33; }
 
 /* 0x63900..0x63917 installs the boarding robot's range on an APC. */
 fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {

@@ -7000,7 +7000,7 @@ SDL_VIDEODRIVER=dummy build/bin/tests/z/test_combat
   `{dword pixels_this_step, dword next}`. `0x117e5c` is 13 head pointers, one per speed level
   (unit +0x88, set by `0x7bec6`, which also resets +0x20/+0xa6/+0xb2 to the head when the level
   changes). Cycles (values): 0 [1,0,0,0,0]; 1 [1,0,0,0]; 2 [1,0,0]; 3 [1,0,0,1,0]; 4 [1,0];
-  5 [1,1,0]; 6 [1,1,1,0]; 7 [1]; 8 [2,1,1]; 9 [2,1]; 10 [2]; 11 [3,2,2]; 12 [3,2].
+  5 [1,1,0]; 6 [1,1,1,1,0]; 7 [1]; 8 [2,1,1]; 9 [2,1]; 10 [2]; 11 [3,2,2]; 12 [3,2].
   `0x7bf10` consumes the node at +0x20 once per native step, advancing +0x20/+0xa6 to the next
   node. `0x65087` is not a pattern routine: it is the cooperative yield into the scheduler
   (saves registers, switches stack, code 0x14), reached when +0x20 != +0xa6.
@@ -7016,23 +7016,19 @@ SDL_VIDEODRIVER=dummy build/bin/tests/z/test_combat
   (quotient * speed byte) >> 3 along facing (`0x14a7a8`, same direction order), speed byte =
   unit +6 >> 2 for a robot (+6 is the robot record +0x1f, copied at `0x510e0`; `0x86df0`
   scales it with +2) or body +7 >> 2 for a vehicle.
-- RNG: `0x70d37` is the global 16-bit LFSR (already `Z_NextRandom`). `0x640ff` draws once
-  (`& 0x7f`): with shooter +0x67 bit 7 clear, threshold = accuracy + accuracy/4 as an 8-bit
-  add (sign bit set: always leads), lead applies when threshold >= draw; with the bit set the
-  bare accuracy is used. The gate draw precedes the `0x64250` scatter's two draws.
+- RNG: `0x70d37` is the global 16-bit LFSR. With shooter +0x67 bit 7 clear,
+  `0x640ff` forms the accuracy plus a quarter as an 8-bit sum. A negative signed
+  sum returns immediately with carry clear at `0x64112`, before any draw.
+  Otherwise one draw masked by 0x7f must be at most that threshold. With the
+  flag set, the routine draws against bare accuracy. Any gate draw precedes
+  the two draws for long-range scatter.
 
-**Implemented** (`games/z/p_lead.c`, `lead_aim` in `p_capture.c`, `tests/z/test_lead.c`): the
-speed-byte branch for the Gatling's bullet at a unit with a move order (`P_HasMoveOrder`
-stands for action 2 / the vehicle move bit), shot speed 15, accuracy gate, one draw before
-the scatter. Port limits: +0x67 bit 7 is not modelled (assumed clear, as `scatter_aim`),
-standing targets in actions 7/8 (retail leads them) are not represented, robot +6 damage
-scaling is not tracked.
-
-**Not implemented, no port equivalent:** the pattern branch (Light Gun, Howitzer, Missile
-Gun). It needs the target's cycle cursor (+0x20), i.e. the number of native 70 Hz steps since
-the last level change, but open-rts moves units by a smooth average speed and keeps no
-cursor; any phase would be invented. Also missing: the action 7/8 state. Next trace: where
-else +0x20 is reset (stop/turn) to confirm the phase is purely a step count.
+**Implemented.** The [LEVEL20 comparison](#fixed-gun-lead-and-recovery-in-level20)
+establishes how to advance the next-node cursor even during idle updates.
+Light Gun, Howitzer and Missile Gun use this cursor. Gatling uses the speed
+byte. See `games/z/p_lead.c`, `lead_aim` in `games/z/p_capture.c` and
+`tests/z/test_lead.c`. The current limits and the save layout are recorded
+with the comparison.
 
 **Follow-up.** The layout 31 regression above now covers first-free bullet
 slot reuse and its effect on simultaneous hits. See the later
@@ -7079,10 +7075,9 @@ Verification: `env SDL_VIDEODRIVER=dummy TEST_JOBS=4 TEST_BUDGET=120 make test-z
   sum, as retail does (only classes 0/0x10 need one); their command 5 is the vehicle branch above.
   Test: `task_six_tank` in `tests/z/test_point.c`. Pyro (class 0xf) and type 0x1a/0x1b leaders stay
   excluded (no port order for them).
-- **Pattern-branch lead re-checked, still not implemented.** `0x7bec6` resets +0x20/+0xa6/+0xb2 to the
-  speed-level head on every level change, `0x7bf10` advances one node per native 70 Hz step; the
-  port moves by a smooth average speed and takes 30 Hz tics, so the node index at a given tic has no
-  retail counterpart. Any cursor would be an invented phase.
+- **Pattern lead follow-up.** The [LEVEL20 dispatch trace](#fixed-gun-lead-and-recovery-in-level20)
+  below resolves the idle cursor phase. The port now advances that cursor for targeting
+  independently of the shared route interpolation.
 
 **Earlier Pyro command 5 trace.** `0x7c872` always plans a path for class 0xf
 (`0x756a1` clc). Action 8: after the range gate (`4*root < +4`) `0x752ff` runs the line trace `0x6e45e`
@@ -7605,3 +7600,105 @@ the previous facing. It leaves the boarding path, nozzle initialization
 and intervening turn steps unresolved. The engine's existing flame
 immunity test does not cover this spray. Neither controlled starting
 direction supplies a justified default for the simulation.
+
+## Fixed-gun lead and recovery in LEVEL20
+
+For #96, repeat the [LEVEL20 debugger setup](#level20-debugger-comparison-of-command-5-and-apc-gates)
+with the [same executable](#laser-tracer-comparison-in-level20).
+Addresses and values in the debugger instructions and table are hexadecimal.
+Use a fresh stop at the first AI update for each experiment. Only the first
+experiment below follows normal dispatch. The others enter the retail
+routines with controlled inputs.
+
+### Movement pattern
+
+The four near calls to `calc_map_pos_and_speed` (static 0x79694) are at
+0x60568, 0x646b2, 0x7a0db and 0x7b09d. The main call precedes the action
+table at 0x6058d. After the off-map and inactive checks the routine calls
+0x7bec6 then 0x7bf10 at 0x798f5 and 0x798fa. There is no intervening
+move-order or turning test. The level 6 head in the relocated table at
+307E5C is 307F40. Its four one-pixel nodes and one zero at 307F60 wrap
+back to 307F40. This corrects the earlier four-node transcription.
+
+Break at 160:26F568 and 160:26F56D. At each stop use
+`MEMDUMPBIN 168:EBP C0 UNIT.BIN`. The first actor at 361AA8 was idle
+(+35 = 1), level 4 (+88), at (130,650). Its +20, +A6 and +B2 all changed
+from 307F18 to 307F20 and +60 changed from zero to one. Clear the stops,
+break at 160:2AA1E4 and dump 168:361AA8 on five successive returns. The
+actor stayed idle at the same coordinates. The next nodes alternated
+307F20, 307F18, 307F20, 307F18, 307F20 and +60 was 1,0,1,0,1.
+
+### Aim and random draws
+
+Use EBP = 361CA8 and ESI = 361AA8. Set byte 361CD8 to 17, 361D0F to
+zero and 361CAA to the accuracy. Put the target action at 361ADD,
+direction at 361AE1, level at 361B30 and the little-endian next-node
+pointer at 361AC8. Set 2FF302 to shot speed and 2F3CDF to bytes 34 12.
+Set AX to D0, BX and DX to 65C and CX to 130. Run 160:28528F to the
+return at 2853E8 or 2853EC. Read CX, DX and the word at 2F3CDF. For
+binary register readback, single-step the existing PUSHAD at 28869D to
+28869E and dump 20 bytes from SS:ESP. CX and DX are at +18 and +14.
+Reset the inputs per row. The next-node pointer never changed.
+
+| Action | Level, node | Direction | Speed | Accuracy | Returned CX,DX | Seed |
+|---|---|---|---|---|---|---|
+| 1 | 4, 307F18 | 2 | A | 64 | 130,65C | 1234 |
+| 2 | 4, 307F18 | 2 | A | 64 | 135,65C | 32EA |
+| 7 | 4, 307F20 | 2 | A | 64 | 134,65C | 32EA |
+| 8 | 6, 307F60 | 3 | 5 | 64 | 13F,66B | 32EA |
+| 2 | 4, 307F18 | 2 | A | 1 | 130,65C | 32EA |
+| 2, AX = 90 | 4, 307F20 | 2 | A | 7F | 138,65C | 1234 |
+| 2, AX = 130 | 4, 307F18 | 2 | A | 7F | 131,65C | 1234 |
+
+For the vehicle comparison repeat row two with action 9, class byte
+361B21 = 1 and body pointer at 361AB0 = 376BC8. With byte 376BDF zero,
+CX stayed 130 and the seed stayed 1234. With bit 0 set CX reached 135
+and the seed reached 32EA. The engine uses an active path leg for that
+body flag. All mobile non-robots in the roster are class 1.
+
+### Knockdown and order continuation
+
+Use EBP = 361AA8 at (130,650). Start at 2677D4 with breakpoints at
+2677E2 and 2677E7. Health 0A at 361AE2 took the kill branch at 2677E7.
+With health 0B, facing 2, action 8, +5A = FB and +5C = FF, execution
+reached 2677E2. Health became 1, action 2E, facing and frame zero,
++72 = 8, +73 = E0. The order byte stayed FB.
+
+Set 2FF358 to one and the two dwords at 37B820 to 147 and 650.
+Run 270F43 to 270F93. The actor stayed down. Changing 147 to 148
+released it into action 2F at 270F8A and cleared +73. Run 270F94 to
+270FAB with 2FE91B set to one. Frame +32 stayed zero. Clear that
+byte and repeat with the group pointer at 2F3F84 set to 3843F8 and
+384433 set to one. After ten passes the frame was A. On the eleventh,
+2880DA returned with action 1 and command zero.
+
+For a move, use facing 0, health 1E, action 2 and +5A = FF. Point +14
+at 361CA8 holding words 1A8 and 658. The same contact reduced health
+to 14, entered 17 and retained the order. The 24-pixel separation
+released it into 18. Starting the last rise step with frame A returned
+at 28810D in action 2 facing east (+39 = 2), with command FF and the
+same path pointer. This checks both entry and the re-issue decision.
+
+### Coverage and limits
+
+`tests/z/test_lead.c` checks the measured offsets and draws, moving
+and stopped targets, the robot point order, all four fixed guns and
+the two-missile shared aim. The per-actor cursor advances by native
+clock crossings (2,2,3 per three engine tics). It resets on level
+changes. `test_terrain_speed` checks the saved cursor, malformed states
+and consistency hash. Z layout 33 rejects earlier saves. The shared
+route planner still interpolates position using the pattern's mean.
+The comparison covers lead at the sampled state, without establishing
+frame-exact path interpolation or global RNG interleaving. The engine
+models active move legs and the action 8 coordinate order. The separate
+follower scan action 7, shooter +67 bit 7 and damage scaling of the robot
+speed byte remain outside those represented states. Action 7 is written
+at 0x78dcc after the [formation checks](#native-squad-leadership).
+The outer avoidance rectangle and follower group-target scans also remain
+open for broader scenario comparison.
+
+`test_knockdown` checks contact, hold, release, the two order outcomes
+and replay. The existing [damage and slot checks](#damage-signs-and-slot-order-in-level20)
+and [Laser frame comparisons](#laser-tracer-comparison-in-level20)
+cover the other combat boundaries. Verification with dummy SDL video
+and audio passed all 35 cases of `make test-z` and `build/bin/z --check`.

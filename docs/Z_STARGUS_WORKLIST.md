@@ -143,7 +143,7 @@ the network suite unchanged. Z save layout is 29 and StarCraft save layout is
 |---|---|---|
 | Z point orders (#97) | A tank or Mobile Missile given a point order approaches into reach and stops; retail never fires at the point (`0x764e8` point branch calls no launcher). | Task 6 now accepts tank leaders (the cancellation was an uncrewed-fixture artefact, see findings); Pyro leaders still skipped (line trace `0x6e6ee..0x6e830`, `0x76fe4`); map objects `0x4a03b`. |
 | Z target scan (#97, #96) | The Pyro APC scans independently of its order target and facing, using bounded bins, the native terrain ray, and the final reach check. `test_apc_scan` exercises deterministic port targets. | Runtime effects of the `0x9de02` CPU veto, native reusable unit slots and eligibility flags, non-Pyro scanner dispatch, and knockdown `+0x5a` lifecycle. |
-| Z lead (#96) | Gatling leads moving targets by the traced speed-byte formula (`games/z/p_lead.c`, `tests/z/test_lead.c`). | Pattern-branch lead for Light Gun, Howitzer and Missile Gun needs the target's cycle cursor `+0x20`, which the port does not keep; bullet slot order; Laser tracer (sprites 1364/1365, angle at `0x5ab44`). |
+| Z lead (#96) | [LEVEL20](Z_EXE_FINDINGS.md#fixed-gun-lead-and-recovery-in-level20) confirmed the idle cursor, pattern sum, vehicle move gate and RNG bypass. The fixed guns now use the speed byte or the saved pattern cursor as appropriate. | Follower scan action 7, robot damage scaling and global draw ordering in continuous battles. |
 | Z knockdown (#96, later) | Vehicles knock down or run over opposing robots (`0x58679`: inclusive x-8..x+16 box, +0x3a above 10 loses 10 and lies in 0x17/0x2e, else killed by `0x60fe6`); the robot lies while a vehicle is within 24 px, gets up in 11 frames at every second update and keeps its move; a leader's coordinate attack ends (`games/z/p_knock.c`, `tests/z/test_knockdown.c`). Z save layout 30. | Group target +0x3b/+0x10 (so the `0x790c9` scan for followers), run-over death visuals and the `0x189508` remains list, outer avoidance rectangle, emptied-vehicle activity. |
 | Z Fire Truck (#100) | Not attempted again. | Needs a live DOSBox-X session to see which boarding routine a truck takes. |
 | SC doors (#98) | Trace only: Enable/Disable Doodad, Open/Close Door handlers, flags, iscripts 340/341 (18 frames to the signal), initial open state. | What status `0x40000` does to a unit inside a closing door; retail blocks by collision box, the engine by a 5x5 placement footprint. |
@@ -161,8 +161,9 @@ earlier entries.
 - **#96.** [LEVEL20 damage and slot order](Z_EXE_FINDINGS.md#damage-signs-and-slot-order-in-level20)
   established exact-zero survival, subsequent death and bullet reuse.
   [Laser drawing](Z_EXE_FINDINGS.md#laser-tracer-comparison-in-level20)
-  matched 20,480 palette indices. Movement phase for pattern-based lead
-  remains unresolved.
+  matched 20,480 palette indices. [Lead and recovery](Z_EXE_FINDINGS.md#fixed-gun-lead-and-recovery-in-level20)
+  established the idle movement phase, the pre-scatter RNG bypass and
+  the two recovery paths. Z saves now use layout 33.
 - **#100.** [Fire Truck reaction](Z_EXE_FINDINGS.md#fire-truck-flame-reaction-in-level20)
   produced four pairs of shots in controlled DOS runs. Boarding direction,
   in-flight aim and ambient map object behavior remain open.
@@ -174,7 +175,9 @@ earlier entries.
   Campaign town management, waves and door transitions still require work.
 - **#99.** [Command and morph regressions](SC_CONSTRUCTION_READINESS.md#command-and-morph-regressions)
   exercise CHK cloak and burrow toggles, egg cancellation, hatchery
-  morphs and orphaned larvae. Retail frame comparisons remain open.
+  morphs and orphaned larvae. [Creep art](SC_CONSTRUCTION_READINESS.md#terrain-art)
+  now follows the growth grid on all five installed tilesets. Retail
+  frame comparisons remain open.
 - **#101.** [Sound allocation](SC_EXE_FINDINGS.md#sound-channel-allocation)
   established the last-free and first-lowest rules. Native bank and
   trigger tests pass. Projectile trajectories and visual branches still

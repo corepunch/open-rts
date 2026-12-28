@@ -95,7 +95,7 @@ static const struct { uint8_t speed, fire; } body_stats[] = {
 
 /* 0x1157ea's signed terrain modifiers, divided by ten as at 0x798c3.
  * Entries 100..112 dispatch terrain interactions and return zero speed term. */
-static void terrain_speed(mobj_t *mo) {
+static void terrain_speed(mobj_t *mo, int steps) {
     static const int8_t levels[67] = {
         [7] = 2, [8] = -2, [9] = -1, [17] = 2, [22] = -2,
         [23] = 2, [31] = 9, [39] = -2, [42] = -3, [59] = -2,
@@ -109,8 +109,10 @@ static void terrain_speed(mobj_t *mo) {
     if (pixel.x < 0 || pixel.y < 0 || !L_Contains(&level, cell.x, cell.y)) return;
     unsigned terrain = map->terrain[cell.y * Z_MAP_STRIDE + cell.x] & 0x7f;
     int base = mo->z.body_tracked ? mo->z.body_speed / 10 : body_stats[t].speed / 10;
-    mo->speed = Z_LevelSpeed(base + (terrain < sizeof(levels) ? levels[terrain] : 0) +
-                             (mo->z.detour.phase == Z_DETOUR_TRAVEL ? 3 : 0));
+    int speed_level = base + (terrain < sizeof(levels) ? levels[terrain] : 0) +
+                      (mo->z.detour.phase == Z_DETOUR_TRAVEL ? 3 : 0);
+    mo->speed = Z_LevelSpeed(speed_level);
+    Z_AdvancePattern(mo, speed_level, steps);
 }
 
 /* 0x86d55 scales the body's mutable speed byte only when damage crosses a
@@ -148,7 +150,7 @@ void Z_RepairBody(mobj_t *mo) {
     if (!mo->z.body_tracked) return;
     mo->z.body_speed = mo->z.body_base_speed;
     mo->z.body_accuracy = (uint8_t)base_accuracy(mo);
-    terrain_speed(mo);
+    terrain_speed(mo, 0);
 }
 
 static bool structure(const mobj_t *mo) {
@@ -442,7 +444,8 @@ void Z_MobjTicker(mobj_t *mo) {
     Z_RouteTick(mo);
     Z_SquadTick(mo);
     if (!Z_Knocked(mo)) Z_PointTick(mo); /* A knocked robot runs action 0x17, not 8. */
-    terrain_speed(mo);
+    /* 0x60568 calls calc_map_pos_and_speed even on idle dispatches. */
+    terrain_speed(mo, Z_NativeSteps(leveltime, Z_NATIVE_HZ));
     if (mo->core.state_id == S_BRIDGE_REBUILD) {
         Z_BridgeEffectTick(mo);
         return;
@@ -486,8 +489,10 @@ static bool valid_crew(const mobj_t *vehicle) {
 /* 0x5117d: every newly created unit starts with a random +0xb0 phase. */
 void Z_InitUnitPhase(mobj_t *unit) {
     zmap_t *map = level.native_data;
-    if (map && unit && Z_UnitType(unit) >= 0)
+    if (map && unit && Z_UnitType(unit) >= 0) {
+        terrain_speed(unit, 0);
         unit->z.flame_phase = Z_NextRandom(&map->combat_seed) & 15;
+    }
 }
 /* 0x5ad72: a bullet that hits a Jeep or a class-2 gun may hit its driver
  * instead, when `rand & 0x7f` falls under the shooter's accuracy (halved
@@ -771,20 +776,27 @@ static void fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, 
     }
 }
 
-/* 0x763ed..0x764e3: the speed-byte lead of the Gatling's aim at a unit that
- * is moving (action 2 or 7, or action 8 for a robot, or a vehicle with its
- * move bit). Only the moving case is represented: an order stands in for
- * those actions and the standing actions 7 and 8 are not. The target's speed
- * byte is unit +6 for a robot and body +7 for a vehicle, shifted right by two.
- * The draw comes before the scatter's two, as at 0x640ff. */
-static ivec2_t lead_aim(const mobj_t *attacker, ivec2_t source, const mobj_t *target, ivec2_t aim) {
+/* 0x7628f also admits a stationary robot in action 8. A move order
+ * represents action 2 or the vehicle move bit. The shared idle state
+ * cannot distinguish a native action 7 scan from ordinary action 1. */
+static ivec2_t lead_aim(const mobj_t *attacker, ivec2_t source, const mobj_t *target,
+                        ivec2_t aim, int shot_speed) {
     zmap_t *map = level.native_data;
     int t = Z_UnitType(target);
-    if (!map || !map->square_roots.bytes || map->square_roots.size < 1024 || t < 0 || !(target->traits & MF_MOBILE) || !P_HasMoveOrder(target)) return aim;
-    if (!Z_LeadGate(accuracy(attacker), Z_NextRandom(&map->combat_seed))) return aim;
-    int speed = !Z_IsRobot(t) && target->z.body_tracked ? target->z.body_speed : body_stats[t].speed;
+    if (!map || !map->square_roots.bytes || map->square_roots.size < 1024 || t < 0 ||
+        !(target->traits & MF_MOBILE) || Z_Knocked(target)) return aim;
+    if (Z_IsClassOneUnit(t)) {
+        /* Body +0x17 bit 0 is set on a move leg (0x7baef) and cleared
+         * at stop (0x7bd72). A pending plan alone has no current leg. */
+        if (!P_HasMoveOrder(target) || !target->movement.path.count) return aim;
+    } else if (!Z_IsRobot(t) || (!P_HasMoveOrder(target) && !Z_PointOrdering(target))) return aim;
+    if (!Z_RollLead(accuracy(attacker), &map->combat_seed)) return aim;
     int facing = angle_to_direction(target->core.angle, 8, ANG90, true);
-    return Z_LeadAim(map->square_roots.bytes, source, aim, speed >> 2, facing, 15);
+    if (attacker->type_id != MT_UNIT_GATLING)
+        return Z_PatternAim(map->square_roots.bytes, source, aim, target->z.pattern_level,
+                            target->z.pattern_cursor, facing, shot_speed);
+    int speed = !Z_IsRobot(t) && target->z.body_tracked ? target->z.body_speed : body_stats[t].speed;
+    return Z_LeadAim(map->square_roots.bytes, source, aim, speed >> 2, facing, shot_speed);
 }
 
 /* Build a transient view of the live thinkers, indexed by native slot. */
@@ -833,7 +845,7 @@ static void fire_bullet(mobj_t *attacker, const weapondef_t *weapon, mobj_t *tar
     ivec2_t start = jeep ? jeep_origin(attacker) : ivec2_add(origin, apc ? apc_port[facing] : gatling ? gun_pivot[facing] : (ivec2_t){2,2});
     if (apc && attacker->z.driver == MT_UNIT_LASER - MT_UNITS + 1) start = ivec2_sub(start, (ivec2_t){7,7});
     ivec2_t aim = Z_AITopLeft(target);
-    if (gatling) aim = scatter_aim(attacker, start, lead_aim(attacker, start, target, ivec2_add(aim, (ivec2_t){0,12})), 4);
+    if (gatling) aim = scatter_aim(attacker, start, lead_aim(attacker, start, target, ivec2_add(aim, (ivec2_t){0,12}), 15), 4);
     else if (jeep) aim = scatter_aim(attacker, start, ivec2_add(aim, (ivec2_t){12,8}), 4);
     else {
         if (target->info && (target->info->traits & MF_TURRET)) aim.x += 8;
@@ -1018,7 +1030,7 @@ bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
         int facing = angle_to_direction(attacker->core.angle, 8, ANG90, true);
         ivec2_t origin = ivec2_add(Z_AITopLeft(attacker), gun_pivot[facing]);
         aim = ivec2_add(Z_AITopLeft(target), (ivec2_t){0, 12});
-        aim = scatter_aim(attacker, origin, aim, 4);
+        aim = scatter_aim(attacker, origin, lead_aim(attacker, origin, target, aim, speed), 4);
         shared_aim = &aim;
     }
     for (int i = 0; i < count; ++i) fire_shell(attacker, target, speed, water ? damage / 2 : damage, apc, water, i, shared_aim);

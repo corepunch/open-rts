@@ -67,6 +67,22 @@ static int test_gate_and_formula(void) {
     if (!Z_LeadGate(60, 75 + 128) || Z_LeadGate(60, 76 + 128)) return fail("lead gate masks the draw to seven bits");
     if (Z_LeadGate(250, 0x7f) != (((250 + 62) & 0xff) >= 0x7f)) return fail("lead gate adds as bytes");
     if (roots[100] != 10 || roots[1023] != 32) return fail("square root table fixture");
+    /* LEVEL20, native 0x7628f, controlled action 2/7/8 and cursor probes. */
+    const ivec2_t origin = {0xd0,0x65c}, aim = {0x130,0x65c};
+    if (!ivec2_equal(Z_PatternAim(roots, origin, aim, 4, 0, 2, 10), (ivec2_t){0x135,0x65c}) ||
+        !ivec2_equal(Z_PatternAim(roots, origin, aim, 4, 1, 2, 10), (ivec2_t){0x134,0x65c}) ||
+        !ivec2_equal(Z_PatternAim(roots, origin, aim, 6, 4, 3, 5), (ivec2_t){0x13f,0x66b}) ||
+        !ivec2_equal(Z_PatternAim(roots, aim, aim, 4, 0, 2, 10), (ivec2_t){0x131,0x65c}))
+        return fail("LEVEL20 pattern offsets");
+    /* The clamped root is 32. Dividing by 8 gives 64, masked down to
+     * zero, so the loop takes exactly one node even at this distance. */
+    if (!ivec2_equal(Z_PatternAim(roots, (ivec2_t){0,0}, (ivec2_t){1024,0}, 7, 0, 2, 0),
+                     (ivec2_t){1025,0})) return fail("pattern lead wraps at 64 steps");
+    uint16_t seed = 0x1234;
+    if (!Z_RollLead(127, &seed) || seed != 0x1234 || !Z_RollLead(100, &seed) || seed != 0x32ea)
+        return fail("LEVEL20 accuracy bypass and successful draw");
+    seed = 0x1234;
+    if (Z_RollLead(1, &seed) || seed != 0x32ea) return fail("failed gate still spends one draw");
     /* Distance 160 gives index 100, roots 10, 160 / 15 = 10 steps. */
     static const int bytes[] = {20, 30, 40, 50, 60}, amounts[] = {6, 8, 12, 15, 18};
     for (int i = 0; i < 5; ++i) {
@@ -92,6 +108,71 @@ static int test_gate_and_formula(void) {
     if (!ivec2_equal(Z_LeadAim(roots, (ivec2_t){0, 0}, (ivec2_t){160, 0}, 0, 2, 15), (ivec2_t){160, 0}) ||
         !ivec2_equal(Z_LeadAim(NULL, (ivec2_t){0, 0}, (ivec2_t){160, 0}, 10, 2, 15), (ivec2_t){160, 0}))
         return fail("no speed or table gives no lead");
+    rts_game_model_destroy(model);
+    return 0;
+}
+
+static int test_pattern(void) {
+    static const uint8_t lengths[13] = {5,4,3,5,2,3,5,1,3,2,1,3,2};
+    uint8_t roots[1024] = {0};
+    roots[100] = 10; /* At distance 160, a speed of 80 gives two native steps. */
+    for (unsigned level = 0; level < 13; ++level) {
+        for (unsigned cursor = 0; cursor < lengths[level]; ++cursor)
+            if (!Z_ValidPattern(level, cursor)) return fail("valid movement-pattern cursor");
+        if (Z_ValidPattern(level, lengths[level])) return fail("pattern cursor rejects one-past-end");
+    }
+    if (Z_ValidPattern(13, 0) || Z_ValidPattern(255, 255)) return fail("pattern level bounds");
+
+    /* Level 6 has [1,1,1,1,0]. Two steps from node 3 cross into the zero
+     * node; two steps from node 4 wrap through node 0. */
+    ivec2_t source = {0, 0}, aim = {160, 0};
+    if (!ivec2_equal(Z_PatternAim(roots, source, aim, 6, 3, 2, 80), (ivec2_t){161, 0}) ||
+        !ivec2_equal(Z_PatternAim(roots, source, aim, 6, 4, 2, 80), (ivec2_t){161, 0}))
+        return fail("level-six zero node and cycle wrap");
+    /* A zero quotient still examines one node; the zero node leaves aim fixed. */
+    if (!ivec2_equal(Z_PatternAim(roots, source, source, 6, 4, 2, 160), source))
+        return fail("zero quotient advances one zero node");
+    static const ivec2_t facing[8] = {{0,-1},{1,-1},{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1}};
+    for (int d = 0; d < 8; ++d) {
+        ivec2_t got = Z_PatternAim(roots, source, aim, 7, 0, d, 160);
+        if (!ivec2_equal(got, ivec2_add(aim, facing[d]))) return fail("pattern lead follows all eight facings");
+    }
+
+    mobj_t unit = {0};
+    unit.z.pattern_level = 6;
+    unit.z.pattern_cursor = 4;
+    Z_AdvancePattern(&unit, 8, 1);
+    if (unit.z.pattern_level != 8 || unit.z.pattern_cursor != 1)
+        return fail("level change resets before consuming new pattern");
+    unit.z.pattern_level = 7;
+    unit.z.pattern_cursor = 0;
+    Z_AdvancePattern(&unit, 7, 1);
+    if (unit.z.pattern_cursor != 0) return fail("single-node pattern wraps");
+    unit.z.pattern_level = 4;
+    unit.z.pattern_cursor = 0;
+    static const uint8_t idle_cursor[] = {1,0,1,0};
+    for (size_t i = 0; i < sizeof(idle_cursor); ++i) {
+        Z_AdvancePattern(&unit, 4, 1); /* Dispatcher advances before idle action dispatch. */
+        if (unit.z.pattern_cursor != idle_cursor[i]) return fail("idle target advances pattern cursor");
+    }
+    return 0;
+}
+
+static int test_idle_pattern_ticker(void) {
+    RtsGameModel *model = load();
+    if (!model) return fail("load idle pattern ticker");
+    clear_ground();
+    mobj_t *unit = spawn(MT_UNIT_GRUNT, 0, fixed2_cell_center((ivec2_t){40, 40}));
+    if (!unit) return fail("spawn idle pattern target");
+    zmap_t *map = level.native_data;
+    map->terrain[40*Z_MAP_STRIDE+40] = 9; /* Grunt base level 4, terrain -1. */
+    leveltime = 0;
+    static const uint8_t expected[] = {2,4,2,4,1,4};
+    for (size_t i = 0; i < sizeof(expected); ++i) {
+        P_Ticker();
+        if (unit->z.pattern_cursor != expected[i] || P_HasMoveOrder(unit))
+            return fail("idle dispatcher advances the native movement pattern");
+    }
     rts_game_model_destroy(model);
     return 0;
 }
@@ -155,8 +236,8 @@ static int test_gatling_lead(void) {
         static const ivec2_t unit[8] = {{0,-1},{1,-1},{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1}};
         ivec2_t want = ivec2_add(unled.aim, (ivec2_t){unit[facing].x * amount, unit[facing].y * amount});
         if (amount <= 0 || !ivec2_equal(led.aim, want)) return fail("Gatling aim leads a walking Grunt along its facing");
-        /* The gate draw precedes the scatter's draws, so the seed moved on. */
-        if (led.seed == unled.seed) return fail("lead consumes a random draw");
+        /* Accuracy 127 bypasses the gate before RNG; only scatter's draws remain. */
+        if (led.seed != unled.seed) return fail("high-accuracy lead bypasses gate RNG");
         rts_game_model_destroy(model);
     }
 
@@ -192,6 +273,79 @@ static int test_gatling_lead(void) {
     if (jeep_led.aim.x <= jeep_unled.aim.x) return fail("a moving vehicle is led");
     rts_game_model_destroy(model);
 
+    return 0;
+}
+
+static mobj_t *shell(void) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *mo = (mobj_t *)th;
+        if (th->function == P_MobjThinker && mo->type_id == MT_SHELL && !mo->remove) return mo;
+    }
+    return NULL;
+}
+
+enum target_order { IDLE, MOVE, POINT };
+
+static shot_t shoot_gun(int type, int target_type, enum target_order order) {
+    shot_t shot = {0};
+    RtsGameModel *model = load();
+    if (!model) return shot;
+    clear_ground();
+    zmap_t *map = level.native_data;
+    fixed2_t at = fixed2_cell_center((ivec2_t){40, 40});
+    mobj_t *gun = spawn(type, 0, at);
+    mobj_t *target = spawn(target_type, 1, pixel_at(at, 80, 0));
+    if (!gun || !target) goto done;
+    gun->z.body_tracked = true;
+    gun->z.body_accuracy = 102; /* Threshold 127 draws once and always passes. */
+    gun->core.angle = target->core.angle = direction_to_angle(2, 8, ANG90, true);
+    for (int y = 39; y <= 41; ++y) for (int x = 44; x <= 46; ++x)
+        map->terrain[y*Z_MAP_STRIDE+x] = 0;
+    leveltime = 0;
+    Z_MobjTicker(target);
+    if (target->z.pattern_level != (target_type == MT_UNIT_GRUNT ? 4 : 6)) goto done;
+    uint8_t cursor = target->z.pattern_cursor;
+    if (order == MOVE) {
+        if (!P_MoveUnitTo(&level, target, pixel_at(at, 400, 0)) || !P_HasMoveOrder(target)) goto done;
+    } else if (order == POINT) {
+        target->z.grenades = 1;
+        map->terrain[40*Z_MAP_STRIDE+47] = 1;
+        if (!Z_PointAttackOrder(target, (ivec2_t){47*Z_TILE, 40*Z_TILE}) ||
+            !Z_PointOrdering(target) || P_HasMoveOrder(target)) goto done;
+    }
+    map->combat_seed = 0x1234;
+    if (!Z_Attack(gun, &gun->info->attack, target)) goto done;
+    mobj_t *projectile = shell();
+    if (!projectile || target->z.pattern_cursor != cursor) goto done;
+    shot.aim = fixed2_cell(fixed2_scale(projectile->movement.goal, FIXED_FROM_INT(Z_TILE)));
+    shot.seed = map->combat_seed;
+    shot.fired = true;
+done:
+    rts_game_model_destroy(model);
+    return shot;
+}
+
+static int test_fixed_gun_pattern_gate(void) {
+    const int guns[] = {MT_UNIT_LIGHT_GUN, MT_UNIT_HOWITZER, MT_UNIT_MISSILE_GUN};
+    for (int i = 0; i < 3; ++i) {
+        shot_t still = shoot_gun(guns[i], MT_UNIT_GRUNT, IDLE);
+        shot_t moving = shoot_gun(guns[i], MT_UNIT_GRUNT, MOVE);
+        if (!moving.fired || !still.fired) return fail("fixed gun launches both shots");
+        /* Two scatter draws from 1234, or one gate draw then the same two
+         * calls. The missile pair shares a single led and scattered aim. */
+        if (still.seed != 0x5b52 || moving.seed != 0xfa2f) return fail("gate before scatter");
+        /* Light Gun pivot (661,648) to (720,652) gives root 4. At speeds
+         * 10 and 5 this walks six or twelve nodes of the Grunt's [1,0]. */
+        if (moving.aim.x != still.aim.x + (i == 0 ? 3 : 6) || moving.aim.y != still.aim.y)
+            return fail("fixed gun leads by summed native pixels");
+    }
+    shot_t parked = shoot_gun(MT_UNIT_LIGHT_GUN, MT_UNIT_JEEP, IDLE);
+    shot_t driving = shoot_gun(MT_UNIT_LIGHT_GUN, MT_UNIT_JEEP, MOVE);
+    if (!parked.fired || !driving.fired || parked.seed != 0x5b52 || driving.seed != 0xfa2f ||
+        driving.aim.x <= parked.aim.x) return fail("vehicle lead requires an active movement leg");
+    shot_t point = shoot_gun(MT_UNIT_LIGHT_GUN, MT_UNIT_GRUNT, POINT);
+    if (!point.fired || point.seed != 0xfa2f || !ivec2_equal(point.aim, (ivec2_t){723,652}))
+        return fail("stationary action 8 leader is led");
     return 0;
 }
 
@@ -233,6 +387,7 @@ static int test_lead_stops(void) {
 }
 
 int main(void) {
-    if (test_gate_and_formula() || test_gatling_lead() || test_lead_stops()) return 1;
+    if (test_gate_and_formula() || test_pattern() || test_idle_pattern_ticker() || test_gatling_lead() ||
+        test_fixed_gun_pattern_gate() || test_lead_stops()) return 1;
     return 0;
 }
