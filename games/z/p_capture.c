@@ -29,14 +29,14 @@ static bool live(const mobj_t *mo) { return mo && !mo->remove && mo->hp > 0; }
 /* Native 0x4a5d7 picks the first free effect slot. We can account only for
  * represented effects; other native effects can occupy these slots too. */
 int Z_FreeObjectSlot(void) {
-    bool used[200] = {false};
+    bool used[Z_OBJECT_SLOTS] = {false};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *mo = (mobj_t *)th;
-        if (!mo->remove && mo->z.object_slot && mo->z.object_slot <= 200)
+        if (!mo->remove && mo->z.object_slot && mo->z.object_slot <= Z_OBJECT_SLOTS)
             used[mo->z.object_slot - 1] = true;
     }
-    for (int i = 0; i < 200; ++i) if (!used[i]) return i + 1;
+    for (int i = 0; i < Z_OBJECT_SLOTS; ++i) if (!used[i]) return i + 1;
     return 0;
 }
 
@@ -856,9 +856,15 @@ static int free_bullet_slot(void) {
 
 bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
     bool used[Z_BULLET_SLOTS] = {false}, flights[Z_FLIGHT_SLOTS] = {false};
+    bool effects[Z_OBJECT_SLOTS] = {false};
     for (int i = 0; i < count; ++i) {
         const mobj_t *mo = objects[i];
         if (!mo->thinker.function) continue;
+        int effect = mo->z.object_slot;
+        if (effect) {
+            if (effect > Z_OBJECT_SLOTS || effects[effect - 1]) return false;
+            effects[effect - 1] = true;
+        } else if (mo->type_id == MT_GROUND_FIRE) return false;
         int slot = mo->z.flight_slot;
         if (in_flight(mo)) {
             if (slot < 1 || slot > Z_FLIGHT_SLOTS || flights[slot - 1]) return false;
@@ -1446,19 +1452,26 @@ static bool spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint32_t
          0,  0, 90,  0,104,105,106,107,108,  0,236,109,110,226,  0,  0,
          0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,236,111,
     };
-    const zmap_t *map = level.native_data;
+    zmap_t *map = level.native_data;
     if (!map || impact.x < 0 || impact.y < 0) return false;
     ivec2_t origin = ivec2_sub(impact, (ivec2_t){3,3});
     ivec2_t cell = {origin.x / Z_TILE, origin.y / Z_TILE};
     if (!L_Contains(&level, cell.x, cell.y)) return false;
     unsigned terrain = map->terrain[cell.y * Z_MAP_STRIDE + cell.x] & 0x7f;
-    unsigned effect = Z_NextRandom(&((zmap_t *)map)->combat_seed) & 7;
+    unsigned effect = Z_NextRandom(&map->combat_seed) & 7;
+    /* 0x59637 and 0x5964a roll both offsets, then clear AX before
+     * placing the fire. The allocator at 0x596a5 can still fail. */
+    Z_NextRandom(&map->combat_seed);
+    Z_NextRandom(&map->combat_seed);
+    int slot = Z_FreeObjectSlot();
+    if (!slot) return false;
     if (!effect) effect = 1;
     effect += 70;
     unsigned sprite_index = effect - 71;
     mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(
         fixed2_scale(fixed2_from_cell(origin), FIXED_ONE / Z_TILE), 0), MT_GROUND_FIRE);
     if (!fire) return false;
+    fire->z.object_slot = (uint8_t)slot;
     fire->team = projectile->team;
     fire->owner = projectile->owner;
     /* The native effect retains scalar projectile metadata; source-object

@@ -32,8 +32,6 @@ static const uint8_t building_heights[67] = {
     0,0,0
 };
 
-enum { OBJECT_SLOTS = 200 };
-
 static bool object(const mobj_t *mo) {
     return mo && !mo->remove && (mo->type_id == MT_FLAG ||
            (mo->type_id > MT_NULL && mo->type_id < MT_FORT) ||
@@ -157,11 +155,11 @@ bool Z_UnitLineClear(const zmap_t *map, const mobj_t *a, const mobj_t *b) {
 /* The native sector lists are rebuilt by ascending reusable object slot.
  * This is a temporary borrowed view of the actual thinker-owned objects. */
 static void objects(mobj_t **slots) {
-    bool used[OBJECT_SLOTS] = {false};
+    bool used[Z_OBJECT_SLOTS] = {false};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *mo = (mobj_t *)th;
-        if (mo->remove || !mo->z.object_slot || mo->z.object_slot > OBJECT_SLOTS) continue;
+        if (mo->remove || !mo->z.object_slot || mo->z.object_slot > Z_OBJECT_SLOTS) continue;
         used[mo->z.object_slot - 1] = true;
         if (object(mo)) slots[mo->z.object_slot - 1] = mo;
     }
@@ -170,8 +168,8 @@ static void objects(mobj_t **slots) {
         mobj_t *mo = (mobj_t *)th;
         if (!object(mo) || mo->z.object_slot) continue;
         int slot = 0;
-        while (slot < OBJECT_SLOTS && used[slot]) ++slot;
-        if (slot == OBJECT_SLOTS) break;
+        while (slot < Z_OBJECT_SLOTS && used[slot]) ++slot;
+        if (slot == Z_OBJECT_SLOTS) break;
         used[slot] = true;
         slots[slot] = mo;
         mo->z.object_slot = (uint8_t)(slot + 1);
@@ -188,7 +186,7 @@ static mobj_t *candidate(const zmap_t *map, const mobj_t *unit, mobj_t *const *s
     for (int i = 0; i < 9; ++i) {
         int s = sector + z_sectors[dir][i], count = 0;
         if (s < 0 || s >= 256) continue;
-        for (int j = 0; j < OBJECT_SLOTS; ++j) {
+        for (int j = 0; j < Z_OBJECT_SLOTS; ++j) {
             mobj_t *mo = slots[j];
             ivec2_t pos;
             if (!mo || !origin(map, mo, &pos) || pos.x < 0 || pos.y < 0 ||
@@ -291,9 +289,9 @@ void Z_DetourCaptured(mobj_t *unit, mobj_t *flag) {
 void Z_DetourTicker(void) {
     const zmap_t *map = level.native_data;
     if (!map || !map->square_roots.bytes || map->square_roots.size < 1024) return;
-    mobj_t *slots[OBJECT_SLOTS] = {0};
+    mobj_t *slots[Z_OBJECT_SLOTS] = {0};
     objects(slots);
-    for (int i = 0; i < OBJECT_SLOTS; ++i) {
+    for (int i = 0; i < Z_OBJECT_SLOTS; ++i) {
         mobj_t *mo = slots[i];
         if (!mo) continue;
         if (mo->z.detour.cooldown) --mo->z.detour.cooldown;

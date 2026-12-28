@@ -3,6 +3,7 @@
 
 enum { Z_CREW_MAX = 21 }; /* ROBOTS.DAT group has 21 member slots. */
 enum { Z_BULLET_SLOTS = 200 }; /* ZED.EXE 0x5b021. */
+enum { Z_OBJECT_SLOTS = 200 }; /* 0x4a5d7, placed objects and effects. */
 enum { Z_FLIGHT_SLOTS = 50 }; /* 0x592a8, shared by arcs, rockets, water and flames. */
 enum { Z_GUN_STOCK = 4 }; /* Native building +0x4b..+0x4e. */
 typedef struct { int hp; uint16_t robot; uint8_t type, grenades, home, flame_phase, zero; bool manufactured; } zcrew_t;
