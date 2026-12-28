@@ -571,10 +571,31 @@ truncating. A class with no rows takes the raw damage. The RNG is one global
 LCG (`seed*0x8e1+0x1f`, 0x4bc210).
 
 **Impacts, PersistentDamage and self-destruct (2026-11-20).** Confirmed: an
-impact (0x449e60) splashes every unit inside max(area, a global minimum x 24)
-around the impact point, the distance less the victim's SetHitSize, through
-0x449cf0/0x474b40. PersistentDamage(times cycles category strength area) is
-stored at weapon +0xa8..+0xb8 (parser 0x483ba0). There is no separate effect
+impact (0x449e60) uses the global minimum at `0x5b2244` only for the broad-phase
+candidate rectangle. The executable stores 6 there. At 0x44a3ca it
+computes `6 * 3 * 8 = 144`, or six 24-unit cells. For damage calculation,
+0x449cf0 subtracts SetHitSize from center distance and passes the
+projectile's original area at +0x8c to the formula at 0x474b40.
+The port already scans the full thinker ring. In `test_damage` the SPA
+has area 100. A Tank Hunter five cells away takes no damage because
+`5 * 24 - 15 = 105` lies outside that area.
+
+**Victim filters (2026-12-28).** After a flags check at 0x44a47c,
+0x49a340 excludes objects whose class at +8 is 4. The weapon properties
++0xa1 and +0xa2 hold `CanOnlyShootHumans` and `CanOnlyShootNonHumans`.
+The predicates at 0x49a260 and 0x49a2b0 check a sign bit in the candidate
+type and class 1 respectively. Other branches inspect weapon bytes
++0x9c..+0x9f and +0xc9. The negative-strength path at 0x44a0e5..0x44a108
+compares candidate +0xe0 with type +0x19c. The field meanings and any
+alliance rule remain unresolved.
+
+```sh
+r2 -q -c 'pxw 4 @ 0x5b2244' -c 'pd 112 @ 0x44a3ca' -c 'pd 48 @ 0x449cf0' -c 'pd 12 @ 0x44a0e5' -c q data/REIGN/dkreign.exe
+SDL_VIDEODRIVER=dummy build/bin/tests/dark-reign/test_damage
+```
+
+PersistentDamage(times cycles category strength area) is stored at
+weapon +0xa8..+0xb8 (parser 0x483ba0). There is no separate effect
 object: the projectile stays at its impact point with the persistent values
 in its offense slots and repeats the whole impact every `cycles` cycles,
 `times` times (c:108920-108945, c:109134-109157). SetMovement(SelfDestruct) is
@@ -596,7 +617,7 @@ blast) and `gameinfo_t.hit_damage`. Lingering blasts live in
 `G_ConsistencyExtra`. Self-destruct is `TC_SPELL` product
 `DR_SPELL_SELF_DESTRUCT`, bound to Delete (retail's key is unknown). Rolls
 hash shared state (tic, ids, hp) instead of the native global stream. The
-global minimum splash radius (0x5b2244) is not applied. Not ported: AmperAmp
+relationship filter on splash victims remains undecoded. Not ported: AmperAmp
 and the Rift's vortex. Verified by `tests/dark-reign/test_damage.c` and `make
 test-info-gen`.
 
