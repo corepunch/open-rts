@@ -323,7 +323,11 @@ override for the existing object cache.
 | `build/bin/tests/starcraft/test_triggers` | The added two-survivor queue check passed. Ter3 and VluA still report unsupported commands. |
 | `build/bin/z --check`, `build/bin/dark-reign --check`, `build/bin/starcraft --check` | All passed. Dark Reign still reported missing `SNOW/SPRITEEX.FTG`. |
 
-StarCraft layout 34 rejects earlier saves. The network target links the
+After the [random jump correction](SC_EXE_FINDINGS.md#campaign-ai-random-jumps),
+the same StarCraft command passed all 39 checks again. The headless smoke
+run also passed. StarCraft layout 35 rejects earlier saves.
+
+The network target links the
 Dark Colony engine and exercises shared networking. Game-specific tests
 exercise local lockstep. Retail protocol and save interoperability remain
 unverified. This batch did not repeat the broad suite, soak or complete

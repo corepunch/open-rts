@@ -322,7 +322,6 @@ typedef struct {
     sc_ai_script_t ai_script[8];
     sc_ai_thread_t ai_thread[SC_AI_THREADS]; /* Oldest first, executed in reverse. */
     uint8_t ai_thread_count, ai_phase;
-    uint32_t ai_rng;
     uint32_t ai_fallback[SC_AI_FALLBACK_LOG];
     int ai_fallback_count;
 } sc_mission_t;
