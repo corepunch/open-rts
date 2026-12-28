@@ -170,12 +170,18 @@ earlier entries.
   now use 50 slots in native order. Z saves require layout 34.
   The radius and movement start were measured with a supplied candidate.
   The [ambient burst probe](Z_EXE_FINDINGS.md#ambient-burst-landing-and-chained-damage)
-  gives four in-bounds landing times in particle updates. Boarding
+  gives four in-bounds landing times in particle updates.
+  [House startup](Z_EXE_FINDINGS.md#house-occupant-attempts-at-world-start)
+  checks all 15 LEVEL01 house origins and distinguishes constructor
+  attempts from successful allocations. Boarding
   direction, in-flight reactions, ground-fire display limits and the
   full ambient lifecycle remain open.
 - **#98.** [Command and Bring](SC_EXE_FINDINGS.md#command-and-bring-player-selection)
   now use the selected players. [AI checkpoints](SC_EXE_FINDINGS.md#campaign-ai-script-checkpoints)
   preserve active scripts and random state through save/load.
+  [Concurrent AI scripts](SC_EXE_FINDINGS.md#concurrent-campaign-ai-scripts)
+  capture their initial rectangles and run newest first at 24 Hz.
+  StarCraft saves now require layout 34.
   [THG2 loading](SC_EXE_FINDINGS.md#thg2-ownership-and-trap-initialization)
   assigns neutral door ownership and disables authored traps.
   [Door orders](SC_EXE_FINDINGS.md#door-signals-and-collision-in-the-installation-missions)
@@ -187,7 +193,9 @@ earlier entries.
 - **#99.** [Command and morph regressions](SC_CONSTRUCTION_READINESS.md#command-and-morph-regressions)
   exercise CHK cloak and burrow toggles, egg cancellation, hatchery
   morphs and orphaned larvae. [Creep art](SC_CONSTRUCTION_READINESS.md#terrain-art)
-  now follows the growth grid on all five installed tilesets. Retail
+  now follows the growth grid on all five installed tilesets.
+  The [final Zerg phase](SC_CONSTRUCTION_FINDINGS.md#zerg-final-construction-phase)
+  uses the native construction image. The earlier morph and live retail
   frame comparisons remain open.
 - **#101.** [Sound allocation](SC_EXE_FINDINGS.md#sound-channel-allocation)
   established the last-free and first-lowest rules. The
@@ -195,6 +203,8 @@ earlier entries.
   exposed two missing Glave Wurm bounce samples. The bank now loads both.
   [Impact timing](SC_PROJECTILE_VISUALS.md#impact-timing-from-installed-images)
   now starts eleven weapon rows on the emitted image immediately.
+  [Attack sounds](SC_AUDIO_FINDINGS.md#unit-attack-and-death-sound-timing-2026-12-28)
+  now follow cumulative fixed waits through the Ultralisk and Zealot swings.
   Projectile trajectories and visual branches still need retail playback.
 
 ### Z: commander, orders and object lifecycle
