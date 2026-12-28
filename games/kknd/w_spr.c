@@ -406,6 +406,16 @@ bool R_InitSprites(const char *root, const level_t *map,
         extras = &entry->sprite;
     }
     bool ok = true;
+    for (int i = 0; i < map->decoration_count; ++i) {
+        const char *name = map->decorations[i].sprite_name;
+        if (!*name || R_CacheFind(cache, name)) continue;
+        if (cache->count >= MAX_DECORATION_SPRITES) return false;
+        cachedsprite_t *entry = &cache->entries[cache->count];
+        if (!load_sprite(root, name, native->palette, &entry->sprite, NULL, NULL))
+            return false;
+        snprintf(entry->name, sizeof(entry->name), "%s", name);
+        cache->count++;
+    }
     for (int i = 0; i < count; ++i) {
         const char *name = mobjs[i]->core.sprite_name;
         if (R_CacheFind(cache, name)) continue;

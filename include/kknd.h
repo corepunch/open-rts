@@ -5,9 +5,8 @@
 
 
 enum { KKND_RESEARCH = 9000 };
-/* Oil a drill rig holds and the rate a docked tanker draws per second. A
- * tanker (capacity 100) fills in ten seconds. Gameplay values, not retail. */
-enum { KK_DRILLRIG_OIL = 20000, KK_DRILLRIG_RATE = 10 };
+/* Docked tanker transfer rate remains an engine gameplay value. */
+enum { KK_DRILLRIG_RATE = 10 };
 void KK_DrawUnitOverlays(const unitoverlaycontext_t *ctx);
 bool KK_Research(mobj_t *target);
 int KK_NextTechLevel(const mobj_t *actor);
@@ -41,6 +40,7 @@ lumpnum_t KK_LevelLump(const char *path, const char *type, int index, size_t *se
 bool lvl_asset(const uint8_t *segment, size_t size, const char type[4],
                     int index, uint32_t *asset_offset);
 int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units);
+bool load_kknd_map_vents(const char *path, level_t *out);
 
 
 #endif

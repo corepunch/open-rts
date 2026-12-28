@@ -2024,6 +2024,20 @@ identifies member 0x2f. This corroborates OpenKrush's explicit selection; its
 Windows function addresses must not be presented as addresses in our DOS game.
 No upstream code or game binaries were copied into tracked source files.
 
+The [KKnD oil survey](docs/KKND_EXE_FINDINGS.md#oil-patches-and-rig-deployment-issue-36)
+uses the same OpenKKND revision. Its [CPLC layout](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.h#L1795-L1823),
+[oil lookup and patch initialization](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L4602-L4750),
+[preplaced rigs](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L4819-L4827),
+[mobile derricks](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L4472-L4539) and
+[tanker loading](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L32341-L32392) supply the reference logic.
+The DOS CPLC observations come from the installed levels.
+
+For mobile bases, compare the [deploy cursor](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/Cursor.cpp#L1567-L1578),
+[footprint check](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L214-L224) and
+[planting sequence](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L20582-L20736) with OpenKrush's
+[Outpost](https://github.com/IceReaper/OpenKrush/blob/76c634d05984e48e1e474460c46607aee0bc78a1/mods/openkrush_gen1/actors/survivors/buildings/outpost/rules.yaml) and
+[Clan Hall](https://github.com/IceReaper/OpenKrush/blob/76c634d05984e48e1e474460c46607aee0bc78a1/mods/openkrush_gen1/actors/evolved/buildings/clanhall/rules.yaml) production traits.
+
 ### Dark Reign Mission 01 / HUD evidence (2026-09-13)
 
 The user supplied a retail Mission 01 screenshot (three orange Freedom Guard

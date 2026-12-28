@@ -70,9 +70,12 @@ void P_SyncDepositStructures(level_t *map) {
      * harvesters hold vent indices; a closed slot is reused below. */
     for (int v = 0; v < map->resource_vent_count; ++v) {
         resourcevent_t *vent = &map->resource_vents[v];
-        if (vent->source_id && !P_MobjById(vent->source_id)) {
+        if (!vent->source_id) continue;
+        const mobj_t *source = P_MobjById(vent->source_id);
+        if (!source || (vent->fixed_site && source->hp <= 0)) {
             vent->active = false;
-            vent->amount = 0;
+            if (vent->fixed_site) vent->source_id = 0;
+            else vent->amount = 0;
         }
     }
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -84,7 +87,7 @@ void P_SyncDepositStructures(level_t *map) {
         for (int v = 0; v < map->resource_vent_count && slot < 0; ++v) {
             const resourcevent_t *vent = &map->resource_vents[v];
             if (vent->source_id == u->id) slot = v;
-            else if (free_slot < 0 && vent->source_id && !vent->active) free_slot = v;
+            else if (free_slot < 0 && !vent->fixed_site && vent->source_id && !vent->active) free_slot = v;
         }
         if (slot >= 0) continue;
         if (free_slot < 0) {

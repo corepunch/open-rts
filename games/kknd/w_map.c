@@ -5,6 +5,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* One marker for each oil patch, in CPLC order. The stock lives on the
+ * vent so loading a save immediately restores the marker's visibility. */
+static bool add_fixed_site_decorations(level_t *map) {
+    if (!map->resource_vent_count) return true;
+    map->decorations = calloc((size_t)map->resource_vent_count, sizeof(*map->decorations));
+    if (!map->decorations) return false;
+    map->decoration_count = map->resource_vent_count;
+    for (int i = 0; i < map->decoration_count; ++i) {
+        const resourcevent_t *vent = &map->resource_vents[i];
+        map->decorations[i] = (mapdecoration_t){
+            .cell = vent->cell, .footprint = vent->footprint, .center_anchor = true,
+            .resource_site = i + 1, .sprite_name = "51",
+        };
+    }
+    return true;
+}
+
 static bool decode_mapd(const uint8_t *segment, size_t size, uint32_t mapd_offset,
                          level_t *out, KkndMapData *native) {
     if (!range_ok(size, mapd_offset, 12)) return false;
@@ -85,6 +102,7 @@ bool load_kknd_map(const char *map_path, level_t *out) {
     out->destroy_native_data = map_data_destroy;
     bool ok = native && decode_mapd(W_CacheLumpParent(member), size,
                                    (uint32_t)W_LumpOffset(member), out, native);
+    if (ok) ok = load_kknd_map_vents(map_path, out) && add_fixed_site_decorations(out);
     if (!ok) {
         fprintf(stderr, "%s has an invalid or unsupported KKnD MAPD asset\n", map_path);
         P_FreeLevel(out);
