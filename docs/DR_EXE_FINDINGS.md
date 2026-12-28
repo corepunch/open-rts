@@ -1347,3 +1347,32 @@ on-demand preview loading succeeds without inventing an alias resolver.
 `env SDL_VIDEODRIVER=dummy build/bin/tests/dark-reign/test_building_placement`
 checks placement/payment/completion; `test_mission_hud` verifies the native
 HUD now remains in location selection before charging for an Imperium HQ.
+
+## Building sale and repair fields
+
+**Confirmed from definitions.** The [product audit](../tests/dark-reign/test_product_audit.c)
+reads the active directives in `dark/deftxt/BUILD.TXT`. All 42 building
+products specify a maximum sale price equal to half their purchase cost
+and a positive time. The Guard Tower (10013) and Imperium Tower (11014)
+both cost 500 and take 22 to build, but their sale pairs are (250, 7)
+and (250, 8). Purchase cost and construction time alone cannot determine
+the sale time. Both headquarters use (375, 11). The 36 non-bridge products
+specify `SetRepairCost(10 8)`. The six bridges (10040–10042 and
+11040–11042) have that directive commented out.
+
+**Confirmed from dkreign.exe.** The `SetSell` handler at `0x49dd80`
+stores the first value at definition +0x150 and the second at +0x154.
+Negative values are replaced with −1 and 1 respectively. Zero survives.
+The `SetRepairCost` handler at `0x49f520` parses two nonnegative values
+and writes the second to +0x17c and the first to +0x180. Invalid input
+takes a separate helper path. Inspect the strings and handlers with
+
+```sh
+r2 -q -c 'psz @ 0x5c3860' -c 'psz @ 0x5b9a58' \
+   -c 'pd 64 @ 0x49dd80' -c 'pd 64 @ 0x49f520' -c q data/REIGN/dkreign.exe
+```
+
+**Unknown.** The parser does not establish how the simulation applies
+damage, rounding or elapsed time to refunds and repair charges. Matching
+field offsets in unrelated structures are insufficient to identify those
+consumers. The audit checks source data only.

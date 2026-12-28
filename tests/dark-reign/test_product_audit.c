@@ -6,9 +6,13 @@
 
 #define CHECK(c) RTS_CHECK(c, "Dark Reign product audit", #c)
 
-/* Every product's cost, build time and SetPrereqs agree with retail
- * UNITS.TXT and BUILD.TXT (training mirrors 40000..40999 aside). */
-typedef struct { int type, cost, seconds, prereqs[8], prereq_count; } retail_t;
+/* Product and building fields are checked against retail definitions
+ * (training mirrors 40000..40999 aside). */
+typedef struct {
+    int type, cost, seconds, sell, sell_time, repair_first, repair_second;
+    bool has_sell, has_repair;
+    int prereqs[8], prereq_count;
+} retail_t;
 
 static int read_retail(const char *path, retail_t *out, int max, int count) {
     FILE *file = fopen(path, "r");
@@ -28,6 +32,12 @@ static int read_retail(const char *path, retail_t *out, int max, int count) {
         }
         int a, b;
         if (sscanf(p, "SetCost(%d %d)", &a, &b) == 2) { cur.cost = a; cur.seconds = b; }
+        if (sscanf(p, "SetSell(%d %d)", &a, &b) == 2) {
+            cur.sell = a; cur.sell_time = b; cur.has_sell = true;
+        }
+        if (sscanf(p, "SetRepairCost(%d %d)", &a, &b) == 2) {
+            cur.repair_first = a; cur.repair_second = b; cur.has_repair = true;
+        }
         if (!cur.type && sscanf(p, "SetType(%d)", &a) == 1) cur.type = a;
         if (!strncmp(p, "SetPrereqs(", 11)) {
             char *q = p + 11;
@@ -54,7 +64,7 @@ int main(void) {
     static StaticProductDefinition products[256];
     int count = G_ModelGetProducts(NULL, 0, products, 256);
     CHECK(count > 60);
-    int checked = 0, failures = 0;
+    int checked = 0, failures = 0, buildings = 0, repairable = 0;
     for (int i = 0; i < count; ++i) {
         const StaticProductDefinition *p = &products[i];
         if (!G_ModelActorIdForProduct(p) || !P_ActorType(G_ModelActorIdForProduct(p))) {
@@ -68,6 +78,22 @@ int main(void) {
                 break;
             }
         if (!r) continue;
+        if (p->product_class == RTS_PRODUCT_BUILDING) {
+            /* The six bridge repair directives are comments. Distinguish an
+             * absent directive from a valid pair containing a zero. */
+            bool bridge = (r->type >= 10040 && r->type <= 10042) ||
+                          (r->type >= 11040 && r->type <= 11042);
+            CHECK(r->has_sell && r->sell * 2 == r->cost && r->sell_time > 0);
+            CHECK(r->has_repair == !bridge);
+            if (r->has_repair) {
+                CHECK(r->repair_first == 10 && r->repair_second == 8);
+                ++repairable;
+            }
+            /* Same purchase cost and build duration, different sell times. */
+            if (r->type == 10013) CHECK(r->sell == 250 && r->sell_time == 7);
+            if (r->type == 11014) CHECK(r->sell == 250 && r->sell_time == 8);
+            ++buildings;
+        }
         bool ok = p->cost == r->cost && G_ModelProductTrainingTimeMs(p) == r->seconds * 1000 &&
                   p->prerequisite_count == r->prereq_count;
         for (int k = 0; ok && k < r->prereq_count; ++k) {
@@ -85,6 +111,8 @@ int main(void) {
     }
     CHECK(failures == 0);
     CHECK(checked == count);
-    printf("PASS: %d products match retail cost, build time and prerequisites\n", checked);
+    CHECK(buildings == 42 && repairable == 36);
+    printf("PASS: %d products match cost, time and prerequisites, %d sell pairs and %d repair pairs\n",
+           checked, buildings, repairable);
     return 0;
 }
