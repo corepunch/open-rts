@@ -2038,6 +2038,14 @@ For mobile bases, compare the [deploy cursor](https://github.com/wdigger/OpenKKN
 [Outpost](https://github.com/IceReaper/OpenKrush/blob/76c634d05984e48e1e474460c46607aee0bc78a1/mods/openkrush_gen1/actors/survivors/buildings/outpost/rules.yaml) and
 [Clan Hall](https://github.com/IceReaper/OpenKrush/blob/76c634d05984e48e1e474460c46607aee0bc78a1/mods/openkrush_gen1/actors/evolved/buildings/clanhall/rules.yaml) production traits.
 
+The [mobile base checks](docs/KKND_EXE_FINDINGS.md#mobile-bases-and-paid-construction-issue-36)
+also use the OpenKKND [Clan Hall list](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/_unsorted_data.cpp#L15-L22),
+[Outpost list](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/_unsorted_data.cpp#L3197-L3204),
+[Blacksmith](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L1082-L1116),
+[Machine Shop](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L17520-L17577) and
+[building planner](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L33786-L33815).
+The deployed base costs and build times come from the installed DOS `UNITS.CFG`.
+
 ### Dark Reign Mission 01 / HUD evidence (2026-09-13)
 
 The user supplied a retail Mission 01 screenshot (three orange Freedom Guard

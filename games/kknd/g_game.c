@@ -138,6 +138,7 @@ static const mobjtype_t ACTOR_TYPES[] = {
       .harvest = { .resources = { { .capacity = 100 } } },
     },
     { .id = MT_SURV_MOBILE_OUTPOST, .name = "Mobile Outpost",
+      .deploy = {.type = MT_SURV_OUTPOST},
       .sprite_name = SPR(53),
       .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE,
       .speed = KK_CELLS(20), .turn_step = KK_TURN(2), .max_hp = 6000,
@@ -327,6 +328,7 @@ static const mobjtype_t ACTOR_TYPES[] = {
       .harvest = { .resources = { { .capacity = 100 } } },
     },
     { .id = MT_MUTE_CLANHALL_WAGON, .name = "Clanhall Wagon",
+      .deploy = {.type = MT_MUTE_CLANHALL},
       .sprite_name = SPR(14),
       .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE,
       .speed = KK_CELLS(20), .turn_step = KK_TURN(2), .max_hp = 6000,
@@ -529,7 +531,7 @@ static int lan_forces(const char *path, const KkndMapUnit *objects, int count) {
     return spawned;
 }
 
-uint32_t G_SaveLayout(void) { return 1; } /* CPLC oil stock and rig bindings */
+uint32_t G_SaveLayout(void) { return 2; } /* Fixed oil sites and deployed base producers. */
 
 /* Preplaced rigs snap to the nearest oil patch within ten cells, using
  * Manhattan distance (OpenKKND oilspot_list_407090). */

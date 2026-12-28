@@ -1,6 +1,14 @@
 /* Production catalog — derived from data/KKND/UNITS.CFG.
    prod column is seconds; ticks = prod * 25 (reference 25 Hz simulation).
    Factions: 1 = Survivor, 2 = Mutant. */
+/* Unpacking a vehicle provides the first base. Additional bases are paid
+   building products below. Both mobile base rows lack a cost and build time. */
+#ifndef KK_DEPLOY
+#define KK_DEPLOY(id,faction,base,vehicle,label) KK_PRODUCT(id,faction,0,1,base,vehicle,0,0,0,0,label)
+#endif
+KK_DEPLOY(57, 1, MT_SURV_OUTPOST, MT_SURV_MOBILE_OUTPOST, "Deploy Outpost")
+KK_DEPLOY(58, 2, MT_MUTE_CLANHALL, MT_MUTE_CLANHALL_WAGON, "Deploy Clan Hall")
+#undef KK_DEPLOY
 KK_PRODUCT( 0, 1, 0, 2, MT_SURV_RIFLEMAN,       MT_SURV_OUTPOST,         50,   50, 0, 0, "Rifleman")
 KK_PRODUCT( 1, 2, 0, 2, MT_MUTE_BERSERKER,       MT_MUTE_CLANHALL,        40,   75, 0, 0, "Berserker")
 KK_PRODUCT( 2, 1, 0, 2, MT_SURV_FLAMER,          MT_SURV_OUTPOST,         75,  125, 0, 0, "Flamer")
@@ -35,21 +43,20 @@ KK_PRODUCT(30, 1, 0, 2, MT_SURV_MOBILE_DERRICK,  MT_SURV_MACHINE_SHOP,  1000,  3
 KK_PRODUCT(31, 2, 0, 2, MT_MUTE_MOBILE_DERRICK,  MT_MUTE_BLACKSMITH,    1000,  375, 0, 0, "Mutant Mobile Derrick")
 KK_PRODUCT(32, 1, 0, 2, MT_SURV_OIL_TANKER,      MT_SURV_MACHINE_SHOP,   600,  250, 0, 0, "Oil Tanker")
 KK_PRODUCT(33, 2, 0, 2, MT_MUTE_OIL_TANKER,      MT_MUTE_BLACKSMITH,     600,  250, 0, 0, "Mutant Oil Tanker")
-KK_PRODUCT(34, 1, 0, 2, MT_SURV_MOBILE_OUTPOST,  MT_SURV_MACHINE_SHOP,     0,    0, 0, 0, "Mobile Outpost")
-KK_PRODUCT(35, 2, 0, 2, MT_MUTE_CLANHALL_WAGON,  MT_MUTE_BLACKSMITH,       0,    0, 0, 0, "Clanhall Wagon")
+/* IDs 34 and 35 were the retired mobile base offers. */
 KK_PRODUCT(36, 1, 0, 2, MT_SURV_BOMBER,          MT_SURV_MACHINE_SHOP,  2000, 4500, 0, 0, "Bomber")
 KK_PRODUCT(37, 2, 0, 2, MT_MUTE_WASP,            MT_MUTE_BLACKSMITH,    2000, 4500, 0, 0, "Wasp")
-KK_PRODUCT(38, 1, 0, 1, MT_SURV_POWER_STATION,   MT_SURV_MOBILE_OUTPOST, 1300,  375, 0, 0, "Power Station")
-KK_PRODUCT(39, 2, 0, 1, MT_MUTE_POWER_STATION,   MT_MUTE_CLANHALL_WAGON, 1300,  375, 0, 0, "Power Station")
-KK_PRODUCT(40, 1, 0, 1, MT_SURV_OUTPOST,         MT_SURV_MOBILE_OUTPOST, 1000,  625, 0, 0, "Outpost")
-KK_PRODUCT(41, 2, 0, 1, MT_MUTE_CLANHALL,        MT_MUTE_CLANHALL_WAGON, 1000,  625, 0, 0, "Clan Hall")
-KK_PRODUCT(42, 1, 0, 1, MT_SURV_MACHINE_SHOP,    MT_SURV_MOBILE_OUTPOST, 1000,  625, 0, 0, "Machine Shop")
-KK_PRODUCT(43, 2, 0, 1, MT_MUTE_BLACKSMITH,      MT_MUTE_CLANHALL_WAGON,  750,  500, 0, 0, "Blacksmith")
-KK_PRODUCT(44, 2, 0, 1, MT_MUTE_BEAST_ENCLOSURE, MT_MUTE_CLANHALL_WAGON,  900,  500, 0, 0, "Beast Enclosure")
-KK_PRODUCT(45, 1, 0, 1, MT_SURV_REPAIR_BAY,      MT_SURV_MOBILE_OUTPOST, 1000,  750, 0, 0, "Repair Bay")
-KK_PRODUCT(46, 2, 0, 1, MT_MUTE_MENAGERIE,       MT_MUTE_CLANHALL_WAGON, 1000,  750, 0, 0, "Menagerie")
-KK_PRODUCT(47, 1, 0, 1, MT_SURV_RESEARCH_LAB,    MT_SURV_MOBILE_OUTPOST,  700,  625, 0, 0, "Research Lab")
-KK_PRODUCT(48, 2, 0, 1, MT_MUTE_ALCHEMY_HALL,    MT_MUTE_CLANHALL_WAGON,  700,  625, 0, 0, "Alchemy Hall")
+KK_PRODUCT(38, 1, 0, 1, MT_SURV_POWER_STATION,   MT_SURV_OUTPOST,        1300,  375, 0, 0, "Power Station")
+KK_PRODUCT(39, 2, 0, 1, MT_MUTE_POWER_STATION,   MT_MUTE_CLANHALL,       1300,  375, 0, 0, "Power Station")
+KK_PRODUCT(40, 1, 0, 1, MT_SURV_OUTPOST,         MT_SURV_OUTPOST,        1000,  625, 0, 0, "Outpost")
+KK_PRODUCT(41, 2, 0, 1, MT_MUTE_CLANHALL,        MT_MUTE_CLANHALL,       1000,  625, 0, 0, "Clan Hall")
+KK_PRODUCT(42, 1, 0, 1, MT_SURV_MACHINE_SHOP,    MT_SURV_OUTPOST,        1000,  625, 0, 0, "Machine Shop")
+KK_PRODUCT(43, 2, 0, 1, MT_MUTE_BLACKSMITH,      MT_MUTE_CLANHALL,        750,  500, 0, 0, "Blacksmith")
+KK_PRODUCT(44, 2, 0, 1, MT_MUTE_BEAST_ENCLOSURE, MT_MUTE_CLANHALL,        900,  500, 0, 0, "Beast Enclosure")
+KK_PRODUCT(45, 1, 0, 1, MT_SURV_REPAIR_BAY,      MT_SURV_OUTPOST,        1000,  750, 0, 0, "Repair Bay")
+KK_PRODUCT(46, 2, 0, 1, MT_MUTE_MENAGERIE,       MT_MUTE_CLANHALL,       1000,  750, 0, 0, "Menagerie")
+KK_PRODUCT(47, 1, 0, 1, MT_SURV_RESEARCH_LAB,    MT_SURV_OUTPOST,         700,  625, 0, 0, "Research Lab")
+KK_PRODUCT(48, 2, 0, 1, MT_MUTE_ALCHEMY_HALL,    MT_MUTE_CLANHALL,        700,  625, 0, 0, "Alchemy Hall")
 KK_PRODUCT(49, 1, 0, 1, MT_SURV_GUARD_TOWER,     MT_SURV_OUTPOST,         500,  375, 0, 0, "Guard Tower")
 KK_PRODUCT(50, 2, 0, 1, MT_MUTE_MACHINEGUN_NEST, MT_MUTE_CLANHALL,        500,  375, 0, 0, "Machinegun Nest")
 KK_PRODUCT(51, 1, 0, 1, MT_SURV_MISSILE_BATTERY, MT_SURV_OUTPOST,        1500,  750, 0, 0, "Missile Battery")

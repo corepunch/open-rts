@@ -7,7 +7,8 @@
 #include <string.h>
 #include <stdarg.h>
 
-/* OpenKrush economy: one authored row owns cost, producer, duration and tech. */
+/* The tech planner looks up the first product for an actor. Deploying a
+ * vehicle can provide the first base. Paid expansion needs an existing one. */
 static const StaticProductDefinition KKND_PRODUCTS[] = {
 #define KK_PRODUCT(id,faction,category,kind,type,maker,cost,ticks,tech,limit,label) \
     { (id),(id),(label),(cost),0,(kind),(type),(faction),{(maker)},1,{(maker)},1, {0}, false },
@@ -16,6 +17,7 @@ static const StaticProductDefinition KKND_PRODUCTS[] = {
     {0}, /* Sentinel also permits an empty native product table in C11. */
 };
 static const uint8_t kk_type_faction[NUMMOBJTYPES] = {
+#define KK_DEPLOY(id,faction,base,vehicle,label) [vehicle] = (faction),
 #define KK_PRODUCT(id,faction,category,kind,type,maker,cost,ticks,tech,limit,label) [type] = (faction),
 #include "products.inc"
 #undef KK_PRODUCT
@@ -27,6 +29,9 @@ static const struct { int id, ticks, level, limit; } rules[] = {
 #undef KK_PRODUCT
     {0},
 };
+_Static_assert(sizeof(rules) / sizeof(*rules) == sizeof(KKND_PRODUCTS) / sizeof(*KKND_PRODUCTS),
+               "each product must have a matching rule");
+
 static const StaticProductDefinition research_product = {
     .ui_id = KKND_RESEARCH, .label = "Research", .cost = 0,
 };
@@ -61,7 +66,8 @@ const StaticProductDefinition *G_ModelProductByClassType(const RtsGameModel *mod
                                                          int product_class,
                                                          int product_type) {
     (void)model;
-    for (int i = 0; i < product_count(); ++i)
+    /* A queued base is always the paid building. Deployment has no queue. */
+    for (int i = product_count() - 1; i >= 0; --i)
         if ((int)KKND_PRODUCTS[i].product_class == product_class &&
             KKND_PRODUCTS[i].product_type == product_type)
             return &KKND_PRODUCTS[i];
@@ -90,7 +96,18 @@ static resourcevent_t *deploy_site(const mobj_t *derrick) {
     return NULL;
 }
 
+static bool can_plant_base(const mobj_t *vehicle, uint16_t type) {
+    if (!vehicle->info || vehicle->info->deploy.type != type || vehicle->production ||
+        P_HasMoveOrder(vehicle)) return false;
+    const mobjtype_t *base = P_ActorType(type);
+    if (!base) return false;
+    ivec2_t cell = fixed2_footprint_corner(fixed3_xy(vehicle->core.position), base->footprint);
+    return P_CanPlaceBuilding(type, cell, vehicle);
+}
+
 bool G_ModelProducerHasTech(const mobj_t *producer, const StaticProductDefinition *product) {
+    if (product->makers[0] == MT_SURV_MOBILE_OUTPOST || product->makers[0] == MT_MUTE_CLANHALL_WAGON)
+        return can_plant_base(producer, (uint16_t)product->product_type);
     if (kk_is_drillrig(product->product_type))
         return kk_is_derrick(producer->type_id) && !producer->production && deploy_site(producer);
     for (int i = 0; i < product_count(); ++i)
@@ -159,15 +176,21 @@ static const mobjtype_t *kk_actor_type(uint16_t type) {
     return NULL;
 }
 
-/* The Drill Rig product is the mobile derrick deploying: once its build time
- * has run, the derrick becomes the rig where it stands (like A_Deploy) instead
- * of a rig spawning beside it. Returning true tells the ticker the release
- * has been handled. */
+/* Bases unfold on the command. Rigs finish on the production timer. */
 bool G_ModelStartProductionRelease(RtsGameModel *model, mobj_t *producer,
                                    const StaticProductDefinition *product,
                                    uint16_t actor_id) {
     (void)model; (void)product;
-    if (!producer || !kk_is_derrick(producer->type_id) || !kk_is_drillrig(actor_id)) return false;
+    if (!producer) return false;
+    if (actor_id == MT_SURV_OUTPOST || actor_id == MT_MUTE_CLANHALL) {
+        if (!can_plant_base(producer, actor_id) || !P_MorphMobj(producer, actor_id)) return false;
+        producer->movement.order_id = 0;
+        producer->waypoints = (waypoints_t){0};
+        producer->core.momentum = fixed3_zero();
+        producer->radius = FIXED_LIT(1.2);
+        return true;
+    }
+    if (!kk_is_derrick(producer->type_id) || !kk_is_drillrig(actor_id)) return false;
     const mobjtype_t *rig = kk_actor_type(actor_id);
     if (!rig) return false;
     /* A move or another rig may have invalidated the site during planting.
@@ -394,6 +417,28 @@ static bool kk_ai_purchase(level_t *map, int owner, int ui_id) {
     if (derrick && G_AiCatalogCanPurchase(map, owner, ui_id) == AI_BUY_BLOCKED)
         return G_AiCatalogPurchase(map, owner, derrick);
     return G_AiCatalogPurchase(map, owner, ui_id);
+}
+
+/* The native cursor sends an order targeting the mobile base itself.
+ * Use the same command checks as its build button and the AI. */
+bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units,
+                       int count, mobj_t *target) {
+    (void)player;
+    if (cmd->order != TC_DEPLOY &&
+        !(cmd->order == TC_ORDER && count == 1 && target == units[0])) return false;
+    bool handled = false;
+    for (int i = 0; i < count; ++i) {
+        const mobj_t *u = units[i];
+        if (!u->info || !u->info->deploy.type) continue;
+        for (int j = 0; j < product_count(); ++j) {
+            const StaticProductDefinition *p = &KKND_PRODUCTS[j];
+            if (p->product_type != u->info->deploy.type || p->makers[0] != u->type_id) continue;
+            G_QueueProduct(units[i], p);
+            handled = true;
+            break;
+        }
+    }
+    return handled;
 }
 
 bool G_PlayerBuildProduct(mobj_t *producer, const StaticProductDefinition *product) {

@@ -8,7 +8,7 @@
  * mobile derrick that deploys, see kk_ai_owned) and tankers. */
 
 static const AiStep survivor_opening[] = {
-    { 40, 1 },  /* Outpost, unpacked from the mobile outpost */
+    { 57, 1 },  /* Deploy the mobile outpost */
     { 42, 1 },  /* Machine shop */
     { 38, 1 },  /* Power station */
     { 55, 1 },  /* Drill rig */
@@ -35,7 +35,7 @@ static const AiStep survivor_opening[] = {
     { 22, 2 },  /* Flame ATV */
 };
 static const AiStep evolved_opening[] = {
-    { 41, 1 },  /* Clan hall */
+    { 58, 1 },  /* Deploy the clan hall wagon */
     { 43, 1 },  /* Blacksmith */
     { 39, 1 },  /* Power station */
     { 56, 1 },  /* Drill rig */

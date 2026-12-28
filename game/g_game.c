@@ -538,7 +538,11 @@ bool G_QueueProduct(mobj_t *producer, const StaticProductDefinition *product) {
 
     model_emit_event(active_model, RTS_GAME_EVENT_BUILD_QUEUED, producer, NULL,
                      product->product_class, product->product_type);
-    if (!spawn_finished_product(product, producer)) return false;
+    /* A deployment consumes its producer even when it has no build timer. */
+    if (producer->info && producer->info->deploy.type == actor_id) {
+        if (!G_ModelStartProductionRelease(active_model, producer, product, actor_id)) return false;
+        model_emit_build_completion(active_model, producer, producer, product);
+    } else if (!spawn_finished_product(product, producer)) return false;
     pay_product(owner, product);
     return true;
 }
@@ -546,6 +550,7 @@ bool G_QueueProduct(mobj_t *producer, const StaticProductDefinition *product) {
 bool G_PlaceProduct(mobj_t *producer, const StaticProductDefinition *product, ivec2_t cell) {
     if (!producer || producer->owner < 0 || producer->owner >= MAXPLAYERS ||
         !product || product->product_class != RTS_PRODUCT_BUILDING ||
+        (producer->info && producer->info->deploy.type == G_ModelActorIdForProduct(product)) ||
         (producer->production && producer->production->queue_count) ||
         !P_CanPlaceBuilding(G_ModelActorIdForProduct(product), cell, producer) ||
         !producer_accepts(producer, producer->owner, product) ||
