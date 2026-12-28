@@ -120,22 +120,20 @@ static uint32_t scripted_run(int type, uint32_t *consistency) {
     return hash;
 }
 
-/* Pinned on x86-64 and arm64 alike: if this changes, simulation math changed
- * and every networked peer must be rebuilt together.  * changed when G_Consistency() began hashing each unit's speed and radius as
- * fixed-point integers, and again when it became the per-subsystem vector that
- * also folds in the ruleset patch hash, and again when Dark Colony's mine detection became the shared
- * MF_CLOAKED rule (no detected_by to hash) and Warcraft II began hashing a transport's ferry job and its selective unload target, and again when it began hashing a pending attack-ground order (the sim hash did not move), and again when Warcraft II began hashing its per-player result counters, and again when it began hashing its wall hit points, and for Dark Reign when it began hashing each unit's Amper boost; the position/facing hash did not move; it moved when units began to face along their route rather than a neighbour sidestep, and for Warcraft II when its eight-way heading snap first produced diagonals, and for KKnD when mid-route progress began to be measured toward the next waypoint.) Per game because the
- * unit tables behind G_Consistency() differ. */
+/* Pinned on x86-64 and arm64 alike. The consistency pins include the shared
+ * carrier, boarded, unloading, and unload-one fields added in fbc8e1c0;
+ * excluding those fields reproduces the earlier pins. Per-game values differ
+ * because the unit tables behind G_Consistency() differ. */
 #if defined(RTS_GAME_DARK_COLONY)
 #define EXPECTED_SIM_HASH UINT32_C(0x249064d2)
 /* includes the Dark Colony scenario digest and commander record */
 #define EXPECTED_CONSISTENCY UINT32_C(0x0a5901d1)
 #elif defined(RTS_GAME_DARK_REIGN)
 #define EXPECTED_SIM_HASH UINT32_C(0x8a8dadfb)
-#define EXPECTED_CONSISTENCY UINT32_C(0x31db3fce)
+#define EXPECTED_CONSISTENCY UINT32_C(0x68ce89ff)
 #elif defined(RTS_GAME_7LEGION)
 #define EXPECTED_SIM_HASH UINT32_C(0x8a8dadfb)
-#define EXPECTED_CONSISTENCY UINT32_C(0x99dd8746)
+#define EXPECTED_CONSISTENCY UINT32_C(0x30b78c9c)
 #elif defined(RTS_GAME_WARCRAFT_2)
 /* the sprite uses eight rotations, path following retains the full heading */
 #define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
@@ -143,7 +141,7 @@ static uint32_t scripted_run(int type, uint32_t *consistency) {
 #define EXPECTED_CONSISTENCY UINT32_C(0xb0e5605f)
 #else /* KKnD */
 #define EXPECTED_SIM_HASH UINT32_C(0x88ee8e1d)
-#define EXPECTED_CONSISTENCY UINT32_C(0x0502885a)
+#define EXPECTED_CONSISTENCY UINT32_C(0x35c56d29)
 #endif
 
 static int scripted_sim(void) {
