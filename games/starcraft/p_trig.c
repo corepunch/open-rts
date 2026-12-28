@@ -1474,8 +1474,10 @@ static void run_actions(sc_mission_t *m, const uint8_t *trig, sc_trig_t *st, hud
             continue;
         }
         if (id == 29) {
-            m->portrait_unit = (uint16_t)unit;
-            m->portrait_ms = time > INT_MAX ? INT_MAX : (int)time;
+            if (local) {
+                m->portrait_unit = time ? (uint16_t)unit : 0;
+                m->portrait_ms = time > INT_MAX ? INT_MAX : (int)time;
+            }
             continue;
         }
         if (id == 32) {

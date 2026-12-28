@@ -319,10 +319,22 @@ static int portrait(void) {
     /* A zero duration shows nothing. */
     t = trigger();
     CHECK(t);
-    action(t, 0, 29, 0, 0, 0, 0, 0, 0, MT_MARINE - 1);
+    action(t, 0, 29, 0, 0, 0, 0, 0, 0, MT_SCV - 1);
     CHECK(load(t, NULL, 0));
     tick(1);
     CHECK(!sc_talking_portrait(NULL, NULL));
+    CHECK(!((sc_mission_t *)level.mission)->portrait_unit);
+    unload();
+    /* A remote player's trigger must not replace the local presentation. */
+    t = trigger();
+    CHECK(t);
+    t[2372] = 0;
+    t[2373] = 1;
+    action(t, 0, 29, 0, 0, 0, 500, 0, 0, MT_SCV - 1);
+    CHECK(load(t, NULL, 0));
+    consoleplayer = 0;
+    tick(1);
+    CHECK(!sc_talking_portrait(&unit, &ms));
     unload();
     return 0;
 }
@@ -396,7 +408,7 @@ static int save_state(void) {
     CHECK(t);
     /* Player 1 is the Computer (OWNR 5), so the Run AI Script record passes
      * the retail owner gate and is saved. */
-    memset(t + 2372, 0, 8); t[2373] = 1;
+    memset(t + 2372, 0, 8); t[2372] = t[2373] = 1;
     action(t, 0, 18, 0, 1, 31, 0, 0, 0, MT_MARINE - 1);
     action(t, 1, 29, 0, 0, 0, 5000, 0, 0, MT_MARINE - 1);
     action(t, 2, 32, 4, 0, 0, 0, 0, 0, 0);
@@ -428,11 +440,16 @@ static int save_state(void) {
     CHECK(m->leaderboard_computers && m->portrait_unit == MT_MARINE - 1 && m->portrait_ms == before.portrait_ms);
     CHECK(m->ai_script[1].id == 0x41756c56 && m->ai_script[1].location == 12 && m->ai_script[1].runs == 1);
     CHECK(m->ai_fallback_count == 1 && sc_trigger_reported(m, true, 5) == false);
-    /* Each field changes the consistency hash. */
+    /* Shared state changes the consistency hash. */
     m->leaderboard.value[3]++; CHECK(G_ConsistencyExtra(0) != hash); m->leaderboard.value[3]--;
     m->leaderboard_computers = false; CHECK(G_ConsistencyExtra(0) != hash); m->leaderboard_computers = true;
     m->ai_script[2].location = 3; CHECK(G_ConsistencyExtra(0) != hash); m->ai_script[2].location = 0;
-    m->portrait_ms++; CHECK(G_ConsistencyExtra(0) != hash); m->portrait_ms--;
+    /* Two clients may see different local portraits at the same simulation tic. */
+    m->portrait_unit = MT_SCV - 1;
+    m->portrait_ms = 250;
+    CHECK(G_ConsistencyExtra(0) == hash);
+    m->portrait_unit = before.portrait_unit;
+    m->portrait_ms = before.portrait_ms;
     /* Rscu rewrites an owner type, so the types are hashed too. */
     m->owners[3] = 3; CHECK(G_ConsistencyExtra(0) != hash); m->owners[3] = 0;
     CHECK(G_ConsistencyExtra(0) == hash);
@@ -452,7 +469,8 @@ static int save_state(void) {
     saved->ai_fallback_count = SC_AI_FALLBACK_LOG + 1;
     CHECK(!G_LoadExtra(blob, size));
     saved->ai_fallback_count = 1;
-    CHECK(G_LoadExtra(blob, size) && G_ConsistencyExtra(0) != hash);
+    CHECK(G_LoadExtra(blob, size) && !sc_talking_portrait(NULL, NULL));
+    CHECK(G_ConsistencyExtra(0) == hash);
     saved->owners[1] = 9; /* CHK OWNR stops at Closed (8). */
     CHECK(!G_LoadExtra(blob, size));
     free(blob);

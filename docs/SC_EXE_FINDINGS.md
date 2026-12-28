@@ -3344,8 +3344,11 @@ specifies. Evidence needed: the retail doodad handler and the door/trap
 iscript animations.
 
 **Save layout 17 to 18.** `sc_mission_t` gained the warning bitmaps, the
-leaderboard, Computer Players flag, portrait, AI script and fallback tables;
-`G_ConsistencyExtra` hashes leaderboard, portrait and AI script state.
+leaderboard, Computer Players flag, portrait, AI script and fallback tables.
+The leaderboard and AI script state participate in `G_ConsistencyExtra`.
+Action 29 runs for the local player. The save retains its unit and timer,
+while the consistency check excludes both so clients with different
+portraits agree. Zero duration clears the unit as required by the loader.
 Malformed leaderboard kinds, negative or inconsistent portrait times and an
 oversized fallback count are rejected on load.
 
@@ -3598,8 +3601,17 @@ measure. Action 32 (0x4ac450) sets
 #### Talking Portrait (29, 0x4acfd0) and Run AI Script (15, 16)
 
 Talking Portrait runs only for the local player's trigger, and not when the
-skip flag is set; it calls 0x49e090 with the unit type word (+0x18) and the
-duration (+0xc). It does occur in no installed campaign TRIG record.
+skip flag is set. It calls 0x49e090 with the unit type word (+0x18) and the
+duration (+0xc). No installed campaign TRIG record uses action 29.
+The trigger runtime applies that local-owner gate before changing the stored
+portrait and timer. `tests/starcraft/test_triggers.c::portrait` covers the
+local timing/expiry path and verifies that a player 1 action leaves player 0's
+presentation inactive. The HUD now draws the active speaker's native talking
+movie through the `portdata.dat` mapping and `sc_movie`. On expiry it restores
+the selected unit's idle portrait, or clears the portrait when nothing is
+selected. Both clips use the `I_GetTicks()` presentation clock, so the exact
+action-start frame is not preserved across load. The gameplay fixture
+compares rendered SCV pixels to the decoded talking and idle frames.
 
 Run AI Script 0x4ace90 and At Location 0x4aceb0 call 0x489eb0(player, script
 id = u32 at +0x14, location rectangle or none). 0x489eb0 gates on the

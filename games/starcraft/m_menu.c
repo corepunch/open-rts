@@ -29,7 +29,7 @@ static menu_t front;
 static menu_t hud={.items=huditems,.size={640,480},.stretch=true};
 static char restart_path[1024], next_path[256];
 static int shown_result;
-static movie_t portrait;
+static movie_t portrait, portrait_talk;
 typedef struct {
     menu_t menu;
     menuitem_t items[SC_DIALOG_CONTROLS];
@@ -46,6 +46,8 @@ static char player_name[32]="Player", campaign_map[256], custom_map[512];
 static char briefing_text[8192], objectives[2048];
 static char asset_root[1024];
 static int portrait_item, portrait_id=-1, tip_item, message_item;
+static bool portrait_talking;
+static bool portrait_talk_checked;
 static int selected_id=-1, selection_start, command_start;
 static int selection_icon_start, selection_count;
 static mobj_t *selection_units[SC_SELECTION_SLOTS];
@@ -428,9 +430,27 @@ static bool grp(const char *root,const char *name,const uint32_t *palette,sprite
     bool ok=sc_decode_grp(&b,palette,false,sheet); W_FreeFile(&b); return ok;
 }
 static void draw_portrait(const menu_t *menu,const menuitem_t *item,irect_t rect) {
-    (void)menu;(void)item;if(!portrait.sheet.numimages)return;
-    unsigned frame=I_GetTicks()/portrait.ms % portrait.sheet.numimages;
-    R_DrawIndexed(portrait.sheet.images[frame].indices,portrait.sheet.frame_size,portrait.palettes+frame*256,NULL,NULL,&rect,V_OPAQUE);
+    (void)menu;(void)item;
+    const movie_t *movie=portrait_talking?&portrait_talk:&portrait;
+    if(!movie->sheet.numimages||!movie->ms)return;
+    unsigned frame=I_GetTicks()/movie->ms % movie->sheet.numimages;
+    R_DrawIndexed(movie->sheet.images[frame].indices,movie->sheet.frame_size,
+                  movie->palettes+frame*256,NULL,NULL,&rect,V_OPAQUE);
+}
+static void hud_portrait(int id,bool talking) {
+    char path[2048];
+    if(id!=portrait_id) {
+        free_movie(&portrait);
+        free_movie(&portrait_talk);
+        portrait_id=id;portrait_talk_checked=false;
+        if(sc_portrait(asset_root,id,path,sizeof(path)))
+            sc_movie(path,&portrait.sheet,&portrait.ms,&portrait.palettes);
+    }
+    if(talking&&!portrait_talk_checked) {
+        portrait_talk_checked=true;
+        if(sc_portrait_movie(asset_root,id,true,path,sizeof(path)))
+            sc_movie(path,&portrait_talk.sheet,&portrait_talk.ms,&portrait_talk.palettes);
+    }
 }
 static theme_t *load_theme(const char *root,const char *palette) {
     char directory[128];snprintf(directory,sizeof(directory),"%s",palette);
@@ -2610,15 +2630,18 @@ static void refresh(menu_t *menu) {
     huditems[portrait_item].visible=false;
     for(int i=0;i<SC_SELECTION_SLOTS;i++)huditems[selection_icon_start+i].visible=false;
     sc_status_refresh(selected,selection_count);
+    uint16_t speaker=0;
+    bool talking=sc_talking_portrait(&speaker,NULL)&&speaker<SC_TYPES;
+    int portrait_id_now=talking?sc_units[speaker].portrait:selected?sc_units[selected_id].portrait:-1;
+    if(portrait_id_now>=0) {
+        hud_portrait(portrait_id_now,talking);
+        portrait_talking=talking&&portrait_talk.sheet.numimages>0;
+        huditems[portrait_item].visible=portrait_talking||portrait.sheet.numimages>0;
+    } else {
+        portrait_talking=false;
+    }
     if(!selected)return;
     catalog_index=selected_id;
-    int id=sc_units[selected_id].portrait;
-    if(id!=portrait_id) {
-        R_FreeSprite(&portrait.sheet);free(portrait.palettes);memset(&portrait,0,sizeof(portrait));portrait_id=id;
-        char path[2048];
-        if(sc_portrait(asset_root,id,path,sizeof(path)))sc_movie(path,&portrait.sheet,&portrait.ms,&portrait.palettes);
-    }
-    huditems[portrait_item].visible=portrait.sheet.numimages>0;
     if(selection_count>1)for(int i=0;i<selection_count;i++) {
         menuitem_t *icon=&huditems[selection_icon_start+i];
         icon->visible=icon->enabled=true;
@@ -2960,5 +2983,7 @@ menu_t *G_InitHUD(app_t *app,const char *root) {
 }
 void G_ShutdownHUD(void) {
     sc_status_shutdown();
-    R_FreeSprite(&console);R_FreeSprite(&wireframe);R_FreeSprite(&icons);R_FreeSprite(&resource_icons);R_FreeSprite(&ingame.widgets);R_FreeSprite(&ingame.panel);free_ingame();R_FreeSprite(&portrait.sheet);free(portrait.palettes);memset(&portrait,0,sizeof(portrait));portrait_id=-1;hudview=(hudview_t){0};
+    R_FreeSprite(&console);R_FreeSprite(&wireframe);R_FreeSprite(&icons);R_FreeSprite(&resource_icons);R_FreeSprite(&ingame.widgets);R_FreeSprite(&ingame.panel);free_ingame();
+    free_movie(&portrait);free_movie(&portrait_talk);
+    portrait_id=-1;portrait_talking=false;portrait_talk_checked=false;hudview=(hudview_t){0};
 }
