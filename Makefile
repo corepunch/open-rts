@@ -325,9 +325,14 @@ test-dark-colony-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/dark-colony/test_camp
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(BIN_DIR)/tests/dark-colony/test_campaign $(foreach m,$(DC_CAMPAIGN_MISSIONS),$(BIN_DIR)/tests/dark-colony/test_campaign@--play=$(m).MAP)
 
 # The graphics lifecycle suite links the real SDL interface; model suites do not.
-VIDEO_TEST_SOURCES := $(sort $(shell find tests/video interface -name '*.c'))
-VIDEO_TEST_OBJS := $(patsubst %.c,$(BUILD_DIR)/model-test-dark-colony/%.o,$(VIDEO_TEST_SOURCES))
+VIDEO_TEST_SOURCES := $(filter-out interface/i_video.c,$(sort $(shell find tests/video interface -name '*.c')))
+VIDEO_CAPTURE_OBJ := $(BUILD_DIR)/model-test-dark-colony/tests/video/capture.o
+VIDEO_TEST_OBJS := $(patsubst %.c,$(BUILD_DIR)/model-test-dark-colony/%.o,$(VIDEO_TEST_SOURCES)) $(VIDEO_CAPTURE_OBJ)
 -include $(VIDEO_TEST_OBJS:.o=.d)
+# Read the real back buffer before SDL_RenderPresent invalidates it.
+$(VIDEO_CAPTURE_OBJ): interface/i_video.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY -I./games/dark-colony $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -DSDL_RenderPresent=CaptureFrame -c $< -o $@
 $(BIN_DIR)/test_video_lifecycle: $(VIDEO_TEST_OBJS) $(dark-colony_TEST_ENGINE_OBJS) | $(BIN_DIR)
 	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
