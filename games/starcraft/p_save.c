@@ -49,9 +49,7 @@ bool G_LoadExtra(const void *data, size_t size) {
     if (lb->kind > SC_LB_GREED || lb->goal > 1 ||
         (uint8_t)saved.leaderboard_computers > 1 || !raw_bool(&saved.trigger_paused) || saved.portrait_ms < 0 ||
         (!saved.portrait_ms && saved.portrait_unit) ||
-        saved.ai_fallback_count < 0 || saved.ai_fallback_count > SC_AI_FALLBACK_LOG ||
-        saved.doodad_off_count < 0 || saved.doodad_off_count > SC_DOODAD_OFF) return false;
-    for (int i = 0; i < saved.doodad_off_count; ++i) if (!saved.doodad_off[i]) return false;
+        saved.ai_fallback_count < 0 || saved.ai_fallback_count > SC_AI_FALLBACK_LOG) return false;
     for (int i = 0; i < 12; ++i) if (saved.owners[i] > 8) return false; /* CHK OWNR, rewritten by Rscu. */
     for (int i = 0; i < 8; ++i) {
         if (!raw_bool(&saved.ai_on[i]) || !sc_aiscript_valid(&saved, i)) return false;

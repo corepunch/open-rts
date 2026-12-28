@@ -605,7 +605,7 @@ static bool doodad_map(unsigned loc, unsigned state, unsigned unit) {
     return load(t, whole, 1);
 }
 
-enum { TRAP_FLOOR_GUN = 210, DOOR_LEFT_PIT = 208 };
+enum { TRAP_FLOOR_MISSILE = 204, TRAP_FLOOR_GUN = 210, DOOR_LEFT_PIT = 208 };
 
 /* Set Doodad State (action 42, 0x4ae7b0): decoding, selection and the
  * disabled trap. Raw state 0, which the campaigns use 62 times, toggles like
@@ -616,13 +616,11 @@ static int doodads(void) {
      * is hurt; next to a disabled one it is not. */
     for (int pass = 0; pass < 2; pass++) {
         CHECK(pass ? doodad_map(1, 5, TRAP_FLOOR_GUN - 1) : doodad_map(1, 2, TRAP_FLOOR_GUN - 1));
-        sc_mission_t *m = level.mission;
         mobj_t *trap = spawn_at(TRAP_FLOOR_GUN, 1, 5, 5), *marine = spawn_at(MT_MARINE, 0, 7, 5);
         CHECK(trap && marine);
         int full = marine->hp;
         tick(1);
         CHECK(sc_doodad_disabled(trap) == (pass == 1) && sc_disabled(trap) == (pass == 1));
-        CHECK(m->doodad_off_count == pass);
         for (int n = 0; n < 300; n++) P_Ticker();
         if (pass) CHECK(marine->hp == full);
         else CHECK(marine->hp < full);
@@ -639,10 +637,9 @@ static int doodads(void) {
         CHECK(doodad_map(1, cases[i].state, TRAP_FLOOR_GUN - 1));
         mobj_t *trap = spawn_at(TRAP_FLOOR_GUN, 1, 5, 5);
         CHECK(trap);
-        sc_mission_t *m = level.mission;
-        if (cases[i].before) m->doodad_off[m->doodad_off_count++] = trap->id;
+        trap->sc.doodad_disabled = cases[i].before;
         tick(1);
-        CHECK(sc_doodad_disabled(trap) == cases[i].after);
+        CHECK(sc_doodad_disabled(trap) == cases[i].after && sc_disabled(trap) == cases[i].after);
         unload();
     }
 
@@ -659,9 +656,10 @@ static int doodads(void) {
     CHECK(trap && !sc_doodad_disabled(trap));
     unload();
     CHECK(doodad_map(1, 5, DOOR_LEFT_PIT - 1));
-    mobj_t *door = spawn_at(DOOR_LEFT_PIT, 1, 5, 5);
+    mobj_t *door = spawn_at(DOOR_LEFT_PIT, 11, 5, 5);
     tick(1);
     CHECK(door && !sc_doodad_disabled(door));
+    CHECK(sc_trigger_reported(level.mission, true, 42));
     unload();
     CHECK(doodad_map(1, 5, TRAP_FLOOR_GUN - 1));
     trap = spawn_at(TRAP_FLOOR_GUN, 1, 100, 100);
@@ -683,33 +681,30 @@ static int doodads(void) {
     CHECK(trap);
     trap->sc.timers[SC_TIMER_LOCKDOWN] = 1000;
     tick(1);
-    CHECK(!sc_doodad_disabled(trap) && ((sc_mission_t *)level.mission)->doodad_off_count == 0);
+    CHECK(!sc_doodad_disabled(trap));
     unload();
 
-    /* The state is saved, hashed and validated. */
+    /* The per-object state is saved, hashed and validated. */
     CHECK(doodad_map(1, 5, TRAP_FLOOR_GUN - 1));
+    CHECK(G_LoadLevelData("data/STARCRAFT", &level) && P_InitSight());
     trap = spawn_at(TRAP_FLOOR_GUN, 1, 5, 5);
     CHECK(trap);
     tick(1);
-    CHECK(sc_doodad_disabled(trap));
-    uint32_t hash = G_ConsistencyExtra(0);
-    size_t size = G_SaveExtraSize();
-    uint8_t *blob = malloc(size);
-    CHECK(blob);
-    G_SaveExtra(blob);
-    sc_mission_t *m = level.mission;
-    m->doodad_off_count = 0;
-    CHECK(!sc_doodad_disabled(trap) && G_ConsistencyExtra(0) != hash);
-    CHECK(G_LoadExtra(blob, size));
-    CHECK(sc_doodad_disabled(trap) && G_ConsistencyExtra(0) == hash);
-    sc_mission_t *saved = (sc_mission_t *)blob;
-    saved->doodad_off_count = SC_DOODAD_OFF + 1;
-    CHECK(!G_LoadExtra(blob, size));
-    saved->doodad_off_count = 1; saved->doodad_off[0] = 0;
-    CHECK(!G_LoadExtra(blob, size));
-    saved->doodad_off[0] = trap->id;
-    CHECK(G_LoadExtra(blob, size));
+    CHECK(sc_doodad_disabled(trap) && sc_disabled(trap));
+    uint32_t hash = G_Consistency(), trap_id = trap->id;
+    CHECK(G_SavedObjectValid(trap));
+    trap->sc.doodad_disabled = 2;
+    CHECK(!G_SavedObjectValid(trap));
+    trap->sc.doodad_disabled = 1;
+    app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+    void *blob = NULL; size_t size = 0;
+    CHECK(G_SaveGameBlob(&blob, &size, "doodad", &app, &ai, &hud));
+    trap->sc.doodad_disabled = 0;
+    CHECK(!sc_doodad_disabled(trap) && !sc_disabled(trap) && G_Consistency() != hash);
+    CHECK(G_LoadGameBlob(blob, size, &app, &ai, &hud));
     free(blob);
+    trap = P_MobjById(trap_id);
+    CHECK(trap && sc_doodad_disabled(trap) && sc_disabled(trap) && G_Consistency() == hash);
     unload();
     return 0;
 }
@@ -728,10 +723,26 @@ static int doodads_terran04(void) {
         if (r[26] == 42 && (read_u16_le(r + 24) == 203 || read_u16_le(r + 24) == 209)) { record = r; break; }
     }
     CHECK(record && record[27] == 0);
+    /* Terran04 places two missile and eight gun traps. Record every
+     * actor rather than assuming a toggle targets the last of its type. */
+    uint32_t ids[10];
+    bool initial[10];
+    int count = 0, missiles_off = 0, guns_off = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *trap = (mobj_t *)th;
+        if (trap->type_id != TRAP_FLOOR_MISSILE && trap->type_id != TRAP_FLOOR_GUN) continue;
+        CHECK(count < 10 && sc_doodad_disabled(trap) == sc_disabled(trap));
+        ids[count] = trap->id;
+        initial[count++] = sc_disabled(trap);
+        if (!sc_disabled(trap)) continue;
+        if (trap->type_id == TRAP_FLOOR_MISSILE) ++missiles_off;
+        else ++guns_off;
+    }
+    CHECK(count == 10 && missiles_off == 1 && guns_off == 1);
     uint8_t *t = trigger();
     CHECK(t);
     memcpy(t + 320, record, 32);
-    memcpy(t + 320 + 32, record, 32);
     int human = 0;
     while (human < 8 && m->owners[human] != 6) human++;
     CHECK(human < 8);
@@ -741,17 +752,19 @@ static int doodads_terran04(void) {
     m->trig = t; m->trig_size = 2400; m->trig_count = 1;
     m->rt = calloc(8, sizeof(*m->rt));
     CHECK(m->rt);
-    int before = 0;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
-        if (th->function == P_MobjThinker && sc_doodad_disabled((mobj_t *)th)) before++;
-    CHECK(before == 0);
-    tick(1);
-    /* Two toggles of the same trap: disabled, then enabled again. */
-    CHECK(m->doodad_off_count == 0);
-    t[320 + 32 + 26] = 0;
-    m->rt[human] = (sc_trig_t){0};
-    tick(1);
-    CHECK(m->doodad_off_count == 1);
+    for (int pass = 0; pass < 2; ++pass) {
+        m->rt[human] = (sc_trig_t){0};
+        tick(1);
+        int changed = 0;
+        for (int i = 0; i < count; ++i) {
+            mobj_t *trap = P_MobjById(ids[i]);
+            CHECK(trap && sc_doodad_disabled(trap) == sc_disabled(trap));
+            if (sc_disabled(trap) == initial[i]) continue;
+            CHECK(trap->type_id == read_u16_le(record + 24) + 1);
+            ++changed;
+        }
+        CHECK(changed == (pass == 0 ? 1 : 0));
+    }
     m->trig = NULL; m->trig_size = 0;
     free(t);
     P_FreeLevel(&level);
@@ -923,7 +936,7 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 31);
+    CHECK(G_SaveLayout() == 32);
     unload();
     return 0;
 }

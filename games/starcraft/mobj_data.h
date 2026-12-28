@@ -68,13 +68,13 @@ typedef struct { uint16_t pc, ret, wait; uint8_t anim, active; } sc_script_t;
  * Spider Mines. A Nydus Canal's parent is its other end. */
 /* Preserve a unit's own cloak while one or more Arbiter fields cover it. */
 enum { SC_FIELD_NONE, SC_FIELD_ONLY, SC_FIELD_OVER_CLOAK };
-#define MOBJ_GAME_FIELDS struct { uint8_t flags, attacker, wound, sprite_owner; uint16_t kills; uint8_t field_cloak; int shields, energy; \
+#define MOBJ_GAME_FIELDS struct { uint8_t flags, attacker, wound, sprite_owner; uint16_t kills; uint8_t field_cloak, doodad_disabled; int shields, energy; \
     uint32_t parent; int larva_ms; uint8_t larva_side[SC_LARVA_SIDES]; int timers[SC_TIMERS], matrix, hangar; uint32_t parasite, addon, cargo[SC_CARGO]; uint8_t acid[SC_ACID_SPORES]; \
     sc_order_t order; sc_rally_t rally; sc_glow_t glow; sc_projectile_t projectile; sc_order_queue_t queue; \
     sc_construction_t construction; \
     sc_script_t script; } sc;
 #define MOBJ_GAME_CHECKSUM(HASH, mo) do { \
-    HASH((mo)->sc.flags); HASH((mo)->sc.attacker); HASH((mo)->sc.sprite_owner); \
+    HASH((mo)->sc.flags); HASH((mo)->sc.attacker); HASH((mo)->sc.sprite_owner); HASH((mo)->sc.doodad_disabled); \
     HASH((mo)->sc.wound); HASH((mo)->sc.kills); HASH((mo)->sc.field_cloak); HASH((mo)->sc.shields); HASH((mo)->sc.energy); \
     HASH((mo)->sc.parent); HASH((mo)->sc.larva_ms); \
     for (int sc_i = 0; sc_i < SC_LARVA_SIDES; ++sc_i) HASH((mo)->sc.larva_side[sc_i]); \

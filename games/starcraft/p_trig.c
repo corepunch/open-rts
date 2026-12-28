@@ -179,6 +179,19 @@ static int collect_players(const sc_mission_t *m, unsigned group, int current, i
     return n;
 }
 
+/* Direct comparisons use the unit's owner byte. All Players iterates
+ * active slots, then 8..11 (Command/Bring 0x4af8d0 and the Doodad
+ * matcher 0x4b0ec6). A THG2 door belongs to slot 11. */
+static int unit_players(const sc_mission_t *m, unsigned group, int current, int out[12]) {
+    if (group < 12) {
+        out[0] = (int)group;
+        return 1;
+    }
+    int n = collect_players(m, group, current, out);
+    if (group == 17) for (int p = 8; p < 12; ++p) out[n++] = p;
+    return n;
+}
+
 /* Blizzard's StarEdit FAQ documents inactive slots as resource and score
  * variables. Keep that exception to direct selectors; groups retain their
  * ordinary active-slot rules. */
@@ -466,7 +479,6 @@ static bool condition_ok(sc_mission_t *m, const uint8_t *c, int current) {
     uint8_t type = c[15], op = c[14];
     unsigned group = read_u32_le(c + 4), qty = read_u32_le(c + 8);
     unsigned unit = read_u16_le(c + 12), loc = read_u32_le(c);
-    int players[12], n = collect_players(m, group, current, players);
     if (type == 22) return true;
     /* Mission Briefing (13) is retail's "never" stub 0x4aeaf0, the handler
      * Never (23) also uses: neither is ever satisfied. */
@@ -482,17 +494,11 @@ static bool condition_ok(sc_mission_t *m, const uint8_t *c, int current) {
     }
     if (type == 2 || type == 3) {
         unsigned where = type == 3 ? loc : 0;
-        /* Retail 0x4af8d0 indexes both counter banks by the selected
-         * player. All Players sums the active slots and then 8..11. */
-        if (group < 12) {
-            players[0] = (int)group;
-            n = 1;
-        } else if (group == 17) {
-            for (int p = 8; p < 12; ++p) players[n++] = p;
-        }
+        int players[12], n = unit_players(m, group, current, players);
         return cmp_num(op, count_units(players, n, unit, where, m,
                                        type == 3 ? op != 1 : -1, op != 1, type == 2), qty);
     }
+    int players[8], n = collect_players(m, group, current, players);
     if (type == 4) {
         int resource_players[8], resource_count = collect_variable_players(m, group, current, resource_players);
         uint64_t total = 0;
@@ -1291,30 +1297,19 @@ bool sc_world_frozen(void) {
  * (local 206–209) use Open and Close orders. Report these once and skip
  * them until closing-door overlap and passability are understood. */
 bool sc_doodad_disabled(const mobj_t *mo) {
-    const sc_mission_t *m = mission(&level);
-    if (!m || !mo || mo->type_id < 1) return false;
-    for (int i = 0; i < m->doodad_off_count; i++) if (m->doodad_off[i] == mo->id) return true;
-    return false;
+    return mo && mo->sc.doodad_disabled;
 }
 
 static void set_doodad_state(sc_mission_t *m, const uint8_t *a, int current) {
     unsigned loc = read_u32_le(a), unit = read_u16_le(a + 24), state = a[27];
     if (!loc || state == 1 || state == 2 || state == 3 || state > 6) return;
-    int players[8], n = collect_players(m, read_u32_le(a + 16), current, players);
+    int players[12], n = unit_players(m, read_u32_le(a + 16), current, players);
     mobj_t *target;
     if (!n || gather(m, players, n, unit, loc, 1, &target, 1) < 1) return;
-    if (target->type_id >= 206 && target->type_id <= 209) { sc_doodad_door_note(m); return; }
-    bool off = sc_disabled(target), flagged = sc_doodad_disabled(target);
+    if (sc_door_type(target->type_id - 1)) { sc_doodad_door_note(m); return; }
+    bool off = sc_disabled(target);
     bool disable = state == 5 || (state != 4 && !off);
-    if (disable == off) return;
-    if (disable) {
-        if (m->doodad_off_count < SC_DOODAD_OFF) m->doodad_off[m->doodad_off_count++] = target->id;
-    } else if (flagged) {
-        for (int i = 0; i < m->doodad_off_count; i++) if (m->doodad_off[i] == target->id) {
-            m->doodad_off[i] = m->doodad_off[--m->doodad_off_count];
-            break;
-        }
-    }
+    if (disable != off) target->sc.doodad_disabled = disable;
 }
 
 static void finish_trigger(sc_mission_t *m, sc_trig_t *st) {

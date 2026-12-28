@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 31 saves running AI scripts and their independent random stream. */
-uint32_t G_SaveLayout(void) { return 31; }
+/* Layout 32 stores initial and triggered disable state on each actor. */
+uint32_t G_SaveLayout(void) { return 32; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 
@@ -44,8 +44,6 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
         hash = G_HashValue(hash, m->leaderboard_computers);
         /* Talking Portrait runs only for the local trigger owner. */
         hash = G_HashValue(hash, m->trigger_paused);
-        hash = G_HashValue(hash, m->doodad_off_count);
-        for (int i = 0; i < m->doodad_off_count; ++i) hash = G_HashValue(hash, m->doodad_off[i]);
         /* Rscu rewrites an owner's CHK type at run time, so the types are
          * part of the saved state rather than level data alone. */
         for (int i = 0; i < 12; ++i) hash = G_HashValue(hash, m->owners[i]);

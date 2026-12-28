@@ -18,7 +18,7 @@ static int native_map(const char *mission,const char *tileset,int width,int heig
     tileset_t tiles={0}; spritesheet_t fallback={0};
     CHECK(W_LoadAssets(root,&level,"sc-000",&tiles,&fallback));
     CHECK(P_InitSight());
-    int spawned=P_LoadThings(path),expected=0,doodads=0;
+    int spawned=P_LoadThings(path),expected=0,doodads=0,doors=0,disabled_traps=0;
     mobjlist_t objects=P_ListMobjs(); CHECK(objects.count==spawned);
     unsigned distinct=0; uint8_t seen[65536]={0};
     for(size_t at=0;at<chk.size;) {
@@ -46,18 +46,31 @@ static int native_map(const char *mission,const char *tileset,int width,int heig
         }
         if(!memcmp(tag,"THG2",4)) for(size_t i=0;i<size;i+=10) {
             const uint8_t *d=data+i;
-            if(read_u16_le(d+8)&0x1000) { ++doodads; continue; }
-            if(read_u16_le(d)==214) continue;
+            unsigned type=read_u16_le(d);
+            unsigned flags=read_u16_le(d+8);
+            if(flags&0x1000) { ++doodads; continue; }
+            if(type==214) continue;
             CHECK(expected<spawned);
             const mobj_t *mo=objects.items[expected++];
-            CHECK(mo->type_id==read_u16_le(d)+1&&mo->owner==d[6]);
+            unsigned owner=type>=205&&type<=208?11:d[6];
+            CHECK(mo->type_id==type+1&&mo->owner==owner&&mo->team==owner);
             CHECK(mo->core.position.x==read_u16_le(d+2)*(FIXED_ONE/32));
             CHECK(mo->core.position.y==read_u16_le(d+4)*(FIXED_ONE/32));
+            if(type>=205&&type<=208) {
+                ++doors;
+                CHECK(mo->owner==11&&mo->team==11&&mo->sc.sprite_owner==11);
+            }
+            if(type==203||(type>=209&&type<=213)) {
+                bool disabled=(flags&0x8000)!=0;
+                CHECK(sc_doodad_disabled(mo)==disabled&&sc_disabled(mo)==disabled);
+                disabled_traps+=disabled;
+            }
         }
         at+=8+size;
     }
     CHECK(expected==spawned&&level.decoration_count==doodads);
     if(!strcmp(mission,"terran/terran01")) CHECK(spawned==46&&distinct==1134&&consoleplayer==1&&doodads==20);
+    if(!strcmp(mission,"terran/terran04")) CHECK(doors==14&&disabled_traps==2);
     /* Independently follow every map cell through CV5 and VX4, including
      * reflected minitiles, and compare every decoded pixel with VR4. */
     const char *ext[]={"cv5","vx4","vr4","vf4","wpe"}; blob_t raw[5]={{0}};

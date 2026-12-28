@@ -672,7 +672,11 @@ int sc_spawn_things(void) {
             unsigned type=read_u16_le(d);
             if((read_u16_le(d+8)&0x1000)||type+1==MT_START_LOCATION) continue;
             ivec2_t pixel={read_u16_le(d+2),read_u16_le(d+4)};
-            if(!sc_spawn_actor(type,pixel,d[6])) return count;
+            /* 0x46084c forces the door owner before spawn. The THG2
+             * disable bit at +8 takes effect before the first trigger. */
+            mobj_t *mo=sc_spawn_actor(type,pixel,sc_door_type(type)?11:d[6]);
+            if(!mo) return count;
+            if(sc_trap_type(type) && (read_u16_le(d+8)&0x8000)) mo->sc.doodad_disabled=1;
             ++count;
         }
         at+=8+size;

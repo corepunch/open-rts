@@ -49,6 +49,9 @@ enum {
 static inline const sc_unit_t *sc_unit(const mobj_t *mo) {
     return mo && mo->type_id >= 1 && mo->type_id <= SC_TYPES ? &sc_units[mo->type_id - 1] : NULL;
 }
+/* Native units.dat rows, before the mobj type offset. */
+static inline bool sc_door_type(unsigned row) { return row >= 205 && row <= 208; }
+static inline bool sc_trap_type(unsigned row) { return row == 203 || (row >= 209 && row <= 213); }
 /* weapons.dat (PyMS names). Ranges and radii are pixels, cooldown 24 Hz
  * frames; factor is the hits of one attack. Rows past the DAT have no name. */
 enum { SC_WEAPONS = 130 };
@@ -254,7 +257,7 @@ enum {
 };
 unsigned sc_terrain_flags(fixed2_t position);
 uint32_t sc_random(void);
-enum { SC_DOODAD_OFF = 128, SC_AI_CALL_DEPTH = 8 };
+enum { SC_AI_CALL_DEPTH = 8 };
 typedef struct {
     uint32_t id, pc; /* Zero id is idle. PC is relative to the script. */
     int wait_ms;
@@ -314,9 +317,6 @@ typedef struct {
     uint32_t ai_rng;
     uint32_t ai_fallback[SC_AI_FALLBACK_LOG];
     int ai_fallback_count;
-    /* Set Doodad State: ids of the units a trigger has disabled. */
-    uint32_t doodad_off[SC_DOODAD_OFF];
-    int doodad_off_count;
 } sc_mission_t;
 /* Trigger coverage (p_trigops.c). sc_trigger_note reports an unsupported type
  * once per mission; sc_trigger_reported tells a test whether it did. */
