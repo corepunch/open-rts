@@ -29,12 +29,11 @@ single-command trails such as the grenade's smoke spawn once, while the Glaive
 Wurm's repeated command spawns on successive 24 Hz projectile frames. Duplicate
 weapons sharing a flingy reuse the same visual states.
 
-`games/starcraft/p_combat.c` spawns trail images as ordinary nonblocking
-projectile-type mobjs whose IScript states expire through `S_NULL`. On impact,
-the projectile enters its compiled Death chain and remains until that chain
-ends. Its selected death and trail state IDs, repetition flag and emitted
-flag are in `sc_projectile_t`; the game's mobj save and consistency mechanisms
-include these fields.
+The game spawns trail images as ordinary nonblocking projectile actors
+whose IScript states expire through `S_NULL`. On impact the actor enters
+the [compiled hit image](#impact-timing-from-installed-images) when
+the Death script emits one immediately. The selected death and trail
+state IDs and trail flags are saved and included in consistency checks.
 
 Intermediate Glaive Wurm hits now spawn the compiled Init state for image 512
 (`SporeHit`) when a following bounce target is acquired. This is sourced from
@@ -318,15 +317,50 @@ OpenBW `bullet_state_bounce` calls `find_unit_noexpand(square_at(glaive position
 
 `bounce_target` in `p_combat.c` computes exactly that key from `units.dat` boxes (`sc_unit_t.bounds`) instead of the old rule (first thinker whose centre is within 96 px on both axes), without a spatial finder. Test: `bounce_order` in `test_projectiles` (two candidates in either creation order, the box rather than the centre east and north, the square's edges, a unit west of the square whose right edge is inside it). Not established: units whose entries have the same x come out of OpenBW in the reverse of the order they entered the finder (`lower_bound` inserts before equal values), a history this engine does not keep; they stay in thinker order. The engine's own `P_CanTarget` and `P_VisibleTo` filters replace `unit_can_attack_target` (which has no fog test); that difference is unchanged.
 
+## Impact timing from installed images
+
+**Confirmed from the installed IScript on 2026-12-28.** A trace of
+`animation` in `w_assets.c` recorded the following projectile Death
+paths after resolving weapons, flingies, sprites and images. The rows
+identify the first weapon for each distinct compiled flingy. The
+rightmost column gives the resulting image after resolving sprite 365.
+
+| Weapon rows | IScript | Hit image |
+|---|---|---|
+| 4 | 242 | 440 |
+| 8, 15 | 240, 239 | 530 |
+| 16, 19 | 243 | 447 |
+| 46 | 260 | 510 |
+| 48, 52 | 264, 266 | 512 |
+| 66, 80 | 234, 235 | 427 |
+| 74 | 232 | 442 |
+
+All eleven issue the image or sprite command before their first wait.
+None draws a new projectile pose in Death. Row 79, script 233, plays
+sound 9 and deals damage without a hit image. For row 46, image 509,
+the opcode sequence at 3962 decimal was `domissiledmg`, `playsnd 72`,
+`imgol 510`, `wait 1`, `end`. Row 19 belongs to the laser program.
+
+The original compiled chain retained the missile alone for that wait.
+The effect now starts on the impact tick using the same actor. The
+Death cursor continues to handle sound separately. Compilation carries
+fractional ticks between fixed effect waits, so twelve one-frame poses
+at 24 Hz span fifteen engine ticks at 30 Hz. The
+[projectile regression](../tests/starcraft/test_projectiles.c) checks
+each starting image, the Guardian's damage tick, the twelve poses,
+a save at pose 3 and removal at the end. The grenade also displays
+image 440 on impact.
+
 ## Limits
 
-The visual compiler (`animation` in `w_assets.c`) is unchanged: it still follows
-the first path of a script, so branches and random waits do not affect
-picture timing. Only the cursor runtime above executes them, and only for
-sounds. Trail emission is advanced at projectile frame cadence. Bounce visuals
-are connected for the confirmed Glaive Wurm `SporeHit`; other bounce weapons
-are unverified. The evidence is Stargus/OpenBW source and native asset data,
-not a retail executable trace.
+The visual compiler follows the first path of a script. The runtime
+cursor follows branches and random waits for sound. Installation doors
+also use it for live frame selection. Projectile hit images reuse the
+missile actor, so any concurrent drawing of the underlying missile
+during the last wait still needs a retail capture. Trail emission uses
+projectile frame cadence. The Glaive Wurm has a checked intermediate
+hit image. Other bounce visuals and full retail playback remain open.
+
 
 ## Verification
 
