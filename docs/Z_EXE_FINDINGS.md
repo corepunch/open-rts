@@ -7133,3 +7133,37 @@ Reproduce with `r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 7 @
 0x7c506' -c 'pd 17 @ 0x7cdaf' -c 'pd 33 @ 0x58040' -c 'pd 79 @ 0x1eb04'
 -c 'pd 14 @ 0x1ef4a' -c q data/Z/ZED.EXE` and
 `SDL_VIDEODRIVER=dummy build/bin/tests/z/test_apc_scan`.
+
+#### Pyro phase boundary comparison in ESIL
+
+ZED.EXE SHA-256 `3635cb6960637eecd2298a84e8d6bdc4fe571ce88c716d3235151b7964184676`.
+With APC driver type 15, radare2 6.2.4 executed the seven instructions
+from each crew increment through the conditional jump. The crew phase
+is incremented before comparison. The following values are decimal.
+
+| Entry | Input phases | Stored phases | Next instruction |
+| --- | --- | --- | --- |
+| Scanner `0x1eaac` | 8, 9, 15, 0 | 9, 10, 0, 1 | fire, skip, fire, fire |
+| Ground `0x1eb94` | 2, 3, 15, 0 | 3, 4, 0, 1 | fire, skip, fire, fire |
+
+The scanner continued at `0x1eacd` or skipped to `0x1eaef`. Ground fire
+continued at `0x1ebb5` or skipped to `0x1ebf8`. The separate reload block
+at `0x1ec07` wrote 24 for a body fire byte of 76. These blocks access
+register-relative fields and immediate constants. The loader's warnings
+about unsupported LE type 48 relocations do not affect those operands.
+
+```sh
+for entry in 0x1eaac 0x1eb94; do
+  for phase in 0 2 3 8 9 15; do
+    r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+      -c "aei; aeim 0x7000000 0x10000; aer esp=0x700f000; aer ebp=0x7001000; aer eax=0x7002000; wv1 15 @ 0x700108b; wv1 $phase @ 0x70020b0; aer eip=$entry; aes 7; aer eip; p8 1 @ 0x70020b0; wv4 0x7003000 @ 0x7001008; wv1 76 @ 0x7003020; aer eip=0x1ec07; aes 4; p8 1 @ 0x7001078" \
+      -c q data/Z/ZED.EXE
+  done
+done
+```
+
+The port's `test_point` also splits the map with an impassable column
+ten tiles beyond the BUILD aim. The squad retires the order out of
+range with both grenades intact and no damage. This checks local path
+failure. The ESIL fixture isolates the firing gates and reload, leaving
+retail navigation and whole-session outcomes unverified.
