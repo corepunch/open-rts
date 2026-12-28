@@ -3205,6 +3205,9 @@ void P_AiPlanAdd(AiPlan *plan, int product, int count);
 /* Default AiGameInterface.player_level: every non-human owner is a NORMAL
  * computer player. */
 int  P_AiLevelNonHuman(const level_t *map, int owner);
+/* The shared local skirmish uses the Dark Colony Plus income rule. */
+enum { AI_PLUS_INCOME = 2 * 256 };
+int  P_AiSkirmishLevel(const level_t *map, int owner);
 
 void P_AiInit(AiContext *ctx);
 /* NULL restores the generic interface and its feature mask. */
@@ -3655,6 +3658,9 @@ enum {
     NETTEXT_SESSIONS, NETTEXT_READY, NETTEXT_UNREADY, NETTEXT_YOU, NETTEXT_OPEN, NETTEXT_COUNT
 };
 void M_NetOpen(app_t *app, const netui_t *ui);
+void M_OpenSkirmish(menu_t *parent, const netui_t *maps);
+void M_CommitSkirmish(const char *path, int human_race, int ai_race, int ai_level);
+bool M_TakeSkirmish(const char *path, level_t *map, int races[2]);
 /* Race a seat chose in the lobby that just launched, or -1. */
 int M_NetPlayerRace(int player);
 /* Menu routine for a plain Multiplayer button of a fallback front end. */

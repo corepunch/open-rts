@@ -4,7 +4,7 @@
 #include <string.h>
 
 /* The CD's two-player maps supplement the stock multiplayer setup. */
-enum { PANEL, TITLE, START, FACTION, PREVIOUS, NEXT, MISSION, LAN, MLTI, PREV_CLIP, PLAY_CLIP, NEXT_CLIP, QUIT };
+enum { PANEL, TITLE, START, FACTION, PREVIOUS, NEXT, MISSION, LAN, MLTI, PREV_CLIP, PLAY_CLIP, NEXT_CLIP, SKIRMISH, QUIT };
 enum { MISSIONS = 15, MULTI_MAPS = 10 };
 static char data_dir[1024], missions[2][MISSIONS][40], multiplayer[MULTI_MAPS][40];
 static int mission_count[2], map_count, side, mission, clip_count;
@@ -15,7 +15,7 @@ static void action(menu_t *menu, menuitem_t *item, menuaction_t a);
      .fill = 0xff18242du, .color = 0xffdce6dcu, .text = title_, .hotkey = key_, .align = MALIGN_CENTER, .routine = action}
 
 static menuitem_t items[] = {
-    {.kind = MI_STATIC, .visible = true, .rect = {190,98,260,284}, .fill = 0xff0c1216u},
+    {.kind = MI_STATIC, .visible = true, .rect = {190,98,260,324}, .fill = 0xff0c1216u},
     {.kind = MI_STATIC, .visible = true, .rect = {200,102,240,30}, .text = "KKND", .align = MALIGN_CENTER},
     BUTTON(START, 210, 216, 220, "START GAME", SDLK_s),
     BUTTON(FACTION, 210, 136, 220, "SURVIVORS", SDLK_c),
@@ -27,7 +27,8 @@ static menuitem_t items[] = {
     BUTTON(PREV_CLIP, 210, 296, 44, "PREV", SDLK_LEFTBRACKET),
     BUTTON(PLAY_CLIP, 262, 296, 116, "INTRO", SDLK_i),
     BUTTON(NEXT_CLIP, 386, 296, 44, "NEXT", SDLK_RIGHTBRACKET),
-    BUTTON(QUIT, 210, 336, 220, "QUIT GAME", SDLK_q),
+    BUTTON(SKIRMISH, 210, 336, 220, "SKIRMISH", SDLK_k),
+    BUTTON(QUIT, 210, 376, 220, "QUIT GAME", SDLK_q),
 };
 #undef BUTTON
 static menu_t gamemenu = {.items = items, .numitems = sizeof(items) / sizeof(*items)};
@@ -104,11 +105,13 @@ static void action(menu_t *menu, menuitem_t *item, menuaction_t a) {
     case LAN:
         M_MenuMultiplayer(menu, item, a);
         break;
+    case SKIRMISH:
     case MLTI: {
         if (!map_count) break;
         netui_t ui = {.back = back, .map_count = maps, .map_path = map_path, .map_title = map_title,
                       .max_players = 2, .race_count = 2, .race_name = faction};
-        M_NetOpen(menu->app, &ui);
+        if (item->id == SKIRMISH) M_OpenSkirmish(menu, &ui);
+        else M_NetOpen(menu->app, &ui);
         break;
     }
 #ifdef RTS_VBC
@@ -156,7 +159,7 @@ menu_t *G_ControlPanel(app_t *app, bool inlevel) {
     items[FACTION].enabled = mission_count[!side] > 0;
     items[LAN].visible = !inlevel;
     items[LAN].rect.w = map_count ? 112 : 220;
-    items[MLTI].visible = !inlevel && map_count > 0;
+    items[SKIRMISH].visible = items[MLTI].visible = !inlevel && map_count > 0;
     items[PLAY_CLIP].visible = !inlevel && clip_count > 0;
     items[PLAY_CLIP].rect = clip_count > 1 ? (irect_t){262,296,116,30} : (irect_t){210,296,220,30};
     items[PREV_CLIP].visible = items[NEXT_CLIP].visible = !inlevel && clip_count > 1;

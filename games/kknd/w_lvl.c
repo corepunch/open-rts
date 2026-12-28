@@ -130,11 +130,11 @@ static int load_kknd_cplc(const char *path, KkndMapUnit *out, int max_units, lev
     }
 
     int count = 0;
-    /* Keep LAN candidates out of the unit buffer so they cannot displace
+    /* Keep two-player starts out of the unit buffer so they cannot displace
      * authored units from another edition or from a custom map. */
     KkndMapUnit starts[7];
     int num_starts = 0;
-    bool lan = out && netgame && !strncmp(M_FileName(path), "MLTI_", 5);
+    bool multiplayer = out && !strncmp(M_FileName(path), "MLTI_", 5);
     for (int list = 0; list < 4; ++list) {
         uint32_t node = read_u32_le(segment + cplc + 4 + (size_t)list * 4);
         while (node != 0) {
@@ -165,7 +165,7 @@ static int load_kknd_cplc(const char *path, KkndMapUnit *out, int max_units, lev
                     if (strcmp((const char *)segment + name_offset, "UNIT_DUMMY")) {
                         if (count < max_units) unit = &out[count];
                         ++count;
-                    } else if (lan && read_u32_le(record + 32) == 20 && !read_u32_le(record + 40)) {
+                    } else if (multiplayer && read_u32_le(record + 32) == 20 && !read_u32_le(record + 40)) {
                         if (num_starts < 7) unit = &starts[num_starts];
                         ++num_starts;
                     }
@@ -186,7 +186,7 @@ static int load_kknd_cplc(const char *path, KkndMapUnit *out, int max_units, lev
     }
 
     free(visited);
-    if (lan && count == 12 && (num_starts == 6 || num_starts == 7) && count + num_starts <= max_units) {
+    if (multiplayer && count == 12 && (num_starts == 6 || num_starts == 7) && count + num_starts <= max_units) {
         for (int i = 0; i < count; ++i)
             if (out[i].native_team || strcmp(out[i].name, "UNIT_SURV_BARBEDWIRE")) return count;
         memcpy(out + count, starts, (size_t)num_starts * sizeof(*starts));

@@ -461,7 +461,7 @@ int G_ModelRadarLevel(int owner) {
 static const AiGameInterface kk_ai_interface = {
     .name = "kknd",
     .features = AI_FEATURE_ALL,
-    .player_level = P_AiLevelNonHuman,
+    .player_level = P_AiSkirmishLevel,
     .script = route_derricks,
     .owned = kk_ai_owned,
     .can_purchase = kk_ai_can_purchase,

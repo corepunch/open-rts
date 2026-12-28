@@ -2040,7 +2040,10 @@ uses the same OpenKKND revision. Its [CPLC layout](https://github.com/wdigger/Op
 [preplaced rigs](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L4819-L4827),
 [mobile derricks](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L4472-L4539) and
 [tanker loading](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L32341-L32392) supply the reference logic.
-The DOS CPLC observations come from the installed levels.
+The DOS CPLC observations come from the installed levels. The
+[DOS tanker listing](docs/KKND_EXE_FINDINGS.md#dos-tanker-loading-issue-36)
+records the installed executable hashes, loader, stock and scheduler
+addresses, and the timing conversion used by the engine.
 
 For mobile bases, compare the [deploy cursor](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/Cursor.cpp#L1567-L1578),
 [footprint check](https://github.com/wdigger/OpenKKND/blob/3702e29992d0abf5e3b0648a57858fd578afc991/src/kknd.cpp#L214-L224) and

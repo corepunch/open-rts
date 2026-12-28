@@ -50,6 +50,15 @@ int P_AiLevelNonHuman(const level_t *map, int owner) {
         AI_LEVEL_NORMAL : AI_LEVEL_NONE;
 }
 
+/* The persisted multiplier is the rule that distinguishes the two
+ * skirmish tiers. Games with independent difficulty scales keep their
+ * own callback, and a human takeover always disables the controller. */
+int P_AiSkirmishLevel(const level_t *map, int owner) {
+    int level = P_AiLevelNonHuman(map, owner);
+    if (level && map && map->income_scale[owner] == AI_PLUS_INCOME) return AI_LEVEL_PLUS;
+    return level;
+}
+
 void P_AiSetFeatures(AiContext *ctx, uint32_t features) {
     if (ctx) ctx->features = features;
 }

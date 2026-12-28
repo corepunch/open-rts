@@ -186,7 +186,7 @@ static const AiGameInterface sl_ai_interface = {
     .name = "7legion",
     .features = AI_FEATURE_ECONOMY | AI_FEATURE_PRODUCTION |
                 AI_FEATURE_DEFENSE | AI_FEATURE_ATTACK | AI_FEATURE_DOCTRINE,
-    .player_level = P_AiLevelNonHuman,
+    .player_level = P_AiSkirmishLevel,
     .is_anchor = sl_ai_anchor,
 };
 
