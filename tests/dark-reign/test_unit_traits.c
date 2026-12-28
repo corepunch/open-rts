@@ -159,12 +159,20 @@ static int support(void) {
     vehicle->traits |= MF_FLY;
     CHECK(!P_Attack(mechanic));
     vehicle->traits &= ~MF_FLY;
-    /* Ordinary thinkers perform support automatically, including Karoch. */
-    mobj_t *karoch = spawn(MT_CIV_KAROCH, FIXED2_LIT(20, 20));
-    CHECK(karoch);
     human->owner = human->team = 0; human->allegiance = ALLEGIANCE_PLAYER;
     for (int i = 0; i < 35; ++i) P_RunThinkers();
-    CHECK(human->hp == human->max_hp && vehicle->hp > 505);
+    CHECK(human->hp == 70 && vehicle->hp == 510);
+    P_RemoveMobj(medic);
+    P_RemoveMobj(mechanic);
+    human->hp = 50;
+    vehicle->hp = 505;
+    /* Karoch has no AddWeapon in UNITS.TXT. */
+    mobj_t *karoch = spawn(MT_CIV_KAROCH, FIXED2_LIT(20, 20));
+    CHECK(karoch && !(karoch->traits & (MF_HEAL | MF_ATTACK)) && !P_Attack(karoch));
+    CHECK(!(mobjinfo[MT_CIV_KAROCH].flags & (MF_HEAL | MF_ATTACK)) &&
+          mobjinfo[MT_CIV_KAROCH].damage == 0 && mobjinfo[MT_CIV_KAROCH].missilestate == S_NULL);
+    for (int i = 0; i < 35; ++i) P_RunThinkers();
+    CHECK(human->hp == 50 && vehicle->hp == 505);
     CHECK(!(type_for_native(11)->traits & MF_ATTACK));
     CHECK(!(type_for_native(1005)->traits & MF_ATTACK));
     mobj_t *sniper = spawn(MT_FG_SNIPER, FIXED2_LIT(20, 20));
@@ -174,7 +182,7 @@ static int support(void) {
     sniper->attack.target = human;
     CHECK(P_Attack(sniper));
     rts_game_model_destroy(model);
-    puts("PASS: native support amounts, target classes, cooldown, cap and thinker dispatch");
+    puts("PASS: native support amounts, target classes, cooldown, cap, Karoch exclusion and thinker dispatch");
     return 0;
 }
 

@@ -405,8 +405,8 @@ static const dr_entry_t entries[] = {
 
     MOBILE_ASSET("CIV_KAROCH", "UOCSPST0_CK", "uocspst0.spr",
            "ACTOR_CIV_KAROCH",
-           250, 5, -20, "|MF_HEAL|MF_HUMAN",
-           /* same animation as civ spy, MedicHeal support */
+           250, 5, 0, "|MF_HUMAN",
+           /* Native SetAttack(0), no AddWeapon; keep the run animation. */
            ANIM(8,  0,4,40,  -1,0,0,  0,  -1,0)),
 
     MOBILE_ASSET("CIV_COLONEL", "UOCVMST0_CCM", "uocvmst0.spr",

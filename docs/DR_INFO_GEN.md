@@ -62,9 +62,9 @@ generation as proof that all frames, parts or special abilities are native.
 Runtime balance/traits in [g_game.c](../games/dark-reign/g_game.c) remain
 authoritative for ordinary spawning. `P_ApplyActorTypeDefaults()` can override
 generated type defaults. The audit therefore checks flight, human, harvesting
-and NoAutoTarget in both representations. Medic/Mechanic/Karoch support flags
-also cause appropriate generated state-entry actions; rigs have no invented
-attack actions. The full capability gap is listed in
+and NoAutoTarget in both representations. Medic and Mechanic support flags
+generate state-entry actions. Karoch and rigs have no attack actions.
+The full capability gap is listed in
 [DR_UNIT_BEHAVIORS.md](DR_UNIT_BEHAVIORS.md).
 
 ## Native definition inspection
