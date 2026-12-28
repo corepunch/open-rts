@@ -275,15 +275,19 @@ $(1)_SHARED_TEST_SOURCES := $(if $(4),$(4),$(SHARED_MODEL_TEST_SOURCES))
 $(1)_TEST_OBJS := $$(patsubst %.c,$(BUILD_DIR)/model-test-$(1)/%.o,$$($(1)_TEST_SOURCES))
 $(1)_TEST_OBJS += $$(patsubst %.c,$(BUILD_DIR)/model-test-$(1)/%.o,$$($(1)_SHARED_TEST_SOURCES))
 $(1)_TEST_ENGINE_OBJS := $$(patsubst %.c,$(BUILD_DIR)/model-test-$(1)/%.o,$(MODEL_ENGINE_SOURCES) $(2))
-$(1)_TEST_BINS := $$(patsubst tests/$(1)/%.c,$(BIN_DIR)/tests/$(1)/%,$$($(1)_TEST_SOURCES))
-$(1)_TEST_BINS += $$(patsubst tests/shared/%.c,$(BIN_DIR)/tests/$(1)/%,$$($(1)_SHARED_TEST_SOURCES))
+$(1)_LOCAL_TEST_BINS := $$(patsubst tests/$(1)/%.c,$(BIN_DIR)/tests/$(1)/%,$$($(1)_TEST_SOURCES))
+$(1)_SHARED_TEST_BINS := $$(patsubst tests/shared/%.c,$(BIN_DIR)/tests/$(1)/%,$$($(1)_SHARED_TEST_SOURCES))
+$(1)_TEST_BINS := $$($(1)_LOCAL_TEST_BINS) $$($(1)_SHARED_TEST_BINS)
+ifneq ($$(filter $$($(1)_LOCAL_TEST_BINS),$$($(1)_SHARED_TEST_BINS)),)
+$$(error $(1) test name conflicts with a shared test)
+endif
 $(BUILD_DIR)/model-test-$(1)/%.o: %.c Makefile
 	@mkdir -p $$(dir $$@)
 	$(CC) $(CPPFLAGS) $(3) -I./games/$(1) $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $$< -o $$@
-$(BIN_DIR)/tests/$(1)/%: $(BUILD_DIR)/model-test-$(1)/tests/$(1)/%.o $$($(1)_TEST_ENGINE_OBJS) | $(BIN_DIR)
+$$($(1)_LOCAL_TEST_BINS): $(BIN_DIR)/tests/$(1)/%: $(BUILD_DIR)/model-test-$(1)/tests/$(1)/%.o $$($(1)_TEST_ENGINE_OBJS) | $(BIN_DIR)
 	@mkdir -p $$(dir $$@)
 	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
-$(BIN_DIR)/tests/$(1)/%: $(BUILD_DIR)/model-test-$(1)/tests/shared/%.o $$($(1)_TEST_ENGINE_OBJS) | $(BIN_DIR)
+$$($(1)_SHARED_TEST_BINS): $(BIN_DIR)/tests/$(1)/%: $(BUILD_DIR)/model-test-$(1)/tests/shared/%.o $$($(1)_TEST_ENGINE_OBJS) | $(BIN_DIR)
 	@mkdir -p $$(dir $$@)
 	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
 test-$(1): $(TEST_RUNNER) $$(filter-out %/test_ai_skirmish %/test_ai $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu)
@@ -323,6 +327,7 @@ test-dark-colony-campaign: $(TEST_RUNNER) $(BIN_DIR)/tests/dark-colony/test_camp
 # The graphics lifecycle suite links the real SDL interface; model suites do not.
 VIDEO_TEST_SOURCES := $(sort $(shell find tests/video interface -name '*.c'))
 VIDEO_TEST_OBJS := $(patsubst %.c,$(BUILD_DIR)/model-test-dark-colony/%.o,$(VIDEO_TEST_SOURCES))
+-include $(VIDEO_TEST_OBJS:.o=.d)
 $(BIN_DIR)/test_video_lifecycle: $(VIDEO_TEST_OBJS) $(dark-colony_TEST_ENGINE_OBJS) | $(BIN_DIR)
 	$(CC) $^ -o $@ $(SDL_LIBS) -lm
 
@@ -562,19 +567,15 @@ QUICK_NETWORK_TEST_CASES := $(addprefix $(BIN_DIR)/test_network@,--commands --se
 test-network: $(TEST_RUNNER) $(BIN_DIR)/test_network
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(NETWORK_TEST_CASES)
 
-$(BIN_DIR)/test_model_commands_dark-colony: $(BUILD_DIR)/cmd-dc/$(MODEL_COMMAND_TEST_SOURCE:.c=.o) $(patsubst %.c,$(BUILD_DIR)/cmd-dc/%.o,$(MODEL_ENGINE_SOURCES) $(DC_GAME_SOURCES)) | $(BIN_DIR)
-	$(CC) $^ -o $@ $(SDL_LIBS) -lm
-
-$(BUILD_DIR)/cmd-dc/%.o: %.c Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=1 -DRTS_GAME_DARK_COLONY -I./games/dark-colony $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $< -o $@
-
-$(BIN_DIR)/test_model_commands_dark-reign: $(BUILD_DIR)/cmd-dr/$(MODEL_COMMAND_TEST_SOURCE:.c=.o) $(patsubst %.c,$(BUILD_DIR)/cmd-dr/%.o,$(MODEL_ENGINE_SOURCES) $(DR_GAME_SOURCES)) | $(BIN_DIR)
-	$(CC) $^ -o $@ $(SDL_LIBS) -lm
-
-$(BUILD_DIR)/cmd-dr/%.o: %.c Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) -DRTS_WORLD_Y_UP=0 -DRTS_GAME_DARK_REIGN -I./games/dark-reign $(CFLAGS) $(DEPFLAGS) $(SDL_CFLAGS) -c $< -o $@
+# Use the same game flags and header dependencies as the model suites.
+define MODEL_COMMAND_TEST
+$(1)_COMMAND_OBJ := $(BUILD_DIR)/model-test-$(1)/$(MODEL_COMMAND_TEST_SOURCE:.c=.o)
+$(BIN_DIR)/test_model_commands_$(1): $$($(1)_COMMAND_OBJ) $$($(1)_TEST_ENGINE_OBJS) | $(BIN_DIR)
+	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
+-include $$($(1)_COMMAND_OBJ:.o=.d)
+endef
+$(eval $(call MODEL_COMMAND_TEST,dark-colony))
+$(eval $(call MODEL_COMMAND_TEST,dark-reign))
 
 test-model-commands: $(TEST_RUNNER) $(BIN_DIR)/test_model_commands_dark-colony $(BIN_DIR)/test_model_commands_dark-reign
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(BIN_DIR)/test_model_commands_dark-colony $(BIN_DIR)/test_model_commands_dark-reign
@@ -732,12 +733,13 @@ QUICK_TEST_BINS := $(filter-out %/test_ai_skirmish %/test_ai_factions %/test_men
     $(filter-out %/test_ai,$(z_TEST_BINS)) $(rustfront_TEST_BINS) $(BIN_DIR)/tests/dark-colony/test_menu \
     $(BIN_DIR)/test_network $(BIN_DIR)/test_model_commands_dark-colony \
     $(BIN_DIR)/test_model_commands_dark-reign $(DC_LAYOUT_TEST_TARGET)
-QUICK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network $(BIN_DIR)/tests/dark-colony/test_menu $(BIN_DIR)/tests/dark-colony/test_campaign,$(QUICK_TEST_BINS)) \
-    $(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick $(QUICK_NETWORK_TEST_CASES)
+QUICK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network $(BIN_DIR)/tests/dark-colony/test_menu $(BIN_DIR)/tests/dark-colony/test_campaign $(BIN_DIR)/tests/rustfront/test_balance,$(QUICK_TEST_BINS)) \
+    $(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick \
+    $(BIN_DIR)/tests/rustfront/test_balance@--quick $(QUICK_NETWORK_TEST_CASES)
 SOAK_TEST_BINS := $(BIN_DIR)/tests/dark-colony/test_ai_skirmish $(BIN_DIR)/tests/dark-colony/test_campaign \
     $(BIN_DIR)/tests/dark-colony/test_ai_factions $(BIN_DIR)/tests/dark-colony/test_menu \
     $(BIN_DIR)/tests/starcraft/test_ai $(BIN_DIR)/tests/warcraft-2/test_ai \
-    $(BIN_DIR)/tests/warcraft-2/test_ai_game $(BIN_DIR)/tests/z/test_ai $(BIN_DIR)/test_network
+    $(BIN_DIR)/tests/warcraft-2/test_ai_game $(BIN_DIR)/tests/z/test_ai $(BIN_DIR)/tests/rustfront/test_balance $(BIN_DIR)/test_network
 SOAK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network,$(SOAK_TEST_BINS)) $(NETWORK_TEST_CASES)
 test: check-ifdefs test-info-gen test-loaders $(TEST_RUNNER) $(QUICK_TEST_BINS) starcraft-maps
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(QUICK_TEST_CASES)

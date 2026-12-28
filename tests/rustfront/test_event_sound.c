@@ -8,7 +8,8 @@
 
 #define CHECK(c) RTS_CHECK(c, "rustfront sound", #c)
 
-/* Rustfront's sounds through the real mixer on SDL's dummy audio device: every registered
+/* Keep a distinct test name so tests/shared/test_sound.c also runs for Rustfront.
+ * Rustfront's sounds through the real mixer on SDL's dummy audio device: every registered
  * sound loads from assets/ and plays, the engine's events map to the right family, the
  * under-attack warning is rate-limited, and the music follows the player's faction. */
 
@@ -68,8 +69,12 @@ static int test_events(void) {
             const mobjtype_t *t = P_ActorType(type);
             if (!t) continue;
             mobj_t a = actor(type, 0);
-            if (t->traits & MF_ATTACK) CHECK(RF_EventSound(&a, SE_ATTACK) >= RF_SND_RIFLE &&
-                                             RF_EventSound(&a, SE_ATTACK) <= RF_SND_BEAM_HEAVY);
+            if (t->traits & MF_ATTACK) {
+                rf_sound_t attack = RF_EventSound(&a, SE_ATTACK);
+                /* The Crusher rams its target and plays the impact directly. */
+                if (type == MT_CL_CRUSHER) CHECK(attack == RF_SND_HIT_SHELL);
+                else CHECK(attack >= RF_SND_RIFLE && attack <= RF_SND_BEAM_HEAVY);
+            }
             CHECK(RF_EventSound(&a, SE_DEATH) != RF_SND_NONE);
             CHECK(RF_EventSound(&a, SE_READY) != RF_SND_NONE);
             if (t->traits & MF_MOBILE) {
