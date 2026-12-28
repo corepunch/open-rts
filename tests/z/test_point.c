@@ -207,6 +207,31 @@ static int test_approach(void) {
     return 0;
 }
 
+static int test_unreachable_point(void) {
+    RtsGameModel *model = load();
+    if (!model) return fail("unreachable point load");
+    mobj_t *building = first_building(-1);
+    if (!building) return fail("unreachable building fixture");
+    ivec2_t aim = aim_of(building);
+    int wall = aim.x / Z_TILE + 10;
+    if (wall >= level.width) return fail("unreachable wall outside the map");
+    for (int y = 0; y < level.height; ++y) level.blocked[L_Index(&level, wall, y)] = 1;
+    P_NavFree(&level);
+    mobj_t *leader = robot(MT_UNIT_GRUNT, 0, (ivec2_t){aim.x + 300, aim.y}, 205, UINT8_MAX, 2);
+    int hp = building->hp, before = count_type(MT_GRENADE);
+    if (!leader || !Z_PointAttackOrder(leader, aim)) return fail("unreachable order setup");
+    for (int t = 0; t < 900 && Z_PointActive(leader); ++t) {
+        if (!tick(model, 1) || count_type(MT_GRENADE) != before)
+            return fail("unreachable target must never receive a grenade");
+    }
+    if (Z_PointActive(leader) || P_HasMoveOrder(leader) || Z_PointInRange(leader, aim) ||
+        leader->z.grenades != 2 || building->hp != hp)
+        return fail("a failed approach retires the order without spending ammunition or dealing damage");
+    puts("PASS: z unreachable coordinate attack retires without throwing");
+    rts_game_model_destroy(model);
+    return 0;
+}
+
 static int test_no_grenade_move(void) {
     RtsGameModel *model = load();
     if (!model) return fail("move load");
@@ -523,7 +548,7 @@ static int test_vehicle_save(void) {
 
 int main(void) {
     return test_range_rule() || test_attackable_point() || test_leader_throw() || test_carrier_choice() ||
-           test_approach() || test_no_grenade_move() || test_tough() || test_save_mid_order() ||
+           test_approach() || test_unreachable_point() || test_no_grenade_move() || test_tough() || test_save_mid_order() ||
            test_vehicle_reach() || test_vehicle_order() || test_vehicle_save() ||
            task_six(false) || task_six(true) || task_six_filters() || task_six_tank();
 }
