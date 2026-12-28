@@ -89,6 +89,8 @@ these sources to cross-check the native file layout. The optional
   record the file hashes, rotation tables, VESA bank capture procedure,
   damage branches and bullet slot order. The optional comparator in
   [test_laser.c](tests/z/test_laser.c) accepts two local indexed dumps.
+  The same build supplied the [Fire Truck reaction trace](docs/Z_EXE_FINDINGS.md#fire-truck-flame-reaction-in-level20)
+  with two controlled starting nozzle values.
 
 ### Z retail task 7 runtime trace (2026-11-11)
 

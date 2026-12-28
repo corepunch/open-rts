@@ -7535,3 +7535,73 @@ callback through 26990C and run to the breakpoint again. The sequence
 was 0111 then 0222. This verifies first-free reuse and callback order.
 The simultaneous impacts and save replay in `tests/z/test_combat.c`
 are engine checks. This probe stopped before collision handling.
+
+## Fire Truck flame reaction in LEVEL20
+
+For #100, use steps 1 and 2 of the [LEVEL20 setup](#level20-debugger-comparison-of-command-5-and-apc-gates)
+with the [same executable](#laser-tracer-comparison-in-level20).
+This experiment supplies a body record and a starting direction.
+The 36 loose `data/Z/LEVELnn/OBJECTnn.DAT` files checked here contain
+5,400 ten-byte records. No record has byte 4 equal to 25 or 26 hex.
+None of the 506 boardable entries has weapon byte 14 decimal. The
+earlier 92-file inventory covered a larger set.
+
+Clear the breakpoints. The following debugger commands configure the
+first unit, provide a body at 376BC8 and enter the common damage call.
+The two facing bytes are both 6. The speed is 5.
+
+```text
+SMV 361AD8 26
+SMV 361AB0 0C8 6B 37 00
+SMV 376BDD 06
+SMV 361AE1 06
+SMV 361B1E 05
+SMV 361B0A 04
+SMV 361B2F 00
+SMV 361B36 00 00
+SMV 361B40 00
+SMV 33C05F 01
+SR EBP 361AA8
+BP 160:295D16
+SR EIP 295CA4
+RUN
+```
+
+At the stop, `MEMDUMPBIN 168:361B0A 33 HIT.BIN` gave 00 at unit
++62, 02 at +87, 0002 at +8E and 07 at +94. The call took the branch
+around health subtraction. Clear breakpoints and the flame global
+with `SMV 33C05F 00`. Set `BP 160:233C9A`. Repeat `SR EIP 233C1D`
+and `RUN` five times. This isolates the reaction immediately after
+the common pass. Do not advance the shell simulation between stops.
+
+The nozzle at 376BDD first read 07. After the fifth pass it was 02,
+the flag had cleared and the low countdown byte was FF. The allocator
+at 2682A8 used 44-byte records at 36C7E0. The first eight records
+in `MEMDUMPBIN 168:36C7E0 18C SHELLS.BIN` formed four identical
+pairs. The ninth started with FFFF. The coordinates below are the
+decimal word pairs at +0 and +22 hex. Unit top left was (304,1616).
+
+| Slots | Nozzle | Launch | Target |
+|---|---|---|---|
+| 1–2 | 7 | (300,1605) | (290,1595) |
+| 3–4 | 0 | (307,1601) | (307,1591) |
+| 5–6 | 1 | (317,1604) | (327,1594) |
+| 7–8 | 2 | (322,1609) | (332,1609) |
+
+For a second run use `SMV 376BDD 0FF`, `SMV 361B2F 02` and
+`SMV 361B36 02 00`. After each pass dump one byte at 376BDD and
+nine bytes at 361B2F. The following values were observed in hex.
+
+| Pass | Nozzle | +87 | +8E |
+|---|---|---|---|
+| 1 | 00 | 02 | 01 |
+| 2 | 01 | 02 | 00 |
+| 3 | 02 | 02 | FF |
+| 4 | 03 | 00 | FF |
+| 5 | 03 | 00 | FF |
+
+This confirms the signed countdown, paired launches and dependence on
+the previous facing. It leaves the boarding path, nozzle initialization
+and intervening turn steps unresolved. The engine's existing flame
+immunity test does not cover this spray. Neither controlled starting
+direction supplies a justified default for the simulation.
