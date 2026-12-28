@@ -56,6 +56,7 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
             hash = G_HashValue(hash, m->ai_script[i].runs);
             hash = G_HashValue(hash, m->ai_on[i]);
         }
+        hash = G_HashValue(hash, m->elapsed_ms);
         hash = G_HashValue(hash, m->ai_phase);
         hash = G_HashValue(hash, m->ai_thread_count);
         for (int i = 0; i < m->ai_thread_count; ++i) {

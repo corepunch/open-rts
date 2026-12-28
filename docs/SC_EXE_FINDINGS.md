@@ -4664,3 +4664,42 @@ r2 -q -c 'pd 6 @ 0x409a5a' -c 'pxw 4 @ 0x40af3c' -c 'pd 20 @ 0x40a4b7' \
    -c 'pd 77 @ 0x418c20' -c q data/STARCRAFT/install/files/starcraft.exe
 SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_iscript
 ```
+
+## AI elapsed-time branches and child scripts
+
+**Confirmed from starcraft.exe.** Opcode `0x31` at `0x48a3ee` reads a
+byte and an absolute word destination. It multiplies the byte by 60
+and jumps when the elapsed seconds at `0x4fe410` reach that value.
+The trigger clock at `0x4b41c9..0x4b421e` skips the increment during
+pause. The engine uses its existing elapsed mission clock, which now
+participates in the consistency hash. The exact relation between that
+clock and retail wall time at each game speed remains unverified.
+
+Opcode `0x48` at `0x48ace2` passes the owner, absolute destination and
+parent rectangle to the ordinary allocator at `0x489f20`. It copies the
+pointer at +0x2c on success. The parent continues in either case. The
+outer pass at `0x48a08e` has already cached its successor, so a newly
+linked child first runs on the next AI frame. The engine copies the
+captured rectangle and owner and starts with an empty wait and stack.
+It can reuse a slot released earlier in the pass. There is no native
+town representation for the +0x2c pointer yet.
+
+**Installed data.** The [bank inventory](../tests/starcraft/test_aiscript_inventory.c)
+found nine child launches in TMCu, seven in ZMCu and ten in PMCu.
+All 26 destinations and the single time branch lie within their own
+script. None of the 35 installed campaign maps directly requests these
+three melee scripts. There is no installed Brood War script bank here.
+
+The [trigger test](../tests/starcraft/test_triggers.c) enters the ZMCu
+branch at file offset `0x3460`. Just before 20 minutes it waits 1,500
+frames with PC `0x3467`. At the threshold the loop takes the jump to
+`0x346a` and reaches the next wait at PC `0x347f`. TMCu at `0x079e`
+starts a child at `0x09b8`. A separate synthetic bank checks independent
+return stacks and waits, moved locations, a full pool, invalid child
+addresses and save replay. Both real scripts still report other
+unsupported commands.
+
+```sh
+r2 -q -c 'pd 20 @ 0x48a3ee' -c 'pd 14 @ 0x48ace2' -c 'pd 16 @ 0x48a080' \
+   -c 'pd 24 @ 0x4b41c9' -c q data/STARCRAFT/install/files/starcraft.exe
+```

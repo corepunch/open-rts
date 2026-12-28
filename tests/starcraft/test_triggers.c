@@ -408,7 +408,7 @@ static int ai_scripts(void) {
     return 0;
 }
 
-enum { AIS_TEST_ID = 0x54534554, AIS_TABLE = 23 };
+enum { AIS_TEST_ID = 0x54534554, AIS_FORK = 0x4b524f46, AIS_BAD = 0x21444142, AIS_TABLE = 47 };
 
 static int ai_thread_state_case(const char *root) {
     CHECK(load(NULL, NULL, 0));
@@ -492,6 +492,60 @@ static int ai_thread_state_case(const char *root) {
     return 0;
 }
 
+static int ai_children(const char *root) {
+    unload();
+    uint8_t loc[20] = {0};
+    put_u32(loc + 8, 320); put_u32(loc + 12, 160);
+    CHECK(load(NULL, loc, 1));
+    sc_aiscript_root(root);
+    sc_mission_t *m = level.mission;
+    m->elapsed_ms = 59999;
+    sc_ai_script_start(m, 1, AIS_FORK, 1);
+    sc_aiscript_frame(m);
+    CHECK(!m->ai_thread_count && !m->ai_fallback_count);
+    uint32_t hash = G_ConsistencyExtra(0);
+    m->elapsed_ms++;
+    CHECK(G_ConsistencyExtra(0) != hash);
+    sc_ai_script_start(m, 1, AIS_FORK, 1);
+    m->loc_right[0] = 32;
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread_count == 2 && !m->ai_fallback_count);
+    sc_ai_thread_t *parent = m->ai_thread, *child = parent + 1;
+    CHECK(parent->pc == 15 && parent->wait_frames == 2 && parent->depth == 1 && parent->stack[0] == 26);
+    CHECK(child->pc == 16 && !child->wait_frames && !child->depth && !child->stack[0]);
+    CHECK(child->id == AIS_FORK && child->owner == 1 && child->location == 1);
+    CHECK(child->right == 320 && child->bottom == 160 && parent->right == 320);
+    size_t size = G_SaveExtraSize();
+    void *save = malloc(size);
+    CHECK(save);
+    G_SaveExtra(save);
+    hash = G_ConsistencyExtra(0);
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) CHECK(G_LoadExtra(save, size) && G_ConsistencyExtra(0) == hash);
+        sc_aiscript_frame(m);
+        CHECK(parent->wait_frames == 1 && child->wait_frames == 3 && child->pc == 19);
+        sc_aiscript_frame(m);
+        sc_aiscript_frame(m);
+        CHECK(m->ai_thread_count == 1 && m->ai_thread[0].wait_frames == 1);
+        sc_aiscript_frame(m);
+        sc_aiscript_frame(m);
+        CHECK(!m->ai_thread_count && !m->ai_fallback_count);
+    }
+    free(save);
+    sc_ai_script_start(m, 1, AIS_BAD, 0);
+    sc_aiscript_frame(m);
+    CHECK(!m->ai_thread_count && m->ai_fallback_count == 1 && m->ai_fallback[0] == AIS_BAD);
+
+    /* A newer script stops first. Only the next parent can claim its
+     * slot. All other parents keep running even when allocation fails. */
+    for (int i = 0; i < SC_AI_THREADS; ++i) sc_ai_script_start(m, 1, AIS_FORK, 1);
+    m->ai_thread[SC_AI_THREADS - 1].pc = 3; /* stop */
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread_count == SC_AI_THREADS && m->ai_thread[SC_AI_THREADS - 1].pc == 16);
+    for (int i = 0; i < SC_AI_THREADS - 1; ++i) CHECK(m->ai_thread[i].wait_frames == 2);
+    return 0;
+}
+
 static int ai_thread_state(void) {
     char root[] = "/private/tmp/sc-aiscript-XXXXXX";
     CHECK(mkdtemp(root));
@@ -503,16 +557,25 @@ static int ai_thread_state(void) {
     if (mkdir(native, 0700) || mkdir(dir, 0700)) goto cleanup;
     /* Call the random branch. The branch skips a stop. The operands of
      * wait_train and set_attacks are also stops if decoded at bad widths. */
-    uint8_t bytes[AIS_TABLE + 20] = {
+    uint8_t bytes[AIS_TABLE + 3 * 16 + 4] = {
         AIS_TABLE, 0, 0, 0, 0x40, 8, 0, 0x24, 0x30, 90, 13, 0, 0x24,
-        0x4e, 0x24, 0x24, 0x24, 0x4f, 0x24, 0x02, 2, 0, 0x41
+        0x4e, 0x24, 0x24, 0x24, 0x4f, 0x24, 0x02, 2, 0, 0x41,
+        /* FORK at 23. Call a one-minute gate, then fork and wait.
+         * The child at 39 waits independently of the caller. */
+        0x40, 27, 0, 0x24, 0x31, 1, 32, 0, 0x24, 0x48, 39, 0,
+        0x02, 2, 0, 0x41, 0x02, 3, 0, 0x24,
+        0x48, 44, 0, 0x24 /* BAD! at 43 points into its own operand. */
     };
     put_u32(bytes + AIS_TABLE, AIS_TEST_ID);
     put_u32(bytes + AIS_TABLE + 4, 4);
+    put_u32(bytes + AIS_TABLE + 16, AIS_FORK);
+    put_u32(bytes + AIS_TABLE + 20, 23);
+    put_u32(bytes + AIS_TABLE + 32, AIS_BAD);
+    put_u32(bytes + AIS_TABLE + 36, 43);
     FILE *f = fopen(file, "wb");
     if (!f) goto cleanup;
     bool ok = fwrite(bytes, 1, sizeof(bytes), f) == sizeof(bytes);
-    if (fclose(f) == 0 && ok) result = ai_thread_state_case(root);
+    if (fclose(f) == 0 && ok) result = ai_thread_state_case(root) || ai_children(root);
     unload();
 cleanup:
     sc_aiscript_root(NULL);
@@ -1149,6 +1212,36 @@ static int suir_illusion(void) {
 
 /* Two utility scripts share one owner with a long-running campaign
  * script. The newest relation change runs first, the earlier one wins. */
+/* Installed melee scripts use these operations even though the campaign
+ * CHKs do not explicitly request the three custom-game AI entries. */
+static int native_ai_branches(void) {
+    const uint32_t zerg = 0x75434d5a, terran = 0x75434d54;
+    CHECK(load(NULL, NULL, 0));
+    sc_mission_t *m = level.mission;
+    sc_ai_script_start(m, 1, zerg, 0);
+    CHECK(m->ai_thread_count == 1);
+    sc_ai_thread_t *s = m->ai_thread;
+    s->pc = 0x3460 - 0x2b14;
+    CHECK(sc_aiscript_valid(m));
+    m->elapsed_ms = 1199999;
+    sc_aiscript_frame(m);
+    CHECK(s->pc == 0x3467 - 0x2b14 && s->wait_frames == 1500 && !m->ai_fallback_count);
+    /* The goto after the first wait loops back to the same clock check. */
+    s->wait_frames = 0;
+    m->elapsed_ms++;
+    sc_aiscript_frame(m);
+    CHECK(s->pc == 0x347f - 0x2b14 && s->wait_frames == 1500 && sc_aiscript_valid(m));
+    sc_ai_script_start(m, 1, terran, 0);
+    CHECK(m->ai_thread_count == 2);
+    s[1].pc = 0x079e - 0x0534;
+    CHECK(sc_aiscript_valid(m));
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread_count >= 3 && s[2].id == terran && s[2].pc == 0x09b8 - 0x0534);
+    CHECK(!s[2].depth && !s[2].wait_frames && sc_aiscript_valid(m));
+    unload();
+    return 0;
+}
+
 static int concurrent_scripts(void) {
     const uint32_t ally = 0x796c6c41, enemy = 0x796d6e45, terran = 0x33726554;
     uint8_t loc[20] = {0};
@@ -1401,7 +1494,7 @@ int main(void) {
     P_InitThinkers();
     consoleplayer = 0;
     if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_thread_state() ||
-        concurrent_scripts() || ai_effects() ||
+        native_ai_branches() || concurrent_scripts() || ai_effects() ||
         save_state() || pausing() || doodads() || doodads_terran04() ||
         campaign_door("terran/terran04", 26, 206, 3104, 656) ||
         campaign_door("zerg/zerg05", 21, 205, 2208, 560) ||

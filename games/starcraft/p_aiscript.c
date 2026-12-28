@@ -198,6 +198,25 @@ bool sc_aiscript_valid(const sc_mission_t *m) {
     return true;
 }
 
+/* A stopped, newer script has already returned its slot to the native
+ * pool. Reclaim one now only when an in-frame launch needs the space. */
+static void multirun(sc_mission_t *m, const sc_ai_thread_t *parent, uint32_t pc) {
+    if (m->ai_thread_count == SC_AI_THREADS) {
+        int i = SC_AI_THREADS - 1;
+        while (&m->ai_thread[i] != parent && m->ai_thread[i].id) --i;
+        if (&m->ai_thread[i] == parent) return;
+        memmove(&m->ai_thread[i], &m->ai_thread[i + 1], (SC_AI_THREADS - i - 1) * sizeof(*parent));
+        --m->ai_thread_count;
+    }
+    /* 0x48ace2 passes the parent's rectangle. The child's call stack
+     * and wait start empty. The outer pass has cached its next thread. */
+    m->ai_thread[m->ai_thread_count++] = (sc_ai_thread_t){
+        .id = parent->id, .pc = pc, .owner = parent->owner, .location = parent->location,
+        .left = parent->left, .top = parent->top, .right = parent->right, .bottom = parent->bottom
+    };
+    ++m->ai_script[parent->owner].runs;
+}
+
 /* 0x48a08b tests the previous wait. Reaching zero consumes this frame. */
 static void run_thread(sc_mission_t *m, sc_ai_thread_t *s) {
     if (s->wait_frames) {
@@ -232,6 +251,10 @@ static void run_thread(sc_mission_t *m, sc_ai_thread_t *s) {
             if ((sc_random() & 0xff) > arg[0]) continue;
             dest = read_u16_le(arg + 1);
             break;
+        case 0x31: /* time_jump compares elapsed mission seconds with minutes * 60. */
+            if (m->elapsed_ms / 1000 < arg[0] * 60) continue;
+            dest = read_u16_le(arg + 1);
+            break;
         case 0x39: { /* race_jump */
             int race = sc_player_side(s->owner);
             if (race < 0 || race > 2) race = 0;
@@ -248,6 +271,11 @@ static void run_thread(sc_mission_t *m, sc_ai_thread_t *s) {
             dest = s->stack[--s->depth];
             s->stack[s->depth] = 0;
             break;
+        case 0x48: /* multirun */
+            dest = read_u16_le(arg);
+            if (dest < base || !valid_cursor(code, len, dest - base, -1)) goto invalid;
+            multirun(m, s, dest - base);
+            continue;
         default:
             if (!run_one(m, s, op, op == 0x1f ? arg[0] : 0))
                 sc_ai_script_fallback(m, s->id);
