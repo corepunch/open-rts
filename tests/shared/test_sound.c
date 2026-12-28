@@ -130,17 +130,29 @@ static int test_barks(void) {
     return 0;
 }
 
-/* OpenBW ui.h get_sound_channel: free channel, else the first playing sound
- * of the lowest priority below the new one that is not never_preempt. */
+/* STARCRAFT.EXE 0x493f20 fills the last free slot and preempts the first
+ * of the lowest priorities. Logical slots are independent of mixer handles. */
 static int test_pool(void) {
     S_StopAllSounds();
     int a = S_StartLocalSound(POOL_LOW), b = S_StartLocalSound(POOL_LOW);
     CHECK(a && b);
     int c = S_StartLocalSound(POOL_HIGH);
-    CHECK(c && !S_IsPlaying(a) && S_IsPlaying(b) && S_IsPlaying(c));
+    CHECK(c && S_IsPlaying(a) && !S_IsPlaying(b) && S_IsPlaying(c));
     CHECK(!S_StartLocalSound(POOL_LOW)); /* equal priority never replaces */
     int free_tone = S_StartLocalSound(TONE); /* unpooled sounds are not counted */
-    CHECK(free_tone && S_IsPlaying(b) && S_IsPlaying(c));
+    CHECK(free_tone && S_IsPlaying(a) && S_IsPlaying(c));
+    /* Start a in slot 1 and b in slot 0. Stop a, give its mixer channel
+     * to OTHER, then refill slot 1. Slot 0 (b) still loses the tie. */
+    S_StopAllSounds();
+    int filler = S_StartLocalSound(TONE);
+    a = S_StartLocalSound(POOL_LOW);
+    b = S_StartLocalSound(POOL_LOW);
+    CHECK(filler && a && b);
+    S_StopChannel(a);
+    CHECK(S_StartLocalSound(OTHER));
+    a = S_StartLocalSound(POOL_LOW);
+    c = S_StartLocalSound(POOL_HIGH);
+    CHECK(a && c && S_IsPlaying(a) && !S_IsPlaying(b) && S_IsPlaying(filler));
     S_StopAllSounds();
     int guard = S_StartLocalSound(POOL_GUARD), low = S_StartLocalSound(POOL_LOW);
     int high = S_StartLocalSound(POOL_HIGH);

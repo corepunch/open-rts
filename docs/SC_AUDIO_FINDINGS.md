@@ -19,10 +19,10 @@ were removed. SoundPriority now goes to its own field,
 
 Confirmed from PyMS: a sound with a numerically higher SoundPriority replaces
 a lower one. PyMS does not say which of several lower channels is replaced,
-how ties resolve, or what a full set of never-preempt sounds does. OpenBW's
-UI settles all three, and the engine follows it. See "Channel priority and
-never_preempt" below. The engine's 32 mixer channels still exist; StarCraft's
-pooled sounds are limited to 8 of them.
+how ties resolve, or what a full set of never-preempt sounds does. The
+[retail allocator trace](SC_EXE_FINDINGS.md#sound-channel-allocation)
+settles the slot order. Eight logical StarCraft channels share the engine's
+32 mixer channels with unpooled audio.
 
 ## Mute Unit Speech trigger actions
 
@@ -147,7 +147,7 @@ build/bin/tests/starcraft/test_iscript --audio-inventory
 build/bin/tests/starcraft/test_iscript
 ```
 
-## Channel priority and never_preempt (OpenBW policy, implemented)
+## Channel priority and never_preempt
 
 - `sfxdata.dat` has 968 rows here: SoundPriority (the second column) is 0 for
   12 rows, 1 for 825, 2 for 130 and 3 for one; `never_preempt` (flag bit 5,
@@ -178,9 +178,18 @@ build/bin/tests/starcraft/test_iscript
 - Not adopted from OpenBW's UI: its 80 ms wall-clock repeat throttle per row
   and its `min_volume`/screen-distance volume, which this engine's own
   attenuation replaces.
-- Caveat: OpenBW's UI is a reimplementation, not a STARCRAFT.EXE trace.
-  Retail's channel count and tie order are as OpenBW has them unless a trace
-  of the executable's sound-start routine says otherwise.
+- **Retail correction.** The previous mixer picked the first free channel.
+  The executable keeps the **last** free slot as it scans and evicts the
+  first eligible slot at the minimum priority when all eight are occupied.
+  A two-slot test that starts A then B must evict B on a higher-priority
+  arrival. The old code evicted A. Each playing sound now keeps a logical
+  slot independent of its mixer handle. This also handles holes created by
+  stopping a sound and reusing its mixer channel for unpooled audio.
+- On the installed bank `test_sounds` filled all eight with row 2, rejected
+  another row 2, and admitted row 4 in place of the eighth sound. The
+  Terran01 trigger WAV continued to play. Eight copies of protected row
+  24 blocked row 4. The capture mixer holds playback still during these
+  assertions. The ordinary driver still exercises trigger mute and unmute.
 
 ## Installed race music filenames
 
