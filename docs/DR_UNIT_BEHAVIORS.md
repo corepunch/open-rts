@@ -96,16 +96,26 @@ types. It verifies flight, human, harvesting and manual targeting in both the
 authored actor table and generated `mobjinfo[]` flags. Actual aircraft spawning
 is checked too. A passing audit does not certify every special ability.
 
-Six native definitions remain unmapped:
+Six native definitions still lack runtime actors. Their parent products
+are known. The [trait audit](../tests/dark-reign/test_unit_traits.c)
+checks every non-training definition in `deftxt/UNITS.TXT`, then resolves
+the four name and offset triples in each `ActivePart` in `deftxt/BUILD.TXT`.
+It also records `CanAlternate` before reading the owner's `SetType`.
+An unrecognized unmapped definition fails this audit.
 
-| Native ID | Definition | Known role |
-|---|---|---|
-| 4100 | `FGAntiAirSite` | Attached anti-air weapon, `bfaarsp0.spr` |
-| 4101 | `FGGuardTower` | Attached guard weapon, `bfgdtsp0.spr` |
-| 4102 | `FGAdvancedGuardTower` | Attached advanced weapon, `bfagtsp0.spr` |
-| 1026 | `IMPShieldedSPA` | SCARAB alternate, `uiiarac0.spr` |
-| 11103 | `IMPriftCreator` | Charged Rift attachment, `bitrcsp0.spr` |
-| 3006 | `CameraTower` | Common camera attachment, `bccamsp0.spr` |
+| Unit ID | Definition | Parent product and link | Sprite |
+|---|---|---|---|
+| 4100 | `FGAntiAirSite` | Building 10012, one part at (22, 6) | `bfaarsp0.spr` |
+| 4101 | `FGGuardTower` | Building 10013, one part at (25, 13) | `bfgdtsp0.spr` |
+| 4102 | `FGAdvancedGuardTower` | Building 10014, two parts at (23, 21) and (49, 21) | `bfagtsp0.spr` |
+| 1026 | `IMPShieldedSPA` | Unit 1017, `CanAlternate(ImpShieldedSPA 2)` | `uiiarac0.spr` |
+| 11103 | `IMPriftCreator` | Building 11021, one part at (12, 12) | `bitrcsp0.spr` |
+| 3006 | `CameraTower` | Buildings 10010 and 11011, one part each at (14, 11) | `bccamsp0.spr` |
+
+The parent links come from `BUILD.TXT` lines 687, 727, 768, 807, 1767
+and 1960 and `UNITS.TXT` lines 2589–2592. The decoy 1117 and training
+variant 40631 both pass 0 as the second alternate argument. The
+meaning of that argument and the runtime transition need further evidence.
 
 **Disproven:** the earlier claim that all 71 non-T units were represented.
 Similarly named building actors do not replace their internal attachment

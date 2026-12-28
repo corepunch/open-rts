@@ -1,8 +1,48 @@
 #include "t_local.h"
 #include "engine.h"
 #include "info.h"
+#include <string.h>
 
 #define CHECK(c) RTS_CHECK(c, "Dark Reign traits", #c)
+
+typedef struct {
+    int id;
+    const char *name;
+    int owner_class;
+    int owners[2];
+    int owner_count;
+    int links[2];
+} internal_type_t;
+
+static const internal_type_t internal_types[] = {
+    {4100, "FGAntiAirSite", RTS_PRODUCT_BUILDING, {10012}, 1, {1}},
+    {4101, "FGGuardTower", RTS_PRODUCT_BUILDING, {10013}, 1, {1}},
+    {4102, "FGAdvancedGuardTower", RTS_PRODUCT_BUILDING, {10014}, 1, {2}},
+    {1026, "IMPShieldedSPA", RTS_PRODUCT_UNIT, {1017}, 1, {1}},
+    {11103, "IMPriftCreator", RTS_PRODUCT_BUILDING, {11021}, 1, {1}},
+    {3006, "CameraTower", RTS_PRODUCT_BUILDING, {10010, 11011}, 2, {1, 1}},
+};
+
+enum { INTERNAL_COUNT = sizeof(internal_types) / sizeof(*internal_types) };
+
+typedef struct {
+    int definitions, mapped;
+    int seen[INTERNAL_COUNT], links[INTERNAL_COUNT][2];
+} catalog_audit_t;
+
+static int audit_link(catalog_audit_t *audit, int product_class, int owner, const char *name) {
+    if (!G_ModelProductByClassType(NULL, product_class, owner)) return 0;
+    for (int i = 0; i < INTERNAL_COUNT; ++i) {
+        const internal_type_t *entry = &internal_types[i];
+        if (SDL_strcasecmp(name, entry->name)) continue;
+        CHECK(product_class == entry->owner_class);
+        int j = 0;
+        while (j < entry->owner_count && entry->owners[j] != owner) ++j;
+        CHECK(j < entry->owner_count);
+        ++audit->links[i][j];
+    }
+    return 0;
+}
 
 static const mobjtype_t *type_for_native(int id) {
     for (int i = 0; i < num_actor_types; ++i)
@@ -10,9 +50,21 @@ static const mobjtype_t *type_for_native(int id) {
     return NULL;
 }
 
-static int check_definition(int id, unsigned traits, int *count) {
+static int check_definition(catalog_audit_t *audit, int id, const char *name, unsigned traits,
+                            const char *alternate) {
+    if (!*name) return 0;
+    CHECK(id >= 0);
+    if (id >= 40000 && id < 41000) return 0; /* Tutorial variants. */
+    ++audit->definitions;
+    if (*alternate) CHECK(!audit_link(audit, RTS_PRODUCT_UNIT, id, alternate));
     const mobjtype_t *type = type_for_native(id);
-    if (!type) return 0;
+    for (int i = 0; i < INTERNAL_COUNT; ++i) {
+        if (internal_types[i].id != id) continue;
+        CHECK(!strcmp(name, internal_types[i].name));
+        ++audit->seen[i];
+        if (!type) return 0;
+    }
+    CHECK(type);
     unsigned mask = MF_FLY | MF_HUMAN | MF_HARVESTER | MF_NOAUTOTARGET;
     if ((type->traits & mask) != traits ||
         (mobjinfo[type->id].flags & mask) != traits) {
@@ -20,34 +72,63 @@ static int check_definition(int id, unsigned traits, int *count) {
                 id, type->name, type->traits & mask, mobjinfo[type->id].flags & mask, traits);
         return 1;
     }
-    ++*count;
+    ++audit->mapped;
     return 0;
 }
 
 static int audit_traits(void) {
+    catalog_audit_t audit = {0};
     FILE *file = fopen("data/REIGN/dark/deftxt/UNITS.TXT", "r");
     CHECK(file);
-    char line[512];
+    char line[512], name[64] = "", alternate[64] = "";
     unsigned traits = 0;
-    int id = -1, count = 0;
+    int id = -1;
     while (fgets(line, sizeof(line), file)) {
         char *p = line;
         while (*p == ' ' || *p == '\t') ++p;
         if (*p == ';') continue;
         if (!strncmp(p, "DefineUnitType(", 15)) {
-            CHECK(check_definition(id, traits, &count) == 0);
-            id = -1; traits = 0;
+            CHECK(!check_definition(&audit, id, name, traits, alternate));
+            CHECK(sscanf(p, "DefineUnitType(%63[^)])", name) == 1);
+            id = -1; traits = 0; alternate[0] = 0;
         }
+        /* CanAlternate precedes the type field on the SCARAB. */
+        if (sscanf(p, "CanAlternate(%63[^ )]", alternate) == 1) continue;
         if (sscanf(p, "SetType(%d)", &id) == 1) continue;
         if (!strncmp(p, "SetMoveMode(Fly)", 16)) traits |= MF_FLY;
         if (!strncmp(p, "IsHuman()", 9)) traits |= MF_HUMAN;
         if (!strncmp(p, "NoAutoTarget()", 14)) traits |= MF_NOAUTOTARGET;
         if (!strncmp(p, "SetResourceTransport(", 21)) traits |= MF_HARVESTER;
     }
-    CHECK(check_definition(id, traits, &count) == 0);
+    CHECK(!check_definition(&audit, id, name, traits, alternate));
     fclose(file);
-    CHECK(count > 40);
-    printf("PASS: %d native unit definitions match runtime and generated traits\n", count);
+    CHECK(audit.definitions == 71);
+
+    file = fopen("data/REIGN/dark/deftxt/BUILD.TXT", "r");
+    CHECK(file);
+    id = -1;
+    while (fgets(line, sizeof(line), file)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (!strncmp(p, "DefineBuildingType(", 19)) id = -1;
+        if (id < 0 && sscanf(p, "SetType(%d)", &id) == 1) continue;
+        if (strncmp(p, "ActivePart(", 11)) continue;
+        p += 11;
+        for (int slot = 0; slot < 4; ++slot) {
+            int length = 0;
+            CHECK(sscanf(p, " %63s %*d %*d%n", name, &length) == 1 && length > 0);
+            CHECK(!audit_link(&audit, RTS_PRODUCT_BUILDING, id, name));
+            p += length;
+        }
+    }
+    fclose(file);
+    for (int i = 0; i < INTERNAL_COUNT; ++i) {
+        CHECK(audit.seen[i] == 1);
+        for (int j = 0; j < internal_types[i].owner_count; ++j)
+            CHECK(audit.links[i][j] == internal_types[i].links[j]);
+    }
+    printf("PASS: %d of %d non-training definitions mapped, %d internal product links checked\n",
+           audit.mapped, audit.definitions, INTERNAL_COUNT);
     return 0;
 }
 
