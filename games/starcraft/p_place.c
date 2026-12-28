@@ -65,11 +65,13 @@ static bool terrain_fits(const mobj_t *unit, fixed2_t at) {
 /* A unit whose box overlaps the passenger's box centred on (x, y) and shares
  * its layer; a Bunker's footprint blocks its own door even while the
  * Bunker is dying. */
-static const mobj_t *blocker_at(const placement_t *p, int x, int y) {
+static const mobj_t *blocker_at(const placement_t *p, int x, int y, const mobj_t **origin_building) {
     sc_placement_stats.blocker_scans++;
     const mobj_t *unit = p->unit;
     bool flying = (unit->traits & MF_FLY) != 0;
     int from_x = x - p->left, to_x = x + p->right + 1, from_y = y - p->top, to_y = y + p->bottom + 1;
+    const mobj_t *first = NULL;
+    int first_key = INT_MAX;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *other = (const mobj_t *)th;
@@ -78,9 +80,24 @@ static const mobj_t *blocker_at(const placement_t *p, int x, int y) {
             !type || ((other->traits & MF_FLY) != 0) != flying) continue;
         ivec2_t at = pixel(where(other));
         if (from_x < at.x + type->bounds.x + type->bounds.w && to_x > at.x + type->bounds.x &&
-            from_y < at.y + type->bounds.y + type->bounds.h && to_y > at.y + type->bounds.y) return other;
+            from_y < at.y + type->bounds.y + type->bounds.h && to_y > at.y + type->bounds.y) {
+            /* OpenBW starts at lower_bound(query.from.x) in a sorted index
+             * containing both box endpoints. A box starting before the query
+             * is therefore encountered by its right endpoint, not its left. */
+            int left = at.x + type->bounds.x;
+            int right = left + type->bounds.w - 1;
+            int key = left < from_x ? right : left;
+            /* Equal keys keep thinker order locally; the reference index's
+             * tie order depends on its insertion/reinsertion history. */
+            if (key < first_key) { first_key = key; first = other; }
+            /* A smaller unit may win the scan inside a building. The building
+             * still cuts the local navigation grid at the unload origin. */
+            if (origin_building && building(other) &&
+                irect_contains(P_MobjCells(other), (ivec2_t){x / 32, y / 32}))
+                *origin_building = other;
+        }
     }
-    return NULL;
+    return first;
 }
 /* Inclusive box inside the playable map. */
 static bool in_valid_bounds(const placement_t *p, int x, int y) {
@@ -116,7 +133,7 @@ static void find_origin_regions(placement_t *p, ivec2_t origin, const mobj_t *bl
     ivec2_t node = P_NavNodeAt(&level, p->cls, at_pixel(clamped.x, clamped.y));
     uint16_t region = L_Contains(&level, node.x, node.y) ? p->regions[L_Index(&level, node.x, node.y)] : 0;
     if (region) { p->origin_regions[p->origin_count++] = region; return; }
-    if (!blocker || !building(blocker)) return;
+    if (!blocker) return;
     irect_t cells = P_MobjCells(blocker);
     ivec2_t ring[128];
     int count = P_NavRing(&level, p->cls, (ivec2_t){cells.x, cells.y}, (isize2_t){cells.w, cells.h}, ring, 128);
@@ -144,7 +161,7 @@ static bool walk_ring(const placement_t *p, int rx, int ry, int w, int h, ivec2_
      * walking side, then back onto the 8 pixel grid. */
 #define TRY(X, Y, JUMP) { /* Not a do-while: JUMP's continue is the scan's. */ \
         if (in_valid_bounds(p, (X), (Y))) { \
-            const mobj_t *n = blocker_at(p, (X), (Y)); \
+            const mobj_t *n = blocker_at(p, (X), (Y), NULL); \
             if (n) { \
                 const irect_t nb = sc_unit(n)->bounds; ivec2_t np = pixel(where(n)); \
                 JUMP; \
@@ -189,7 +206,8 @@ bool sc_unload_position(mobj_t *unit, const mobj_t *container, fixed2_t at) {
     p.by0 = pos.y - 128 < 0 ? 0 : pos.y - 128;
     p.bx1 = pos.x + 127 >= p.map_w ? p.map_w - 1 : pos.x + 127;
     p.by1 = pos.y + 127 >= p.map_h - 32 ? p.map_h - 32 - 1 : pos.y + 127;
-    const mobj_t *blocker = blocker_at(&p, pos.x, pos.y);
+    const mobj_t *origin_building = NULL;
+    const mobj_t *blocker = blocker_at(&p, pos.x, pos.y, &origin_building);
     bool in_map = pos.x - p.left >= 0 && pos.x + p.right <= p.map_w && pos.y - p.top >= 0 && pos.y + p.bottom <= p.map_h - 32;
     if (!blocker && in_map) {
         /* Terrain at the container's own spot decides: no search from it. */
@@ -197,7 +215,7 @@ bool sc_unload_position(mobj_t *unit, const mobj_t *container, fixed2_t at) {
         unit->core.position = fixed3_with_xy(unit->core.position, at);
         return true;
     }
-    find_origin_regions(&p, pos, blocker);
+    find_origin_regions(&p, pos, origin_building);
     int width = 8, height = 8;
     if (blocker) {
         const irect_t nb = sc_unit(blocker)->bounds;

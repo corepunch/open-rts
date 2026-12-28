@@ -4069,3 +4069,42 @@ Reproduce with `env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_project
 The test compares both `tBangL.grp` image rows with their corresponding
 native PCX2D data. To see the effect on Platform, use the Zero Manifest
 cue sheet at 504.3 seconds as documented in `cinematics/README.md`.
+
+## Transport unload and placement trace (2026-12-28)
+
+**Static comparison.** The supplied PE32 `data/STARCRAFT/install/files/starcraft.exe`
+has image base `0x400000` and SHA-256
+`16cd8f0d1098f8bcd0625d5e13964c2facf2df4874636acb01c2e0bfb062b2f5`.
+
+The dispatcher at `0x434e50` reads order byte `+0x4d`. For order 111
+(Unload), the table at `0x435768` selects case 68. The jump table at
+`0x4355a8` sends it through `0x435387` to `0x432c40`. That routine scans
+eight 16-bit slots beginning at unit `+0xb0`, resolves each slot through
+`0x422f90` and calls `0x432a50` for a passenger.
+
+At `0x432a5c..0x432a6a`, a nonzero byte at `[parent+0x54]` blocks unloading
+unless `[parent+0xdc] & 2` is set. The parent comes from passenger `+0x80`.
+The next checks reject status bit `0x400` and nonzero bytes at `+0x10f` or
+`+0x111`. If placement succeeds, `0x432ae1` writes 15 to `[parent+0x54]`.
+This agrees with the local mobile delay value. The bypass matches the shape
+of OpenBW's grounded-building check. Its unit categories and the number of
+elapsed frames still need a runtime comparison.
+
+Placement at `0x473540` excludes the last 32 pixels of map height, constructs
+the passenger box from `0x68fcc0` and checks the origin. Displaced candidates
+use the 8-pixel grid at `0x473920`. The caller advances rings by 16 pixels.
+Blocker lookup at `0x43eba0` returns the first callback match in a list
+from `0x41cb70`. The retail order for mixed-width blockers remains unknown.
+
+The local Marine/Dragoon fixture exits at `(976,976)` in both spawn orders.
+The local mobile fixtures exercise 30-frame passenger and 15-frame carrier
+delays. Bunker passengers have no such delay. No 30-frame write was seen in
+`0x432a50` or the immediate slot-removal routine `0x432900`. A live retail
+run is still needed to compare the Reaver's first shot and Bunker exits.
+
+```sh
+shasum -a 256 data/STARCRAFT/install/files/starcraft.exe
+r2 -q -c 'pd 24 @ 0x434e50' -c 'pd 60 @ 0x432c40' -c 'pd 90 @ 0x432a50' -c 'pd 80 @ 0x432900' -c 'pd 80 @ 0x473540' -c 'pd 36 @ 0x473920' -c q data/STARCRAFT/install/files/starcraft.exe
+env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_placement
+env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_transport
+```

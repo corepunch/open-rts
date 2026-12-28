@@ -4,10 +4,18 @@
 
 Behavior below is checked against the pinned OpenBW source at commit
 `4b046d5f65302b10cb0a745f0fecd37ec85b20a8`, especially
-[`bwgame.h::unit_unload`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L2957-L2982),
-[`bwgame.h::order_Unload`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L4798-L4817), and
-[`bwgame.h::find_unit_placement`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L15734-L15915).
-OpenBW is behavioral reference evidence, not a new retail executable trace.
+[`bwgame.h::unit_unload`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L3154-L3180),
+[`bwgame.h::order_Unload`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L5071-L5091), and
+[`bwgame.h::find_unit_placement`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L16501-L16690).
+The retail executable trace below distinguishes these reference rules from measured behavior.
+
+## Retail executable comparison status
+
+The [retail trace](SC_EXE_FINDINGS.md#transport-unload-and-placement-trace-2026-12-28)
+confirms that order 111 visits up to eight passenger slots and calls the
+placement routine. No retail runtime session was captured. The mixed blocker
+coordinates, distinct Bunker handling and passenger timers below describe
+the local fixtures. Retail first-match order in `0x41cb70` remains unresolved.
 
 ## Confirmed current behavior and corrections
 
@@ -45,10 +53,20 @@ OpenBW is behavioral reference evidence, not a new retail executable trace.
   `P_NavRegions`, built once per terrain snapshot and read in O(1), never a
   path search. A container cell blocked only by a building (a Bunker) has no
   component, so the components around the building's footprint stand for it,
-  because OpenBW's regions ignore buildings. Differences kept: terrain fit
-  is the engine's 32 pixel cell test, not OpenBW's pixel contours; the
-  first-found blocker that sets the initial ring size and jump distance is
-  the first in thinker order, where OpenBW's is first in its spatial finder;
+  because OpenBW's regions ignore buildings. In the Bunker regression a
+  Marine also occupies the center at `(1008,992)`. Using that Marine to
+  reconstruct the region left the passenger loaded. The port now takes the
+  footprint from the building covering the origin independently of the first
+  collision. Terrain fit still uses 32-pixel cells in place of pixel contours.
+- The [unit finder](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L15517-L15699)
+  indexes both x endpoints. The search starts at `lower_bound(query.from.x)`.
+  Thus a blocker starting left of the query is encountered at its right
+  endpoint. A smaller blocker starting inside the query can appear first.
+  This first collision sets the initial ring size and jump distance.
+  Equal keys retain local thinker order, which can differ from OpenBW's
+  insertion order after movement. In the Marine/Dragoon fixture the Marine's
+  left endpoint precedes the Dragoon's right endpoint. Both spawn orders
+  give the same exit at `(976,976)`.
   OpenBW's no-collide units, power-ups and the Starport/Robotics/Stargate
   exceptions (flyers only) are not modelled.
 - Cost: a search with nowhere to go walks 511 spots for a Marine over a
@@ -145,9 +163,10 @@ two passengers in sequence, and disabled, blocked and destroyed
 transports.
 
 `tests/starcraft/test_placement.c` covers placement: hand-derived ring order
-and blocker jumps, an isolated cell versus a connected one, a Bunker plugging
-a one-cell gap, map edges and corners including the unplayable bottom 32
-rows, and the failure-path candidate count on 128x128 and 256x256.
+and blocker jumps, mixed-size blockers spawned in both orders, an isolated cell
+versus a connected one, a Bunker plugging a one-cell gap, map edges and corners
+including the unplayable bottom 32 rows, and the failure-path candidate count
+on 128x128 and 256x256.
 `test_abilities.c::transport_unload_failures` now expects the -120 row.
 
 ## Verification run

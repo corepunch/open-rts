@@ -81,6 +81,24 @@ static int ring_order(void) {
     CHECK(place(marine, ship, (ivec2_t){1000, 1000}) && px_of(marine).x == 1000 && px_of(marine).y == 1000);
     CHECK(sc_placement_stats.candidates == 0);
     reset();
+    /* The Dragoon's left edge precedes the query. Its right edge follows
+     * the Marine blocker's left edge, so the Marine must win either way. */
+    for (int reverse = 0; reverse < 2; ++reverse) {
+        ship = spawn(MT_DROPSHIP, 1000, 1000, 0);
+        marine = spawn(MT_MARINE, 1000, 1000, 0);
+        mobj_t *small = reverse ? NULL : blocker(1000, 1000);
+        mobj_t *large = spawn(MT_DRAGOON, 1000, 1000, 1);
+        if (reverse) small = blocker(1000, 1000);
+        CHECK(ship && marine && small && large);
+        large->traits &= ~MF_ATTACK;
+        int left = sc_unit(marine)->bounds.x;
+        irect_t dragoon = sc_unit(large)->bounds;
+        CHECK(dragoon.x < left && dragoon.x + dragoon.w - 1 > sc_unit(small)->bounds.x);
+        forget();
+        CHECK(place(marine, ship, (ivec2_t){1000, 1000}));
+        CHECK(px_of(marine).x == 976 && px_of(marine).y == 976);
+        reset();
+    }
     return 0;
 }
 
