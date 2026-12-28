@@ -180,6 +180,49 @@ static int hatch_exit(void) {
     return 0;
 }
 
+/* Cancelling an in-place larva egg refunds its full cost, then kills the egg. */
+static int egg_refund(void) {
+    reset(SEED);
+    mobj_t *h=hatchery();
+    CHECK(h);
+    until(1);
+    mobj_t *egg=nth(h,0);
+    const StaticProductDefinition *drone=G_ModelProductByUIId(NULL,MT_DRONE);
+    CHECK(egg&&drone);
+    int before=level.player_resources[0][0]=100;
+    CHECK(G_QueueProduct(egg,drone));
+    CHECK(level.player_resources[0][0]==before-drone->cost&&egg->production);
+    tick();
+    CHECK(egg->type_id==MT_EGG&&egg->production);
+    ticcmd_t cancel={.order=TC_CANCEL_PRODUCTION,.product=0,.count=1,.units={egg->id}};
+    G_RunTiccmd(0,&cancel);
+    CHECK(egg->hp<=0&&level.player_resources[0][0]==before);
+    return 0;
+}
+
+/* The Hatchery timer restarts after a real Hatchery-to-Lair morph completes. */
+static int morph_timer(void) {
+    reset(SEED);
+    mobj_t *h=hatchery();
+    CHECK(h&&spawn(MT_SPAWNING_POOL,FIXED2_LIT(14,20),0));
+    until(1);
+    CHECK(larvae(h)==1&&(h->sc.larva_ms&63)==37);
+    CHECK(sc_spawn_larva(h)&&sc_spawn_larva(h)&&larvae(h)==3);
+    level.player_resources[0][0]=level.player_resources[0][1]=5000;
+    const StaticProductDefinition *lair=G_ModelProductByUIId(NULL,MT_LAIR);
+    CHECK(lair&&G_ModelProductAvailable(NULL,0,lair));
+    ticcmd_t morph={.order=TC_BUILD,.product=MT_LAIR,.count=1,.units={h->id}};
+    G_RunTiccmd(0,&morph);
+    CHECK(h->production&&h->production->product_type==MT_LAIR);
+    int ticks=(G_ModelProductTrainingTimeMs(lair)+RTS_TICK_MS-1)/RTS_TICK_MS;
+    for(int i=0;i<ticks&&h->type_id==MT_HATCHERY;i++)tick();
+    CHECK(h->type_id==MT_LAIR&&!h->production);
+    tick(); /* process the first completed-morph larva run */
+    CHECK((h->sc.larva_ms&63)==0);
+    CHECK(larvae(h)==3);
+    return 0;
+}
+
 static uint32_t wander(uint32_t seed,int frames,int *moved) {
     reset(seed);
     mobj_t *h=hatchery();
@@ -224,12 +267,14 @@ static int orphan(void) {
     /* On creep with no hatchery it wanders and lives. */
     reset(SEED);
     mobj_t *h=hatchery();
+    sc_creep_initial(h);
     until(1);
     mobj_t *k=nth(h,0);
     CHECK(k&&k->sc.parent==h->id);
     until(100);
     P_DamageMobj(h,NULL,h->hp);
-    uint32_t born=0;(void)born;
+    tick(); /* process the removed provider and start its receding tiles */
+    CHECK(k->hp>0&&sc_creep_receding_count()>0);
     int alive_until=0;
     while(native<30000&&k->hp>0) { tick();alive_until=native; }
     CHECK(k->hp<=0&&alive_until>101);
@@ -288,6 +333,8 @@ int main(void) {
     CHECK(blocked()==0);
     CHECK(position()==0);
     CHECK(hatch_exit()==0);
+    CHECK(egg_refund()==0);
+    CHECK(morph_timer()==0);
     CHECK(wandering()==0);
     CHECK(orphan()==0);
     CHECK(save_load()==0);

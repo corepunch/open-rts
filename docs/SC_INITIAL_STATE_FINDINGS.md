@@ -147,6 +147,15 @@ disabled (lockdown/stasis) unit could still toggle cloak (Burrow already refused
 `tests/starcraft/test_initial_states.c` (unresearched Ghost and Zergling stuck, researched
 toggles, lockdown, energy 24/25, free decloak, hero without research).
 
+The save regression also reselects the exact Ghost and Zergling parsed
+from the CHK by their restored IDs. With research clear, both remain
+hidden after the human player's commands. Enabling research allows
+decloak and unburrow. The Ghost can cloak again immediately. A second
+Burrow during Unburrow leaves the order intact. After the animation
+restores mobility, Burrow completes and cloaks the Zergling. These are
+engine observations checked against the handler gates above. The
+animation sequence still needs a live retail comparison.
+
 **Command card, settled (issue 99).** Read again in starcraft.exe:
 
 - Values. The card builder at 0x497640 calls each record's condition (`call [edi+4]`)

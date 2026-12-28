@@ -289,6 +289,21 @@ the unit in its own list, so exact order after visibility changes is unverified.
 | Cancelled egg | `cancel_building_unit`: egg refunded and killed (cocoon/lurker egg morph back) | same; larva is not returned | done (test_gameplay assertion changed) |
 | Melee start | `create_starting_units`: two `spawn_larva`, third by the first run (frame 1) | three at load (shared lobby test pins 9 units at load); same count a frame later | unchanged on purpose |
 
+### Command and morph regressions
+
+`tests/starcraft/test_larva.c` queues a Drone on a live larva and waits
+for the Egg before issuing Cancel Production. The full mineral debit is
+returned and the Egg dies. The Lair case starts with a Spawning Pool,
+both resources and three larvae. The packed timer reads 37 before the
+build command and zero after the morph completes and the next tick
+runs. All three larvae still belong to the same parent. The test bounds
+the wait by the Lair's data-defined production time.
+
+In the orphan case, the first tick after the Hatchery dies begins creep
+recession while the larva is alive. Death follows on a larva run off
+creep. These results exercise the engine against the OpenBW rules above.
+They do not establish the order of events in a retail playthrough.
+
 ### Ground clearance at hatching
 
 On `(2)road war.scm`, `AI_SPORE=1` showed Drone 57 at pixel (256, 3930),
