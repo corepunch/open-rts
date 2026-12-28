@@ -1,8 +1,8 @@
 #include "z_local.h"
 #include "info.h"
 
-/* 30: robot knockdown states (p_knock.c) renumbered the state table. */
-uint32_t G_SaveLayout(void) { return 30; }
+/* 31: live bullets carry their native slot across saves and resyncs. */
+uint32_t G_SaveLayout(void) { return 31; }
 
 /* 0x63900..0x63917 installs the boarding robot's range on an APC. */
 fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {
@@ -17,6 +17,7 @@ fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {
  * factory's STOP empties its queue. */
 
 void G_ClockEnd(int64_t before, int64_t clock) {
+    Z_RunBullets();
     Z_SquadCooldownTick();
     Z_Ticker();
     if (clock != before && (clock & 3) == 0) P_UpdateSight();

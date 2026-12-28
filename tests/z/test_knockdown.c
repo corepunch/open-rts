@@ -275,7 +275,7 @@ static int test_save(void) {
     mobj_t *back = P_MobjById(id);
     if (!back || !Z_Knocked(back) || back->core.state_id != state || back->core.state_frame != frame || back->hp != 20) return fail("the knockdown is saved");
     if (G_Consistency() != hash) return fail("hash survives the save");
-    if (G_SaveLayout() != 30) return fail("save layout");
+    if (G_SaveLayout() != 31) return fail("save layout");
     rts_game_model_destroy(model);
     puts("PASS: z knockdown survives save and load");
     return 0;

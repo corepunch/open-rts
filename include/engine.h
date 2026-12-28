@@ -1313,6 +1313,8 @@ void G_UnitKilled(mobj_t *victim, mobj_t *killer);
 bool G_DamageSurvives(mobj_t *target, const mobj_t *source);
 /* Asked of every object read from a save; false rejects the save. */
 bool G_SavedObjectValid(const mobj_t *object);
+/* Cross-object checks run before a decoded save replaces the current world. */
+bool G_SavedObjectsValid(mobj_t *const *objects, int count);
 /* Distinguishes save bodies whose layout the game changed. */
 uint32_t G_SaveLayout(void);
 bool G_NetSignature(const char *map_path, uint32_t *signature);
