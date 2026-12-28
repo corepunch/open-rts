@@ -3669,16 +3669,12 @@ existing `sc_disabled` (lockdown, stasis) or the new trigger flag. The flag is
 a list of unit ids in `sc_mission_t.doodad_off` (128 entries, saved, hashed,
 validated, in the layout 22 bump) read by `sc_disabled`, so a disabled Floor
 Gun or Missile Trap (or any non-door unit) stops firing through the engine's
-existing "a disabled unit fires on nobody" rule. Not implemented, because the
-trace did not reach their effect: the four door types 205-208 (their Open and
-Close Door state machine and its readers: status bits 0x2000 and 0x200000,
-`[unit+0x4f]` bit0), the Enable and Disable iscript animations (24 and 27) and
-sprite elevation changes, `0x4177e0(unit, 3)` and the `[unit+0xe4]` write for
-disabled traps, and collision of an open door. Doors therefore stay closed and
-action 42 is classified partial. Correction 2026-11-16: a door target now
-reports once through `sc_doodad_door_note`, so action 42 no longer succeeds
-silently on the Open Door / Close Door path; the door state machine itself is
-still not implemented.
+existing "a disabled unit fires on nobody" rule. State 0 toggles the
+unit just like state 6. The door trace below confirms Open and Close orders,
+signal-driven animations and status changes. The port reports door targets
+through `sc_doodad_door_note` and skips them because the `0x40000` overlap
+response and closed-door footprint are unresolved. Disabled traps also
+lack the native iscript animations and sprite elevation changes.
 Tests: `tests/starcraft/test_triggers.c::doodads` (disabled trap does not
 hurt an adjacent marine and an enabled one does, every state value, no
 location, wrong type, outside the location, doors, first match only,
@@ -3762,14 +3758,12 @@ refresh effect. Per the brief no door is shipped on a guessed frame or
 footprint. Needed: trace 0x4133a0 and the 0x40000 readers in the movement
 code (0x434bf0), and the door box versus path-region data.
 
-Open items and the trace each needs: the door state machine (decode 0x423e90
-and 0x423ef0 readers of status 0x200000 and `[unit+0x4f]`, and the door
-iscript animations); the paused-mode sprite update list at 0x620a54 and the
-input path during a trigger pause; the retail Rescue and AI planner effects
-(0x483e30, 0x4796b0/0x4796f0, the planner state behind send_suicide, move_dt,
-value_area, enter_bunker, clear_combatdata) which also need a rescue
-mechanism and an AI planner the engine does not have; the leaderboard display
-and Goal/Greed outcomes; and the Talking Portrait presentation (0x49e090).
+The door trace above leaves closing-door overlap and pathing unresolved.
+Other open questions at this stage included the paused-mode sprite update
+list at 0x620a54, input during trigger pauses, the Rescue and AI planner
+calls (0x483e30 and 0x4796b0/0x4796f0), leaderboard display, Goal/Greed
+outcomes and Talking Portrait presentation (0x49e090). The later script
+sections describe which planner calls now have implementations.
 
 Superseded 2026-11-16: the gate is applied and the fixture reworked. The
 paragraph below is kept because it explains why the old fixture used a
@@ -4005,8 +3999,8 @@ skipped".
 
 **Unknowns.** SuiR's weapon-range predicate 0x41c390; the AI region and
 attack-wave state behind 0x1f, 0x26, 0x2a and 0x2f; whether retail's silent
-"absent id" should ever be made visible in a shipping build; the retail door
-state machine (unchanged, still reported).
+"absent id" should ever be made visible in a shipping build; integration of
+the traced door orders with passability and closing-door overlap behavior.
 
 **Verification.**
 
@@ -4046,7 +4040,7 @@ first unit of the player's list with `0x422f00`).
 Test: `tests/starcraft/test_triggers.c::ai_effects` (nearest of two enemy
 marines targeted; an allied player's unit is left alone).
 Remaining open in #98: Suic, MvTe, VluA, ClrC (AI regions), the 63 town
-scripts, door state machine, leaderboard/portrait display.
+scripts, door-order and passability integration, leaderboard/portrait display.
 
 ## StarCraft indexed projectile and death effects
 

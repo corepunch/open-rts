@@ -1288,10 +1288,9 @@ bool sc_world_frozen(void) {
  * acts, and only on the first matching unit in it. State 4 enables, 5
  * disables, 0 and 6 toggle; 1-3 and anything above 6 do nothing. "Disabled"
  * is the unit's disabled flag or a lockdown/stasis timer; Enable acts only on
- * a disabled unit, Disable only on an enabled one. The four door types
- * (native 205–208, local 206–209) use Open Door and Close Door orders.
- * Occupied doorways remain unresolved, so leave doors alone and report
- * the unsupported action once through sc_doodad_door_note. */
+ * a disabled unit, Disable only on an enabled one. Native doors 205–208
+ * (local 206–209) use Open and Close orders. Report these once and skip
+ * them until closing-door overlap and passability are understood. */
 bool sc_doodad_disabled(const mobj_t *mo) {
     const sc_mission_t *m = mission(&level);
     if (!m || !mo || mo->type_id < 1) return false;

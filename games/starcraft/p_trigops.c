@@ -79,10 +79,11 @@ bool sc_trigger_reported(const sc_mission_t *m, bool action, unsigned id) {
 }
 
 /* Set Doodad State on a door (types 206-209) leaves the action's own
- * status at PARTIAL, so it needs its own report: 0x4ae7b0 issues Open Door
- * and Close Door instead of the disabled flag, and that path was not traced. */
+ * status at PARTIAL, so it needs its own report. The native Open Door and
+ * Close Door order path is traced; collision/pathing when closing over units
+ * and its footprint integration are not, so the action remains skipped. */
 void sc_doodad_door_note(sc_mission_t *m) {
-    if (m) report_once(m, true, 42, "was skipped on a door: the Open and Close Door path was not traced");
+    if (m) report_once(m, true, 42, "was skipped on a door: closing-door collision and pathing are not implemented");
 }
 
 /* Run AI Script keeps the script and location when the owner gate and the
