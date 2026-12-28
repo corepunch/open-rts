@@ -81,13 +81,23 @@ void P_SyncBuildingBlocking(void) {
     if (!cells) return;
     if (!level.cell_solid) level.cell_solid = calloc(cells, 1);
     if (!level.cell_solid) return;
-    for (size_t i = 0; i < cells; ++i) level.cell_solid[i] &= ~2u;
+    unsigned rebuilt = 2;
+#ifdef RTS_MODULE_STARCRAFT
+    rebuilt |= SC_SOLID_DOOR;
+#endif
+    for (size_t i = 0; i < cells; ++i) level.cell_solid[i] &= ~rebuilt;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         const mobj_t *unit = (const mobj_t *)th;
         if (unit->remove || unit->hp <= 0 || !unit->info ||
             (unit->traits & (MF_MOBILE | MF_FLY | MF_NOBLOCKMAP | MF_MISSILE)) ||
             unit->info->footprint.w <= 0) continue;
+#ifdef RTS_MODULE_STARCRAFT
+        if (sc_door_type(unit->type_id - 1)) {
+            sc_mark_door(unit);
+            continue;
+        }
+#endif
         irect_t rect = P_MobjCells(unit);
         for (int y = 0; y < rect.h; ++y)
             for (int x = 0; x < rect.w; ++x) {

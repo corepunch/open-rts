@@ -775,6 +775,7 @@ static void recharge(mobj_t *battery, int frames) {
 static void sc_mobj_ticker(mobj_t *mo) {
     int frames = tic_frames();
     if (mo->type_id == MT_SC_PROJECTILE && mo->sc.projectile.pending) { pending_tick(mo, frames); return; }
+    if (sc_door_type(mo->type_id - 1)) { sc_door_tick(mo, frames); return; }
     sc_script_tick(mo, frames);
     if(mo->type_id==MT_SC_PROJECTILE) {
         if(mo->sc.projectile.weapon>=0)projectile_tick(mo,frames);

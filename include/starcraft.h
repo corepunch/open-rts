@@ -55,6 +55,11 @@ int sc_energy(const mobj_t *mo);
 int sc_suicide_range(const mobj_t *attacker);
 /* Box-to-box distance in pixels, OpenBW's units_distance. */
 int sc_unit_distance(const mobj_t *a, const mobj_t *b);
+/* Door cells guide the planner. Ground movement tests the actual pixel boxes. */
+enum { SC_SOLID_DOOR = 4 };
+static inline bool sc_door_type(unsigned row) { return row >= 205 && row <= 208; }
+void sc_mark_door(const mobj_t *door);
+bool sc_door_clear(const mobj_t *unit, fixed2_t at, bool moving);
 /* True if the unit is an incomplete building (a foundation being constructed). */
 bool sc_foundation(const mobj_t *unit);
 #endif

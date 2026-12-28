@@ -78,12 +78,8 @@ bool sc_trigger_reported(const sc_mission_t *m, bool action, unsigned id) {
     return id <= 255 && (bits[id >> 3] & (1u << (id & 7)));
 }
 
-/* Set Doodad State on a door (types 206-209) leaves the action's own
- * status at PARTIAL, so it needs its own report. The native Open Door and
- * Close Door order path is traced; collision/pathing when closing over units
- * and its footprint integration are not, so the action remains skipped. */
 void sc_doodad_door_note(sc_mission_t *m) {
-    if (m) report_once(m, true, 42, "was skipped on a door: closing-door collision and pathing are not implemented");
+    if (m) report_once(m, true, 42, "requires a valid door animation in iscript.bin");
 }
 
 /* Run AI Script keeps the script and location when the owner gate and the

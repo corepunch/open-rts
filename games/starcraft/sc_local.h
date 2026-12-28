@@ -50,7 +50,11 @@ static inline const sc_unit_t *sc_unit(const mobj_t *mo) {
     return mo && mo->type_id >= 1 && mo->type_id <= SC_TYPES ? &sc_units[mo->type_id - 1] : NULL;
 }
 /* Native units.dat rows, before the mobj type offset. */
-static inline bool sc_door_type(unsigned row) { return row >= 205 && row <= 208; }
+enum { SC_DOOR_OPEN_FRAME = 9, SC_ANIM_DISABLE = 24, SC_ANIM_ENABLE = 27 };
+void sc_door_init(mobj_t *door, bool open);
+bool sc_door_order(mobj_t *door, bool open);
+void sc_door_tick(mobj_t *door, int frames);
+bool sc_door_valid(const mobj_t *door);
 static inline bool sc_trap_type(unsigned row) { return row == 203 || (row >= 209 && row <= 213); }
 /* weapons.dat (PyMS names). Ranges and radii are pixels, cooldown 24 Hz
  * frames; factor is the hits of one attack. Rows past the DAT have no name. */
@@ -268,6 +272,7 @@ typedef struct {
 typedef struct {
     blob_t file;
     sc_terrain_t *terrain; /* Native minitile heights and megatile cover. */
+    bool has_doors; /* Skip door probes on maps without installation doors. */
     sc_creep_t *creep;     /* Creep tiles and recession (p_creep.c); saved apart from this record. */
     const uint8_t *trig, *str, *uprp;
     size_t trig_size, str_size, uprp_size;
@@ -324,8 +329,7 @@ typedef struct {
 void sc_trigger_note(sc_mission_t *m, bool action, unsigned id);
 bool sc_trigger_reported(const sc_mission_t *m, bool action, unsigned id);
 void sc_ai_script_fallback(sc_mission_t *m, uint32_t id);
-/* Set Doodad State on a door; order mechanics are traced, but closing-door
- * overlap and passability remain unsupported (p_trigops.c). */
+/* Report a missing door script once per mission. */
 void sc_doodad_door_note(sc_mission_t *m);
 /* Run AI Script (p_aiscript.c): the retail owner gate 0x489eb0, the
  * aiscript.bin lookup and the bytecode the engine can carry out.

@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 32 stores initial and triggered disable state on each actor. */
-uint32_t G_SaveLayout(void) { return 32; }
+/* Layout 33 saves door orders, their IScript signal and collision state. */
+uint32_t G_SaveLayout(void) { return 33; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 

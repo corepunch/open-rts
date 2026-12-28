@@ -376,6 +376,10 @@ bool G_LoadGameBlob(const void *data, size_t length, app_t *app, AiContext *ai, 
     P_FreeThinkers();
     for (int i = 0; i < save.objects; ++i) P_AddThinker(&objects[i]->thinker);
     memcpy(level.blocked, file.bytes + sizeof(save), cells);
+#ifdef RTS_MODULE_STARCRAFT
+    /* Rebuild live obstructions before the first post-load movement query. */
+    P_SyncBuildingBlocking();
+#endif
     memcpy(level.sight.cells, file.bytes + sizeof(save) + cells, cells * 4);
 #ifdef RTS_MODULE_WARCRAFT_2
     W2_RefreshExplored();

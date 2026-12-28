@@ -3683,10 +3683,9 @@ validated, in the layout 22 bump) read by `sc_disabled`, so a disabled Floor
 Gun or Missile Trap (or any non-door unit) stops firing through the engine's
 existing "a disabled unit fires on nobody" rule. State 0 toggles the
 unit just like state 6. The door trace below confirms Open and Close orders,
-signal-driven animations and status changes. The port reports door targets
-through `sc_doodad_door_note` and skips them because the `0x40000` overlap
-response and closed-door footprint are unresolved. Disabled traps also
-lack the native iscript animations and sprite elevation changes.
+signal-driven animations and status changes. The port now executes the
+[door orders](#door-signals-and-collision-in-the-installation-missions).
+Disabled traps still lack native IScript animations and elevation changes.
 Tests: `tests/starcraft/test_triggers.c::doodads` (disabled trap does not
 hurt an adjacent marine and an enabled one does, every state value, no
 location, wrong type, outside the location, doors, first match only,
@@ -3737,40 +3736,21 @@ All addresses are in data/STARCRAFT/install/files/starcraft.exe.
   0x40000 set on it. So units in a closing door are only FLAGGED; what 0x40000
   does to them (push-out in the movement code, OpenBW lines using
   `u_collision`) was not traced.
-- Animations (real iscript.bin): doors use scripts 340 (units 205, 207) and
-  341 (206, 208, same with setflipstate 1). Init (0) shows frame 0 = closed.
-  AlmostBuilt (15) shows frame 9 = open. Disable (24): frames 0..9, each held
-  `wait 2`, `sigorder 1` after frame 9 (9 waits = 18 frames after the start).
-  Enable (27, also InitTurret 23): frames 9..0, `wait 2` each, `sigorder 1`
-  after frame 0, also 18 frames. So the passability change (no_collide flip)
-  is when the order handler sees the signal: in the per-unit update
-  (0x434030) the order dispatcher 0x434e50 runs BEFORE the sprite/image
-  iscript step (0x411d00 -> 0x40f9c0), so the handler sees a `sigorder` one
-  frame after the script executed it.
+- The [installed animations](#door-signals-and-collision-in-the-installation-missions)
+  have different opening times for scripts 340 and 341. At 0x434030
+  the order dispatcher 0x434e50 runs before the sprite/image step
+  (0x411d00 to 0x40f9c0). The handler consumes bit 0 one frame after
+  the script executes `sigorder 1`.
 - Initial state: THG2 loader 0x460790 (records of 10 bytes). Door types 205-208
   are forced to owner 11. A record whose u16 flags (+8) has 0x8000 set creates
   the unit and then calls 0x423fc0: sets 0x400, runs iscript anim 15 (open
   frame), sets 0x200000 and elevation 1 at once (no animation wait), and for
   traps 203 and 209-213 the 0x4177e0(3) cloak and the 0xe4/0x91 writes. So the
-  disabled doodad is an OPEN door. Campaign THG2 doors carry flag bytes with
-  0x80 in the high byte only for some records (Terran04 none of 205-208;
-  Protoss06 208 id 0xe0 and Zerg05 208 id 0xe0 have it).
-- Engine facts for the next step: doors are non-mobile mobjs; P_SyncBuildingBlocking
-  blocks the footprint of ceil(136/32) cells (placement box), which is larger
-  than the units.dat collision box 0x68fcc0 (205: 25,17,44,20), and retail
-  blocks by unit collision, not terrain. The engine's existing mobj ticker
-  runs the script BEFORE orders, the reverse of retail.
+  disabled doodad is an open door. The [campaign inventory](#thg2-ownership-and-trap-initialization)
+  gives the initial states for each row and mission.
 
-NOT IMPLEMENTED (the trace stops here): (1) what flag 0x40000 does to a unit
-inside a closing door, and 0x4133a0; (2) retail closed-door pathing and
-whether regions or only collision block the footprint (placement box versus
-collision box mismatch in the engine, so unblocking "the footprint" would
-change passability by cells retail never blocks); (3) 0x4253e0 and the AI
-refresh effect. Per the brief no door is shipped on a guessed frame or
-footprint. Needed: trace 0x4133a0 and the 0x40000 readers in the movement
-code (0x434bf0), and the door box versus path-region data.
-
-The door trace above leaves closing-door overlap and pathing unresolved.
+The later [overlap trace](#closing-door-overlap-and-movement) follows
+0x40000 through the movement handler. The full exit search remains open.
 Other open questions at this stage included the paused-mode sprite update
 list at 0x620a54, input during trigger pauses, the Rescue and AI planner
 calls (0x483e30 and 0x4796b0/0x4796f0), leaderboard display, Goal/Greed
@@ -4003,17 +3983,16 @@ skipped".
 - `leaderboard_refresh` now lists only in-game type 2 players unless the
   Computer Players flag is set, matching 0x4b0fc0; a skipped slot keeps value
   0 because `value` starts at 0 each refresh.
-- `set_doodad_state` on a door type (206-209) reports once through
-  `sc_doodad_door_note` before it returns, so action 42 no longer succeeds
-  silently on the path retail takes through Open Door / Close Door.
+- Action 42 originally reported all door targets once per mission.
+  The [door handlers](#door-signals-and-collision-in-the-installation-missions)
+  now report a missing animation if the order cannot start.
 - `sc_mission_t.owners[]` is rewritten by Rscu at run time, so it is part of
   the saved state: `G_ConsistencyExtra` hashes all 12 bytes and
   `G_LoadExtra` rejects `owners[i] > 8`. The save layout stays 27.
 
-**Unknowns.** Moving SuiR targets, the AI region and
-attack-wave state behind 0x1f, 0x26, 0x2a and 0x2f; whether retail's silent
-"absent id" should ever be made visible in a shipping build; integration of
-the traced door orders with passability and closing-door overlap behavior.
+**Unknowns.** Moving SuiR targets, the AI region and attack-wave state
+behind 0x1f, 0x26, 0x2a and 0x2f, reporting an absent script ID and the
+destination search when a door closes over units.
 
 **Verification.**
 
@@ -4052,8 +4031,7 @@ with a live unit that `target_is_enemy_for_owner` accepts (retail tests the
 first unit of the player's list with `0x422f00`).
 Test: `tests/starcraft/test_triggers.c::ai_effects` (nearest of two enemy
 marines targeted; an allied player's unit is left alone).
-Remaining open in #98: Suic, MvTe, VluA, ClrC (AI regions), the 63 town
-scripts, door-order and passability integration, leaderboard/portrait display.
+The AI region effects and town scripts remain open in #98.
 
 ## StarCraft indexed projectile and death effects
 
@@ -4340,8 +4318,7 @@ call at 0x460875. At 0x46087e the loader tests the +8 flags word against
 and 209–213, calls 0x4177e0 with 3. No opening trigger is needed to
 turn off a trap with this flag.
 
-The earlier door inventory above misidentified the open rows. A fresh
-scan of the installed 10-byte THG2 unit records, excluding sprites,
+A scan of the installed 10-byte THG2 unit records, excluding sprites,
 gave the following counts. Parentheses give native row numbers.
 
 | Mission | Neutral doors | With 0x8000 | Disabled traps |
@@ -4365,10 +4342,9 @@ Terran04 test assumed zero disabled traps. Two are disabled initially.
 Initial and triggered disable now share a saved, hashed byte per actor.
 Layout 32 rejects saves containing the old 128-ID mission list.
 
-**Limits.** This change applies trap disable to the existing simulation
-gates and assigns the native door owner. It does not implement door
-passability, initial open animation, trap elevation, collision or cloak
-presentation. The engine reports a selected door action once per mission.
+**Limits.** Trap elevation and cloak presentation still need comparison.
+See [door signals and collision](#door-signals-and-collision-in-the-installation-missions)
+for the later passability and animation work.
 
 ```sh
 r2 -q -e bin.cache=true -c 'pd 96 @ 0x460790' -c 'pd 66 @ 0x423fc0' \
@@ -4431,10 +4407,9 @@ Measured status and state values were 0x140000, 0x0c, 0x100000 and
 gatherers in the earlier trace still apply.
 
 **Unknown.** The full destination search, occupied exits and retail
-path-region changes still need comparison. The engine's generic building
-blocker uses 5×5 or 5×4 placement cells. A door's 70×38 pixel collision
-box has asymmetric extents. Toggling that large cell rectangle would
-alter unrelated paths. The next comparison needs two units near the
+path-region changes still need comparison. The engine now uses the
+asymmetric 70×38 pixel door box separately from the generic 5×5 or
+5×4 placement cells. The next comparison needs two units near the
 same door and the candidate coordinates from 0x428eb0 through 0x428676.
 
 ## SuiR return fire and target retention
@@ -4528,3 +4503,51 @@ that fails the skip, `0x4a6e6f` can seed the search with the target itself
 and follow +0x6C. The engine still searches owners in its usual order.
 Exact list history, moving engagements and the AI attack arrays remain
 open.
+
+## Door signals and collision in the installation missions
+
+**Installed data, 2026-12-28 (#98 and #101).** Following the unit,
+flingy, sprite and image rows in the local DAT files gives two IScript
+programs. [test_iscript](../tests/starcraft/test_iscript.c) runs each
+one from its native entry point. Init shows frame 0, AlmostBuilt shows
+frame 9 and script 341 sets the horizontal flip. Each transition advances
+every two frames, counting the first pose as frame zero.
+
+| Unit rows | Program | Disable (24) poses | Opening signal | Closing signal |
+|---|---|---|---:|---:|
+| 205, 207 | 340 | 0 1 2 3 4 4 6 7 8 9 | 18 | 18 |
+| 206, 208 | 341 | 1 2 3 4 5 6 7 8 9 | 16 | 18 |
+
+Enable (27) shows poses 9 through 0 in both programs. The repeated 4 in
+340 and the first pose of 341 explain why a uniform ten-pose animation
+gave the wrong result. The order sees `sigorder 1` on the next 24 Hz
+update. See 0x423e90, 0x423ef0 and the call order at 0x434030 above.
+
+**Reproduction.** [test_triggers](../tests/starcraft/test_triggers.c)
+isolates the first door action from each mission, preserving the original
+location, selector 17, THG2 actors and action bytes. These three raw
+state 0 actions each open one closed door through the world ticker.
+
+| Scenario | Location | Unit row | Selected pixel position |
+|---|---:|---:|---|
+| Terran04 | 26 | 206 | 3104, 656 |
+| Zerg05 | 21 | 205 | 2208, 560 |
+| Protoss06 | 1 | 207 | 1696, 1072 |
+
+Synthetic actions 0, 4, 5 and 6 exercise both directions. Repeating an
+explicit request leaves the pending order running. The tests compare
+collision one pixel across the edge, checkpoint after seven frames and
+replay through the signal. Layout 33 rejects earlier saves. The order,
+pending bit, script cursor, frame and collision state live on the actor.
+The loader rebuilds blocking before the next movement query.
+
+**Limits.** Pathfinding samples cell centers in the collision box.
+Ground movement tests the unit and door boxes directly. A unit already
+inside can move without increasing its overlap. The native destination
+search for a trapped unit, region changes, AI refresh, elevation,
+visibility and sound still need comparison. The three isolated actions
+do not establish full campaign outcomes.
+
+```sh
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy TEST_BUDGET=30 make test-starcraft
+```
