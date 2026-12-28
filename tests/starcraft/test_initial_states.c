@@ -157,7 +157,7 @@ int main(void) {
     CHECK(defiler_head && defiler_final && defiler_head != defiler_final);
     CHECK(trigger_defiler->core.state_id == defiler_final && trigger_defiler->core.state_id != defiler_head);
     P_FreeMobjList(&all);
-    uint32_t ling_id = placed_ling->id;
+    uint32_t ling_id = placed_ling->id, ghost_id = placed_ghost->id;
     void *saved = NULL; size_t saved_size = 0;
     app_t app = {0}; AiContext ai = {0};
     CHECK(G_SaveGameBlob(&saved, &saved_size, "initial-states", &app, &ai, &hud));
@@ -169,6 +169,34 @@ int main(void) {
     placed_ling = P_MobjById(ling_id);
     CHECK(placed_ling && (placed_ling->sc.flags & SC_BURROWED));
     CHECK(!(placed_ling->traits & (MF_MOBILE | MF_ATTACK)) && (placed_ling->traits & MF_CLOAKED));
+    /* Replay both manual commands on CHK units after the save round trip. */
+    placed_ghost = P_MobjById(ghost_id);
+    CHECK(placed_ghost && (placed_ghost->traits & MF_CLOAKED));
+    ticcmd_t cloak = {.order = TC_SPELL, .product = SC_TECH_PERSONNEL_CLOAKING,
+                      .count = 1, .units = {ghost_id}};
+    ticcmd_t burrow = {.order = TC_SPELL, .product = SC_TECH_BURROWING,
+                       .count = 1, .units = {ling_id}};
+    level.upgrades[SC_UPGRADES + SC_TECH_PERSONNEL_CLOAKING][0].weapon = 0;
+    level.upgrades[SC_UPGRADES + SC_TECH_BURROWING][0].weapon = 0;
+    G_RunTiccmd(0, &cloak);
+    G_RunTiccmd(0, &burrow);
+    CHECK((placed_ghost->traits & MF_CLOAKED) && (placed_ling->sc.flags & SC_BURROWED));
+    level.upgrades[SC_UPGRADES + SC_TECH_PERSONNEL_CLOAKING][0].weapon = 1;
+    level.upgrades[SC_UPGRADES + SC_TECH_BURROWING][0].weapon = 1;
+    G_RunTiccmd(0, &cloak);
+    G_RunTiccmd(0, &burrow);
+    CHECK(!(placed_ghost->traits & MF_CLOAKED));
+    CHECK(!(placed_ling->sc.flags & SC_BURROWED) && placed_ling->sc.order.kind == SC_ORDER_UNBURROW);
+    G_RunTiccmd(0, &cloak);
+    CHECK(placed_ghost->traits & MF_CLOAKED);
+    G_RunTiccmd(0, &burrow);
+    CHECK(placed_ling->sc.order.kind == SC_ORDER_UNBURROW);
+    for (int i = 0; i < 60 && placed_ling->sc.order.kind == SC_ORDER_UNBURROW; ++i) P_Ticker();
+    CHECK(placed_ling->traits & MF_MOBILE);
+    G_RunTiccmd(0, &burrow);
+    CHECK(placed_ling->sc.order.kind == SC_ORDER_BURROW);
+    for (int i = 0; i < 60 && placed_ling->sc.order.kind == SC_ORDER_BURROW; ++i) P_Ticker();
+    CHECK((placed_ling->sc.flags & SC_BURROWED) && (placed_ling->traits & MF_CLOAKED));
     P_FreeLevel(&level); remove(map);
 
     P_FreeLevel(&level);
