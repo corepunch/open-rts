@@ -104,6 +104,26 @@ static void unload(void) {
     netgame = false;
 }
 
+/* Inspect THG2 actors before any opening triggers can toggle traps. */
+static int campaign_doodads(int doors, int disabled) {
+    int neutral = 0, traps = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *unit = (mobj_t *)th;
+        if (unit->type_id >= 206 && unit->type_id <= 209) {
+            CHECK(unit->owner == 11 && unit->team == 11 && unit->allegiance == ALLEGIANCE_NEUTRAL);
+            ++neutral;
+        }
+        if (sc_doodad_disabled(unit)) {
+            CHECK(unit->type_id == 204 || (unit->type_id >= 210 && unit->type_id <= 214));
+            CHECK(sc_disabled(unit));
+            ++traps;
+        }
+    }
+    CHECK(neutral == doors && traps == disabled);
+    return 0;
+}
+
 int main(void) {
     G_InitGame();
     P_InitThinkers();
@@ -3784,6 +3804,7 @@ int main(void) {
         CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
         sc_mission_t *m = level.mission;
         CHECK(m->trig_count > rescues[i].trigger && m->owners[2] == 3 && consoleplayer != 2);
+        CHECK(!campaign_doodads(i == 0 ? 14 : 12, i == 0 ? 2 : 0));
         mobj_t *hero = NULL;
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
             mobj_t *u = (mobj_t *)th;
@@ -3805,6 +3826,7 @@ int main(void) {
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/zerg/zerg05/staredit/scenario.chk", &level));
     CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
     sc_mission_t *zerg = level.mission;
+    CHECK(!campaign_doodads(16, 9));
     ticks(1, &hud);
     CHECK(zerg->unit_speech_muted && zerg->switches[0] && !zerg->switches[1]);
     ticks(233, &hud);

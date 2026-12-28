@@ -4251,7 +4251,7 @@ comparisons remain open.
 
 The former per-process interpreter array survived mission changes with
 the same asset root. Only the last requested script ID, location and
-run count were part of the mission. Layout 31 now saves the PC, wait,
+run count were part of the mission. Layout 31 introduced saves of the PC, wait,
 absolute return offsets and depth for the active script of each owner.
 The mission owns the branch random stream. It and AI enablement enter
 the consistency hash. Restore checks script identity, wait range,
@@ -4326,3 +4326,112 @@ request, no victim). These instructions establish allocation and tie
 order. DirectSound timing, volume and the asynchronous loader remain
 outside the experiment. See [the audio tests](SC_AUDIO_FINDINGS.md#channel-priority-and-never_preempt)
 for the native sample and trigger checks.
+
+## THG2 ownership and trap initialization
+
+**Confirmed in the installed executable** with SHA-256
+`16cd8f0d1098f8bcd0625d5e13964c2facf2df4874636acb01c2e0bfb062b2f5`.
+At 0x46080d, flag 0x1000 selects a sprite. For unit records, 0x460834–4c
+forces the owner byte to 11 for native rows 205–208 before the spawn
+call at 0x460875. At 0x46087e the loader tests the +8 flags word against
+0x8000, then calls 0x423fc0. At 0x423ff1–f8 that handler sets status
+0x400. It also starts animation 15, sets 0x200000 and, for traps 203
+and 209–213, calls 0x4177e0 with 3. No opening trigger is needed to
+turn off a trap with this flag.
+
+The earlier door inventory above misidentified the open rows. A fresh
+scan of the installed 10-byte THG2 unit records, excluding sprites,
+gave the following counts. Parentheses give native row numbers.
+
+| Mission | Neutral doors | With 0x8000 | Disabled traps |
+|---|---:|---|---|
+| Terran04 | 14 | 0 | 1 missile (203), 1 gun (209) |
+| Zerg05 | 16 | 2 left pit (207), 1 right pit (208) | 3 missiles (203), 6 guns (209) |
+| Protoss06 | 12 | 3 left upper (205) | 0 |
+
+All 69 action-42 records in these three missions select group 17.
+Matcher 0x4ac7a0 calls 0x4b0d10 at 0x4ac81a. Direct selectors compare
+the unit owner byte (+0x4c) at 0x4b0d31–38. The jump table 0x4b0f70
+maps 17 to 0x4b0ec6. After active players, 0x4b0ef4–09 explicitly visits
+owners 8–11. A scan limited to eight active players misses neutral doors.
+The command and Bring conditions share this selector logic in the engine.
+
+**Engine checks.** `test_map` compares the original owner and flags
+against spawned actors. `test_mission` checks the counts of neutral
+doors and disabled traps above before processing triggers. The older
+Terran04 test assumed zero disabled traps. Two are disabled initially.
+`test_triggers` exercises raw state 0 on the actual campaign traps.
+Initial and triggered disable now share a saved, hashed byte per actor.
+Layout 32 rejects saves containing the old 128-ID mission list.
+
+**Limits.** This change applies trap disable to the existing simulation
+gates and assigns the native door owner. It does not implement door
+passability, initial open animation, trap elevation, collision or cloak
+presentation. The engine reports a selected door action once per mission.
+
+```sh
+r2 -q -e bin.cache=true -c 'pd 96 @ 0x460790' -c 'pd 66 @ 0x423fc0' \
+   -c 'pd 52 @ 0x4ac7a0' -c 'pd 22 @ 0x4b0d10' -c 'pxw 20 @ 0x4b0f70' \
+   -c 'pd 28 @ 0x4b0ec6' -c q data/STARCRAFT/install/files/starcraft.exe
+make build/bin/tests/starcraft/test_{map,mission,triggers}
+export SDL_VIDEODRIVER=dummy
+build/bin/tests/starcraft/test_map
+build/bin/tests/starcraft/test_mission
+build/bin/tests/starcraft/test_triggers
+```
+
+## Closing-door overlap and movement
+
+**Confirmed on the same StarCraft executable.** The 0x429df0 callback
+calls 0x4133a0 for a candidate ground unit. Fields +0x124, +0x128,
++0x12c and +0x130 index the two endpoints on each axis in the sorted
+tables at 0x58e82c and 0x595274, stride eight. Comparisons at 0x4133b9,
+0x4133e3, 0x413408 and 0x413430 accept equal endpoints. A shared
+corner counts. A gap of one pixel on either axis fails. The callback
+sets 0x40000 in the overlapping unit's status word at +0xdc.
+
+Movement checks both 0x40000 and 0x100000 at 0x426158 and 0x4266eb.
+With both present it selects movement state 12 at +0x97. Dispatch
+table 0x425de0 maps state 12 to 0x425b80, where the 0xfffbffff
+mask from 0x425a3f clears 0x40000 before calling 0x4284f0. That routine
+rechecks the current sprite position via 0x429eb0. The latter examines
+units from 0x41cb70 and skips a candidate with status 0x200000 at
+0x429fa0. On a remaining collision, 0x428eb0 computes a candidate
+position. Its branches include 0x4294e0 and 0x428f40. If the clamped
+candidate equals the original position, 0x4285f3 reasserts 0x40000.
+Success returns 1 at 0x428697 and leads to state 13 at 0x425b9f.
+The overlap callback itself never teleports or kills the occupant.
+
+The separate 0x4253e0 order helper clears status bit 0x10. With a queued
+order at +0x74 it sets bit 0 at +0x93 and calls 0x4242e0. Otherwise
+it considers +0x11c and the idle order table at 0x68fbd8 and calls
+0x424820 before 0x4242e0. The AI refresh at 0x482f10 is a separate
+call. These calls do not establish a change to the path-region graph.
+
+**ESIL reproduction.** Both axes use intervals [10,20] and [20,30].
+The final call moves the second left edge to 21. The movement probes
+run selected instruction blocks with the indicated register inputs.
+
+```sh
+r2 -q -e scr.color=0 -e bin.cache=true -e io.cache=true -e bin.relocs.apply=true \
+ -c 'aei; aeim 0x7000000 0x10000; aer esp=0x700f000' \
+ -c 'wx 00000000010000000000000001000000 @ 0x7001124; wx 02000000030000000200000003000000 @ 0x7002124' \
+ -c 'wx 0a00000000000000140000000000000014000000000000001e000000 @ 0x58e82c' \
+ -c 'wx 0a00000000000000140000000000000014000000000000001e000000 @ 0x595274' \
+ -c 'wv4 0x100000 @ 0x70010dc; aer ecx=0x7001000; aer edx=0x7002000; aer eip=0x429df0; aesu 0x429e3c; pxw 4 @ 0x70010dc' \
+ -c 'aer esi=0x7001000; aer eip=0x4266e5; aesu 0x426702; p8 1 @ 0x7001097' \
+ -c 'aer ebp=0xfffbffff; aer eip=0x425b80; aesu 0x425b90; pxw 4 @ 0x70010dc' \
+ -c 'wv4 21 @ 0x58e83c; aer ecx=0x7001000; aer edx=0x7002000; aer eip=0x429df0; aesu 0x429e3c; pxw 4 @ 0x70010dc' \
+ -c q data/STARCRAFT/install/files/starcraft.exe
+```
+
+Measured status and state values were 0x140000, 0x0c, 0x100000 and
+0x100000. The separate branch conditions for grounded buildings and
+gatherers in the earlier trace still apply.
+
+**Unknown.** The full destination search, occupied exits and retail
+path-region changes still need comparison. The engine's generic building
+blocker uses 5×5 or 5×4 placement cells. A door's 70×38 pixel collision
+box has asymmetric extents. Toggling that large cell rectangle would
+alter unrelated paths. The next comparison needs two units near the
+same door and the candidate coordinates from 0x428eb0 through 0x428676.
