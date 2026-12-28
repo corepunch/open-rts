@@ -2150,7 +2150,9 @@ make build/bin/tests/starcraft/test_combat && build/bin/tests/starcraft/test_com
   (ZealotGndAttkRpt) has two `attackmelee`, and the Firebat's has three
   `attkshiftproj`. The engine counts one attack of `hits` hits, using
   Brood War's max ground hits (2) for Zealot, Firebat and their heroes; the
-  IScript compiler now strikes only on the first attack opcode of a pass.
+  original compiler struck only on the first attack opcode of a pass.
+  The [melee correction](#melee-hits-within-one-attack) separates the blade
+  impacts in a compiled attack.
 - `units.dat` flags: 0x200 cloakable (Ghost, Wraith, their heroes),
   0x400000 permanent cloak (Observer, Dark Templar, Zeratul), 0x8000
   detector, 0x200000 spellcaster (energy).
@@ -4633,3 +4635,32 @@ branch at `0x48a381` calls `0x47dc70`, which filters actors and calls
 and unconditional ground assumption still require work. Trace the
 selection and reachability checks in a mission with separated land
 masses before treating either branch as verified.
+
+## Melee hits within one attack
+
+**Confirmed from the installed executable.** The dispatch at
+`0x409a65` indexes `0x40aecc`. Entry `0x1c` at `0x40af3c` points to
+`0x40a4b7`. In the executing path, each `attackmelee` calls `0x418c20`
+for the current unit before entering the random sound handler at
+`0x40a4cd`. That routine uses random source 4. The hit reads the
+current target pointer at +0x5c and returns on a null pointer. The
+ordinary damage path adds weapon base damage to the upgrade contribution,
+shifts left eight bits and calls `0x419530` once. There is no search
+for another victim or new cooldown draw in this path.
+
+**Engine check.** The [IScript test](../tests/starcraft/test_iscript.c)
+exercises the two melee opcodes in script 163 at frames 4 and 6.
+Previously, native weapon 64 did both eight-point hits at engine tick 5.
+The Marine had 40 HP at tick 4 and 24 at both ticks 5 and 8. Now its
+health goes from 40 to 32 to 24. A save between hits retains the state
+and target. The last cue consumes exactly one random draw. Fenix shares
+this script. When the first blade kills a Marine, the second leaves a
+neighboring Marine unharmed. Direct attacks outside compiled animations
+still resolve the aggregate damage. The native playback comparison for
+targets changing orders between hits remains open.
+
+```sh
+r2 -q -c 'pd 6 @ 0x409a5a' -c 'pxw 4 @ 0x40af3c' -c 'pd 20 @ 0x40a4b7' \
+   -c 'pd 77 @ 0x418c20' -c q data/STARCRAFT/install/files/starcraft.exe
+SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_iscript
+```

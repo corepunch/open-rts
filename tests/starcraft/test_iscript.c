@@ -444,10 +444,49 @@ static int delayed_attack_sound(void) {
     sound_count = 0;
     start = leveltime;
     CHECK(P_SetMobjState(zealot, mobjinfo[MT_ZEALOT].missilestate));
-    for (int i = 0; i < 8; ++i) step(zealot);
+    hp = target->hp;
+    for (int i = 0; i < 4; ++i) step(zealot);
+    CHECK(target->hp == hp && sound_count == 1);
+    step(zealot);
+    CHECK(target->hp == hp - 8 && sound_count == 2);
+    int cooldown = zealot->attack.cooldown_left_ms;
+    CHECK(cooldown > 0);
+    id = zealot->id; victim = target->id; hash = G_Consistency();
+    save = NULL;
+    CHECK(G_SaveGameBlob(&save, &length, "between blades", &app, &ai, &hud));
+    CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+    free(save);
+    zealot = P_MobjById(id);
+    target = P_MobjById(victim);
+    CHECK(zealot && target && zealot->attack.target == target && G_Consistency() == hash);
+    step(zealot);
+    step(zealot);
+    CHECK(target->hp == hp - 8 && sound_count == 2);
+    uint32_t seed = ((sc_mission_t *)level.mission)->rng;
+    step(zealot);
+    CHECK(target->hp == hp - 16 && zealot->attack.cooldown_left_ms == cooldown);
+    /* Only the second sound rolls again. A new cooldown would draw twice. */
+    CHECK(((sc_mission_t *)level.mission)->rng == seed * UINT32_C(22695477) + 1);
     CHECK(sound_count == 3 && sounds[0].tick == start + 1 && (sounds[0].row == 662 || sounds[0].row == 663));
     CHECK(sounds[1].tick == start + 5 && sounds[1].row == 664);
     CHECK(sounds[2].tick == start + 8 && sounds[2].row == 664);
+
+    /* Fenix shares script 163. A lethal first blade leaves no target for
+     * the second, even when another enemy is within weapon range. */
+    clear_level();
+    enum { FENIX_ZEALOT = 78 };
+    mobj_t *fenix = spawn(FENIX_ZEALOT, FIXED2_LIT(5, 5), 0);
+    target = spawn(MT_MARINE, FIXED2_LIT(6, 5), 1);
+    mobj_t *other = spawn(MT_MARINE, FIXED2_LIT(5, 6), 1);
+    CHECK(fenix && target && other);
+    fenix->attack.target = target;
+    target->hp = fenix->info->attack.damage;
+    hp = other->hp;
+    CHECK(P_SetMobjState(fenix, mobjinfo[FENIX_ZEALOT].missilestate));
+    for (int i = 0; i < 5; ++i) step(fenix);
+    CHECK(target->hp <= 0 && other->hp == hp);
+    for (int i = 0; i < 3; ++i) step(fenix);
+    CHECK(other->hp == hp);
     S_Shutdown();
     clear_level();
     return 0;

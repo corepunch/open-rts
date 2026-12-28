@@ -252,8 +252,25 @@ static void A_AttackCue(mobj_t *unit) {
     /* attackmelee deals damage before choosing its sound. The following
      * waitrand, if any, consumes a separate random draw after the sound. */
     if (action == A_Attack || action == A_WaitRandAction) A_Attack(unit);
+    else if (cue && attack_cue[id].melee_pc && unit->attack.cooldown_left_ms > 0 &&
+             !sc_disabled(unit) && P_CanTarget(unit, target))
+        sc_script_melee_hit(unit, &unit->info->attack, unit->attack.target);
     if (cue && attack_cue[id].melee_pc) sc_script_play_sound_at(unit, attack_cue[id].melee_pc);
     if (action == A_WaitRand || action == A_WaitRandAction) A_WaitRand(unit);
+}
+
+/* Each attackmelee calls 0x418c20 once. The shared attack starts the
+ * cooldown on the first hit. Subsequent opcodes use the current target
+ * without starting a new attack or drawing another cooldown. */
+bool sc_script_melee_hit(mobj_t *unit, const weapondef_t *weapon, mobj_t *target) {
+    if (!weapon || weapon->hits < 2 || !target) return false;
+    int id = unit->core.state_id;
+    if (id < 0 || id >= SC_STATES || states[id].action != A_AttackCue || !attack_cue[id].melee_pc)
+        return false;
+    int damage = gameinfo->hit_damage(unit, weapon, target, weapon->damage, 1);
+    if (damage > 0) P_DamageMobj(target, unit, damage);
+    else P_ProvokeMobj(target, unit);
+    return true;
 }
 
 /* Resolve the gameplay action even when a sound shares the strike frame. */
