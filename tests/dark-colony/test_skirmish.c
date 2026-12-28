@@ -295,6 +295,9 @@ static void economy(RtsGameModel *model)        {
 static void mixed_queue(RtsGameModel *model) {
     RtsGameModelConfig config = {.data_root = "data/DCOLONY", .map_path = "SCENARIO/MPLAYER/D2PLAY01.MAP"};
     assert(rts_game_model_load(model, &config));
+    /* D2PLAY01 already fields a Reaper. Count purchases above the starting army. */
+    int reapers = G_CountPlannedActors(0, MT_REAPER);
+    int carriers = G_CountPlannedActors(0, MT_TURRET_CARRIER);
     level.player_resources[0][0] = 20000;
     const int orders[] = {DC_UI_BARRACKS, DC_UI_SCIPOD, DC_UI_ROBOFTR, DC_UI_REAPER, DC_UI_REAPER, DC_UI_ROBOFTR2, DC_UI_REAPER, DC_UI_FIRESTORM, DC_UI_REAPER};
     for (int i = 0; i < 9; ++i) {
@@ -306,14 +309,15 @@ static void mixed_queue(RtsGameModel *model) {
             }
         }
         if (i == 5) {
-            assert(G_CountPlannedActors(0, MT_REAPER) == 2);
+            assert(G_CountPlannedActors(0, MT_REAPER) == reapers + 2);
         }
     }
     const mobj_t *factory = G_FindProducer(0, G_ModelProductByUIId(NULL, DC_UI_FIRESTORM));
     assert(factory && factory->type_id == MT_ROBOPOD2);
     // a paid queue waits while the construction ship departs.
     // verify both earlier orders survived, then inspect the remaining FIFO.
-    assert(G_CountPlannedActors(0, MT_REAPER) == 4 && G_CountPlannedActors(0, MT_TURRET_CARRIER) == 1);
+    assert(G_CountPlannedActors(0, MT_REAPER) == reapers + 4 &&
+           G_CountPlannedActors(0, MT_TURRET_CARRIER) == carriers + 1);
     for (int i = 0; i < 10 * RTS_TICRATE && factory->production && factory->production->queue_count > 3; ++i) {
         assert(rts_game_model_tick(model, RTS_TICK_MS));
     }
