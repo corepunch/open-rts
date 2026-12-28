@@ -1198,6 +1198,16 @@ static int concurrent_scripts(void) {
     CHECK(m->ai_thread_count == 1 && m->ai_thread[0].id == terran && !m->ai_thread[0].wait_frames);
     sc_ai_script_start(m, 1, enemy, 1);
     CHECK(m->ai_thread_count == 2 && m->ai_thread[1].id == enemy);
+    /* The middle utility stops. Both towns must keep their relative
+     * order and captured rectangles when another utility is appended. */
+    sc_ai_script_start(m, 1, terran, 1);
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread_count == 2 && m->ai_thread[0].id == terran && m->ai_thread[1].id == terran);
+    CHECK(m->ai_thread[0].right == 320 && m->ai_thread[1].right == 32);
+    sc_ai_script_start(m, 1, ally, 1);
+    CHECK(m->ai_thread_count == 3 && m->ai_thread[2].id == ally);
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread_count == 2 && m->ai_thread[0].right == 320 && m->ai_thread[1].right == 32);
     unload();
     return 0;
 }
