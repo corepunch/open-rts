@@ -7950,3 +7950,50 @@ r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 35 @ 0x595e6' \
 SDL_VIDEODRIVER=dummy build/bin/tests/z/test_projectile_slots
 SDL_VIDEODRIVER=dummy build/bin/tests/z/test_combat
 ```
+
+### Ground fire allocation in LEVEL20
+
+A controlled DOSBox-X comparison on 2026-12-28 used the
+[LEVEL20 setup](#level20-debugger-comparison-of-command-5-and-apc-gates)
+through step 2 and the [same executable](#laser-tracer-comparison-in-level20).
+The immediate at 2595D7 was 3B04D0, followed by a count of C8.
+The routine at 2685E6 stored AX at 2F3E93. Check these addresses before
+repeating the experiment. Debugger arguments below are hexadecimal.
+
+1. Clear the breakpoints, then set `BP 160:268677`. Dump
+   `MEMDUMPBIN 168:3B04D0 1F40 START.BIN`. For each of the 200 records
+   at stride 28 hex whose first word is negative, use `SMV address 34 00`.
+   There were 115 free slots in this run. Verify a second dump contains
+   no negative first words. Set `SMV 36C7FE 03` for the supplied
+   projectile byte at +1E and `SMV 2F3CDF 34 12` for the initial seed.
+2. Enter these commands for each row. AX and BX are the impact at
+   (028A,0288) minus the caller's (0C,18) adjustment.
+
+```text
+SR EBP 36C7E0
+SR EAX 27E
+SR EBX 270
+SR ECX 0
+SR EDX 0
+SR EIP 2685E6
+RUN
+```
+
+3. At the return, dump the table again and read the seed with
+   `MEMDUMPBIN 168:2F3CDF 2 RNG.BIN`. For row two only, free slot 72
+   with `SMV 3B0FE8 FF FF`. For row three, free 72 again, free 200
+   with `SMV 3B23E8 FF FF` and reset the seed to 1234.
+
+| Free slots before call (one-based decimal) | Seed in → out | Effect observed |
+|---|---|---|
+| None | 1234 → FA2F | All 8,000 table bytes unchanged |
+| 72 | FA2F → F103 | Only 72 changed, descriptor 2D6063 (sprite 71) |
+| 72 and 200 | 1234 → FA2F | 72 received descriptor 2D607C (sprite 72), 200 stayed free |
+
+Both allocated records had origin (0287,0285) and +26 equal to 03.
+The sprite index is the descriptor pointer minus 2D5974 divided by
+19 hex. The [engine fixture](../tests/z/test_projectile_slots.c)
+uses LEVEL01 with matching input coordinates and occupancy. It checks
+the measured seeds, sprites, origins and next free slots directly.
+This comparison isolates the constructor. Display admission, movement,
+damage and later animation updates need their own comparisons.
