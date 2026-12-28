@@ -78,8 +78,9 @@ static const hudaction_t keys[] = {
     {.order = H_PAGE, .value = DR_PAGE_PATHS}, {.order = H_MOVE}, {.order = H_ATTACK}, {.order = H_STOP},
     {.order = H_SELF_DESTRUCT},
 };
-/* Retail's self-destruct key is not known; Delete stands in. */
-static const SDL_Keycode hotkeys[] = {SDLK_p, SDLK_m, SDLK_a, SDLK_s, SDLK_DELETE};
+enum { NUMKEYS = sizeof(keys) / sizeof(*keys) };
+/* HELP.TXT: Shift+D — Tachion Tank self-destruct. */
+static const SDL_Keycode hotkeys[NUMKEYS] = {SDLK_p, SDLK_m, SDLK_a, SDLK_s, SDLK_d};
 
 /* Native menu sprites, separate from world sprite IDs. */
 const dr_menuproduct_t dr_menu_products[] = {
@@ -141,7 +142,7 @@ enum {
     PATHS_BACK, PATHS_TABS, BASIC, ADVANCED, DIRECTION, CURRENT, SAVED, TRAIL,
     ACTIONS, CATEGORY = ACTIONS + NUMACTIONS, PATHS, LIST = PATHS + NUMPATHACTIONS,
     GRID, ICONS, SLOT = ICONS + SLOTS, PREVIOUS = SLOT + SLOTS, NEXT, UPGRADE, DECOY,
-    KEYS, NUMITEMS = KEYS + 4
+    KEYS, NUMITEMS = KEYS + NUMKEYS
 };
 static menuitem_t items[NUMITEMS];
 static void refresh(menu_t *menu);
@@ -599,8 +600,9 @@ static bool build_table(void) {
     text(&items[DECOY], (irect_t){568, 316, 71, 22}, "Decoy", FONT_TEXT);
     items[DECOY].inset = (ivec2_t){18, 7};
     set_picture(&items[DECOY], &drhud.images[12], (irect_t){0, 0, 71, 22}, 0, true);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < NUMKEYS; ++i)
         items[KEYS + i] = (menuitem_t){.kind = MI_BUTTON, .enabled = true, .hotkey = hotkeys[i],
+            .shift_hotkey = keys[i].order == H_SELF_DESTRUCT,
             .routine = action, .userdata = &keys[i], .link = -1,
             .id = keys[i].order == H_MOVE ? DR_HUD_MOVE : keys[i].order == H_ATTACK ? DR_HUD_ATTACK : 0};
     return true;

@@ -204,6 +204,23 @@ int main(void) {
     CHECK(!menuactive && bar->target == M_MenuFind(bar, DR_HUD_ATTACK));
     CHECK(D_MenuResponder(&app,&key,bar));
     CHECK(!menuactive && !bar->target);
+
+    mobj_t *tachyon = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(52, 52), 0), MT_IMP_TACHYON_TANK);
+    CHECK(tachyon && DR_CanSelfDestruct(tachyon) && !DR_CanSelfDestruct(rig));
+    tachyon->owner = tachyon->team = consoleplayer;
+    P_MobjSetSelected(tachyon, true);
+    P_MobjSetSelected(rig, true);
+    int tachyon_hp = tachyon->hp, rig_hp = rig->hp;
+    SDL_Event destruct = {.key = {.type = SDL_KEYDOWN, .keysym = {.sym = SDLK_d, .mod = KMOD_NONE}}};
+    CHECK(!t_hud_event(bar, &app, objects.items, objects.count, &destruct));
+    CHECK(tachyon->hp == tachyon_hp && rig->hp == rig_hp); /* plain D is not the native shortcut */
+    destruct.key.keysym.mod = KMOD_SHIFT;
+    CHECK(t_hud_event(bar, &app, objects.items, objects.count, &destruct));
+    CHECK(tachyon->hp <= 0 && rig->hp == rig_hp); /* only the eligible selected unit fires */
+    destruct.key.repeat = 1;
+    CHECK(!t_hud_event(bar, &app, objects.items, objects.count, &destruct));
+    CHECK(tachyon->hp <= 0 && rig->hp == rig_hp); /* repeat does not issue a second spell */
+    puts("PASS: Shift+D routes one self-destruct command to the eligible Tachyon Tank only");
     M_Shutdown();
     G_ShutdownHUD();
     R_FreeSpriteCache(cache); free(cache);
