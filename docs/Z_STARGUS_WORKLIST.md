@@ -124,7 +124,7 @@ the fourth batch above is superseded where this one differs.
 | #96 | Complete caller table of `0x86ca4`: all seven callers test only the sign, so ground fire (Pyro) and grenade-box blasts also spare exact zero. Byte wrap proven unreachable with retail data. | Knockdown get-up continuation (target scan, `+0x5a` command sign); lead records; Laser tracer. |
 | #97 | Robot coordinate grenade attack and commander task 6 (`games/z/p_point.c`, `tests/z/test_point.c`), including the no-grenade ranged move. | Vehicle point orders (trace ends at `0x7628f`); Pyro squads; scanner acquisition (`0x6e583` via pointer `0x104070`, `0x9de02`); map objects `0x4a03b`. |
 | #100 | Trace only: reaction cadence and launcher resolved. | Which boarding routine a Fire Truck takes (`0x7b1e9` sets nozzle 6, `0x7b0bd` keeps the driver's unset byte). |
-| #98 | Retail trigger dispatchers located (`0x4e9ff0` actions, `0x4ea0a8` conditions). Pause/Unpause as traced; Set Doodad State on traps, raw state 0 is toggle; leaderboard inferences confirmed. | Doors 205–208; Run AI Script owner gate and opcode effects; leaderboard display; commands during pause. |
+| #98 | Trigger dispatchers at `0x4e9ff0` and `0x4ea0a8`. Raw state 0 toggles traps and doors. Tests cover pause, leaderboard and portrait. | AI regions, town scripts, occupied exits and full campaign transitions. |
 | #99 | Creep growth and recession as saved tile state (`p_creep.c`, `test_creep.c`). | Creep effects on larva and walkability; unit-order RNG interleaving; manual cloak/burrow gate (no command layer in pinned OpenBW). |
 | #101 | Appear-on-target damage on the script frame; Protoss/Zerg completion on the script signal (`p_handover.c`); Glaive Wurm bounce order. | Behavior 5/6 weapons (Flame Thrower, Scarab); idle-loop script RNG; sound priority. |
 | #102 | Modified weapon cooldown term by term incl. acid spores and the per-shot roll; spell cooldown re-arm (`test_cooldowns.c`). | Nothing applies an acid spore yet (Devourer hit). |
@@ -146,7 +146,7 @@ the network suite unchanged. Z save layout is 29 and StarCraft save layout is
 | Z lead (#96) | [LEVEL20](Z_EXE_FINDINGS.md#fixed-gun-lead-and-recovery-in-level20) confirmed the idle cursor, pattern sum, vehicle move gate and RNG bypass. The fixed guns now use the speed byte or the saved pattern cursor as appropriate. | Follower scan action 7, robot damage scaling and global draw ordering in continuous battles. |
 | Z knockdown (#96, later) | Vehicles knock down or run over opposing robots (`0x58679`: inclusive x-8..x+16 box, +0x3a above 10 loses 10 and lies in 0x17/0x2e, else killed by `0x60fe6`); the robot lies while a vehicle is within 24 px, gets up in 11 frames at every second update and keeps its move; a leader's coordinate attack ends (`games/z/p_knock.c`, `tests/z/test_knockdown.c`). Z save layout 30. | Group target +0x3b/+0x10 (so the `0x790c9` scan for followers), run-over death visuals and the `0x189508` remains list, outer avoidance rectangle, emptied-vehicle activity. |
 | Z Fire Truck (#100) | Not attempted again. | Needs a live DOSBox-X session to see which boarding routine a truck takes. |
-| SC doors (#98) | Trace only: Enable/Disable Doodad, Open/Close Door handlers, flags, iscripts 340/341 (18 frames to the signal), initial open state. | What status `0x40000` does to a unit inside a closing door; retail blocks by collision box, the engine by a 5x5 placement footprint. |
+| SC doors (#98) | [Installed scripts](SC_EXE_FINDINGS.md#door-signals-and-collision-in-the-installation-missions) signal at frame 18 or 16 on opening and 18 on closing. THG2 initializes poses and ground collision. | Compare the exit search and path regions when a door closes over units. |
 | SC AI scripts (#98) | Inventory test over `aiscript.bin` and the campaign CHKs (98 records: 35 utility, 63 town scripts); Rscu, Enmy, Ally, EnBk traced to full effect; SuiR (send_suicide 1) rushes the nearest enemy. | Native execution and the Computer-owner gate; Suic (send_suicide 0), MvTe, VluA, ClrC need AI region data the engine lacks. |
 | SC cloak/burrow gate (#99) | Settled from the retail command handlers: research or hero is required in both directions, CHK origin is irrelevant. A disabled unit can no longer toggle cloak. | Settled later (see `SC_INITIAL_STATE_FINDINGS.md`): retail greys unresearched Burrow/Cloak (CanUseTech -1), and the selection-wide and mixed-set rules are now implemented. Open: passive cloak, mixed worker set, retail slot positions. |
 | SC larva (#99) | Spawn timer and cap, wander on creep, death off creep, larvae outliving a hatchery, cancelled egg refunded (`p_larva.c`, `test_larva.c`). | Worker-return spawn side bias; which larva a morph uses; exact run phase; tests for creep receding under a larva, morph timer reset and egg refund amount. |
@@ -175,10 +175,13 @@ earlier entries.
   now use the selected players. [AI checkpoints](SC_EXE_FINDINGS.md#campaign-ai-script-checkpoints)
   preserve active scripts and random state through save/load.
   [THG2 loading](SC_EXE_FINDINGS.md#thg2-ownership-and-trap-initialization)
-  now assigns neutral door ownership and disables authored traps.
+  assigns neutral door ownership and disables authored traps.
+  [Door orders](SC_EXE_FINDINGS.md#door-signals-and-collision-in-the-installation-missions)
+  now use the native opening and closing signals. Tests isolate the first
+  door action in Terran04, Zerg05 and Protoss06.
   [SuiR](SC_EXE_FINDINGS.md#suir-return-fire-and-target-retention) keeps a
   stationary engagement when the current enemy can fire back.
-  Moving targets, town management, waves and door transitions still require work.
+  Moving targets, town management, waves and occupied exits still require work.
 - **#99.** [Command and morph regressions](SC_CONSTRUCTION_READINESS.md#command-and-morph-regressions)
   exercise CHK cloak and burrow toggles, egg cancellation, hatchery
   morphs and orphaned larvae. [Creep art](SC_CONSTRUCTION_READINESS.md#terrain-art)

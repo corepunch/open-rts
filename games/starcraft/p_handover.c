@@ -86,6 +86,10 @@ void sc_handover_load(const char *root, const blob_t *bin) {
     int j1 = IMAGE_FULL(WARP_ANCHOR_IMAGE) ? probe(bin, IMAGE_SCRIPT(WARP_ANCHOR_IMAGE), ANIM_SPECIAL1, 1, NULL) : -1;
     int j2 = probe(bin, WARP_TEXTURE_SCRIPT, ANIM_INIT, 1, NULL), flash = warp_counter_frames();
     for (int t = 0; t < SC_TYPES; ++t) {
+        unsigned fl = units.bytes[t], sp = fl * 2 + 2 <= flingy.size ? read_u16_le(flingy.bytes + fl * 2) : 0xffff;
+        unsigned im = sp * 2 + 2 <= sprites.size ? read_u16_le(sprites.bytes + sp * 2) : ni;
+        /* Headless order handlers need the same unit scripts as the renderer. */
+        sc_unit_script[t] = im < ni ? (int)IMAGE_SCRIPT(im) : -1;
         /* Zerg: the construction image's AlmostBuilt signals bit 4. */
         unsigned construction = read_u32_le(units.bytes + UNITS_CONSTRUCTION_COLUMN + t * 4);
         if (construction && construction < ni && IMAGE_FULL(construction)) {
@@ -93,8 +97,6 @@ void sc_handover_load(const char *root, const blob_t *bin) {
             if (j >= 0) { hand_over[t] = 1 + (j > 1 ? j : 1); continue; }
         }
         /* Protoss: the building's WarpIn overlays a flash drawn with the warp-in function. */
-        unsigned fl = units.bytes[t], sp = fl * 2 + 2 <= flingy.size ? read_u16_le(flingy.bytes + fl * 2) : 0xffff;
-        unsigned im = sp * 2 + 2 <= sprites.size ? read_u16_le(sprites.bytes + sp * 2) : ni;
         if (im >= ni || !IMAGE_FULL(im) || j1 < 0 || j2 < 0 || flash < 0) continue;
         int overlay;
         probe(bin, IMAGE_SCRIPT(im), ANIM_WARP_IN, 0, &overlay);

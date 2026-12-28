@@ -205,6 +205,91 @@ static int overlap(irect_t a, irect_t b) {
     return SDL_max(0,SDL_min(a.x+a.w,b.x+b.w)-SDL_max(a.x,b.x))*
            SDL_max(0,SDL_min(a.y+a.h,b.y+b.h)-SDL_max(a.y,b.y));
 }
+
+/* The door's artwork and its obstruction change at different times.
+ * 0x423e90/0x423ef0 consume sigorder bit 0 before the image step. */
+void sc_door_init(mobj_t *door, bool open) {
+    sc_mission_t *mission = level.mission;
+    if (mission) mission->has_doors = true;
+    door->core.tics = -1; /* IScript owns the frame, including the final pose. */
+    door->core.frame = open ? SC_DOOR_OPEN_FRAME : 0;
+    door->sc.doodad_disabled = open;
+    if (open) door->traits |= MF_NOBLOCKMAP;
+    else door->traits &= ~MF_NOBLOCKMAP;
+}
+
+bool sc_door_order(mobj_t *door, bool open) {
+    int order = open ? SC_ORDER_OPEN_DOOR : SC_ORDER_CLOSE_DOOR;
+    if (door->sc.order.kind == order) return true;
+    int anim = open ? SC_ANIM_DISABLE : SC_ANIM_ENABLE;
+    int script = sc_unit_script[door->type_id - 1];
+    const blob_t *bin = sc_iscript_bin();
+    if (!bin || script < 0 || !sc_iscript_animation(bin, (unsigned)script, anim)) return false;
+    door->sc.order = (sc_order_t){.kind = order};
+    /* Enable clears disabled on dispatch. Collision returns on the signal. */
+    if (!open) door->sc.doodad_disabled = false;
+    door->core.tics = -1;
+    sc_script_begin(door, script, anim);
+    return true;
+}
+
+void sc_door_tick(mobj_t *door, int frames) {
+    if (!frames || !door->sc.order.kind) return;
+    if (door->sc.order.time) {
+        sc_door_init(door, door->sc.order.kind == SC_ORDER_OPEN_DOOR);
+        door->sc.order = (sc_order_t){0};
+        P_SyncBuildingBlocking();
+        return;
+    }
+    sc_script_tick(door, frames);
+}
+
+bool sc_door_valid(const mobj_t *mo) {
+    int order = mo->sc.order.kind;
+    bool opening = order == SC_ORDER_OPEN_DOOR, closing = order == SC_ORDER_CLOSE_DOOR;
+    if (!sc_door_type(mo->type_id - 1)) return !opening && !closing;
+    if (mo->core.frame < 0 || mo->core.frame > SC_DOOR_OPEN_FRAME) return false;
+    bool clear = (mo->traits & MF_NOBLOCKMAP) != 0;
+    if (!opening && !closing)
+        return !order && !mo->sc.script.active && clear == mo->sc.doodad_disabled &&
+               mo->core.frame == (clear ? SC_DOOR_OPEN_FRAME : 0);
+    if (mo->sc.doodad_disabled || (closing && !clear)) return false;
+    if (mo->sc.order.time == 1)
+        return !mo->sc.script.active && mo->core.frame == (opening ? SC_DOOR_OPEN_FRAME : 0);
+    return !mo->sc.order.time && mo->sc.script.active &&
+           mo->sc.script.anim == (opening ? SC_ANIM_DISABLE : SC_ANIM_ENABLE);
+}
+
+/* The planner samples cell centres. Never mark the 5x5 placement box:
+ * the four asymmetric collision boxes are only 70 by 38 pixels. */
+void sc_mark_door(const mobj_t *door) {
+    irect_t box = collision_box(door, fixed3_xy(door->core.position));
+    for (int y = SDL_max(0, box.y / 32); y < level.height && y * 32 + 16 < box.y + box.h; ++y)
+        for (int x = SDL_max(0, box.x / 32); x < level.width && x * 32 + 16 < box.x + box.w; ++x)
+            if (x * 32 + 16 >= box.x && y * 32 + 16 >= box.y)
+                level.cell_solid[L_Index(&level, x, y)] |= SC_SOLID_DOOR;
+}
+
+/* 0x429df0 tests a ground unit's actual box. A closing door may
+ * already cover it. Permit movement out of that overlap, as for
+ * repair steps, while refusing any new or deeper intersection. */
+bool sc_door_clear(const mobj_t *unit, fixed2_t at, bool moving) {
+    const sc_mission_t *mission = level.mission;
+    if (mission && !mission->has_doors) return true;
+    if (!sc_unit(unit) || (unit->traits & (MF_FLY | MF_MISSILE)) || !(unit->traits & MF_MOBILE))
+        return true;
+    for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
+        const mobj_t *door = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || !sc_door_type(door->type_id - 1) ||
+            door->remove || door->hp <= 0 || (door->traits & MF_NOBLOCKMAP)) continue;
+        irect_t obstacle = collision_box(door, fixed3_xy(door->core.position));
+        int area = overlap(collision_box(unit, at), obstacle);
+        if (area && (!moving || area > overlap(collision_box(unit, fixed3_xy(unit->core.position)), obstacle)))
+            return false;
+    }
+    return true;
+}
+
 static bool repair_step_clear(const level_t *map, const mobj_t *unit, fixed2_t at) {
     irect_t box=collision_box(unit,at), old=collision_box(unit,fixed3_xy(unit->core.position));
     if(box.x<0||box.y<0||box.x+box.w>map->width*32||box.y+box.h>map->height*32)return false;

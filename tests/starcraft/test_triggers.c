@@ -605,7 +605,82 @@ static bool doodad_map(unsigned loc, unsigned state, unsigned unit) {
     return load(t, whole, 1);
 }
 
-enum { TRAP_FLOOR_MISSILE = 204, TRAP_FLOOR_GUN = 210, DOOR_LEFT_PIT = 208 };
+enum { TRAP_FLOOR_MISSILE = 204, TRAP_FLOOR_GUN = 210 };
+
+/* Replay an installed door animation across a checkpoint. Only the signal
+ * consumed on the following order frame changes collision. */
+static int door_transition(unsigned row, int action_id, bool starts_open, int signal) {
+    CHECK(doodad_map(1, action_id, row));
+    CHECK(G_LoadLevelData("data/STARCRAFT", &level) && P_InitSight());
+    memset(level.blocked, 0, (size_t)level.width * level.height);
+    mobj_t *door = sc_spawn_actor(row, (ivec2_t){336, 336}, 11);
+    mobj_t *other = sc_spawn_actor(row, (ivec2_t){656, 336}, 11);
+    mobj_t *marine = spawn_at(MT_MARINE, 0, 7, 10);
+    CHECK(door && other && marine);
+    if (starts_open) sc_door_init(door, true);
+    P_SyncBuildingBlocking();
+    CHECK(sc_doodad_disabled(door) == starts_open && L_IsWalkable(&level, 10, 10) == starts_open);
+    CHECK(L_IsWalkable(&level, 8, 8)); /* Outside the collision box, inside the placement box. */
+    fixed2_t center = fixed3_xy(door->core.position), edge = center;
+    edge.x += SC_PIXELS(sc_unit(door)->bounds.x - 9); /* Marine extends eight pixels right. */
+    CHECK(P_CheckPosition(&level, marine, edge));
+    edge.x += SC_PIXELS(1);
+    CHECK(P_CheckPosition(&level, marine, edge) == starts_open);
+    if (starts_open) CHECK(P_TryMove(marine, fixed3_from_fixed2(center, 0)));
+    tick(1);
+    CHECK(!sc_trigger_reported(level.mission, true, 42));
+    CHECK(door->sc.order.kind == (starts_open ? SC_ORDER_CLOSE_DOOR : SC_ORDER_OPEN_DOOR));
+    CHECK(!other->sc.order.kind && !sc_doodad_disabled(door) && door->sc.script.active);
+    sc_door_tick(door, 7);
+    CHECK(G_SavedObjectValid(door));
+    /* Repeating the same action before sigorder must not rewind the script. */
+    if (action_id == 4 || action_id == 5) {
+        sc_script_t cursor = door->sc.script;
+        ((sc_mission_t *)level.mission)->rt[0] = (sc_trig_t){0};
+        tick(1);
+        CHECK(door->sc.script.pc == cursor.pc && door->sc.script.wait == cursor.wait);
+    }
+    uint32_t hash = G_Consistency(), door_id = door->id, marine_id = marine->id;
+    app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+    void *blob = NULL; size_t size = 0;
+    CHECK(G_SaveGameBlob(&blob, &size, "Door", &app, &ai, &hud));
+    door->sc.order.time = 1;
+    CHECK(!G_SavedObjectValid(door) && G_Consistency() != hash);
+    door->sc.order.time = 0;
+    uint32_t finished = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            CHECK(G_LoadGameBlob(blob, size, &app, &ai, &hud));
+            door = P_MobjById(door_id);
+            marine = P_MobjById(marine_id);
+            CHECK(door && marine && G_Consistency() == hash);
+            CHECK(L_IsWalkable(&level, 10, 10) == starts_open);
+            CHECK(P_CheckPosition(&level, marine, center) == starts_open);
+        }
+        sc_door_tick(door, signal - 8);
+        CHECK(!door->sc.order.time && door->sc.script.active);
+        sc_door_tick(door, 1);
+        CHECK(door->sc.order.time == 1 && !door->sc.script.active && G_SavedObjectValid(door));
+        CHECK(door->core.frame == (starts_open ? 0 : 9));
+        CHECK(P_CheckPosition(&level, marine, center) == starts_open);
+        sc_door_tick(door, 0);
+        CHECK(!sc_doodad_disabled(door) && door->sc.order.kind);
+        sc_door_tick(door, 1);
+        CHECK(!door->sc.order.kind && sc_disabled(door) == !starts_open && G_SavedObjectValid(door));
+        CHECK(P_CheckPosition(&level, marine, center) == !starts_open);
+        CHECK(L_IsWalkable(&level, 10, 10) == !starts_open);
+        if (!pass) finished = G_Consistency();
+        else CHECK(G_Consistency() == finished);
+    }
+    free(blob);
+    if (starts_open) {
+        CHECK(marine->hp == marine->max_hp && fixed2_equal(fixed3_xy(marine->core.position), center));
+        CHECK(P_TryMove(marine, fixed3_from_fixed2(fixed2_from_cell((ivec2_t){7, 10}), 0)));
+        CHECK(!P_TryMove(marine, fixed3_from_fixed2(edge, 0)));
+    } else CHECK(P_TryMove(marine, fixed3_from_fixed2(center, 0)));
+    unload();
+    return 0;
+}
 
 /* Set Doodad State (action 42, 0x4ae7b0): decoding, selection and the
  * disabled trap. Raw state 0, which the campaigns use 62 times, toggles like
@@ -644,7 +719,7 @@ static int doodads(void) {
     }
 
     /* No location, a different unit type and a unit outside the location do
-     * nothing; doors take another path and are left alone. */
+     * nothing. Door orders obey the same target selection. */
     CHECK(doodad_map(0, 5, TRAP_FLOOR_GUN - 1));
     mobj_t *trap = spawn_at(TRAP_FLOOR_GUN, 1, 5, 5);
     tick(1);
@@ -655,12 +730,10 @@ static int doodads(void) {
     tick(1);
     CHECK(trap && !sc_doodad_disabled(trap));
     unload();
-    CHECK(doodad_map(1, 5, DOOR_LEFT_PIT - 1));
-    mobj_t *door = spawn_at(DOOR_LEFT_PIT, 11, 5, 5);
-    tick(1);
-    CHECK(door && !sc_doodad_disabled(door));
-    CHECK(sc_trigger_reported(level.mission, true, 42));
-    unload();
+    CHECK(!door_transition(205, 0, false, 18));
+    CHECK(!door_transition(208, 5, false, 16));
+    CHECK(!door_transition(207, 4, true, 18));
+    CHECK(!door_transition(206, 6, true, 18));
     CHECK(doodad_map(1, 5, TRAP_FLOOR_GUN - 1));
     trap = spawn_at(TRAP_FLOOR_GUN, 1, 100, 100);
     tick(1);
@@ -769,6 +842,54 @@ static int doodads_terran04(void) {
     free(t);
     P_FreeLevel(&level);
     menuleave = false; menuactive = false; netgame = false;
+    return 0;
+}
+
+/* Replay the first authored door action in isolation. Keep the original
+ * map, owner selector, location flags, neutral actors and animation data. */
+static int campaign_door(const char *scenario, unsigned location, unsigned row, int x, int y) {
+    char file[256];
+    snprintf(file, sizeof(file), "data/STARCRAFT/install/campaign/%s/staredit/scenario.chk", scenario);
+    CHECK(G_DoLoadLevel(file, &level) && level.mission);
+    CHECK(G_LoadLevelData("data/STARCRAFT", &level) && sc_spawn_things() > 0);
+    sc_mission_t *m = level.mission;
+    const uint8_t *record = NULL;
+    for (int i = 0; i < m->trig_count && !record; ++i) for (int a = 0; a < 64; ++a) {
+        const uint8_t *r = m->trig + (size_t)i * 2400 + 320 + a * 32;
+        if (r[26] == 42 && sc_door_type(read_u16_le(r + 24))) { record = r; break; }
+    }
+    CHECK(record && read_u32_le(record + 16) == 17 && record[27] == 0);
+    CHECK(read_u32_le(record) == location && read_u16_le(record + 24) == row);
+    int human = 0;
+    while (human < 8 && m->owners[human] != 6) ++human;
+    CHECK(human < 8);
+    uint8_t *t = trigger();
+    CHECK(t);
+    memcpy(t + 320, record, 32);
+    t[2372] = 0;
+    t[2372 + human] = 1;
+    free(m->rt);
+    m->trig = t; m->trig_size = 2400; m->trig_count = 1;
+    m->rt = calloc(8, sizeof(*m->rt));
+    CHECK(m->rt);
+    P_SyncBuildingBlocking();
+    tick(1);
+    mobj_t *door = NULL;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *mo = (mobj_t *)th;
+        if (th->function != P_MobjThinker || !sc_door_type(mo->type_id - 1) || !mo->sc.order.kind) continue;
+        CHECK(!door && mo->owner == 11 && mo->type_id == read_u16_le(record + 24) + 1);
+        door = mo;
+    }
+    CHECK(door && door->sc.script.active && !sc_trigger_reported(m, true, 42));
+    CHECK(door->core.position.x == SC_PIXELS(x) && door->core.position.y == SC_PIXELS(y));
+    CHECK(door->sc.order.kind == SC_ORDER_OPEN_DOOR && !(door->traits & MF_NOBLOCKMAP));
+    for (int i = 0; i < RTS_TICRATE && door->sc.order.kind; ++i) P_Ticker();
+    CHECK(!door->sc.order.kind && sc_disabled(door));
+    CHECK(door->core.frame == 9 && (door->traits & MF_NOBLOCKMAP));
+    m->trig = NULL; m->trig_size = 0;
+    free(t);
+    unload();
     return 0;
 }
 
@@ -936,7 +1057,7 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 32);
+    CHECK(G_SaveLayout() == 33);
     unload();
     return 0;
 }
@@ -1186,7 +1307,11 @@ int main(void) {
     P_InitThinkers();
     consoleplayer = 0;
     if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_thread_state() || ai_effects() ||
-        save_state() || pausing() || doodads() || doodads_terran04() || move_unit() || order_dispatch()) return 1;
+        save_state() || pausing() || doodads() || doodads_terran04() ||
+        campaign_door("terran/terran04", 26, 206, 3104, 656) ||
+        campaign_door("zerg/zerg05", 21, 205, 2208, 560) ||
+        campaign_door("protoss/protoss06", 1, 207, 1696, 1072) ||
+        move_unit() || order_dispatch()) return 1;
     remove(path);
     puts("PASS: trigger coverage, leaderboards, portrait, AI scripts, AI effects, saves, move and order");
     return 0;

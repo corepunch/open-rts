@@ -35,6 +35,8 @@ bool G_LoadLevelData(const char *root, level_t *map) {
     sc_aiscript_root(root); /* scripts/aiscript.bin lives under the same root. */
     sc_mission_t *mission=map->mission;
     if(!mission)return true; /* The authored catalog has no mission terrain. */
+    /* Door collision changes on an IScript signal even in a headless match. */
+    if(!sc_iscript_load(root))return false;
     blob_t cv={0},vf={0}; sc_terrain_t *terrain=NULL; bool ok=false;
     const uint8_t *mtxm=NULL; size_t mtxm_size=0;
     char path[128];
@@ -608,6 +610,7 @@ mobj_t *sc_spawn_actor(unsigned type,ivec2_t pixel,uint8_t owner) {
     mo->sc.sprite_owner=owner;
     mo->allegiance=sc_allegiance_for(owner);
     mo->core.angle=ANG270;
+    if(sc_door_type(type))sc_door_init(mo,false);
     if(sc_units[type].flags&1) {
         isize2_t footprint=actor_types[type].footprint;
         ivec2_t origin=ivec2_sub((ivec2_t){pixel.x/32,pixel.y/32},
@@ -677,7 +680,10 @@ int sc_spawn_things(void) {
              * disable bit at +8 takes effect before the first trigger. */
             mobj_t *mo=sc_spawn_actor(type,pixel,sc_door_type(type)?11:d[6]);
             if(!mo) return count;
-            if(sc_trap_type(type) && (read_u16_le(d+8)&0x8000)) mo->sc.doodad_disabled=1;
+            if(read_u16_le(d+8)&0x8000) {
+                if(sc_door_type(type))sc_door_init(mo,true);
+                else if(sc_trap_type(type))mo->sc.doodad_disabled=1;
+            }
             ++count;
         }
         at+=8+size;

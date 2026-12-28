@@ -36,6 +36,8 @@ static void host_op(void *ctx, int op, const int *arg, int n) {
     else if (op == 22) note('e', 0);
     else if (op == 28) note('m', arg[0]);
     else if (op == 34) note('t', arg[1]);
+    else if (op == 23) note('x', arg[0]); /* setflipstate operand */
+    else if (op == 36) note('g', arg[0]); /* sigorder operand */
     else note('o', op);
     (void)n;
 }
@@ -141,6 +143,20 @@ static bool has(int frame, char kind, int value) {
 }
 static bool is(int i, int frame, char kind, int value) {
     return i < event_count && events[i].frame == frame && events[i].kind == kind && events[i].value == value;
+}
+static bool frame_sequence(const int *poses, int count) {
+    int found = 0;
+    for (int i = 0; i < event_count; ++i) if (events[i].kind == 'f') {
+        if (found >= count || events[i].frame != found * 2 || events[i].value != poses[found]) return false;
+        ++found;
+    }
+    return found == count;
+}
+static int count_event(char kind, int value) {
+    int found = 0;
+    for (int i = 0; i < event_count; ++i)
+        if (events[i].kind == kind && events[i].value == value) ++found;
+    return found;
 }
 enum { PLAYFRAM = 0, WAIT = 5, WAITRAND = 6, GOTO = 7, END = 22, PLAYSND = 24, PLAYSNDRAND = 25, PLAYSNDBTWN = 26,
        ATTACKMELEE = 28, RANDCONDJMP = 30, TURNRAND = 34, IGNOREREST = 48, CALL = 53, RETURN = 54, LIFTOFFCONDJMP = 63 };
@@ -427,6 +443,31 @@ static int delayed_attack_sound(void) {
 static int real_scripts(void) {
     CHECK(sc_iscript_load(root) && sc_iscript_bin());
     const blob_t bin = *sc_iscript_bin();
+    /* Native row indices are zero-based. The mirrored opening starts at
+     * pose 1. The left opening repeats pose 4 and skips 5. */
+    static const int left[] = {0, 1, 2, 3, 4, 4, 6, 7, 8, 9};
+    static const int right[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    static const int close[] = {9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
+    for (int row = 205; row <= 208; ++row) {
+        bool mirrored = row == 206 || row == 208;
+        int script = sc_unit_script[row];
+        CHECK(script == (mirrored ? 341 : 340));
+        CHECK(states[1 + row * 2].frame == 0 && !!states[1 + row * 2].flip == mirrored);
+        sc_script_t door;
+        for (int pose = 0; pose < 2; ++pose) {
+            event_count = frame_now = 0;
+            CHECK(sc_script_start(&bin, &door, script, pose ? 15 : 0, &host));
+            CHECK(has(0, 'f', pose ? 9 : 0) && has(0, 'x', 1) == mirrored);
+        }
+        for (int closing = 0; closing < 2; ++closing) {
+            event_count = frame_now = 0;
+            CHECK(sc_script_start(&bin, &door, script, closing ? 27 : 24, &host));
+            for (frame_now = 1; frame_now <= 18; ++frame_now) sc_script_frame(&bin, &door, &host);
+            int poses = !closing && mirrored ? 9 : 10;
+            CHECK(frame_sequence(closing ? close : mirrored ? right : left, poses));
+            CHECK(has(2 * (poses - 1), 'g', 1) && count_event('g', 1) == 1);
+        }
+    }
     int hall = MT_COMMAND_CENTER - 1;
     CHECK(sc_unit_script[hall] >= 0 && sc_weapon_script[48] == 264 && sc_unit_script[MT_SPIDER_MINE - 1] >= 0);
     /* iscript.bin by hand: Lift Off plays row 471 on its first frame; Landing plays 472 on

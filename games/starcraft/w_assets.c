@@ -613,7 +613,8 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         const spritesheet_t *sheet=slot->alias?slot->alias:&slot->sprite;
         unsigned scriptid=read_u32_le(images.bytes+ni*10+im*4);
         sc_unit_script[i]=(int)scriptid;
-        unsigned init=sc_iscript_animation(&script,scriptid,SC_STAREDIT_INIT);
+        /* The editor preview shows doors open. THG2 chooses the game pose. */
+        unsigned init=sc_iscript_animation(&script,scriptid,sc_door_type(i)?SC_INIT:SC_STAREDIT_INIT);
         if(!init) init=sc_iscript_animation(&script,scriptid,SC_INIT);
         unsigned attack=sc_iscript_animation(&script,scriptid,SC_GND_ATTACK);
         if(!attack) attack=sc_iscript_animation(&script,scriptid,SC_AIR_ATTACK);

@@ -105,22 +105,31 @@ static void unload(void) {
 }
 
 /* Inspect THG2 actors before any opening triggers can toggle traps. */
-static int campaign_doodads(int doors, int disabled) {
-    int neutral = 0, traps = 0;
+static int campaign_doodads(int doors, int open, int disabled,
+                            int open_native_205, int open_native_207, int open_native_208) {
+    int neutral = 0, traps = 0, open_doors = 0;
+    int opened[4] = {0};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *unit = (mobj_t *)th;
         if (unit->type_id >= 206 && unit->type_id <= 209) {
             CHECK(unit->owner == 11 && unit->team == 11 && unit->allegiance == ALLEGIANCE_NEUTRAL);
             ++neutral;
+            bool is_open = unit->core.frame == 9;
+            CHECK(is_open == sc_doodad_disabled(unit));
+            CHECK(is_open == sc_disabled(unit));
+            open_doors += is_open;
+            if (is_open) ++opened[unit->type_id - 206];
         }
-        if (sc_doodad_disabled(unit)) {
-            CHECK(unit->type_id == 204 || (unit->type_id >= 210 && unit->type_id <= 214));
+        if ((unit->type_id == 204 || (unit->type_id >= 210 && unit->type_id <= 214)) &&
+            sc_doodad_disabled(unit)) {
             CHECK(sc_disabled(unit));
             ++traps;
         }
     }
-    CHECK(neutral == doors && traps == disabled);
+    CHECK(neutral == doors && open_doors == open && traps == disabled);
+    CHECK(opened[0] == open_native_205 && opened[2] == open_native_207 &&
+          opened[3] == open_native_208);
     return 0;
 }
 
@@ -3804,7 +3813,8 @@ int main(void) {
         CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
         sc_mission_t *m = level.mission;
         CHECK(m->trig_count > rescues[i].trigger && m->owners[2] == 3 && consoleplayer != 2);
-        CHECK(!campaign_doodads(i == 0 ? 14 : 12, i == 0 ? 2 : 0));
+        if (i == 0) CHECK(!campaign_doodads(14, 0, 2, 0, 0, 0));
+        else CHECK(!campaign_doodads(12, 3, 0, 3, 0, 0));
         mobj_t *hero = NULL;
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
             mobj_t *u = (mobj_t *)th;
@@ -3826,13 +3836,17 @@ int main(void) {
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/zerg/zerg05/staredit/scenario.chk", &level));
     CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
     sc_mission_t *zerg = level.mission;
-    CHECK(!campaign_doodads(16, 9));
+    CHECK(!campaign_doodads(16, 3, 9, 0, 2, 1));
     ticks(1, &hud);
     CHECK(zerg->unit_speech_muted && zerg->switches[0] && !zerg->switches[1]);
     ticks(233, &hud);
     CHECK(zerg->unit_speech_muted && !zerg->switches[1]);
     ticks(1, &hud);
     CHECK(!zerg->unit_speech_muted && zerg->switches[1] && !zerg->result);
+    unload();
+    CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/protoss/protoss06/staredit/scenario.chk", &level));
+    CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
+    CHECK(!campaign_doodads(12, 3, 0, 3, 0, 0));
     unload();
     puts("PASS: campaign advance, triggers, elimination, supply and Terran 01");
     return 0;

@@ -202,6 +202,7 @@ bool sc_script_valid(const sc_script_t *c) {
 /* The engine asks each saved mobj (game/g_save.c parse_save). */
 bool G_SavedObjectValid(const mobj_t *mo) {
     if (mo->sc.doodad_disabled > 1 || (mo->sc.doodad_disabled && !sc_unit(mo))) return false;
+    if (!sc_door_valid(mo)) return false;
     if (mo->sc.field_cloak > SC_FIELD_OVER_CLOAK ||
         (mo->sc.field_cloak && (!sc_unit(mo) || !(mo->traits & MF_CLOAKED)))) return false;
     /* A pending hit needs a weapon row to deal it from. */
@@ -283,8 +284,12 @@ static bool host_cond(void *ctx, int op, const int *arg) {
 /* An animation that signals its order done (sigorder) has handed back to the
  * idle loops that follow it, which this runtime does not play: the cursor stops. */
 static void host_op(void *ctx, int op, const int *arg, int n) {
-    (void)arg; (void)n;
-    if (op == 36) ((mobj_t *)ctx)->sc.script = (sc_script_t){0};
+    mobj_t *mo = ctx;
+    if (sc_door_type(mo->type_id - 1) && n) {
+        if (op == 0) mo->core.frame = arg[0];
+        if (op == 36 && (arg[0] & 1)) mo->sc.order.time = 1;
+    }
+    if (op == 36) mo->sc.script = (sc_script_t){0};
     else if (op == 27 || op == 68) sc_projectile_script_hit(ctx); /* domissiledmg, dogrddamage */
 }
 static const sc_script_host_t mobj_host_template = {host_random, host_op, host_cond, host_sound, NULL};

@@ -5,6 +5,10 @@
 #include "warcraft-2.h"
 #endif
 
+#ifdef RTS_MODULE_STARCRAFT
+#include "starcraft.h"
+#endif
+
 static uint32_t next_move_order_id(void) {
     if (++level.next_move_order_id == 0) ++level.next_move_order_id;
     return level.next_move_order_id;
@@ -24,7 +28,14 @@ static int64_t cell_distance_squared(fixed2_t position, ivec2_t cell) {
 }
 
 static bool map_circle_walkable(const level_t *map, int cls, fixed2_t at, fixed_t radius,
-                                const fixed2_t *from) {
+                                const fixed2_t *from, const mobj_t *unit) {
+#ifdef RTS_MODULE_STARCRAFT
+    /* Map-only queries use the planner's blocked cells. Actual units use
+     * their own boxes without the extra half-cell of grid rounding. */
+    if (map == &level && unit && !sc_door_clear(unit, at, from != NULL)) return false;
+#else
+    (void)unit;
+#endif
     if (!map) return true;
     if (radius < FIXED_LIT(0.01)) radius = FIXED_LIT(0.01);
     if (at.x - radius < 0 || at.y - radius < 0 ||
@@ -40,6 +51,11 @@ static bool map_circle_walkable(const level_t *map, int cls, fixed2_t at, fixed_
     for (int y = min_y; y <= max_y; ++y) {
         for (int x = min_x; x <= max_x; ++x) {
             if (L_MoveSpeed(map, cls, x, y) > 0) continue;
+#ifdef RTS_MODULE_STARCRAFT
+            if (map == &level && unit && L_Contains(map, x, y) && map->cell_solid &&
+                map->cell_solid[L_Index(map, x, y)] == SC_SOLID_DOOR &&
+                (!map->blocked || !map->blocked[L_Index(map, x, y)])) continue;
+#endif
             ivec2_t cell = {x, y};
             int64_t distance = cell_distance_squared(at, cell);
             if (distance >= radius2) continue;
@@ -57,18 +73,18 @@ static bool map_circle_walkable(const level_t *map, int cls, fixed2_t at, fixed_
 
 bool P_MapCircleWalkable(const level_t *map, int move_class, fixed2_t at, fixed_t radius,
                          const fixed2_t *from) {
-    return map_circle_walkable(map, move_class, at, radius, from);
+    return map_circle_walkable(map, move_class, at, radius, from, NULL);
 }
 
 bool P_CheckPosition(const level_t *map, const mobj_t *unit, fixed2_t at) {
-    return map_circle_walkable(map, P_MobjMoveClass(unit), at, P_MobjRadius(unit), NULL);
+    return map_circle_walkable(map, P_MobjMoveClass(unit), at, P_MobjRadius(unit), NULL, unit);
 }
 
 bool P_TryMove(mobj_t *unit, fixed3_t position) {
     fixed2_t from = fixed3_xy(unit->core.position);
     fixed2_t to = fixed3_xy(position);
     if (!(unit->traits & MF_FLY) &&
-        !map_circle_walkable(&level, P_MobjMoveClass(unit), to, P_MobjRadius(unit), &from)) return false;
+        !map_circle_walkable(&level, P_MobjMoveClass(unit), to, P_MobjRadius(unit), &from, unit)) return false;
     if (!(unit->traits & MF_FLY)) {
 #ifdef RTS_MODULE_WARCRAFT_2
         w2_scan_t scan;
@@ -154,7 +170,7 @@ static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *un
     if (!out) {
         return false;
     }
-    if (!idle && map_circle_walkable(map, cls, wanted, unit_radius, NULL) && !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
+    if (!idle && map_circle_walkable(map, cls, wanted, unit_radius, NULL, NULL) && !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
         *out = wanted;
         return true;
     }
@@ -165,7 +181,7 @@ static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *un
     for (int dy = -search_radius; dy <= search_radius; ++dy) {
         for (int dx = -search_radius; dx <= search_radius; ++dx) {
             fixed2_t at = P_NavNodePoint(map, cls, (ivec2_t){ node.x + dx, node.y + dy });
-            if (!map_circle_walkable(map, cls, at, unit_radius, NULL)) {
+            if (!map_circle_walkable(map, cls, at, unit_radius, NULL, NULL)) {
                 continue;
             }
             if (idle && idle[L_Index(map, fixed_floor_int(at.x), fixed_floor_int(at.y))]) {

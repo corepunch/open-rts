@@ -18,7 +18,7 @@ static int native_map(const char *mission,const char *tileset,int width,int heig
     tileset_t tiles={0}; spritesheet_t fallback={0};
     CHECK(W_LoadAssets(root,&level,"sc-000",&tiles,&fallback));
     CHECK(P_InitSight());
-    int spawned=P_LoadThings(path),expected=0,doodads=0,doors=0,disabled_traps=0;
+    int spawned=P_LoadThings(path),expected=0,doodads=0,doors=0,open_doors=0,disabled_traps=0;
     mobjlist_t objects=P_ListMobjs(); CHECK(objects.count==spawned);
     unsigned distinct=0; uint8_t seen[65536]={0};
     for(size_t at=0;at<chk.size;) {
@@ -59,6 +59,10 @@ static int native_map(const char *mission,const char *tileset,int width,int heig
             if(type>=205&&type<=208) {
                 ++doors;
                 CHECK(mo->owner==11&&mo->team==11&&mo->sc.sprite_owner==11);
+                bool open=(flags&0x8000)!=0;
+                CHECK(mo->core.frame==(open?9:0));
+                CHECK(sc_doodad_disabled(mo)==open&&sc_disabled(mo)==open);
+                open_doors+=open;
             }
             if(type==203||(type>=209&&type<=213)) {
                 bool disabled=(flags&0x8000)!=0;
@@ -70,7 +74,9 @@ static int native_map(const char *mission,const char *tileset,int width,int heig
     }
     CHECK(expected==spawned&&level.decoration_count==doodads);
     if(!strcmp(mission,"terran/terran01")) CHECK(spawned==46&&distinct==1134&&consoleplayer==1&&doodads==20);
-    if(!strcmp(mission,"terran/terran04")) CHECK(doors==14&&disabled_traps==2);
+    if(!strcmp(mission,"terran/terran04")) CHECK(doors==14&&open_doors==0&&disabled_traps==2);
+    if(!strcmp(mission,"zerg/zerg05")) CHECK(doors==16&&open_doors==3&&disabled_traps==9);
+    if(!strcmp(mission,"protoss/protoss06")) CHECK(doors==12&&open_doors==3&&disabled_traps==0);
     /* Independently follow every map cell through CV5 and VX4, including
      * reflected minitiles, and compare every decoded pixel with VR4. */
     const char *ext[]={"cv5","vx4","vr4","vf4","wpe"}; blob_t raw[5]={{0}};
@@ -431,6 +437,8 @@ int main(void) {
     snprintf(fixture,sizeof(fixture),"/private/tmp/open-rts-sc-map-%ld.chk",(long)getpid());
     CHECK(!native_map("terran/terran01","badlands",64,64,true));
     CHECK(!native_map("terran/terran04","install",128,128,false));
+    CHECK(!native_map("zerg/zerg05","install",128,128,false));
+    CHECK(!native_map("protoss/protoss06","install",128,128,false));
     CHECK(!native_map("terran/terran05","badlands",96,96,false));
     CHECK(!native_map("zerg/zerg01","jungle",64,64,false));
     CHECK(!native_map("terran/tutorial","platform",64,64,false));

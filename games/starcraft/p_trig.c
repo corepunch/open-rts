@@ -1322,8 +1322,7 @@ bool sc_world_frozen(void) {
  * disables, 0 and 6 toggle; 1-3 and anything above 6 do nothing. "Disabled"
  * is the unit's disabled flag or a lockdown/stasis timer; Enable acts only on
  * a disabled unit, Disable only on an enabled one. Native doors 205–208
- * (local 206–209) use Open and Close orders. Report these once and skip
- * them until closing-door overlap and passability are understood. */
+ * (local 206–209) run orders that wait for an animation signal. */
 bool sc_doodad_disabled(const mobj_t *mo) {
     return mo && mo->sc.doodad_disabled;
 }
@@ -1334,10 +1333,12 @@ static void set_doodad_state(sc_mission_t *m, const uint8_t *a, int current) {
     int players[12], n = unit_players(m, read_u32_le(a + 16), current, players);
     mobj_t *target;
     if (!n || gather(m, players, n, unit, loc, 1, &target, 1) < 1) return;
-    if (sc_door_type(target->type_id - 1)) { sc_doodad_door_note(m); return; }
     bool off = sc_disabled(target);
     bool disable = state == 5 || (state != 4 && !off);
-    if (disable != off) target->sc.doodad_disabled = disable;
+    if (disable == off) return;
+    if (sc_door_type(target->type_id - 1)) {
+        if (!sc_door_order(target, disable)) sc_doodad_door_note(m);
+    } else target->sc.doodad_disabled = disable;
 }
 
 static void finish_trigger(sc_mission_t *m, sc_trig_t *st) {
