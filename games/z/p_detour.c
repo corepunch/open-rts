@@ -22,6 +22,16 @@ static const uint8_t heights[67] = {
     0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0
 };
 
+/* 0x11718e, selected by the Pyro point ray when 0x281da finds a BUILD at
+ * the target. */
+static const uint8_t building_heights[67] = {
+    0,3,4,5,6,7,8,0,0,0,0,1,2,3,4,5,
+    0,0,1,0,0,0,0,0,1,1,0,0,1,0,0,0,
+    0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0
+};
+
 enum { OBJECT_SLOTS = 200 };
 
 static bool object(const mobj_t *mo) {
@@ -68,10 +78,14 @@ bool Z_InScanSector(int dir, ivec2_t d) {
     }
 }
 
-int Z_TerrainHeight(const zmap_t *map, int x, int y) {
+static int terrain_height(const zmap_t *map, int x, int y, const uint8_t *table) {
     if (x < 0 || y < 0 || x >= Z_MAP_STRIDE || y >= Z_MAP_STRIDE) return 255;
     unsigned terrain = map->terrain[y * Z_MAP_STRIDE + x] & 0x7f;
-    return terrain < sizeof(heights) ? heights[terrain] : 255;
+    return terrain < sizeof(heights) ? table[terrain] : 255;
+}
+
+int Z_TerrainHeight(const zmap_t *map, int x, int y) {
+    return terrain_height(map, x, y, heights);
 }
 
 typedef struct { ivec2_t cell; int z; } rayend_t;
@@ -90,7 +104,7 @@ static rayend_t ray_end(const zmap_t *map, const mobj_t *mo) {
  * increasing, and the loop steps before it compares, so the start cell is
  * never tested and the end cell always is. The ray is blocked when a
  * cell's height class exceeds the interpolated z. */
-static bool ray(const zmap_t *map, rayend_t a, rayend_t b) {
+static bool ray_with_heights(const zmap_t *map, rayend_t a, rayend_t b, const uint8_t *table) {
     if (b.cell.x <= a.cell.x) { rayend_t t = a; a = b; b = t; }
     int x0 = a.cell.x, y0 = a.cell.y, z0 = a.z;
     int x1 = b.cell.x, y1 = b.cell.y, z1 = b.z;
@@ -106,9 +120,22 @@ static bool ray(const zmap_t *map, rayend_t a, rayend_t b) {
         ex -= dx; if (ex < 0) { ex += steps; ++x0; }
         ey -= dy; if (ey < 0) { ey += steps; y0 += sy; }
         ez -= dz; if (ez < 0) { ez += steps; z0 += sz; }
-        if (Z_TerrainHeight(map, x0, y0) > z0) return false;
+        if (terrain_height(map, x0, y0, table) > z0) return false;
     }
     return true;
+}
+
+static bool ray(const zmap_t *map, rayend_t a, rayend_t b) {
+    return ray_with_heights(map, a, b, heights);
+}
+
+/* 0x752ff -> 0x6e45e: Pyro's command-5 point ray uses zero z at both
+ * endpoints. The native caller adds eight pixels before converting to cells. */
+bool Z_PyroLineClear(const zmap_t *map, ivec2_t origin, ivec2_t point, bool building) {
+    if (!map) return false;
+    rayend_t from = {{(origin.x + 8) / Z_TILE, (origin.y + 8) / Z_TILE}, 0};
+    rayend_t to = {{(point.x + 8) / Z_TILE, (point.y + 8) / Z_TILE}, 0};
+    return ray_with_heights(map, from, to, building ? building_heights : heights);
 }
 
 /* 0x6e491: the target must be at height zero and is reached at z = 0. */

@@ -166,6 +166,14 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
                        .flags = MF_RENDERABLE | MF_NOBLOCKMAP },
 };
 
+static bool autonomous_attack(const mobj_t *unit) {
+    return Z_PyroPointActive(unit) || Z_AutonomousAPC(unit);
+}
+
+static bool autonomous_attack_ready(const mobj_t *unit) {
+    return Z_PyroPointActive(unit) || Z_APCFireReady(unit);
+}
+
 const gameinfo_t game_info = {
     .sprnames = sprnames, .sprite_count = NUMSPRITES,
     .states = states, .state_count = NUMSTATES,
@@ -175,8 +183,8 @@ const gameinfo_t game_info = {
     .team_palettes = true,
     .mobj_ticker = Z_MobjTicker,
     .attack = Z_Attack,
-    .autonomous_attack = Z_AutonomousAPC,
-    .autonomous_attack_ready = Z_APCFireReady,
+    .autonomous_attack = autonomous_attack,
+    .autonomous_attack_ready = autonomous_attack_ready,
     .range_bonus = Z_AttackRangeBonus,
     .can_target = Z_CanTarget,
     .hit_damage = Z_HitDamage,

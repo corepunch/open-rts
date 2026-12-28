@@ -198,6 +198,10 @@ bool Z_PointVehicle(const mobj_t *unit);
 bool Z_APCGroundActive(const mobj_t *apc);
 void Z_APCGroundOrder(mobj_t *apc, ivec2_t point);
 bool Z_PointAttackable(ivec2_t point);
+bool Z_PyroPointActive(const mobj_t *unit);
+bool Z_PyroAim(const mobj_t *unit, ivec2_t *aim);
+mobj_t *Z_PointBuilding(ivec2_t point, bool destroyed);
+const mobj_t *Z_PointBridge(ivec2_t point);
 bool Z_PointInRange(const mobj_t *unit, ivec2_t point);
 bool Z_PointMoveDone(const mobj_t *unit, ivec2_t point);
 bool Z_PointActive(const mobj_t *unit);
@@ -255,6 +259,7 @@ bool Z_Knocked(const mobj_t *mo);
  * each native search direction (0x1047ca) covers. */
 int Z_TerrainHeight(const zmap_t *map, int x, int y);
 bool Z_UnitLineClear(const zmap_t *map, const mobj_t *a, const mobj_t *b);
+bool Z_PyroLineClear(const zmap_t *map, ivec2_t origin, ivec2_t point, bool building);
 extern const int16_t z_sectors[8][9];
 bool Z_InScanSector(int direction, ivec2_t delta);
 int Z_HitDamage(const mobj_t *attacker, const weapondef_t *weapon, mobj_t *target, int damage, int divisor);
