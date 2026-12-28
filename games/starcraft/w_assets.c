@@ -180,7 +180,7 @@ enum {
  * gotos and calls: playsnd (0x18), playsndrand (0x19), playsndbtwn (0x1a) or
  * the hit sounds of attackmelee (0x1c), whose operands are PyMS's. A strike
  * reached first means the animation has no sound of its own. */
-int sc_iscript_sounds(const blob_t *script,unsigned id,int anim,uint16_t *out,int max) {
+static int first_sound(const blob_t *script,unsigned id,int anim,uint16_t *out,int max,bool opening) {
     unsigned at=sc_iscript_animation(script,id,anim),stack[16],sp=0;
     for(int step=0;at&&step<512&&at<script->size;step++) {
         unsigned op=script->bytes[at++];
@@ -188,6 +188,10 @@ int sc_iscript_sounds(const blob_t *script,unsigned id,int anim,uint16_t *out,in
         if(size<0) return 0;
         unsigned len=(unsigned)size;
         const uint8_t *arg=script->bytes+at; at+=len;
+        /* Only an unconditional, fixed playsnd before the first wait can
+         * be dispatched on entry without running the script's branches. */
+        if(opening && (op==5 || op==6 || op==25 || op==26 || op==28 || op==30 ||
+                       (op>=57 && op<=60) || op==63)) return 0;
         int n=0;
         if(op==0x18) out[n++]=read_u16_le(arg);
         else if(op==0x19||op==0x1c) for(unsigned i=0;i<arg[0]&&n<max;i++) out[n++]=read_u16_le(arg+1+i*2);
@@ -200,6 +204,26 @@ int sc_iscript_sounds(const blob_t *script,unsigned id,int anim,uint16_t *out,in
     }
     return 0;
 }
+int sc_iscript_sounds(const blob_t *script,unsigned id,int anim,uint16_t *out,int max) {
+    return first_sound(script,id,anim,out,max,false);
+}
+
+/* A shared visual attack chain can have different ground and air sounds.
+ * The cue belongs to the opening state. The strike still uses A_Attack. */
+static uint16_t attack_opening[SC_TYPES][2];
+
+int sc_attack_opening_sound(const mobj_t *unit) {
+    int id=unit->core.state_id;
+    if(!unit->attack.target || unit->type_id<1 || unit->type_id>SC_TYPES ||
+       id<0 || id>=SC_STATES || states[id].group!=SC_GROUP_ATTACK) return 0;
+    return attack_opening[unit->type_id-1][(unit->attack.target->traits & MF_FLY)!=0];
+}
+
+static void A_AttackOpening(mobj_t *unit) {
+    int row=sc_attack_opening_sound(unit);
+    if(row) sc_script_play(unit,row);
+}
+
 /* A turning GRP's playfram argument is a multiple of 17 plus the facing slot.
  * After setfldirect, or off a multiple of 17, it names one picture: those are
  * the extra one-direction frames that follow the turning ones. playframtile's
@@ -508,6 +532,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     memset(death_overlay,0,sizeof(death_overlay));
     extra_count=0;
     memset(sc_unit_script,-1,sizeof(sc_unit_script)); memset(sc_weapon_script,-1,sizeof(sc_weapon_script));
+    memset(attack_opening,0,sizeof(attack_opening));
     if(!sc_iscript_load(root) || !load_image_blends(root, map->tileset_name)) goto done;
     for(int i=1;i<NUMMOBJTYPES;i++) mobjinfo[i].deathstate=S_NULL;
     int loaded=0; unsigned image_ids[SC_SPRITES];
@@ -542,7 +567,13 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         animation(&script,init,i,1+i*2,turns,SC_GROUP_IDLE,sheet,NULL,0);
         int pose=states[1+i*2].frame;
         animation(&script,sc_iscript_animation(&script,scriptid,SC_WALKING),i,2+i*2,turns,SC_GROUP_WALK,sheet,NULL,pose);
-        animation(&script,attack,i,1+SC_TYPES*2+i,turns,SC_GROUP_ATTACK,sheet,NULL,pose);
+        int head=1+SC_TYPES*2+i;
+        if(animation(&script,attack,i,head,turns,SC_GROUP_ATTACK,sheet,NULL,pose)>=0 &&
+           !states[head].action && !sc_hangar_type((uint16_t)(i+1))) {
+            for(int air=0;air<2;++air)
+                first_sound(&script,scriptid,air?SC_AIR_ATTACK:SC_GND_ATTACK,&attack_opening[i][air],1,true);
+            if(attack_opening[i][0] || attack_opening[i][1]) states[head].action=A_AttackOpening;
+        }
     }
     /* Deaths, after every unit has its cache slot: overlays and remnants are
      * appended past them. Mining swings for the workers. */

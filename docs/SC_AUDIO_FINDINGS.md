@@ -85,8 +85,49 @@ Mine's burrow, 91 and 93 a Glave Wurm's bounce and impact, and 72, 79, 9, 66,
 these scripts are loaded with the bank (`mark_rows` in `sounds.c`). A script
 sound honors Mute Unit Speech per chosen row (choose, then suppress) and the
 fog rule of `S_ActorSound`, and goes through `sc_script_play` so tests can
-observe it. Attack and death sounds still use the first-sound lookup at the
-engine's attack and death events.
+observe it. Death still uses the first sound at the death event.
+
+## Unit attack and death sound timing (2026-12-28)
+
+An unconditional fixed `playsnd` before the first wait now plays on entry
+to the attack animation when its first state has no strike or random wait.
+The asset compiler records the ground and air rows separately. Playback
+uses the script sound path, including its fog and speech checks. The
+ordinary strike event suppresses that row during the attack chain. Direct
+attacks outside the chain retain their sound. No extra clock is required.
+
+The installed Drone ground attack plays row 64 at frame 0, waits one
+frame and uses `attackwith` at frame 1. Mutalisk ground and air attacks do
+the same with row 113. `test_iscript` compares these script events with
+the game, checks that the strike does not repeat the sound and reloads a
+Drone between the two frames.
+
+The optional inventory counts mapped unit-animation pairs in the supplied
+`iscript.bin`. It runs frames 0 through 255 with random draws fixed to zero,
+takes the idle path at `ignorerest`, declines target and flight branches
+and stops on `sigorder`. A delayed sound is any sound after frame 0.
+The final column counts entries with both a sound and a strike where their
+first frames differ. It measures the script, independent of port playback.
+
+| Animation | Mapped | Audible | Delayed | Multiple sounds | First sound and strike differ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Death | 227 | 180 | 0 | 0 | — |
+| Ground Attack Init | 109 | 38 | 23 | 4 | 18 |
+| Air Attack Init | 78 | 16 | 11 | 0 | 4 |
+
+An Ultralisk's first sound at frame 1 precedes its strike at frame 5.
+The Zealot's frame 1 cue precedes its strike at frame 4. Randomized
+and multi-hit swings still require timing work. This deterministic sample
+does not exhaust other branches or measure live retail playback.
+
+Reproduce the inventory and the attack checks with the installed data.
+
+```sh
+make -sj3 build/bin/tests/starcraft/test_iscript
+export SDL_VIDEODRIVER=dummy
+build/bin/tests/starcraft/test_iscript --audio-inventory
+build/bin/tests/starcraft/test_iscript
+```
 
 ## Channel priority and never_preempt (OpenBW policy, implemented)
 
@@ -140,8 +181,9 @@ To reproduce, list that directory and run `test_sounds` with
 Several broader audio omissions remain documented in
 `docs/SC_EXE_FINDINGS.md` and require additional source work:
 
-- Spell sounds and the attack and death sounds are not yet driven by their
-  scripts; only the animations listed above are.
+- Spells, attack sounds after a wait, conditional and random attack sounds,
+  and multiple sounds in one swing still need broader script integration.
+  Death uses the first sound at the death event.
 - Arbitrary scripts' idle loops are not played, so their random draws are not
   made (retail draws them).
 - Sfxdata minimum-volume behavior, positional falloff, music sequence fidelity,
