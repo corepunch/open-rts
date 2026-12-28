@@ -5,6 +5,15 @@
 
 #define CHECK(c) RTS_CHECK(c, "dark-reign mission HUD", #c)
 
+static bool special_button_visible(const menu_t *bar) {
+    for (int i = 0; i < bar->numitems; ++i)
+        if (bar->items[i].rect.x == 504 && bar->items[i].rect.y == 150 &&
+            bar->items[i].rect.w == 103 && bar->items[i].rect.h == 22 &&
+            bar->items[i].visible && bar->items[i].enabled &&
+            bar->items[i].look[MS_NORMAL].part.x == 284) return true;
+    return false;
+}
+
 static int compare_buildings(spritecache_t *cache) {
     const char *bodies[] = {"nfhqt1l0.spr", "nclnc1l0.spr", "ncpow1l0.spr"};
     const char *tops[] = {"tfhqt1l0.spr", "tclnc1l0.spr", "tcpow1l0.spr"};
@@ -220,7 +229,26 @@ int main(void) {
     destruct.key.repeat = 1;
     CHECK(!t_hud_event(bar, &app, objects.items, objects.count, &destruct));
     CHECK(tachyon->hp <= 0 && rig->hp == rig_hp); /* repeat does not issue a second spell */
-    puts("PASS: Shift+D routes one self-destruct command to the eligible Tachyon Tank only");
+    app.win = (isize2_t){640, 480};
+    click.button.x = 590; click.button.y = 45;
+    CHECK(t_hud_event(bar, &app, objects.items, objects.count, &click));
+    t_hud_draw(bar, &app, objects.items, objects.count, cache, NULL);
+    CHECK(drhud.page == DR_PAGE_SPECIAL && !special_button_visible(bar));
+    mobj_t *click_tachyon = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(52, 52), 0), MT_IMP_TACHYON_TANK);
+    CHECK(click_tachyon && DR_CanSelfDestruct(click_tachyon));
+    click_tachyon->owner = click_tachyon->team = 1;
+    P_MobjSetSelected(click_tachyon, true);
+    t_hud_draw(bar, &app, objects.items, objects.count, cache, NULL);
+    CHECK(!special_button_visible(bar)); /* an enemy tank cannot enable the local command */
+    click_tachyon->owner = click_tachyon->team = consoleplayer;
+    t_hud_draw(bar, &app, objects.items, objects.count, cache, NULL);
+    CHECK(special_button_visible(bar));
+    click.button.x = 604; click.button.y = 160; /* right edge of the wide SBTNS style */
+    CHECK(t_hud_event(bar, &app, objects.items, objects.count, &click));
+    CHECK(click_tachyon->hp <= 0 && rig->hp == rig_hp); /* button uses the same self-destruct action */
+    t_hud_draw(bar, &app, objects.items, objects.count, cache, NULL);
+    CHECK(!special_button_visible(bar));
+    puts("PASS: Shift+D and SPECIAL self-destruct only the eligible local Tachyon Tank");
     M_Shutdown();
     G_ShutdownHUD();
     R_FreeSpriteCache(cache); free(cache);
