@@ -71,6 +71,7 @@ typedef struct {
     int hold; \
     uint8_t point_mode, point_phase, point_shots; bool point_throw; /* p_point.c coordinate attack. */ \
     ivec2_t point; \
+    uint8_t pattern_level, pattern_cursor; /* Next step at +0x20 for fixed-gun lead. */ \
     bool zero_hp; /* Native hp is exactly zero: alive, and the next hit kills. */ \
 } z;
 #define MOBJ_GAME_CHECKSUM(HASH, mo) do { \
@@ -113,6 +114,7 @@ typedef struct {
     HASH((mo)->z.object_terrain); HASH((mo)->z.object_stamped); \
     HASH((mo)->z.service); HASH((mo)->z.service_work); HASH((mo)->z.bridge); HASH((mo)->z.service_ticks); \
     HASH((mo)->z.body_speed); HASH((mo)->z.body_base_speed); HASH((mo)->z.body_fire); HASH((mo)->z.body_accuracy); HASH((mo)->z.body_tracked); \
+    HASH((mo)->z.pattern_level); HASH((mo)->z.pattern_cursor); \
     HASH((mo)->z.manufactured); HASH((mo)->z.zero_hp); \
     HASH((mo)->z.point_mode); HASH((mo)->z.point_phase); HASH((mo)->z.point_shots); HASH((mo)->z.point_throw); \
     HASH((mo)->z.point.x); HASH((mo)->z.point.y); \

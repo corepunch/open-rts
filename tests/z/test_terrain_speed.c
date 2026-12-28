@@ -44,9 +44,17 @@ int main(void) {
     ivec2_t rc={rp.x/Z_TILE,rp.y/Z_TILE},vc={vp.x/Z_TILE,vp.y/Z_TILE};
     CHECK(L_Contains(&level,rc.x,rc.y)&&L_Contains(&level,vc.x,vc.y));
     uint8_t *rt=&map->terrain[rc.y*Z_MAP_STRIDE+rc.x],*vt=&map->terrain[vc.y*Z_MAP_STRIDE+vc.x];
+    leveltime=0;
     *rt=0;Z_MobjTicker(robot);fixed_t base=robot->speed;
     CHECK(base==Z_LevelSpeed(4));
+    /* Dispatch precedes the action even for an idle Grunt. At 30 Hz the
+     * first three tics advance 2, 2 and 3 nodes on its two-node cycle. */
+    CHECK(robot->z.pattern_level==4&&robot->z.pattern_cursor==0);
+    leveltime=1;Z_MobjTicker(robot);CHECK(robot->z.pattern_cursor==0);
+    leveltime=2;Z_MobjTicker(robot);CHECK(robot->z.pattern_cursor==1);
+    leveltime=3;
     *rt=7|0x80;Z_MobjTicker(robot);CHECK(robot->speed==Z_LevelSpeed(6));
+    CHECK(robot->z.pattern_level==6&&robot->z.pattern_cursor==2);
     *rt=8;Z_MobjTicker(robot);CHECK(robot->speed==Z_LevelSpeed(2));
     *rt=9;Z_MobjTicker(robot);CHECK(robot->speed==Z_LevelSpeed(3));
     *rt=42;Z_MobjTicker(robot);CHECK(robot->speed==Z_LevelSpeed(1));
@@ -69,6 +77,23 @@ int main(void) {
     map->terrain[10*Z_MAP_STRIDE+10]=7;
     map->terrain[engine_cell.y*Z_MAP_STRIDE+engine_cell.x]=42;
     Z_MobjTicker(large);CHECK(large->speed==Z_LevelSpeed(7)); /* native (167+8,160+8) */
+
+    /* Cursor is the next node, including an upcoming zero-distance step. */
+    uint32_t id=robot->id;
+    Z_AdvancePattern(robot,6,4);
+    CHECK(G_SavedObjectValid(robot)&&robot->z.pattern_cursor==4);
+    hash=G_Consistency();
+    blob=NULL;bytes=0;
+    CHECK(G_SaveGameBlob(&blob,&bytes,"Pattern cursor",&app,rts_game_model_ai(model),&hud));
+    robot->z.pattern_cursor=5;
+    CHECK(!G_SavedObjectValid(robot)&&G_Consistency()!=hash);
+    robot->z.pattern_cursor=4;robot->z.pattern_level=13;
+    CHECK(!G_SavedObjectValid(robot)&&G_Consistency()!=hash);
+    CHECK(G_LoadGameBlob(blob,bytes,&app,rts_game_model_ai(model),&hud));free(blob);
+    robot=P_MobjById(id);
+    CHECK(robot&&robot->z.pattern_level==6&&robot->z.pattern_cursor==4&&G_Consistency()==hash);
+    Z_AdvancePattern(robot,6,1);
+    CHECK(robot->z.pattern_cursor==0);
     rts_game_model_destroy(model);
     puts("PASS: Z native terrain modifiers, clamping and damaged vehicle speed");
     return 0;
