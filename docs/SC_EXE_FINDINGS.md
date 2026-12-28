@@ -3874,8 +3874,8 @@ Opcode map (corrects the table above in "Run AI Script"): 0x1f send_suicide
 0x48aa88, 0x20 player_enemy 0x483100, 0x21 player_ally 0x483170, 0x25
 switch_rescue 0x483e30, 0x26 move_dt 0x483de0, 0x29 enter_bunker 0x4a4140,
 0x2a value_area 0x4a74c0, 0x2f clear_combatdata 0x4a7520 (the earlier note
-swapped 0x29/0x2f). The thread (0x489f20) stores the player at +8, the script
-pc at +0x10, the location rectangle (4 dwords) at +0x14 and its center at
+swapped 0x29/0x2f). The thread (0x489f20) stores the script PC at +8,
+the wait at +0x0C, the player at +0x10, the rectangle at +0x14 and its center at
 +0x24/+0x28; action 15 gives an all-zero rectangle, and action 16 reads only
 the low byte of the location (0 = nothing runs; rectangle = table 0x4fe458 +
 (n-1)*20). Units in the rectangle come from 0x41c980 (the same sweep finder as
@@ -3940,19 +3940,14 @@ the table does nothing to game state; unlike retail's silence it is reported
 once through `sc_ai_script_fallback`, so a renamed or missing asset is
 visible instead of the trigger silently succeeding.
 
-**Interpreter (inferred, bounded).** The traced scripts the campaigns run are
-one command followed by `stop` (0x24) or `fatal_error` (0x28); the retail
-interpreter 0x48a0b0 stops there too, so running that one command when the
-action fires is the same sequence. Implemented opcodes: 0x20 `player_enemy`
-and 0x21 `player_ally` (`sc_ai_relation`), 0x25 `switch_rescue`
-(`sc_ai_switch_rescue`), 0x29 `enter_bunker` (`sc_ai_enter_bunker`). Anything
-else, including a script longer than one command, reports once through
-`sc_ai_script_fallback` instead of half-running: `send_suicide` (0x1f),
-`move_dt` (0x26), `value_area` (0x2a), `clear_combatdata` (0x2f) and the 63
-town scripts all need the AI region or attack-wave state this engine does not
-hold. `sc_ai_script_fallback` keeps its old signature and table; only the
-stderr wording changed to "... has no native implementation; its commands are
-skipped".
+**Interpreter.** The short utility scripts share the same schedule
+as longer scripts. The [ordered script list](#concurrent-campaign-ai-scripts)
+executes them on the next AI pass. Utility commands include 0x20
+`player_enemy`, 0x21 `player_ally`, 0x25 `switch_rescue`, 0x29
+`enter_bunker` and operand 1 of 0x1f `send_suicide`. Unknown effects
+are reported once per script ID. The region and attack-wave effects
+of operand 0, `move_dt` (0x26), `value_area` (0x2a),
+`clear_combatdata` (0x2f) and the campaign towns remain open.
 
 **Effects.**
 - `sc_ai_switch_rescue` (0x483e30): `m->owners[player] = 3`, both directions
@@ -4243,17 +4238,18 @@ three operand bytes) in a linear scan using the inventory widths.
 Both widths were zero in the interpreter. `test_triggers` uses stop
 bytes as operands to catch accidental execution, a random jump,
 a call and a two-tick wait. At the checkpoint the relative PC is 18,
-the return address is 7, the remaining wait is 84 ms and the random
+the return address is 7, the remaining wait is two frames and the random
 state is 1013904223. The test replays the return, tries malformed
 cursors and restores a running thread before starting a fresh mission.
 
 On Terran03, owner 4 starts `Ter3` at location 6. The installed script
 begins at offset 6698 and spans 320 bytes. The mission test saves at
-tick 2 (PC 4, wait 42 ms) and reaches the same consistency value at
-tick 60 after restore (PC 82, wait 29784 ms). Skipped orders now report
-once per script ID. The interpreter still supports only one active
-thread per owner and the shared planner supplies production and waves.
-The engine wait conversion and random stream need retail comparisons.
+tick 2 (PC 4, one frame left) and reaches the same consistency value
+at tick 60 after restore (PC 82, 707 frames left). The original
+millisecond approximation and one-thread limit have been replaced
+by the [ordered script list](#concurrent-campaign-ai-scripts). The
+planner still supplies production and waves. The random stream needs
+retail comparison.
 
 ```sh
 SDL_VIDEODRIVER=dummy make test-starcraft
@@ -4550,4 +4546,53 @@ do not establish full campaign outcomes.
 
 ```sh
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy TEST_BUDGET=30 make test-starcraft
+```
+
+## Concurrent campaign AI scripts
+
+**Confirmed from the installed executable (#98).** The previous notes
+transposed owner and PC. The bank lookup at 0x489F08–0x489F0F passes
+the owner in ECX and the bank offset in EDX. At 0x489F76–0x489F82 the
+new record receives owner at +0x10, PC at +8 and a zero wait at +0x0C.
+The interpreter reads the opcode at bank[PC] and advances +8 at
+0x48A0BC–0x48A0CD. Action 16 reads just the location byte at 0x4ACEB3
+and skips dispatch on zero. The constructor copies the four bounds
+at +0x14 before computing the center. A later Move Location cannot
+redirect that request.
+
+Records from 0x662288 to the free-list head at 0x6636D8 occupy 0x1450
+bytes. The stride at 0x489E15 is 0x34, giving 100 records. The allocator
+at 0x489F20 pops a free record and links it in front of [0x662284].
+The empty branch at 0x489F6E returns zero. There is no per-player
+replacement. The pass at 0x48A080 follows the list from newest to
+oldest and caches the successor before dispatch. It tests the old wait
+and decrements it. Only a previous value of zero enters the interpreter.
+Opcode 2 stores its unsigned 16-bit operand at +0x0C at 0x48AE54.
+
+The unpaused world path 0x4418CE → 0x4419D0 → 0x482FB0 → 0x48A080
+runs before the trigger pass at 0x4418EB. A scripted pause skips this
+world path while CHK trigger waits continue. The engine converts 30
+world ticks to 24 AI frames using a saved remainder. This removes
+per-wait millisecond rounding. The first AI step after a request runs
+short utilities and town scripts in the same order.
+
+**Verification.** [The trigger regression](../tests/starcraft/test_triggers.c)
+queues Ter3, Ally and Enmy for one owner, moves the target location,
+and replays the saved queue. The earlier Ally runs last and wins.
+Ter3 keeps its cursor through the two stops. Filling the list rejects
+the 101st request and stopped scripts release space on the next pass.
+Layout 34 stores the ordered threads, captured rectangles, waits, call
+stacks and frame remainder. Earlier saves are rejected. The checks
+include invalid count, phase, owner, program and return addresses.
+The [campaign fixture](../tests/starcraft/test_mission.c) verifies the
+Ter3 checkpoint at engine ticks 2 and 60. All 39 StarCraft checks and
+the headless smoke run passed. AI region logic, town production,
+attack waves and full campaign comparison are still outstanding.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true \
+  -c 'pd 24 @ 0x4ace90' -c 'pd 24 @ 0x489de1' -c 'pd 68 @ 0x489f20' \
+  -c 'pd 15 @ 0x48a080' -c 'pd 16 @ 0x48a0b0' -c 'pd 12 @ 0x48ae3d' \
+  -c 'pd 24 @ 0x4418aa' -c 'pd 8 @ 0x4419d0' -c 'pd 4 @ 0x482fb0' \
+  -c q data/STARCRAFT/install/files/starcraft.exe
 ```

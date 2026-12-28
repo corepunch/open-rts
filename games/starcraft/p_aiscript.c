@@ -11,10 +11,8 @@
  * aiscript.bin keeps the original layout: a table of 16-byte entries (id,
  * file offset, string, flags) ended by a zero id, the bytecode, a second copy
  * of the table and four bytes. A script runs to the next higher start, or to
- * the copy for the last one. The utility scripts the campaigns run are one
- * command followed by stop (0x24) or fatal_error (0x28); the interpreter
- * 0x48a0b0 would stop there too, so running the command when the action
- * fires is the same sequence.
+ * the copy for the last one. Utility and town scripts share the same
+ * ordered list. A newly queued script runs on the next AI pass.
  *
  * The interpreter handles control flow and selected utility commands.
  * Production and attack waves still belong to the shared planner. Report
@@ -36,9 +34,6 @@ static const uint8_t opsize[0x50] = {
 /* 0x3_ */ 3, 3, 0, 0, 0, 0, 0, 2, 0, 6, 3, 1, 2, 3, 3, 2,
 /* 0x4_ */ 2, 0, 2, 1, 2, 3, 3, 0, 2, 3, 2, 3, 3, 0, 3, 1,
 };
-
-/* One AI-script tick at 24 Hz (retail ≈ 1/24 s). */
-#define AIS_TICK_MS 42
 
 typedef struct {
     blob_t   file;
@@ -125,37 +120,17 @@ static const uint8_t *script_bytes(uint32_t id, uint32_t *size, uint32_t *base) 
     return bank->file.bytes + start;
 }
 
-/* True when the script is one command the engine can carry out followed by
- * stop or fatal_error. send_suicide (0x1f) is the only one of them with an
- * operand byte; 1 (SuiR) runs, 0 (Suic) needs AI regions. */
-static bool one_command(const uint8_t *code, uint32_t len, unsigned *op, unsigned *arg) {
-    if (!len) return false;
-    *op = code[0];
-    *arg = 0;
-    uint32_t at = 1;
-    if (*op == 0x1f) {
-        if (len < 3) return false;
-        *arg = code[1];
-        at = 2;
-    } else if (*op != 0x20 && *op != 0x21 && *op != 0x25 && *op != 0x26 &&
-               *op != 0x29 && *op != 0x2a && *op != 0x2f) return false;
-    return at < len && (code[at] == 0x24 || code[at] == 0x28);
-}
-
-/* player_enemy (0x483100) and player_ally (0x483170) walk the location and
- * write one direction of the relation table; send_suicide, move_dt,
- * value_area and clear_combatdata need planner state the engine does not
- * have. */
-static bool run_one(sc_mission_t *m, int owner, uint32_t location, unsigned op, unsigned arg) {
+static bool run_one(sc_mission_t *m, const sc_ai_thread_t *s, unsigned op, unsigned arg) {
+    int owner = s->owner;
     switch (op) {
     case 0x1f:
         if (arg != 1) return false; /* Suic binds AI regions. */
         sc_ai_suicide_rush(m, owner);
         break;
-    case 0x20: sc_ai_relation(m, owner, location, false); break;
-    case 0x21: sc_ai_relation(m, owner, location, true); break;
+    case 0x20: sc_ai_relation(m, s, false); break;
+    case 0x21: sc_ai_relation(m, s, true); break;
     case 0x25: sc_ai_switch_rescue(m, owner); break;
-    case 0x29: sc_ai_enter_bunker(m, owner, location); break;
+    case 0x29: sc_ai_enter_bunker(s); break;
     default: return false;
     }
     return true;
@@ -172,22 +147,17 @@ void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t locati
     uint32_t len = 0;
     const uint8_t *code = script_bytes(id, &len, NULL);
     if (!code) { sc_ai_script_fallback(m, id); return; }
+    /* 0x489f20 links a new record at the head. Exhaustion leaves the
+     * existing list intact, even for multiple scripts of one player. */
+    if (m->ai_thread_count >= SC_AI_THREADS) return;
+    sc_ai_thread_t *s = &m->ai_thread[m->ai_thread_count++];
+    *s = (sc_ai_thread_t){.id = id, .owner = owner, .location = location};
+    if (location) sc_ai_snapshot_location(m, s);
     sc_ai_script_t *script = &m->ai_script[owner];
     script->id = id;
     script->location = location;
     script->runs++;
-    /* The shared planner follows the thread only for a Computer owner; a
-     * Neutral one that Rscu converts must not start building. */
     if (kind == 5) m->ai_on[owner] = true;
-    unsigned op = 0, arg = 0;
-    if (one_command(code, len, &op, &arg)) {
-        /* Utility script: run the single command and stop. */
-        if (!run_one(m, owner, location, op, arg)) sc_ai_script_fallback(m, id);
-        m->ai_thread[owner] = (sc_ai_thread_t){0};
-    } else {
-        /* Multi-command script: start the interpreter at PC 0. */
-        m->ai_thread[owner] = (sc_ai_thread_t){ .id = id };
-    }
 }
 
 /* Use one decoder for execution and save validation. A zero return
@@ -214,26 +184,30 @@ static bool valid_cursor(const uint8_t *code, uint32_t len, uint32_t pc, int pre
     return (previous < 0 || last == previous) && next_pc(code, len, pc);
 }
 
-bool sc_aiscript_valid(const sc_mission_t *m, int owner) {
-    const sc_ai_thread_t *s = &m->ai_thread[owner];
-    if (!s->id) return !s->pc && !s->wait_ms && !s->depth;
-    if (s->id != m->ai_script[owner].id || !m->ai_script[owner].runs ||
-        s->depth < 0 || s->depth > SC_AI_CALL_DEPTH ||
-        s->wait_ms < 0 || s->wait_ms > UINT16_MAX * AIS_TICK_MS) return false;
+static bool valid_thread(const sc_ai_thread_t *s) {
+    if (!s->id || s->owner >= 8 || s->depth > SC_AI_CALL_DEPTH) return false;
     uint32_t len, base;
     const uint8_t *code = script_bytes(s->id, &len, &base);
-    if (!code || !valid_cursor(code, len, s->pc, s->wait_ms ? 0x02 : -1)) return false;
+    if (!code || !valid_cursor(code, len, s->pc, s->wait_frames ? 0x02 : -1)) return false;
     for (int i = 0; i < s->depth; ++i)
         if (s->stack[i] < base || !valid_cursor(code, len, s->stack[i] - base, 0x40)) return false;
     return true;
 }
 
-/* Preserve the per-tick instruction budget for scripts without waits. */
-static void run_thread(sc_mission_t *m, int owner, int dt_ms) {
-    sc_ai_thread_t *s = &m->ai_thread[owner];
-    if (!s->id) return;
-    if (s->wait_ms > 0) {
-        s->wait_ms = s->wait_ms > dt_ms ? s->wait_ms - dt_ms : 0;
+bool sc_aiscript_valid(const sc_mission_t *m) {
+    if (m->ai_thread_count > SC_AI_THREADS || m->ai_phase >= RTS_TICRATE) return false;
+    uint8_t active[8] = {0};
+    for (int i = 0; i < m->ai_thread_count; ++i) {
+        const sc_ai_thread_t *s = &m->ai_thread[i];
+        if (!valid_thread(s) || ++active[s->owner] > m->ai_script[s->owner].runs) return false;
+    }
+    return true;
+}
+
+/* 0x48a08b tests the previous wait. Reaching zero consumes this frame. */
+static void run_thread(sc_mission_t *m, sc_ai_thread_t *s) {
+    if (s->wait_frames) {
+        --s->wait_frames;
         return;
     }
     uint32_t len, base;
@@ -253,7 +227,7 @@ static void run_thread(sc_mission_t *m, int owner, int dt_ms) {
             break;
         case 0x02: /* wait */
             if (next >= len) goto invalid;
-            s->wait_ms = (int)read_u16_le(arg) * AIS_TICK_MS;
+            s->wait_frames = read_u16_le(arg);
             return;
         case 0x24: /* stop */
         case 0x28: /* fatal_error */
@@ -264,7 +238,7 @@ static void run_thread(sc_mission_t *m, int owner, int dt_ms) {
             dest = read_u16_le(arg + 1);
             break;
         case 0x39: { /* race_jump */
-            int race = sc_player_side(owner);
+            int race = sc_player_side(s->owner);
             if (race < 0 || race > 2) race = 0;
             dest = read_u16_le(arg + 2 * race);
             break;
@@ -280,7 +254,7 @@ static void run_thread(sc_mission_t *m, int owner, int dt_ms) {
             s->stack[s->depth] = 0;
             break;
         default:
-            if (!run_one(m, owner, m->ai_script[owner].location, op, op == 0x1f ? arg[0] : 0))
+            if (!run_one(m, s, op, op == 0x1f ? arg[0] : 0))
                 sc_ai_script_fallback(m, s->id);
             continue;
         }
@@ -293,7 +267,17 @@ invalid:
     *s = (sc_ai_thread_t){0};
 }
 
-void sc_aiscript_tick(sc_mission_t *m, int dt_ms) {
-    if (!m || dt_ms <= 0) return;
-    for (int owner = 0; owner < 8; ++owner) run_thread(m, owner, dt_ms);
+void sc_aiscript_frame(sc_mission_t *m) {
+    /* 0x48a080 visits newest first. Keep survivor order stable while
+     * freeing stopped scripts, including consecutive completions. */
+    for (int i = m->ai_thread_count; i; --i) run_thread(m, &m->ai_thread[i - 1]);
+    int kept = 0;
+    for (int i = 0; i < m->ai_thread_count; ++i) {
+        if (!m->ai_thread[i].id) continue;
+        if (kept != i) m->ai_thread[kept] = m->ai_thread[i];
+        ++kept;
+    }
+    if (kept < m->ai_thread_count)
+        memset(m->ai_thread + kept, 0, (m->ai_thread_count - kept) * sizeof(*m->ai_thread));
+    m->ai_thread_count = kept;
 }

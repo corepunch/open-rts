@@ -52,8 +52,9 @@ bool G_LoadExtra(const void *data, size_t size) {
         (!saved.portrait_ms && saved.portrait_unit) ||
         saved.ai_fallback_count < 0 || saved.ai_fallback_count > SC_AI_FALLBACK_LOG) return false;
     for (int i = 0; i < 12; ++i) if (saved.owners[i] > 8) return false; /* CHK OWNR, rewritten by Rscu. */
+    if (!sc_aiscript_valid(&saved)) return false;
     for (int i = 0; i < 8; ++i) {
-        if (!raw_bool(&saved.ai_on[i]) || !sc_aiscript_valid(&saved, i)) return false;
+        if (!raw_bool(&saved.ai_on[i])) return false;
         if (saved.custom_slots_set &&
             (saved.custom_slot_kind[i] > SC_SLOT_CLOSED || saved.custom_slot_race[i] > 2)) return false;
         if (saved.player_result[i] > 3 || (saved.neutral_relations[i] & ~UINT32_C(0x7f800000))) return false;

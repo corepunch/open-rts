@@ -217,6 +217,7 @@ int main(void) {
         uint8_t *ai_trigger = blank_trigger(); CHECK(ai_trigger);
         ai_trigger[2372+17] = 0; ai_trigger[2372+1] = 1;
         ai_trigger[15] = 22; ai_trigger[320+26] = (uint8_t)id;
+        if (id == 16) put_u32(ai_trigger+320, 64); /* Anywhere. */
         put_u32(ai_trigger+320+16, 0); put_u32(ai_trigger+320+20, 0x6b426e45);
         CHECK(!write_map("/private/tmp/sc-ai-script.chk", force_owners, ai_trigger));
         CHECK(G_DoLoadLevel("/private/tmp/sc-ai-script.chk", &level));
@@ -3787,7 +3788,9 @@ int main(void) {
     sc_mission_t *campaign = level.mission;
     ticks(2, &hud);
     CHECK(campaign->ai_script[4].id == UINT32_C(0x33726554) && campaign->ai_script[4].location == 6);
-    CHECK(campaign->ai_thread[4].pc == 4 && campaign->ai_thread[4].wait_ms == 42);
+    CHECK(campaign->ai_thread_count == 1 && campaign->ai_thread[0].owner == 4);
+    CHECK(campaign->ai_thread[0].location == 6 && campaign->ai_phase == 18);
+    CHECK(campaign->ai_thread[0].pc == 4 && campaign->ai_thread[0].wait_frames == 1);
     CHECK(campaign->ai_fallback_count == 1 && campaign->ai_fallback[0] == campaign->ai_script[4].id);
     size_t checkpoint_size = G_SaveExtraSize();
     void *checkpoint = malloc(checkpoint_size);
@@ -3795,7 +3798,7 @@ int main(void) {
     G_SaveExtra(checkpoint);
     ticks(58, &hud);
     uint32_t replay_hash = G_ConsistencyExtra(0);
-    CHECK(campaign->ai_thread[4].pc == 82 && campaign->ai_thread[4].wait_ms == 29784);
+    CHECK(campaign->ai_thread[0].pc == 82 && campaign->ai_thread[0].wait_frames == 707 && !campaign->ai_phase);
     CHECK(G_LoadExtra(checkpoint, checkpoint_size));
     free(checkpoint);
     ticks(58, &hud);

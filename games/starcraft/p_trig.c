@@ -1140,20 +1140,24 @@ void sc_ai_switch_rescue(sc_mission_t *m, int player) {
     }
 }
 
-/* player_enemy (0x483100) and player_ally (0x483170): the trigger owner's
- * relation to the owner of every unit standing in the location rectangle,
- * one direction of the table only. The rectangle is the thread's own, so an
- * action without a location walks nothing. */
-void sc_ai_relation(sc_mission_t *m, int player, uint32_t loc, bool ally) {
-    if (!m || player < 0 || player >= 8 || !loc) return;
-    int l, t, r, b;
-    if (!trigger_loc_box(m, loc, &l, &t, &r, &b)) return;
+/* 0x489f85 copies the bounds into the thread. Moving a trigger
+ * location after dispatch must not retarget an outstanding script. */
+void sc_ai_snapshot_location(const sc_mission_t *m, sc_ai_thread_t *s) {
+    if (!trigger_loc_box(m, s->location, &s->left, &s->top, &s->right, &s->bottom))
+        s->location = 0;
+}
+
+/* player_enemy (0x483100) and player_ally (0x483170) update one
+ * direction of the relation table for owners inside the rectangle. */
+void sc_ai_relation(sc_mission_t *m, const sc_ai_thread_t *s, bool ally) {
+    if (!s->location) return;
+    int player = s->owner;
     uint32_t found = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *mo = (mobj_t *)th;
         if (mo->remove || mo->hp <= 0 || mo->owner == player || mo->owner >= 8) continue;
-        if (inside(mo, l, t, r, b)) found |= UINT32_C(0x40000000) >> mo->owner;
+        if (inside(mo, s->left, s->top, s->right, s->bottom)) found |= UINT32_C(0x40000000) >> mo->owner;
     }
     for (int i = 0; i < 8; i++) {
         uint32_t bit = UINT32_C(0x40000000) >> i;
@@ -1167,15 +1171,14 @@ void sc_ai_relation(sc_mission_t *m, int player, uint32_t loc, bool ally) {
 /* enter_bunker (0x4a7520): every unit of the trigger owner inside the
  * location rectangle walks into the nearest Bunker of the same owner that
  * 0x4326d0 (sc_can_board) allows. */
-void sc_ai_enter_bunker(sc_mission_t *m, int player, uint32_t loc) {
-    if (!m || player < 0 || player >= 8 || !loc) return;
-    int l, t, r, b;
-    if (!trigger_loc_box(m, loc, &l, &t, &r, &b)) return;
+void sc_ai_enter_bunker(const sc_ai_thread_t *s) {
+    if (!s->location) return;
+    int player = s->owner;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *unit = (mobj_t *)th;
         if (unit->remove || unit->hp <= 0 || unit->owner != player ||
-            (unit->sc.flags & SC_LOADED) || !inside(unit, l, t, r, b)) continue;
+            (unit->sc.flags & SC_LOADED) || !inside(unit, s->left, s->top, s->right, s->bottom)) continue;
         mobj_t *bunker = NULL;
         int nearest = 0;
         for (thinker_t *bh = thinkercap.next; bh != &thinkercap; bh = bh->next) {
@@ -1493,7 +1496,9 @@ static void run_actions(sc_mission_t *m, const uint8_t *trig, sc_trig_t *st, hud
                 P_UpdateSight();
                 continue;
             }
-            sc_ai_script_start(m, st->current, number, id == 16 ? loc : 0);
+            /* Action 16 selects a location by its low byte. Zero does nothing. */
+            if (id == 15 || (uint8_t)loc)
+                sc_ai_script_start(m, st->current, number, id == 16 ? (uint8_t)loc : 0);
             continue;
         }
         if (id == 29) {
@@ -1707,7 +1712,15 @@ void sc_mission_tick(level_t *map, hudtext_t *hud, int dt_ms) {
         G_EndLevel(result == 1 ? OUTCOME_VICTORY : result == 2 ? OUTCOME_DEFEAT : OUTCOME_DRAW);
     }
     int ms = dt_ms < 1 ? 1 : dt_ms;
-    sc_aiscript_tick(m, ms);
+    /* The world runs 24 AI frames per second. Trigger waits can also
+     * tick during a scripted pause, while the world clock is stopped. */
+    if (!m->trigger_paused) {
+        m->ai_phase += 24;
+        if (m->ai_phase >= RTS_TICRATE) {
+            m->ai_phase -= RTS_TICRATE;
+            if (m->ai_thread_count) sc_aiscript_frame(m);
+        }
+    }
     /* While a trigger holds the pause the retail executor (0x4b4120) keeps
      * evaluating triggers and counting Wait timers but skips the block that
      * advances elapsed game time and the countdown timer. */

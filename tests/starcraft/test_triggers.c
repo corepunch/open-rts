@@ -362,9 +362,11 @@ static int ai_scripts(void) {
     tick(1);
     CHECK(m->ai_script[1].id == 0x63697553 && m->ai_script[1].location == 0 && m->ai_script[1].runs == 2);
     CHECK(m->ai_script[0].id == 0);
-    CHECK(m->ai_fallback_count == 2 && m->ai_fallback[0] == 0x41756c56 && m->ai_fallback[1] == 0x63697553);
+    CHECK(m->ai_thread_count == 2 && !m->ai_fallback_count);
+    tick(1);
+    CHECK(m->ai_fallback_count == 2 && m->ai_fallback[0] == 0x63697553 && m->ai_fallback[1] == 0x41756c56);
     CHECK(m->trigger_warnings == 2);
-    tick(2);
+    tick(1);
     CHECK(m->ai_fallback_count == 2 && m->trigger_warnings == 2 && m->ai_script[1].runs == 6);
     CHECK(sc_player_ai(1) && !sc_player_ai(0));
     unload();
@@ -413,10 +415,10 @@ static int ai_thread_state_case(const char *root) {
     sc_aiscript_root(root);
     sc_mission_t *m = level.mission;
     sc_ai_script_start(m, 1, AIS_TEST_ID, 0);
-    CHECK(m->ai_on[1] && m->ai_thread[1].id == AIS_TEST_ID);
-    sc_aiscript_tick(m, 42);
-    sc_ai_thread_t *thread = &m->ai_thread[1];
-    CHECK(thread->id == AIS_TEST_ID && thread->pc == 18 && thread->wait_ms == 84);
+    CHECK(m->ai_on[1] && m->ai_thread[0].id == AIS_TEST_ID);
+    sc_aiscript_frame(m);
+    sc_ai_thread_t *thread = &m->ai_thread[0];
+    CHECK(thread->id == AIS_TEST_ID && thread->pc == 18 && thread->wait_frames == 2);
     CHECK(thread->depth == 1 && thread->stack[0] == 7 && m->ai_rng == 1013904223u);
     CHECK(m->ai_fallback_count == 1 && m->ai_fallback[0] == AIS_TEST_ID);
 
@@ -424,7 +426,7 @@ static int ai_thread_state_case(const char *root) {
     sc_ai_thread_t valid = *thread;
     thread->id ^= 1; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
     thread->pc++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
-    thread->wait_ms++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
+    thread->wait_frames++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
     thread->depth = 0; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
     thread->stack[0]++; CHECK(G_ConsistencyExtra(0) != hash); *thread = valid;
     m->ai_rng ^= 1; CHECK(G_ConsistencyExtra(0) != hash); m->ai_rng ^= 1;
@@ -441,11 +443,11 @@ static int ai_thread_state_case(const char *root) {
             m->ai_on[1] = false;
             CHECK(G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == hash);
         }
-        sc_aiscript_tick(m, 42);
-        CHECK(thread->wait_ms == 42 && thread->depth == 1);
-        sc_aiscript_tick(m, 42);
-        sc_aiscript_tick(m, 42);
-        CHECK(!thread->id && !thread->depth && !thread->wait_ms && m->ai_fallback_count == 1);
+        sc_aiscript_frame(m);
+        CHECK(thread->wait_frames == 1 && thread->depth == 1);
+        sc_aiscript_frame(m);
+        sc_aiscript_frame(m);
+        CHECK(!m->ai_thread_count && !thread->id && !thread->depth && !thread->wait_frames && m->ai_fallback_count == 1);
         if (!pass) end_hash = G_ConsistencyExtra(0);
         else CHECK(G_ConsistencyExtra(0) == end_hash);
     }
@@ -456,15 +458,21 @@ static int ai_thread_state_case(const char *root) {
     invalid[0].depth = SC_AI_CALL_DEPTH + 1;
     invalid[1].pc = UINT32_MAX;
     invalid[2].pc = 16;
-    invalid[3].wait_ms = -1;
+    invalid[3].owner = 8;
     invalid[4].id++;
     invalid[5].stack[0] = 5;
     invalid[6].stack[0] = 8; /* Valid opcode, but not a return address. */
     for (int i = 0; i < 7; ++i) {
-        record->ai_thread[1] = invalid[i];
+        record->ai_thread[0] = invalid[i];
         CHECK(!G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == end_hash);
     }
-    record->ai_thread[1] = valid;
+    record->ai_thread[0] = valid;
+    record->ai_thread_count = SC_AI_THREADS + 1;
+    CHECK(!G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == end_hash);
+    record->ai_thread_count = 1;
+    record->ai_phase = RTS_TICRATE;
+    CHECK(!G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == end_hash);
+    record->ai_phase = 0;
     CHECK(G_LoadExtra(blob, size) && thread->id);
     free(blob);
     unload();
@@ -472,8 +480,8 @@ static int ai_thread_state_case(const char *root) {
     CHECK(load(NULL, NULL, 0));
     sc_aiscript_root(root);
     m = level.mission;
-    sc_aiscript_tick(m, 42);
-    CHECK(!m->ai_rng && !m->ai_thread[1].id && !m->ai_on[1]);
+    sc_aiscript_frame(m);
+    CHECK(!m->ai_rng && !m->ai_thread[0].id && !m->ai_on[1]);
     return 0;
 }
 
@@ -1065,20 +1073,19 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 33);
+    CHECK(G_SaveLayout() == 34);
     unload();
     return 0;
 }
 
-/* One map with a single At Location action for a computer-owned (OWNR 5)
- * trigger, the given script id and location; location 0 writes no MRGN. */
+/* Action 15 has no location. Action 16 selects a nonzero MRGN. */
 static bool script_map(uint32_t id, unsigned loc) {
     uint8_t whole[20] = {0};
     put_u32(whole + 8, 1023); put_u32(whole + 12, 1023);
     uint8_t *t = trigger();
     if (!t) return false;
     memset(t + 2372, 0, 8); t[2373] = 1;
-    action(t, 0, 16, 0, loc, 0, 0, 0, id, 0);
+    action(t, 0, loc ? 16 : 15, 0, loc, 0, 0, 0, id, 0);
     return load_owned(t, loc ? whole : NULL, loc ? 1 : 0, (const uint8_t[12]){6, 5});
 }
 
@@ -1133,8 +1140,70 @@ static int suir_illusion(void) {
     return 0;
 }
 
+/* Two utility scripts share one owner with a long-running campaign
+ * script. The newest relation change runs first, the earlier one wins. */
+static int concurrent_scripts(void) {
+    const uint32_t ally = 0x796c6c41, enemy = 0x796d6e45, terran = 0x33726554;
+    uint8_t loc[20] = {0};
+    put_u32(loc + 8, 320); put_u32(loc + 12, 320);
+    uint8_t *t = trigger();
+    CHECK(t);
+    t[2372] = 0; t[2373] = 1;
+    action(t, 0, 16, 0, 0x100, 0, 0, 0, ally, 0); /* Low byte zero, ignored. */
+    action(t, 1, 16, 0, 1, 0, 0, 0, terran, 0);
+    action(t, 2, 16, 0, 0x101, 0, 0, 0, ally, 0);
+    action(t, 3, 16, 0, 1, 0, 0, 0, enemy, 0);
+    CHECK(load(t, loc, 1));
+    sc_mission_t *m = level.mission;
+    CHECK(spawn_at(MT_MARINE, 0, 5, 5));
+    const uint32_t bit = UINT32_C(0x40000000);
+    m->allies[1] &= ~bit;
+    tick(1);
+    CHECK(m->ai_thread_count == 3 && m->ai_script[1].runs == 3);
+    CHECK(m->ai_thread[1].location == 1 && m->ai_thread[1].right == 320);
+    CHECK(!(m->allies[1] & bit));
+    m->loc_right[0] = 32; /* The queued actions retain their original bounds. */
+    size_t size = G_SaveExtraSize();
+    void *blob = malloc(size);
+    CHECK(blob);
+    G_SaveExtra(blob);
+    uint32_t before = G_ConsistencyExtra(0), after = 0;
+    m->ai_thread[1].right--;
+    CHECK(G_ConsistencyExtra(0) != before);
+    for (int pass = 0; pass < 2; ++pass) {
+        CHECK(G_LoadExtra(blob, size) && G_ConsistencyExtra(0) == before);
+        tick(1);
+        CHECK(m->allies[1] & bit);
+        CHECK(m->ai_thread_count == 1 && m->ai_thread[0].id == terran);
+        CHECK(m->ai_thread[0].pc == 4 && m->ai_thread[0].wait_frames == 1);
+        if (!pass) after = G_ConsistencyExtra(0);
+        else CHECK(G_ConsistencyExtra(0) == after);
+    }
+    free(blob);
+    /* 0x4418aa skips simulation during a trigger pause. The trigger
+     * executor still runs, but the AI pass and its clock stay frozen. */
+    m->trigger_paused = true;
+    unsigned phase = m->ai_phase;
+    tick(3);
+    CHECK(m->ai_phase == phase && m->ai_thread[0].wait_frames == 1);
+    m->trigger_paused = false;
+    /* Fill the remaining slots. A rejected request must leave both the
+     * running town script and the last accepted request untouched. */
+    for (int i = 1; i < SC_AI_THREADS; ++i) sc_ai_script_start(m, 1, ally, 1);
+    CHECK(m->ai_thread_count == SC_AI_THREADS);
+    uint32_t full = G_ConsistencyExtra(0);
+    sc_ai_script_start(m, 1, enemy, 1);
+    CHECK(G_ConsistencyExtra(0) == full && m->ai_script[1].id == ally);
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread_count == 1 && m->ai_thread[0].id == terran && !m->ai_thread[0].wait_frames);
+    sc_ai_script_start(m, 1, enemy, 1);
+    CHECK(m->ai_thread_count == 2 && m->ai_thread[1].id == enemy);
+    unload();
+    return 0;
+}
+
 /* The single-command utility scripts the retail gate lets a Computer run:
- * Rscu 0x483e30, Ally 0x483170, Enmy 0x483100 and EnBk 0x4a7520. */
+ * Rscu 0x483e30, Ally 0x483170, Enmy 0x483100 and EnBk 0x4a4140. */
 static int ai_effects(void) {
     const uint32_t bit1 = 0x40000000u >> 1, bit0 = 0x40000000u >> 0;
     sc_mission_t *m;
@@ -1148,7 +1217,7 @@ static int ai_effects(void) {
     m->neutral_relations[0] &= ~bit1; m->neutral_relations[1] = 0;
     mobj_t *rescued = spawn_at(MT_MARINE, 1, 10, 10);
     CHECK(rescued);
-    tick(1);
+    tick(2);
     CHECK(m->owners[1] == 3);
     CHECK(!(m->allies[0] & bit1) && !(m->allies[1] & bit0));
     CHECK((m->neutral_relations[0] & bit1) && (m->neutral_relations[1] & bit0));
@@ -1164,7 +1233,7 @@ static int ai_effects(void) {
     m = level.mission;
     CHECK(spawn_at(MT_MARINE, 0, 5, 5));
     m->allies[1] = 0;
-    tick(1);
+    tick(2);
     CHECK(m->allies[1] & bit0);
     unload();
 
@@ -1172,7 +1241,7 @@ static int ai_effects(void) {
     m = level.mission;
     CHECK(spawn_at(MT_MARINE, 0, 5, 5));
     m->allies[1] = bit0;
-    tick(1);
+    tick(2);
     CHECK(!(m->allies[1] & bit0));
     unload();
 
@@ -1184,7 +1253,7 @@ static int ai_effects(void) {
     mobj_t *first = spawn_at(MT_MARINE, 1, 12, 10);
     mobj_t *second = spawn_at(MT_MARINE, 1, 12, 12);
     CHECK(bunker && first && second);
-    tick(1);
+    tick(2);
     for (int n = 0; n < 200; n++) P_Ticker();
     CHECK((first->sc.flags & SC_LOADED) && first->sc.parent == bunker->id);
     CHECK((second->sc.flags & SC_LOADED) && second->sc.parent == bunker->id);
@@ -1199,7 +1268,7 @@ static int ai_effects(void) {
     mobj_t *far_foe = spawn_at(MT_MARINE, 0, 30, 30);
     mobj_t *near_foe = spawn_at(MT_MARINE, 0, 12, 5);
     CHECK(rusher && far_foe && near_foe);
-    tick(1);
+    tick(2);
     CHECK(rusher->attack.target == near_foe);
     CHECK(m->ai_script[1].runs == 1);
     unload();
@@ -1210,7 +1279,7 @@ static int ai_effects(void) {
     mobj_t *friend_unit = spawn_at(MT_MARINE, 1, 5, 5);
     CHECK(spawn_at(MT_MARINE, 0, 12, 5) && friend_unit);
     m->allies[1] = bit0;
-    tick(1);
+    tick(2);
     CHECK(!friend_unit->attack.target && !friend_unit->movement.order_id);
     unload();
 
@@ -1314,7 +1383,8 @@ int main(void) {
     G_InitGame();
     P_InitThinkers();
     consoleplayer = 0;
-    if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_thread_state() || ai_effects() ||
+    if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_thread_state() ||
+        concurrent_scripts() || ai_effects() ||
         save_state() || pausing() || doodads() || doodads_terran04() ||
         campaign_door("terran/terran04", 26, 206, 3104, 656) ||
         campaign_door("zerg/zerg05", 21, 205, 2208, 560) ||
