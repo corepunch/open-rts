@@ -3430,6 +3430,9 @@ struct menuitem_s {
     /* A scroll bar shows and drags the list at index link. A button with a
      * step scrolls the list or prose at index link by that much. */
     int link, step;
+    /* A modal field or list can submit to a button on Enter. A text field
+     * that submits to itself receives activation only from the keyboard. */
+    menuitem_t *submit;
     /* Native scrollbar knob and dropdown arrow, from the item's sheet.
      * A thumb with a nonempty part uses that fixed size instead of a fill. */
     menulook_t thumb, arrow[MS_STATES];
@@ -3503,6 +3506,8 @@ void M_MenuTicker(menu_t *menu);
 void M_MenuAnimate(menuitem_t *item, menuanimmode_t mode);
 /* Set a list's row count and keep its scroll position inside it. */
 void M_MenuSetRows(menuitem_t *list, int rows);
+/* Set the initial focus of a page and drop pending input from the old page. */
+void M_MenuFocus(menu_t *menu, int index);
 void M_MenuDrawer(menu_t *menu);
 /* The item's picture for that state, as the engine draws it. */
 /* A nine-slice of src into dst: the border of `border` source pixels drawn `edge` screen pixels

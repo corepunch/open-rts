@@ -243,7 +243,7 @@ static void free_screen(void) {
     memset(messages, 0, sizeof(messages));
     numentrances = entrance = 0;
     bright_pushed = bright_highlight = 0;
-    menu.held = NULL;
+    M_MenuFocus(&menu, -1);
 }
 
 void G_ShutdownMenus(void) {
@@ -1029,7 +1029,7 @@ static bool load_screen(int next) {
     memset(&terminal, 0, sizeof(terminal));
     terminal.active = page == STORY || page == BRIEFING;
     terminal.start  = UINT64_MAX;
-    menu.itemOn = page == STORY ? 5 : page == BRIEFING ? 2 : 0;
+    M_MenuFocus(&menu, page == STORY ? 5 : page == BRIEFING ? 2 : 0);
     notice = NULL;
     char path[1024], line[512], name[128], palette_path[1024] = "";
     if (!cached && lists[page] && !load_animations(M_va("INTRFACE/%s", lists[page]))) return false;
@@ -1240,6 +1240,7 @@ static bool load_screen(int next) {
     }
     if (page == SETUP) {
         items[5].kind = MI_TEXTFIELD;
+        items[5].submit = campaign == TRAINING ? &items[2] : &items[3];
         items[campaign == TRAINING ? 3 : 2].visible = false;
         if (campaign == COUNCIL_WARS) {
             strcpy(items[3].text, "START COUNCIL WARS");
@@ -1309,6 +1310,7 @@ static bool load_screen(int next) {
         items[115 + skirmish.erupting].value = items[118 + skirmish.renewable].value = 1;
         items[133].kind = MI_BUTTON;
         items[25].kind = MI_TEXTFIELD;
+        items[25].submit = &items[25];
         items[25].text[0] = '\0';
         for (int i = 166; i <= 173; ++i) items[i].visible = i == 166;
         for (int i = 180; i <= 187; ++i) items[i].visible = i == 180;
@@ -1327,13 +1329,14 @@ static bool load_screen(int next) {
         strcpy(items[2].text, lan_name);
     }
     if (page == CONNECT) {
-        menu.itemOn = 3;
-        items[menu.itemOn].kind = MI_TEXTFIELD;
-        snprintf(items[menu.itemOn].text, sizeof(items[menu.itemOn].text), "%s",
-                 server_address);
+        M_MenuFocus(&menu, 3);
+        items[3].kind = MI_TEXTFIELD;
+        items[3].submit = &items[0];
+        snprintf(items[3].text, sizeof(items[3].text), "%s", server_address);
     }
     if (page == BROWSE) {
         items[0].row = session_row;
+        items[0].submit = &items[5];
         selected_server[0] = '\0';
         strcpy(items[6].text, DC_Caption("Select LAN Session", "СЕТЕВЫЕ ИГРЫ"));
         strcpy(items[5].text, DC_Caption("JOIN", "ВХОД"));
@@ -1377,8 +1380,15 @@ static bool load_screen(int next) {
         M_MenuSetRows(list, numsaves);
         strcpy(list->text, DC_Caption("No saved games", "НЕТ СОХРАНЕННЫХ ИГР"));
         list->prose = list->text;
-        if (page == SAVE) { items[54].kind = MI_TEXTFIELD; menu.itemOn = 54; }
-        else for (int i = 17; i <= 23; ++i) items[i].visible = false;
+        if (page == SAVE) {
+            items[54].kind = MI_TEXTFIELD;
+            items[54].submit = &items[56];
+            list->submit = &items[56];
+            M_MenuFocus(&menu, 54);
+        } else {
+            list->submit = &items[5];
+            for (int i = 17; i <= 23; ++i) items[i].visible = false;
+        }
     }
     if (page == DEBRIEF || page == RESULT) result_values();
     entrance = 0;
@@ -1463,7 +1473,7 @@ menu_t *G_ControlPanel(app_t *app, bool in_level) {
         app->running = false;
         return NULL;
     }
-    menu.itemOn = 0;
+    M_MenuFocus(&menu, 0);
     notice = NULL;
     return &menu;
 }
@@ -1475,7 +1485,7 @@ void DC_OpenQuitDialog(app_t *app) {
         menuerror = true;
         return;
     }
-    menu.itemOn = 57;
+    M_MenuFocus(&menu, 57);
     menu.app = app;
     M_SetupNextMenu(&menu);
     app->dragging_select = false;
@@ -1488,7 +1498,7 @@ static void open_popup(app_t *app, int next, int focus) {
     menuinlevel = true;
     menu.app = app;
     M_SetupNextMenu(&menu);
-    menu.itemOn = focus;
+    M_MenuFocus(&menu, focus);
     app->dragging_select = false;
     app->selection_rect = (irect_t){0};
 }
@@ -1654,7 +1664,7 @@ void DC_ShowResult(outcome_t result) {
     }
     menuinlevel = true;
     M_SetupNextMenu(&menu);
-    menu.itemOn = scene >= 0 ? 10 : 9;
+    M_MenuFocus(&menu, scene >= 0 ? 10 : 9);
     if (menu.app) menu.app->dragging_select = false;
 }
 
@@ -1790,7 +1800,7 @@ static void activate(app_t *app, int id) {
             play_movie(true, "AVI/INTRO.AVI");
         } else if (id == 4) ok = load_screen(MAIN);
         else if (id == 2 || id == 3) {
-            if (!leader[0]) { menu.itemOn = 5; notice = "Type a name for your leader"; }
+            if (!leader[0]) { M_MenuFocus(&menu, 5); notice = "Type a name for your leader"; }
             else ok = scene_mission(first_scene) && load_screen(campaign == TRAINING || first_scene ? BRIEFING : STORY);
         }
     } else if (page == STORY) {
@@ -2044,15 +2054,6 @@ static void menu_routine(menu_t *screen, menuitem_t *item, menuaction_t action) 
         return;
     }
     if (action != MA_ACTIVATE) return;
-    /* Enter on a field or the session list confirms the screen. A mouse click
-     * acts on the control it hit. */
-    if (page == SKIRMISH && id == 25 && screen->held == item) return; /* A click only focuses. */
-    if (screen->held != item) {
-        if (page == SETUP && id == 5) id = campaign == TRAINING ? 2 : 3;
-        else if (page == CONNECT && id == 3) id = 0;
-        else if ((page == BROWSE || page == LOAD) && id == 0) id = 5;
-        else if (page == SAVE && (id == 54 || id == 50)) id = 56;
-    }
     activate(app, id);
 }
 

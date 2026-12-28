@@ -19,15 +19,25 @@ static void key(app_t *app, SDL_Keycode code, bool inlevel) {
     CHECK(app->running);
 }
 
-static void click(app_t *app, int x, int y) {
-    SDL_Event event = {.type = SDL_MOUSEBUTTONDOWN};
+static void mouse_button(app_t *app, uint32_t type, int x, int y) {
+    SDL_Event event = {.type = type};
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = x;
     event.button.y = y;
-    CHECK(M_Responder(app, &event, false));
-    event.type = SDL_MOUSEBUTTONUP;
-    CHECK(M_Responder(app, &event, false) == menuactive);
+    bool taken = M_Responder(app, &event, false);
+    CHECK(taken == (type == SDL_MOUSEBUTTONDOWN || menuactive));
     CHECK(app->running);
+}
+
+static void click(app_t *app, int x, int y) {
+    mouse_button(app, SDL_MOUSEBUTTONDOWN, x, y);
+    mouse_button(app, SDL_MOUSEBUTTONUP, x, y);
+}
+
+static void text_input(app_t *app, const char *value) {
+    SDL_Event event = {.type = SDL_TEXTINPUT};
+    snprintf(event.text.text, sizeof(event.text.text), "%s", value);
+    CHECK(M_Responder(app, &event, false));
 }
 
 static uint64_t region_sum(const SDL_Surface *surface, irect_t rect) {
@@ -283,12 +293,19 @@ int main(int argc, char **argv) {
     for (int race = 0; race < 2; ++race) {
         key(&app, SDLK_RETURN, false); /* New Campaign. */
         click(&app, race ? 390 : 230, 35);
-        click(&app, 220, 312);
-        SDL_Event text = {.type = SDL_TEXTINPUT};
-        strcpy(text.text.text, "COMMANDER");
-        CHECK(M_Responder(&app, &text, false));
+        mouse_button(&app, SDL_MOUSEBUTTONDOWN, 220, 312);
+        if (race) mouse_button(&app, SDL_MOUSEBUTTONUP, 220, 312);
+        CHECK(menuactive && !menumap && currentmenu->items[5].kind == MI_TEXTFIELD);
+        text_input(&app, "COMMANDER");
+        CHECK(strstr(currentmenu->items[5].text, "COMMANDER"));
         screenshot(&app, surface, race ? "/private/tmp/dc-menu-gray.bmp" : "/private/tmp/dc-menu-human.bmp");
-        click(&app, 470, 360); /* Start Campaign. */
+        if (race) click(&app, 470, 360);
+        else {
+            /* Enter confirms even when the mouse is still down in the name field. */
+            key(&app, SDLK_RETURN, false);
+            CHECK(!currentmenu->held && currentmenu->items[5].kind == MI_BUTTON);
+            mouse_button(&app, SDL_MOUSEBUTTONUP, 220, 312);
+        }
         CHECK(menuactive && !menumap && !level.mission);
         screenshot(&app, surface, "/private/tmp/dc-menu-story.bmp");
         click(&app, 580, 460); /* Next: mission briefing. */
@@ -331,7 +348,15 @@ int main(int argc, char **argv) {
     key(&app, SDLK_DOWN, false);
     key(&app, SDLK_RETURN, false); /* Training. */
     click(&app, 390, 35); /* Gray. */
-    click(&app, 470, 360);
+    click(&app, 220, 312); /* Focus the training leader field, not its submit button. */
+    CHECK(menuactive && !menumap && currentmenu->items[5].kind == MI_TEXTFIELD);
+    /* The campaign leader's name carries over into training. */
+    for (size_t n = strlen(currentmenu->items[5].text); n; --n)
+        key(&app, SDLK_BACKSPACE, false);
+    text_input(&app, "CADET");
+    CHECK(!strcmp(currentmenu->items[5].text, "CADET"));
+    key(&app, SDLK_RETURN, false); /* Training field submits through button 2. */
+    CHECK(menuactive && !menumap && currentmenu->items[2].kind == MI_BUTTON);
     click(&app, 450, 460);
     CHECK(!menuactive && menumap && !strcmp(menumap, "SCENARIO/TEST/ATRAIN1.MAP"));
     menumap = NULL;

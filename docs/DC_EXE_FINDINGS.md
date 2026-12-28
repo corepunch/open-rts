@@ -11213,3 +11213,50 @@ images. Retail regeneration of absent data is outside this comparison.
 `test_route_movement` checks both endpoints on the reservation turn.
 Repeat the map smoke check with
 `env SDL_VIDEODRIVER=dummy build/bin/dark-colony --check data/DCOLONY SCENARIO/HUMAN/HUMAN03.MAP SPRITES/TROOPER1.SPR`.
+
+## Bottlenecks software frame times and menu input (issue #34)
+
+**Measured in open-rts.** The original software renderer at `3aa86b46`
+took a median 7.35 ms per frame on Bottlenecks. The indexed version
+at `7fc3482f` with the shared menu submission change took 5.29 ms.
+The ranges of batch means were 6.51–8.54 and 4.55–7.29 ms respectively.
+This is a fixed-scene comparison on Darwin arm64, Apple Clang 21.0.0
+with the Makefile's optimized build and SDL 2.32.10. The next pre-refactor
+revision `eb4af642` failed to compile its driver because it already calls
+the changed HUD and drawing interfaces.
+
+**Method.** Use a disposable build of each revision and the same data
+root. `SCENARIO/MPLAYER/J2PLAY05.MAP` has SHA-256
+`959bc4f72d1015ff07c70ba5b8c31bf4f663b61efd20d5b9f1d2f0ad8758fc15`.
+Both runs loaded 112×98 JUNGLE with 14 units and six resource vents.
+Inside the level screenshot branch of `driver/d_main.c`, immediately
+after the last `P_UpdateSight()`, set `app.cam` to (-176,-128) and
+clear selection on all units. Loop from `renderer_begin_frame` through
+the HUD, appending `renderer_end_frame(&renderer)` on each iteration.
+The screenshot write stays outside the loop. Warm 60 frames, then
+measure five batches of 120 frames with `SDL_GetPerformanceCounter()`
+and `SDL_GetPerformanceFrequency()`. Divide each batch by 120.
+Run the two executables in old, new, new, old order and take the median
+of ten batch means per executable. The timing instrumentation was confined
+to the disposable drivers.
+
+```sh
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/dark-colony \
+  --window 640x480 --software --screenshot /private/tmp/bottlenecks.bmp \
+  data/DCOLONY SCENARIO/MPLAYER/J2PLAY05.MAP
+```
+
+The versions have different window and camera defaults. A comparison of
+their defaults would draw different areas. This measurement excludes
+simulation and file I/O. It does not establish accelerated display behavior
+on machines affected by the GPU tile problem.
+
+**Input.** A field used to check the currently held button to distinguish
+a click from Enter. This suppressed Enter while the mouse was still down.
+Fields and lists now name their submit targets in the page definition.
+The shared responder checks visibility and eligibility, and page focus
+changes clear pending pointer and key presses. `test_menu_items` exercises
+this with a disabled target, chat field and list. `test_menu` verifies
+campaign setup, training and the LAN pages. A carried leader name can
+fill all 17 positions before training starts, so the test edits it with
+Backspace before typing a new one.
