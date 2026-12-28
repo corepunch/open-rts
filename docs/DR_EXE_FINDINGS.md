@@ -615,11 +615,18 @@ unit's weapon). `games/dark-reign/p_damage.c` applies it as
 blast) and `gameinfo_t.hit_damage`. Lingering blasts live in
 `level.dr_effects`, saved through `G_SaveExtra` and hashed through
 `G_ConsistencyExtra`. Self-destruct is `TC_SPELL` product
-`DR_SPELL_SELF_DESTRUCT`, bound to Delete (retail's key is unknown). Rolls
+`DR_SPELL_SELF_DESTRUCT`. The shipped `data/REIGN/dark/local/HELP.TXT:25`
+lists `Shift+D` for “Tachion Tank self-destruct”. The HUD now binds Shift+D
+to the existing command path, which gathers only selected, owned units that
+carry a self-destruct weapon. Plain D and repeated keydown events do not
+issue it. `dark/local/MLSTRING.CFG:38` supplies the Special page label
+`IGI_SPSELF` (“Self Destruct”). The control rectangle, art and dispatch
+on that page still need a native trace. Rolls
 hash shared state (tic, ids, hp) instead of the native global stream. The
 relationship filter on splash victims remains undecoded. Not ported: AmperAmp
 and the Rift's vortex. Verified by `tests/dark-reign/test_damage.c` and `make
-test-info-gen`.
+test-info-gen`. The Shift+D input path is covered by
+`tests/dark-reign/test_mission_hud.c`.
 
 ## Amper boost (2026-11-20)
 
