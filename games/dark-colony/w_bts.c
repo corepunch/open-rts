@@ -32,14 +32,13 @@ static bool tile_has_water(const uint8_t *src, const uint32_t palette[256],
 
 bool load_dark_colony_tileset(const char *path, tileset_t *out) {
     memset(out, 0, sizeof(*out));
-    blob_t blob;
-    if (!W_ReadFile(path, &blob)) return false;
+    lumpview_t blob;
+    if (!W_GameFileView(path, "BTS", &blob)) return false;
     const int tile_w = 32, tile_h = 32, palette_count = 256;
     const size_t tile_bytes = (size_t)tile_w * (size_t)tile_h;
     const size_t header_bytes = 8 + (size_t)palette_count * 3;
     if (blob.size < header_bytes) {
         fprintf(stderr, "%s is not a Dark Colony BTS terrain tile set\n", path);
-        W_FreeFile(&blob);
         return false;
     }
     int count = (int)read_u32_le(blob.bytes + 4);
@@ -47,7 +46,6 @@ bool load_dark_colony_tileset(const char *path, tileset_t *out) {
     if (count <= 0 || count > 4096 ||
         blob.size < header_bytes + (size_t)count * record_bytes) {
         fprintf(stderr, "%s has unsupported Dark Colony BTS tile records\n", path);
-        W_FreeFile(&blob);
         return false;
     }
     uint32_t *palette = out->palette;
@@ -81,7 +79,6 @@ bool load_dark_colony_tileset(const char *path, tileset_t *out) {
     out->indices = malloc((size_t)count * tile_bytes);
     out->palette_cycle.tiles = calloc((size_t)count, 1);
     if (!out->tile_lookup || !out->indices || !out->palette_cycle.tiles) {
-        W_FreeFile(&blob);
         R_FreeTileset(out);
         return false;
     }
@@ -99,6 +96,5 @@ bool load_dark_colony_tileset(const char *path, tileset_t *out) {
     out->count = count;
     out->tile_w = tile_w;
     out->tile_h = tile_h;
-    W_FreeFile(&blob);
     return true;
 }

@@ -51,7 +51,7 @@ static int test_alamo(void) {
     spritesheet_t footman = { 0 };
     RTS_CHECK(W_LoadAssets("data/WAR2", &level, "footman", &tileset, &footman), "alamo", "assets");
     RTS_CHECK(tileset.count > 16, "alamo", "megatiles");
-    RTS_CHECK(footman.numlumps == 60, "alamo", "footman lumps");
+    RTS_CHECK(footman.numimages == 60, "alamo", "footman images");
     RTS_CHECK(ivec2_equal(footman.cells[0].ground_point, (ivec2_t){36, 36}),
               "alamo", "center the native 72x72 canvas on the footprint");
     RTS_CHECK(footman.spritedef.numframes >= 5 &&
@@ -131,7 +131,7 @@ static int test_alamo(void) {
     const spritesheet_t **bound      = cache.sprites;
     RTS_CHECK(sprites_ok && R_InitSprites("no-archive-here", &level, list.items, list.count, &cache) && cache.sprites == bound, "alamo", "repeated types reuse the bound sheets without reading the archive");
     const cachedsprite_t *corpse = R_CacheFind(&cache, "corpse");
-    RTS_CHECK(corpse && corpse->sprite.numlumps == 35 && corpse->sprite.spritedef.numframes == 7, "alamo", "CD corpse rows");
+    RTS_CHECK(corpse && corpse->sprite.numimages == 35 && corpse->sprite.spritedef.numframes == 7, "alamo", "CD corpse rows");
     fprintf(stderr, "alamo sprites ok=%d cache=%d\n", sprites_ok, cache.count);
     cachedsprite_t *grunt = R_CacheFind(&cache, "grunt");
     RTS_CHECK(grunt && grunt->sprite.spritedef.numframes >= 5 &&
@@ -146,7 +146,7 @@ static int test_alamo(void) {
     static const char *const carriers[] = {"peasant-gold", "peasant-lumber", "peon-gold", "peon-lumber"};
     for (int i = 0; i < 4; ++i) {
         const cachedsprite_t *carrier = R_CacheFind(&cache, carriers[i]);
-        RTS_CHECK(carrier && carrier->sprite.numlumps == 65 &&
+        RTS_CHECK(carrier && carrier->sprite.numimages == 65 &&
                   carrier->sprite.spritedef.numframes == 13 &&
                   carrier->sprite.spritedef.spriteframes[0].rotations == 8, "alamo", "native carrier frames");
     }
@@ -201,7 +201,7 @@ static int test_channel(void) {
 }
 
 static int sheet_wh(const spritesheet_t *sheet, int frame, int w, int h) {
-    return sheet && sheet->cells && frame >= 0 && frame < sheet->numlumps &&
+    return sheet && sheet->cells && frame >= 0 && frame < sheet->numimages &&
            sheet->cells[frame].rect.w == w && sheet->cells[frame].rect.h == h;
 }
 
@@ -212,7 +212,7 @@ static int test_ui_art(void) {
     RTS_CHECK(sheet_wh(&menu.title, 0, 640, 480), "ui", "title");
     RTS_CHECK(sheet_wh(&menu.panel[0][0], 0, 256, 288) &&
               sheet_wh(&menu.panel[1][0], 0, 256, 288), "ui", "panels");
-    RTS_CHECK(menu.widgets[0].numlumps >= 18 && menu.widgets[1].numlumps >= 18 &&
+    RTS_CHECK(menu.widgets[0].numimages >= 18 && menu.widgets[1].numimages >= 18 &&
               sheet_wh(&menu.widgets[0], 10, 106, 28) &&
               sheet_wh(&menu.widgets[0], 16, 224, 28) &&
               sheet_wh(&menu.widgets[1], 11, 106, 28) &&
@@ -221,7 +221,7 @@ static int test_ui_art(void) {
               menu.font.glyph_width[(unsigned)'M'] == 14 && menu.font.glyph_size.h == 17 &&
               menu.font.glyph_width[(unsigned)' '] > 0, "ui", "font");
     int frame = menu.font.glyph_index[(unsigned)'M'];
-    const uint8_t *ink_px = menu.font.sprite.lumps[frame].indices;
+    const uint8_t *ink_px = menu.font.sprite.images[frame].indices;
     int ink = 0;
     int pixels = menu.font.sprite.cells[frame].rect.w * menu.font.sprite.cells[frame].rect.h;
     for (int i = 0; i < pixels; ++i) if (ink_px[i]) ink++;
@@ -235,11 +235,11 @@ static int test_ui_art(void) {
     RTS_CHECK(sheet_wh(&hud.resource, 0, 448, 16) &&
               sheet_wh(&hud.status, 0, 448, 16), "ui", "bars");
     RTS_CHECK(sheet_wh(&hud.filler, 0, 16, 480), "ui", "filler");
-    RTS_CHECK(hud.icons.numlumps == (menu.expansion ? 196 : 186), "ui", "icons");
+    RTS_CHECK(hud.icons.numimages == (menu.expansion ? 196 : 186), "ui", "icons");
     RTS_CHECK(hud.font.glyph_index[(unsigned)'0'] >= 0, "ui", "hud font");
     w2_free_hud_art(&hud);
     RTS_CHECK(w2_load_hud_art("data/WAR2", 0, true, &hud), "ui", "orc hud");
-    RTS_CHECK(sheet_wh(&hud.menu_button, 0, 176, 24) && hud.icons.numlumps == (menu.expansion ? 196 : 186),
+    RTS_CHECK(sheet_wh(&hud.menu_button, 0, 176, 24) && hud.icons.numimages == (menu.expansion ? 196 : 186),
               "ui", "orc chrome");
 
     w2_free_menu_art(&menu);

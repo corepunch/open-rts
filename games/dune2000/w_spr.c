@@ -140,7 +140,7 @@ static bool load_sprite(spritesheet_t *out, const blob_t *data, const d2k_image_
         int width = right - left, height = bottom - top;
         uint8_t *indices = calloc((size_t)width * (size_t)height, 1);
         if (!indices) goto fail;
-        out->lumps[r].indices = indices;
+        out->images[r].indices = indices;
         for (size_t layer = 0; layer < sizeof(layers) / sizeof(*layers); ++layer) {
             const d2k_image_t *src = &layers[layer];
             if (!src->offset) continue;
@@ -152,7 +152,7 @@ static bool load_sprite(spritesheet_t *out, const blob_t *data, const d2k_image_
         out->cells[r].rect = (irect_t){0, 0, width, height};
         out->cells[r].bounds = out->cells[r].rect;
         out->cells[r].ground_point = (ivec2_t){-left, -top - art_height};
-        if (!R_InstallSpriteLump(out, 0, r, r, false)) goto fail;
+        if (!R_InstallSpriteCell(out, 0, r, r, false)) goto fail;
     }
     out->frame_size = (isize2_t){ out->cells[0].rect.w, out->cells[0].rect.h };
     return true;

@@ -25,13 +25,13 @@ enum { VIEW = 128 };
 static const uint32_t CLEAR = 0xff304030u;
 
 static int draw_at(const spritesheet_t *sprite, const spritelayer_t *part, ivec2_t origin) {
-    const spritecell_t *cell = &sprite->cells[part->lump];
+    const spritecell_t *cell = &sprite->cells[part->cell];
     ivec2_t anchor = cell->ground_point;
     bool flip = (part->flags & RTS_FRAME_FLIP_X) != 0;
     if (flip) anchor.x = cell->rect.w - anchor.x;
     ivec2_t corner = ivec2_sub(origin, anchor);
     irect_t dst = {corner.x, corner.y, cell->rect.w, cell->rect.h};
-    CHECK(R_DrawSprite(sprite, part->lump, 0, NULL, &dst, flip ? V_FLIP_X : 0, 16));
+    CHECK(R_DrawSprite(sprite, part->cell, 0, NULL, &dst, flip ? V_FLIP_X : 0, 16));
     return 0;
 }
 
@@ -109,8 +109,8 @@ int main(void) {
                     R_DrawThings(&app,&unit,1,NULL,cache,gameinfo,0);
                     V_ReadPixels(actual,VIEW*4);
                     if (memcmp(expected,actual,sizeof(actual))!=0) {
-                        fprintf(stderr,"render mismatch type=%d rotation=%d aim=%d phase=%d body_lump=%d flash_lump=%d offset=(%d,%d)\n",
-                                unit->type_id,rotation,turn,phase,body->lump,flash->lump,
+                        fprintf(stderr,"render mismatch type=%d rotation=%d aim=%d phase=%d body_cell=%d flash_cell=%d offset=(%d,%d)\n",
+                                unit->type_id,rotation,turn,phase,body->cell,flash->cell,
                                 firing[1].offset.x,firing[1].offset.y);
                         CHECK(false);
                     }

@@ -82,7 +82,7 @@ static bool install_teams(spritesheet_t *sheet, const uint32_t palette[256]) {
 /* Pictures share one ground point (ground.x < 0 centres each) and bound
  * the frame size. */
 static void place_cells(spritesheet_t *sheet, ivec2_t ground) {
-    for (int i = 0; i < sheet->numlumps; ++i) {
+    for (int i = 0; i < sheet->numimages; ++i) {
         spritecell_t *cell = &sheet->cells[i];
         cell->ground_point = ground.x >= 0 ? ground : (ivec2_t){cell->rect.w / 2, cell->rect.h / 2};
         if (cell->rect.w > sheet->frame_size.w) sheet->frame_size.w = cell->rect.w;
@@ -90,18 +90,18 @@ static void place_cells(spritesheet_t *sheet, ivec2_t ground) {
     }
 }
 
-/* Lumps centred on their mobj, one nondirectional frame each. */
+/* Images centred on their mobj, one nondirectional frame each. */
 static bool finish_sheet(spritesheet_t *sheet, const uint32_t palette[256], ivec2_t ground) {
-    if (!R_InitSpriteDef(sheet, sheet->numlumps, 1)) return false;
+    if (!R_InitSpriteDef(sheet, sheet->numimages, 1)) return false;
     place_cells(sheet, ground);
-    for (int i = 0; i < sheet->numlumps; ++i) R_InstallSpriteLump(sheet, i, 0, i, false);
+    for (int i = 0; i < sheet->numimages; ++i) R_InstallSpriteCell(sheet, i, 0, i, false);
     return install_teams(sheet, palette);
 }
 
-static bool put_lump(spritesheet_t *sheet, int lump, uint8_t *pixels, isize2_t size) {
+static bool put_image(spritesheet_t *sheet, int image_index, uint8_t *pixels, isize2_t size) {
     if (!pixels) return false;
-    sheet->lumps[lump].indices = pixels;
-    sheet->cells[lump].rect = sheet->cells[lump].bounds = (irect_t){0, 0, size.w, size.h};
+    sheet->images[image_index].indices = pixels;
+    sheet->cells[image_index].rect = sheet->cells[image_index].bounds = (irect_t){0, 0, size.w, size.h};
     return true;
 }
 
@@ -110,7 +110,7 @@ static bool load_rsc(const zmap_t *map, const uint32_t palette[256], spritesheet
     if (!R_AllocSpriteCells(sheet, count)) return false;
     for (int i = 0; i < count; ++i) {
         isize2_t size;
-        if (!put_lump(sheet, i, decode_sprite(map, i, &size), size)) return false;
+        if (!put_image(sheet, i, decode_sprite(map, i, &size), size)) return false;
     }
     return finish_sheet(sheet, palette, (ivec2_t){-1, -1});
 }
@@ -124,11 +124,11 @@ bool Z_LoadUISprites(const char *root, const int *indices, int count, spriteshee
     bool ok = map.rsc.size >= 2 &&
               map.rsc.size >= 2 + (size_t)read_u16_le(map.rsc.bytes) * 5 &&
               R_AllocSpriteCells(out, count);
-    for (int i = 0; ok && i < out->numlumps; ++i) {
+    for (int i = 0; ok && i < out->numimages; ++i) {
         if (indices[i] == -1) continue;
         isize2_t size = {0};
         uint8_t *pixels = decode_sprite(&map, indices[i], &size);
-        ok = put_lump(out, i, pixels, size);
+        ok = put_image(out, i, pixels, size);
     }
     W_FreeFile(&map.rsc);
     if (!ok) R_FreeSprite(out);
@@ -189,7 +189,7 @@ static bool load_flag(const zmap_t *map, const uint32_t palette[256], spriteshee
         if (!Z_SpriteSize(map, FLAG + f, &flag) || !Z_SpriteSize(map, SHADOW + f, &shadow)) return false;
         isize2_t size = {flag.w > shadow.w ? flag.w : shadow.w, flag.h > shadow.h ? flag.h : shadow.h};
         uint8_t *out = calloc((size_t)size.w * size.h, 1);
-        if (!out || !put_lump(sheet, f, out, size)) { free(out); return false; }
+        if (!out || !put_image(sheet, f, out, size)) { free(out); return false; }
         if (!blit(map, SHADOW + f, out, size, (ivec2_t){0, 0}) ||
             !blit(map, FLAG + f, out, size, (ivec2_t){0, 0})) return false;
     }
@@ -204,13 +204,13 @@ typedef struct { int base, turn, count; } zrun_t;
 
 static bool load_runs(const zmap_t *map, const zrun_t *runs, int nruns,
                       const uint32_t palette[256], spritesheet_t *sheet) {
-    int lumps = 0, frames = 0;
+    int images = 0, frames = 0;
     for (int r = 0; r < nruns; ++r) {
-        lumps += runs[r].count * (runs[r].turn ? 8 : 1);
+        images += runs[r].count * (runs[r].turn ? 8 : 1);
         frames += runs[r].count;
     }
-    if (!R_AllocSpriteCells(sheet, lumps) || !R_InitSpriteDef(sheet, frames, 8)) return false;
-    int lump = 0, frame = 0;
+    if (!R_AllocSpriteCells(sheet, images) || !R_InitSpriteDef(sheet, frames, 8)) return false;
+    int image_index = 0, frame = 0;
     for (int r = 0; r < nruns; ++r)
         for (int f = 0; f < runs[r].count; ++f, ++frame) {
             spriteframe_t *def = &sheet->spritedef.spriteframes[frame];
@@ -220,12 +220,12 @@ static bool load_runs(const zmap_t *map, const zrun_t *runs, int nruns,
                 def->rotations = 0;
                 if (!R_AllocSpriteDirections(def, 1)) return false;
             }
-            for (int d = 0; d < def->rotations; ++d, ++lump) {
+            for (int d = 0; d < def->rotations; ++d, ++image_index) {
                 isize2_t size;
                 uint8_t *pixels = decode_sprite(map, runs[r].base + d * runs[r].turn + f, &size);
                 /* Renderer slots run counterclockwise from north. */
-                if (!put_lump(sheet, lump, pixels, size) ||
-                    !R_InstallSpriteLump(sheet, frame, (8 - d) % 8, lump, false)) return false;
+                if (!put_image(sheet, image_index, pixels, size) ||
+                    !R_InstallSpriteCell(sheet, frame, (8 - d) % 8, image_index, false)) return false;
             }
         }
     /* ZED.EXE draws every frame from the unit's top-left; centre the first. */
@@ -438,7 +438,7 @@ static const uint8_t crane_sequences[Z_CRANE_SITES][6] = {
     {18, 19, 20, 21},
 };
 
-static bool compose_pieces(const zmap_t *map, spritesheet_t *sheet, int lump,
+static bool compose_pieces(const zmap_t *map, spritesheet_t *sheet, int image_index,
                            const zpiece_t *pieces, int count, ivec2_t anchor, bool centered) {
     irect_t bounds = {anchor.x,anchor.y,1,1};
     for (int i = 0; i < count; ++i) {
@@ -455,9 +455,9 @@ static bool compose_pieces(const zmap_t *map, spritesheet_t *sheet, int lump,
     }
     isize2_t size = {bounds.w,bounds.h};
     uint8_t *out = calloc((size_t)size.w * size.h, 1);
-    if (!put_lump(sheet, lump, out, size)) return false;
+    if (!put_image(sheet, image_index, out, size)) return false;
     ivec2_t top_left = {bounds.x,bounds.y};
-    sheet->cells[lump].ground_point = ivec2_sub(anchor, top_left);
+    sheet->cells[image_index].ground_point = ivec2_sub(anchor, top_left);
     if (size.w > sheet->frame_size.w) sheet->frame_size.w = size.w;
     if (size.h > sheet->frame_size.h) sheet->frame_size.h = size.h;
     for (int i = 0; i < count; ++i)
@@ -487,9 +487,9 @@ static bool load_bridge_rebuild(const zmap_t *map, const uint32_t palette[256], 
                     pieces[used++] = (zpiece_t){at, sprite};
                 }
             }
-            int lump = i * Z_BRIDGE_REBUILD_FRAMES + f;
-            if (!compose_pieces(map, sheet, lump, pieces, used, anchor, true) ||
-                !R_InstallSpriteLump(sheet, lump, 0, lump, false)) return false;
+            int image_index = i * Z_BRIDGE_REBUILD_FRAMES + f;
+            if (!compose_pieces(map, sheet, image_index, pieces, used, anchor, true) ||
+                !R_InstallSpriteCell(sheet, image_index, 0, image_index, false)) return false;
         }
     }
     return install_teams(sheet, palette);
@@ -497,7 +497,7 @@ static bool load_bridge_rebuild(const zmap_t *map, const uint32_t palette[256], 
 
 /* 0x24a2c draws the work layers at the recorded unit top-left, then
  * 0x7ea2b queues the hull, the backward-facing arm and the hook. */
-static bool crane_picture(const zmap_t *map, spritesheet_t *sheet, int lump, int site, int frame, int dir) {
+static bool crane_picture(const zmap_t *map, spritesheet_t *sheet, int image_index, int site, int frame, int dir) {
     const zpart_t *parts = vehicles[find_vehicle("CRANE")].parts;
     bool stow = frame >= Z_CRANE_POSES && frame < Z_CRANE_WORK_FRAME;
     int pose = frame % Z_CRANE_POSES, hook = 0, variant = 0;
@@ -532,23 +532,23 @@ static bool crane_picture(const zmap_t *map, spritesheet_t *sheet, int lump, int
     pieces[count++] = boom;
     if (!rear) pieces[count++] = cable;
 
-    return compose_pieces(map, sheet, lump, pieces, count, (ivec2_t){Z_TILE / 2,Z_TILE / 2}, false);
+    return compose_pieces(map, sheet, image_index, pieces, count, (ivec2_t){Z_TILE / 2,Z_TILE / 2}, false);
 }
 
 static bool load_crane_work(const zmap_t *map, const uint32_t palette[256], spritesheet_t *sheet) {
     int frames = Z_CRANE_SITES * Z_CRANE_SITE_FRAMES;
     if (!R_AllocSpriteCells(sheet, (8 + 2 * (Z_CRANE_SITES - 1)) * Z_CRANE_SITE_FRAMES) ||
         !R_InitSpriteDef(sheet, frames, 8)) return false;
-    int lump = 0;
+    int image_index = 0;
     for (int f = 0; f < frames; ++f) {
         int site = f / Z_CRANE_SITE_FRAMES;
         int dirs = site == Z_CRANE_BUILDING ? 8 : 2;
         for (int d = 0; d < dirs; ++d)
-            if (!crane_picture(map, sheet, lump + d, site, f % Z_CRANE_SITE_FRAMES,
+            if (!crane_picture(map, sheet, image_index + d, site, f % Z_CRANE_SITE_FRAMES,
                                site == Z_CRANE_BUILDING ? d : 2 * (site - Z_CRANE_SOUTH) + d)) return false;
         for (int d = 0; d < 8; ++d)
-            if (!R_InstallSpriteLump(sheet, f, (8 - d) % 8, lump + d % dirs, false)) return false;
-        lump += dirs;
+            if (!R_InstallSpriteCell(sheet, f, (8 - d) % 8, image_index + d % dirs, false)) return false;
+        image_index += dirs;
     }
     return install_teams(sheet, palette);
 }
@@ -607,25 +607,25 @@ static bool load_vehicle(const zmap_t *map, const char *name, int frames, int id
     if (!part_bounds(map, parts, false, poses, frames, origin, &lo, &hi)) return false;
     isize2_t canvas = {hi.x - lo.x, hi.y - lo.y};
     if (!R_AllocSpriteCells(sheet, poses * 8 + 1) || !R_InitSpriteDef(sheet, poses + 1, 8)) return false;
-    for (int lump = 0; lump <= poses * 8; ++lump) {
+    for (int image_index = 0; image_index <= poses * 8; ++image_index) {
         uint8_t *out = calloc((size_t)canvas.w * canvas.h, 1);
-        if (!out || !put_lump(sheet, lump, out, canvas)) { free(out); return false; }
-        int d = lump % 8, f = lump / 8;
+        if (!out || !put_image(sheet, image_index, out, canvas)) { free(out); return false; }
+        int d = image_index % 8, f = image_index / 8;
         if (f == poses) {
             spriteframe_t *def = &sheet->spritedef.spriteframes[poses];
             free(def->directions);
             def->directions = NULL;
             def->rotations = 0;
             if (!R_AllocSpriteDirections(def, 1) || !blit(map, dead, out, canvas, ivec2_sub(wreck, lo)) ||
-                !R_InstallSpriteLump(sheet, poses, 0, lump, false)) return false;
+                !R_InstallSpriteCell(sheet, poses, 0, image_index, false)) return false;
             continue;
         }
         if (!blit_parts(map, parts, false, d, f, frames, ivec2_sub(origin, lo), out, canvas,
-                        &sheet->cells[lump].bounds)) return false;
-        sheet->cells[lump].mount = ivec2_sub(
+                        &sheet->cells[image_index].bounds)) return false;
+        sheet->cells[image_index].mount = ivec2_sub(
             ivec2_add(origin, (ivec2_t){vehicles[v].mount[d][0], vehicles[v].mount[d][1]}), lo);
         /* Renderer slots run counterclockwise from north. */
-        if (!R_InstallSpriteLump(sheet, f, (8 - d) % 8, lump, false)) return false;
+        if (!R_InstallSpriteCell(sheet, f, (8 - d) % 8, image_index, false)) return false;
     }
     place_cells(sheet, (ivec2_t){Z_TILE / 2 - lo.x, Z_TILE / 2 - lo.y});
     return install_teams(sheet, palette);
@@ -645,13 +645,13 @@ static bool load_turret(const zmap_t *map, const char *name, const uint32_t pale
         hi.x <= lo.x || hi.y <= lo.y) return false;
     isize2_t canvas = {hi.x - lo.x, hi.y - lo.y};
     if (!R_AllocSpriteCells(sheet, frames * 8) || !R_InitSpriteDef(sheet, frames, 8)) return false;
-    for (int lump = 0; lump < frames * 8; ++lump) {
+    for (int image_index = 0; image_index < frames * 8; ++image_index) {
         uint8_t *out = calloc((size_t)canvas.w * canvas.h, 1);
-        if (!out || !put_lump(sheet, lump, out, canvas)) { free(out); return false; }
-        int t = lump % 8, f = lump / 8;
+        if (!out || !put_image(sheet, image_index, out, canvas)) { free(out); return false; }
+        int t = image_index % 8, f = image_index / 8;
         if (!blit_parts(map, parts, true, t, f, frames, ivec2_sub((ivec2_t){0, 0}, lo), out, canvas,
-                        &sheet->cells[lump].bounds) ||
-            !R_InstallSpriteLump(sheet, f, (8 - t) % 8, lump, false)) return false;
+                        &sheet->cells[image_index].bounds) ||
+            !R_InstallSpriteCell(sheet, f, (8 - t) % 8, image_index, false)) return false;
     }
     place_cells(sheet, (ivec2_t){-lo.x, -lo.y});
     return install_teams(sheet, palette);
@@ -677,7 +677,7 @@ static bool load_named(const zmap_t *map, const char *name, const uint32_t palet
         uint8_t *copy = malloc(sizeof(pixels));
         if (!copy) return false;
         memcpy(copy, pixels, sizeof(pixels));
-        return put_lump(sheet, 0, copy, (isize2_t){2, 2}) && finish_sheet(sheet, palette, (ivec2_t){0, 0});
+        return put_image(sheet, 0, copy, (isize2_t){2, 2}) && finish_sheet(sheet, palette, (ivec2_t){0, 0});
     }
     if (!strcmp(name, "ROBOT")) {
         /* Actions 0, 2 and 5 of 0x14b10c, the burst (290..295), the
@@ -702,7 +702,7 @@ static bool load_named(const zmap_t *map, const char *name, const uint32_t palet
         /* Cells as S_FORT, S_FORT_CPU, S_FORT_WRECK and S_FORT_CPU_WRECK. */
         if (!R_AllocSpriteCells(sheet, 4)) return false;
         for (int cell = 0; cell < 4; ++cell)
-            if (!put_lump(sheet, cell, compose_fort(map, cell >= 2, cell & 1, &size), size)) return false;
+            if (!put_image(sheet, cell, compose_fort(map, cell >= 2, cell & 1, &size), size)) return false;
         return finish_sheet(sheet, palette, (ivec2_t){80, 88});
     }
     int sprite = -1, wreck = -1;
@@ -718,9 +718,9 @@ static bool load_named(const zmap_t *map, const char *name, const uint32_t palet
 #undef Z_BUILDING
     if (sprite < 0 || !R_AllocSpriteCells(sheet, 2)) return false;
     uint8_t *pixels = decode_sprite(map, sprite, &size);
-    if (!pixels || !put_lump(sheet, 0, pixels, size)) return false;
+    if (!pixels || !put_image(sheet, 0, pixels, size)) return false;
     pixels = decode_sprite(map, wreck, &size);
-    return pixels && put_lump(sheet, 1, pixels, size) && finish_sheet(sheet, palette, (ivec2_t){-1, -1});
+    return pixels && put_image(sheet, 1, pixels, size) && finish_sheet(sheet, palette, (ivec2_t){-1, -1});
 }
 
 bool Z_InitSprites(const level_t *map, spritecache_t *cache) {
@@ -776,7 +776,7 @@ bool Z_LoadAssets(const char *root, const level_t *map, tileset_t *tileset,
     /* The engine's fallback picture: the first object sprite. */
     isize2_t size;
     if (!R_AllocSpriteCells(unit_sprite, 1) ||
-        !put_lump(unit_sprite, 0, decode_sprite(native, states[S_LAND_MINE].frame, &size), size) ||
+        !put_image(unit_sprite, 0, decode_sprite(native, states[S_LAND_MINE].frame, &size), size) ||
         !finish_sheet(unit_sprite, tileset->palette, (ivec2_t){-1, -1})) {
         R_FreeSprite(unit_sprite);
         R_FreeTileset(tileset);

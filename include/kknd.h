@@ -36,8 +36,8 @@ typedef struct {
 
 bool range_ok(size_t size, uint32_t offset, size_t length);
 void map_data_destroy(void *opaque);
-bool open_lvl(const char *path, blob_t *blob, const uint8_t **segment,
-                   size_t *segment_size);
+bool open_lvl(const char *path, const uint8_t **segment, size_t *segment_size);
+lumpnum_t KK_LevelLump(const char *path, const char *type, int index, size_t *segment_size);
 bool lvl_asset(const uint8_t *segment, size_t size, const char type[4],
                     int index, uint32_t *asset_offset);
 int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units);

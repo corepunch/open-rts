@@ -72,7 +72,7 @@ static int sprite_member_index(const char *name) {
 
 static bool decode_mobd_image(const uint8_t *segment, size_t size,
                                uint32_t frame_offset,
-                               spritecell_t *cell, spritelump_t *lump, bool *flip_out) {
+                               spritecell_t *cell, spriteimage_t *decoded, bool *flip_out) {
     if (!range_ok(size, frame_offset, 28)) return false;
     ivec2_t offset = { read_i32_le(segment + frame_offset), read_i32_le(segment + frame_offset + 4) };
     uint32_t flags_offset = read_u32_le(segment + frame_offset + 12);
@@ -121,7 +121,7 @@ static bool decode_mobd_image(const uint8_t *segment, size_t size,
     /* MOBD offsets anchor the final, mirrored image. The renderer mirrors
      * ground_point with the pixels, so store it in unmirrored coordinates. */
     cell->ground_point = *flip_out ? (ivec2_t){ width - offset.x, offset.y } : offset;
-    lump->indices = indices;
+    decoded->indices = indices;
     return true;
 fail:
     free(indices);
@@ -148,7 +148,7 @@ static bool weapon_point(const uint8_t *segment, size_t size, uint32_t frame, iv
 }
 
 static ivec2_t layer_anchor(const spritesheet_t *sprite, const spritelayer_t *layer) {
-    const spritecell_t *cell = &sprite->cells[layer->lump];
+    const spritecell_t *cell = &sprite->cells[layer->cell];
     return layer->flags & RTS_FRAME_FLIP_X ?
         (ivec2_t){cell->rect.w - cell->ground_point.x, cell->ground_point.y} : cell->ground_point;
 }
@@ -190,10 +190,10 @@ static bool compose_shooting(const uint8_t *segment, size_t size, const uint32_t
             for (int rotation = 0; rotation < 16; ++rotation) {
                 const spritelayer_t *body = out->spritedef.spriteframes[frame].directions[rotation].layers;
                 ivec2_t point;
-                if (!weapon_point(segment, size, frames[body->lump], &point)) return false;
+                if (!weapon_point(segment, size, frames[body->cell], &point)) return false;
                 /* A mirrored picture's point is already on screen; mounts
                  * are kept unmirrored, the renderer mirrors them. */
-                spritecell_t *cell = &out->cells[body->lump];
+                spritecell_t *cell = &out->cells[body->cell];
                 if (body->flags & RTS_FRAME_FLIP_X) point.x = -point.x;
                 cell->mount = ivec2_add(cell->ground_point, point);
             }
@@ -205,7 +205,7 @@ static bool compose_shooting(const uint8_t *segment, size_t size, const uint32_t
             turret->spritedef.spriteframes[0].directions[rotation].layers : NULL;
         ivec2_t point;
         if (gun) point = turret_points[rotation];
-        else if (!weapon_point(segment, size, frames[body->lump], &point)) return false;
+        else if (!weapon_point(segment, size, frames[body->cell], &point)) return false;
         for (int frame = 0; frame < 2; ++frame) {
             const spritelayer_t *flash = extras->spritedef.spriteframes[info->muzzle.frame + frame].directions[rotation].layers;
             spritelayer_t *layers = calloc(3, sizeof(*layers));
@@ -299,7 +299,7 @@ static bool decode_mobd(const uint8_t *segment, size_t size,
     out->frame_size = (isize2_t){ 1, 1 };
     for (int i = 0; i < frame_count; ++i) {
         spritecell_t *cell = &out->cells[i];
-        if (!decode_mobd_image(segment, size, frames[i], cell, &out->lumps[i], &flips[i])) goto fail;
+        if (!decode_mobd_image(segment, size, frames[i], cell, &out->images[i], &flips[i])) goto fail;
         if (cell->rect.w > out->frame_size.w) out->frame_size.w = cell->rect.w;
         if (cell->rect.h > out->frame_size.h) out->frame_size.h = cell->rect.h;
     }
@@ -325,13 +325,13 @@ static bool decode_mobd(const uint8_t *segment, size_t size,
         for (int group = 0; group < ordered_count; ++group) {
             if (channels[group] != channel) continue;
             for (int frame = 0; frame < group_lengths[group]; ++frame) {
-                int lump = group_starts[group] + frame;
+                int image_index = group_starts[group] + frame;
                 if (channel_groups[channel] != 16) {
                     for (int rotation = 0; rotation < 16; ++rotation)
-                        R_InstallSpriteLump(out, logical_frame + frame, rotation, lump, flips[lump]);
+                        R_InstallSpriteCell(out, logical_frame + frame, rotation, image_index, flips[image_index]);
                 } else {
-                    R_InstallSpriteLump(out, logical_frame + frame,
-                        (16 - directions[group]) % 16, lump, flips[lump]);
+                    R_InstallSpriteCell(out, logical_frame + frame,
+                        (16 - directions[group]) % 16, image_index, flips[image_index]);
                 }
             }
             if (channel_groups[channel] != 16) logical_frame += group_lengths[group];
@@ -370,11 +370,8 @@ static bool load_sprite(const char *data_root,
     }
     char path[1024];
     M_PathJoin(path, sizeof(path), data_root, archive_rel);
-    blob_t blob = {0};
-    const uint8_t *segment = NULL;
-    size_t segment_size = 0;
-    if (!open_lvl(path, &blob, &segment, &segment_size)) return false;
-    uint32_t member = 0;
+    size_t segment_size;
+    lumpnum_t member = KK_LevelLump(path, "MOBD", member_index, &segment_size);
     const mobjinfo_t *info = NULL;
     if (extras) {
         for (int i = 1; i < NUMMOBJTYPES; ++i) {
@@ -386,10 +383,10 @@ static bool load_sprite(const char *data_root,
             }
         }
     }
-    bool ok = lvl_asset(segment, segment_size, "MOBD", member_index, &member) &&
-              decode_mobd(segment, segment_size, member, palette, out, info, extras, turret);
+    bool ok = member >= 0 && decode_mobd(W_CacheLumpParent(member), segment_size,
+                                        (uint32_t)W_LumpOffset(member), palette, out,
+                                        info, extras, turret);
     if (!ok) fprintf(stderr, "failed to decode MOBD member %d from %s\n", member_index, path);
-    W_FreeFile(&blob);
     return ok;
 }
 

@@ -165,17 +165,17 @@ static bool install_fin_frame(spritedirection_t *direction, const dc_fin_t *fin,
 static bool install_sprite_frames(spritesheet_t *sheet, const dc_fin_t *fin,
                                    const char *stem) {
     int count = fin->header ? SDL_SwapLE16(fin->header->frame_count) : 0;
-    if (!R_InitSpriteDef(sheet, count + sheet->numlumps, 1)) return false;
-    for (int i = 0; i < sheet->numlumps; ++i)
-        if (!R_InstallSpriteLump(sheet, i, 0, i, false)) return false;
+    if (!R_InitSpriteDef(sheet, count + sheet->numimages, 1)) return false;
+    for (int i = 0; i < sheet->numimages; ++i)
+        if (!R_InstallSpriteCell(sheet, i, 0, i, false)) return false;
     for (int i = 0; i < count; ++i)
-        if (!install_fin_frame(&sheet->spritedef.spriteframes[sheet->numlumps + i].directions[0], fin, i, stem))
+        if (!install_fin_frame(&sheet->spritedef.spriteframes[sheet->numimages + i].directions[0], fin, i, stem))
             return false;
     if (!fin->header) return true;
     for (int i = 0; i < SDL_SwapLE16(fin->header->label_count); ++i) {
         const dc_fin_label_t *label = &fin->labels[i];
         for (int f = SDL_SwapLE16(label->start); f <= SDL_SwapLE16(label->end) && f < count; ++f) {
-            spriteframe_t *frame = &sheet->spritedef.spriteframes[sheet->numlumps + f];
+            spriteframe_t *frame = &sheet->spritedef.spriteframes[sheet->numimages + f];
             snprintf(frame->frame_name, sizeof(frame->frame_name), "%.16s", label->name);
         }
     }
@@ -219,7 +219,7 @@ static bool install_sprite_frames(spritesheet_t *sheet, const dc_fin_t *fin,
         if (stride > 2) continue;
         int rotations = 16 / stride;
         for (int f = start; f <= end; ++f) {
-            spriteframe_t *frame = &sheet->spritedef.spriteframes[sheet->numlumps + f];
+            spriteframe_t *frame = &sheet->spritedef.spriteframes[sheet->numimages + f];
             if (!R_AllocSpriteDirections(frame, rotations)) return false;
             for (int r = 0; r < rotations; ++r) {
                 int d = ((rotations / 2 - r + rotations) % rotations) * stride;
@@ -237,15 +237,13 @@ bool load_render_tables(const char *data_root, const char *tileset_name) {
     memset(&render_tables, 0, sizeof(render_tables));
     if (!data_root || !tileset_name || tileset_name[0] == '\0') return false;
 
-    blob_t bts;
-    if (!W_ReadFile(M_va("%s/SCENARIO/%s.BTS", data_root, tileset_name), &bts)) return false;
+    lumpview_t bts;
+    if (!W_GameFileView(M_va("%s/SCENARIO/%s.BTS", data_root, tileset_name), "BTS", &bts)) return false;
     if (bts.size < sizeof(dc_spr_header_t)) {
-        W_FreeFile(&bts);
         return false;
     }
     const dc_spr_header_t *header = (const void *)bts.bytes;
     decode_palette(header->palette, render_tables.palette);
-    W_FreeFile(&bts);
 
     // use the full eight-bit display palette when present. BTS stores
     // six bits per channel and cannot reproduce the individual ramps.
@@ -255,10 +253,9 @@ bool load_render_tables(const char *data_root, const char *tileset_name) {
         render_tables.palette[0] = 0;
         R_FreeSprite(&gif);
     }
-    blob_t rmp;
-    if (!W_ReadFile(M_va("%s/%s.RMP", data_root, tileset_name), &rmp)) return false;
+    lumpview_t rmp;
+    if (!W_GameFileView(M_va("%s/%s.RMP", data_root, tileset_name), "RMP", &rmp)) return false;
     if (rmp.size < 3 * 256 * 256) {
-        W_FreeFile(&rmp);
         return false;
     }
     // EXP drawspritelist selects bank two at ambient intensity 16
@@ -271,14 +268,13 @@ bool load_render_tables(const char *data_root, const char *tileset_name) {
     enum { SHADOW = 0x48, CYAN = 7, FIRST = 138, SHADES = 6 };
     memcpy(render_tables.shadowmap, rmp.bytes + SHADOW * 256, sizeof(render_tables.shadowmap));
     memcpy(render_tables.shadowmap + FIRST, rmp.bytes + (SHADOW + CYAN) * 256 + FIRST, SHADES);
-    W_FreeFile(&rmp);
     render_tables.valid = true;
     return true;
 }
 
 /* SPR is an 8-byte header, 256 RGB entries, 8-byte cell descriptors,
  * then consecutive raw pixels or length-prefixed skip/literal streams.
- * Read those spans directly from the file into the final indexed lumps. */
+ * Read those spans directly from the file into the final indexed images. */
 static bool decode_cell(uint8_t *dst, size_t pixels,
                         const uint8_t *src, size_t size, bool compressed) {
     if (!compressed) {
@@ -302,37 +298,37 @@ static bool decode_cell(uint8_t *dst, size_t pixels,
 
 /* FIN supplies the anchor. Visit its command stream once, not once per cell. */
 static bool install_ground_points(spritesheet_t *sheet, const dc_fin_t *fin, const char *stem) {
-    if (!fin->command_count || !sheet->numlumps) return true;
-    bool *installed = calloc((size_t)sheet->numlumps, sizeof(*installed));
+    if (!fin->command_count || !sheet->numimages) return true;
+    bool *installed = calloc((size_t)sheet->numimages, sizeof(*installed));
     if (!installed) return false;
     for (int i = 0; i < fin->command_count; ++i) {
         spritelayer_t part;
         if (!DC_FINLayer(fin, i, &part) || part.layer != 1 ||
-            part.lump >= sheet->numlumps || installed[part.lump] ||
+            part.cell >= sheet->numimages || installed[part.cell] ||
             strcasecmp(part.sprite_name, stem) != 0) continue;
-        spritecell_t *cell = &sheet->cells[part.lump];
+        spritecell_t *cell = &sheet->cells[part.cell];
         cell->ground_point = (ivec2_t){
             (part.flags & RTS_FRAME_FLIP_X) ? cell->rect.w + part.offset.x :
                                             -part.offset.x - cell->displacement.x,
             cell->rect.h - part.offset.y,
         };
-        installed[part.lump] = true;
+        installed[part.cell] = true;
     }
     free(installed);
     return true;
 }
 
 typedef struct {
-    blob_t file;
+    lumpview_t file;
     const dc_spr_header_t *header;
     const dc_spr_cell_t *cells;
-    blob_t pixels;
+    lumpview_t pixels;
     size_t payload_left;
     bool compressed;
 } dc_spr_t;
 
 static bool open_spr(const char *path, dc_spr_t *spr) {
-    if (!W_ReadFile(path, &spr->file)) return false;
+    if (!W_GameFileView(path, "SPR", &spr->file)) return false;
     spr->pixels = spr->file;
     spr->header = DC_TakeRecords(&spr->pixels, 1, sizeof(*spr->header));
     if (!spr->header || !SDL_SwapLE16(spr->header->cell_count)) return false;
@@ -359,15 +355,15 @@ static bool load_cell(dc_spr_t *spr, int index,
     const uint8_t *source = DC_TakeRecords(&spr->pixels, bytes, 1);
     if (!source) return false;
     spritecell_t *cell = &sheet->cells[index];
-    spritelump_t *lump = &sheet->lumps[index];
+    spriteimage_t *image = &sheet->images[index];
     /* SDL cannot create a zero-sized texture; empty native cells stay transparent. */
     cell->rect = (irect_t){ 0, 0, size.w ? size.w : 1, size.h ? size.h : 1 };
     cell->displacement = (ivec2_t){ SDL_SwapLE16(record->displacement.x),
                                    SDL_SwapLE16(record->displacement.y) };
     size_t pixels = (size_t)cell->rect.w * (size_t)cell->rect.h;
-    lump->indices = calloc(pixels, 1);
-    if (!lump->indices || (size.w && size.h &&
-        !decode_cell(lump->indices, pixels, source, bytes, spr->compressed))) return false;
+    image->indices = calloc(pixels, 1);
+    if (!image->indices || (size.w && size.h &&
+        !decode_cell(image->indices, pixels, source, bytes, spr->compressed))) return false;
     cell->bounds = cell->rect;
     cell->ground_point = (ivec2_t){ cell->rect.w / 2, cell->rect.h };
     return true;
@@ -460,11 +456,9 @@ static bool load_sprite(const char *path, spritesheet_t *out,
         *animation_out = fin;
         memset(&fin, 0, sizeof(fin));
     }
-    W_FreeFile(&spr.file);
     DC_FreeFIN(&fin);
     return true;
 fail:
-    W_FreeFile(&spr.file);
     DC_FreeFIN(&fin);
     R_FreeSprite(out);
     return false;
@@ -485,7 +479,6 @@ bool DC_LoadSpriteImage(const char *path, spritesheet_t *out) {
         decode_palette(spr.header->palette, palette);
         ok = load_cells(&spr, out, palette);
     }
-    W_FreeFile(&spr.file);
     if (!ok) R_FreeSprite(out);
     else {
         out->indexed = true;
@@ -577,12 +570,12 @@ static bool load_ui_sprites(const char *root, spritecache_t *cache) {
     if (!sprite_cache_load_dark_colony(cache, root, "INTRFACE/MAINBUT.SPR") ||
         !sprite_cache_load_dark_colony(cache, root, "SPRITES/CLOC.SPR") ||
         !sprite_cache_load_dark_colony(cache, root, game_info.selection_marker.image)) return false;
-    blob_t rmp;
-    if (!W_ReadFile(M_va("%s/PALETTE.RMP", root), &rmp)) return false;
-    if (rmp.size < 256 * 256) { W_FreeFile(&rmp); return false; }
+    lumpview_t rmp;
+    if (!W_GameFileView(M_va("%s/PALETTE.RMP", root), "RMP", &rmp)) return false;
+    if (rmp.size < 256 * 256) return false;
     spritesheet_t *buttons = &R_CacheFind(cache, "INTRFACE/MAINBUT.SPR")->sprite;
     spritepalettemap_t *maps = calloc(256, sizeof(*maps));
-    if (!maps) { W_FreeFile(&rmp); return false; }
+    if (!maps) return false;
     for (int i = 0; i < 256; ++i) {
         maps[i].id = i;
         memcpy(maps[i].indices, rmp.bytes + i * 256, 256);
@@ -590,7 +583,6 @@ static bool load_ui_sprites(const char *root, spritecache_t *cache) {
     free(buttons->palette_maps);
     buttons->palette_maps = maps;
     buttons->palette_map_count = 256;
-    W_FreeFile(&rmp);
     return true;
 }
 

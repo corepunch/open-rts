@@ -121,7 +121,7 @@ static bool build_font(const uint8_t *bits, size_t size, bitmapfont_t *out) {
                 pixels[y * SIZE + x] = 1;
                 if (x + 1 > width) width = x + 1;
             }
-        out->sprite.lumps[ch].indices = pixels;
+        out->sprite.images[ch].indices = pixels;
         out->sprite.cells[ch].rect = (irect_t){0, 0, SIZE, SIZE};
         out->glyph_index[ch] = ch;
         out->glyph_width[ch] = (uint8_t)(width ? width + 1 : SIZE / 2);
@@ -148,7 +148,7 @@ bool HU_LoadFont(const char *root, bitmapfont_t *out) {
 /* ── pieces ───────────────────────────────────────────────────────────── */
 
 static irect_t piece_rect(int piece) {
-    return panel_ok && piece >= 0 && piece < panel.pieces.numlumps ? panel.pieces.cells[piece].rect : (irect_t){0};
+    return panel_ok && piece >= 0 && piece < panel.pieces.numimages ? panel.pieces.cells[piece].rect : (irect_t){0};
 }
 
 /* A piece with its top-left at `at`; opaque pieces write their black. */
@@ -257,27 +257,27 @@ static void draw_face(int face, bool small, irect_t box) {
     V_SetClip(clip);
 }
 
-/* The lump of `frame` facing south, or the only one. */
-static int picture_lump(const spritesheet_t *sheet, int frame) {
+/* The cell of `frame` facing south, or the only one. */
+static int picture_cell(const spritesheet_t *sheet, int frame) {
     if (!sheet || frame < 0) return -1;
-    if (frame >= sheet->spritedef.numframes) return frame < sheet->numlumps ? frame : -1;
+    if (frame >= sheet->spritedef.numframes) return frame < sheet->numimages ? frame : -1;
     const spriteframe_t *f = &sheet->spritedef.spriteframes[frame];
     if (!f->directions || f->rotations <= 0) return -1;
     const spritedirection_t *d = &f->directions[f->rotations == 8 ? 4 : 0];
-    return d->layers ? d->layers[0].lump : -1;
+    return d->layers ? d->layers[0].cell : -1;
 }
 
-static bool state_picture(int state_id, const spritesheet_t **sheet, int *lump) {
+static bool state_picture(int state_id, const spritesheet_t **sheet, int *image_index) {
     if (state_id <= 0 || state_id >= NUMSTATES || !hudview.sprites) return false;
     const state_t *st = &states[state_id];
     *sheet = R_CacheLookup(hudview.sprites, sprnames[st->sprite]);
-    *lump = picture_lump(*sheet, st->frame);
-    return *sheet && *lump >= 0 && *lump < (*sheet)->numlumps;
+    *image_index = picture_cell(*sheet, st->frame);
+    return *sheet && *image_index >= 0 && *image_index < (*sheet)->numimages;
 }
 
 /* Fit a world sprite in `box`, up to twice its size. */
-static void draw_picture(const spritesheet_t *sheet, int lump, int team, irect_t box) {
-    irect_t src = sheet->cells[lump].rect;
+static void draw_picture(const spritesheet_t *sheet, int image_index, int team, irect_t box) {
+    irect_t src = sheet->cells[image_index].rect;
     if (src.w <= 0 || src.h <= 0) return;
     irect_t dst = {0, 0, src.w, src.h};
     int fit = box.w / src.w < box.h / src.h ? box.w / src.w : box.h / src.h;
@@ -296,7 +296,7 @@ static void draw_picture(const spritesheet_t *sheet, int lump, int team, irect_t
     dst.y = box.y + (box.h - dst.h) / 2;
     irect_t clip = V_GetClip();
     V_SetClip(box);
-    R_DrawSprite(sheet, lump, team, NULL, &dst, 0, 16);
+    R_DrawSprite(sheet, image_index, team, NULL, &dst, 0, 16);
     V_SetClip(clip);
 }
 
@@ -315,11 +315,11 @@ static void draw_selection(ivec2_t at) {
     if (look.picture >= 0 && team < Z_NEUTRAL)
         look.face = unit_look(mo->z.driver ? mo->z.driver - 1 : MT_UNIT_GRUNT - MT_UNITS).face;
     const spritesheet_t *sheet;
-    int lump;
-    if (look.face >= 0 && panel_ok && panel.heads[look.face].numlumps > 2) {
+    int image_index;
+    if (look.face >= 0 && panel_ok && panel.heads[look.face].numimages > 2) {
         draw_face(look.face, false, (irect_t){portrait.x, portrait.y, portrait.w, 75});
-    } else if (look.picture < 0 && !structure(mo) && state_picture(mo->core.state_id, &sheet, &lump)) {
-        draw_picture(sheet, lump, mo->team, portrait);
+    } else if (look.picture < 0 && !structure(mo) && state_picture(mo->core.state_id, &sheet, &image_index)) {
+        draw_picture(sheet, image_index, mo->team, portrait);
     }
     /* A crewless vehicle, a building or a flag has no label of its own. */
     ivec2_t name_at = {at.x, at.y + PANEL_NAME_Y};
@@ -532,16 +532,16 @@ static void window_text(ivec2_t at, const char *text) {
  * than the shared animation/wreck canvas. Its turret keeps the world mount. */
 static void draw_product(int type, irect_t box) {
     const spritesheet_t *hull;
-    int lump;
-    if (!state_picture(mobjinfo[type].spawnstate, &hull, &lump)) return;
+    int image_index;
+    if (!state_picture(mobjinfo[type].spawnstate, &hull, &image_index)) return;
     const mobjtype_t *actor = P_ActorType(type);
     const spritesheet_t *turret = actor && actor->turret.sprite_name ?
         R_CacheLookup(hudview.sprites, actor->turret.sprite_name) : NULL;
-    int gun = turret ? picture_lump(turret, actor->turret.frame) : -1;
-    irect_t bounds = hull->cells[lump].bounds;
+    int gun = turret ? picture_cell(turret, actor->turret.frame) : -1;
+    irect_t bounds = hull->cells[image_index].bounds;
     ivec2_t mount = {0};
-    if (gun >= 0 && gun < turret->numlumps) {
-        mount = ivec2_sub(hull->cells[lump].mount, turret->cells[gun].ground_point);
+    if (gun >= 0 && gun < turret->numimages) {
+        mount = ivec2_sub(hull->cells[image_index].mount, turret->cells[gun].ground_point);
         irect_t part = turret->cells[gun].bounds;
         part.x += mount.x;
         part.y += mount.y;
@@ -549,12 +549,12 @@ static void draw_product(int type, irect_t box) {
     } else gun = -1;
     ivec2_t origin = {box.x + (box.w - bounds.w) / 2 - bounds.x,
                      box.y + (box.h - bounds.h) / 2 - bounds.y};
-    irect_t dst = hull->cells[lump].rect;
+    irect_t dst = hull->cells[image_index].rect;
     dst.x = origin.x;
     dst.y = origin.y;
     irect_t clip = V_GetClip();
     V_SetClip(box);
-    R_DrawSprite(hull, lump, consoleplayer, NULL, &dst, 0, 16);
+    R_DrawSprite(hull, image_index, consoleplayer, NULL, &dst, 0, 16);
     if (gun >= 0) {
         dst = turret->cells[gun].rect;
         ivec2_t at = ivec2_add(origin, mount);

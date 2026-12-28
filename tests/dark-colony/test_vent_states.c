@@ -166,14 +166,14 @@ int main(void) {
     draw(&app, surface, &tiles, cache, NULL);
     memcpy(bare, surface->pixels, bytes);
     for (int frame = SDL_SwapLE16(label->start); frame <= SDL_SwapLE16(label->end); ++frame) {
-        assert(vent->core.frame == sheet->numlumps + frame && !P_MobjIsHidden(vent));
+        assert(vent->core.frame == sheet->numimages + frame && !P_MobjIsHidden(vent));
         spritedirection_t expected = {0};
         assert(DC_FINFrame(&fin, frame, &expected));
         const spritelayer_t *layers = sheet->spritedef.spriteframes[vent->core.frame].directions[0].layers;
         int part = 0;
         for (; expected.layers[part].sprite_name[0]; ++part) {
             const spritelayer_t *a = &layers[part], *b = &expected.layers[part];
-            assert(!strcasecmp(a->sprite_name, b->sprite_name) && a->lump == b->lump);
+            assert(!strcasecmp(a->sprite_name, b->sprite_name) && a->cell == b->cell);
             assert(ivec2_equal(a->offset, b->offset) && a->flags == b->flags);
             assert(a->layer == b->layer && a->remap == b->remap && a->intensity == b->intensity);
         }
@@ -192,14 +192,14 @@ int main(void) {
             assert(!SDL_SaveBMP(surface, "/private/tmp/vent-active.bmp"));
         }
         for (int tic = elapsed; tic < boundary; ++tic) {
-            assert(vent->core.frame == sheet->numlumps + frame);
+            assert(vent->core.frame == sheet->numimages + frame);
             tick(1);
         }
         elapsed = boundary;
         free(expected.layers);
     }
     assert(vent->core.state_id == S_VENT_ACTIVE1);
-    assert(vent->core.frame == sheet->numlumps + SDL_SwapLE16(label->start) && vent->anim.timer == 3);
+    assert(vent->core.frame == sheet->numimages + SDL_SwapLE16(label->start) && vent->anim.timer == 3);
     DC_FreeFIN(&fin);
 
     mobj_t *exploiter = P_SpawnMobj(fixed3_from_fixed2(resource->attachment, 0), MT_EXPLOITER);
@@ -304,13 +304,13 @@ int main(void) {
     label = DC_FINLabel(&fin, "BEACSTAND14");
     assert(label);
     for (int frame = 0; frame < 2; ++frame) {
-        assert(beacon->core.frame == sheet->numlumps + SDL_SwapLE16(label->start) + frame);
+        assert(beacon->core.frame == sheet->numimages + SDL_SwapLE16(label->start) + frame);
         spritedirection_t expected = {0};
         assert(DC_FINFrame(&fin, SDL_SwapLE16(label->start) + frame, &expected));
         const spritelayer_t *layers = sheet->spritedef.spriteframes[beacon->core.frame].directions[0].layers;
         for (int i = 0; i <= frame; ++i) {
             const spritelayer_t *a = &layers[i], *b = &expected.layers[i];
-            assert(!strcmp(a->sprite_name, ".") && a->lump == b->lump);
+            assert(!strcmp(a->sprite_name, ".") && a->cell == b->cell);
             assert(ivec2_equal(a->offset, b->offset) && a->flags == b->flags);
             assert(a->layer == b->layer && a->remap == b->remap && a->intensity == b->intensity);
         }

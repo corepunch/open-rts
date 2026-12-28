@@ -77,7 +77,7 @@ static void check_city(const char *path, fvec2_t anchor, unsigned expected_teams
         P_InitMobj(gameinfo, &pose);
         int native = 0, elapsed = 0;
         for (int frame = SDL_SwapLE16(label->start); frame <= SDL_SwapLE16(label->end); ++frame) {
-            assert(pose.core.sprite_id == SPR_HUBU && pose.core.frame == sheet->numlumps + frame);
+            assert(pose.core.sprite_id == SPR_HUBU && pose.core.frame == sheet->numimages + frame);
             spritedirection_t expected = {0};
             assert(DC_FINFrame(&fin, frame, &expected));
             native += ((expected.ticks ? expected.ticks : 15) + 3) * 15 / 100;

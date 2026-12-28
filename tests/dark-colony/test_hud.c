@@ -62,12 +62,12 @@ static int  cyan_in(const uint8_t *pixels, irect_t r, int *left, int *right)    
 }
 
 static void check_digits(const spritesheet_t *sheet, int first)                   {
-    assert(sheet && first >= 0 && first + 10 <= sheet->numlumps);
+    assert(sheet && first >= 0 && first + 10 <= sheet->numimages);
     for (int digit = first; digit < first + 10; ++digit) {
         irect_t r   = sheet->cells[digit].rect;
         int     lit = 0;
         for (int i = 0; i < r.w * r.h; ++i) {
-            int index = sheet->lumps[digit].indices[i];
+            int index = sheet->images[digit].indices[i];
             assert(index != 142 && index != 143);
             lit += index >= 138 && index <= 141;
         }

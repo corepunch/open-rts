@@ -21,7 +21,7 @@ static void reference(const spritesheet_t *client, int frame, ivec2_t at) {
     isize2_t size = {client->cells[frame].rect.w, client->cells[frame].rect.h};
     for (int y = 0; y < size.h; ++y)
         for (int x = 0; x < size.w; ++x) {
-            unsigned index = client->lumps[frame].indices[y * size.w + x];
+            unsigned index = client->images[frame].indices[y * size.w + x];
             if (index) expected[(at.y + y) * WIDTH + at.x + x] = client->palette[index] | 0xff000000u;
         }
 }
@@ -33,7 +33,7 @@ static void compare(void) {
 
 static void check_ranks(app_t *app, spritecache_t *cache) {
     const spritesheet_t *client = R_CacheLookup(cache->ui, "INTRFACE/CLIENT.SPR");
-    assert(client && client->numlumps == 51);
+    assert(client && client->numimages == 51);
     I_SetPalette(client->palette);
     mobj_t unit = {.type_id = MT_TROOPER, .ability_charge = 64};
     P_ApplyActorTypeDefaults(&unit, actor_type_by_id(MT_TROOPER));

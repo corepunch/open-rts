@@ -190,7 +190,7 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
             }
             continue;
         }
-        // SPR lumps precede the FIN rows. A FIN may itself have no SPR.
+        // SPR images precede the FIN rows. A FIN may itself have no SPR.
         sheet_t *sheet = &bank->sheets[sprite];
         FILE    *file  = fopen(DC_AssetPath(M_va("%s/SPRITES/%s.SPR", root, stem)), "rb");
         if (file) {

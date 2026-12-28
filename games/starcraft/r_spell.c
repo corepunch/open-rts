@@ -14,7 +14,7 @@
  * Blended images (images.dat draw function 9) use V_DrawBlockTranslucent
  * with the tileset colour table; opaque images use R_DrawSprite.
  *
- * Animation cycles through all lumps at the 24 Hz game rate. */
+ * Animation cycles through all images at the 24 Hz game rate. */
 
 typedef struct {
     spritesheet_t sheet;
@@ -80,20 +80,20 @@ bool sc_load_spell_overlays(const char *root, const blob_t *images, const blob_t
 
 static void draw_one_overlay(const unitoverlaycontext_t *ctx, int t) {
     const spell_overlay_t *ov = &overlays[t];
-    if (!ov->loaded || ov->sheet.numlumps <= 0) return;
+    if (!ov->loaded || ov->sheet.numimages <= 0) return;
     const mobj_t *unit = ctx->unit;
-    int lump = (leveltime * 24 / RTS_TICRATE) % ov->sheet.numlumps;
-    const spritecell_t *cell = &ov->sheet.cells[lump];
+    int image_index = (leveltime * 24 / RTS_TICRATE) % ov->sheet.numimages;
+    const spritecell_t *cell = &ov->sheet.cells[image_index];
     int ax = (int)lroundf(ctx->anchor.x) + unit->core.render_offset.x;
     int ay = (int)lroundf(ctx->anchor.y) + L_ScreenDY(unit->core.render_offset.y);
     ivec2_t at = {ax - cell->ground_point.x, ay - cell->ground_point.y};
     if (ov->sheet.indexed_blend_table) {
-        V_DrawBlockTranslucent(at, ov->sheet.lumps[lump].indices,
+        V_DrawBlockTranslucent(at, ov->sheet.images[image_index].indices,
                                (isize2_t){cell->rect.w, cell->rect.h}, cell->rect.w,
                                ov->sheet.indexed_blend_table, 0);
     } else {
         irect_t dst = {at.x, at.y, cell->rect.w, cell->rect.h};
-        R_DrawSprite(&ov->sheet, lump, -1, NULL, &dst, 0, 16);
+        R_DrawSprite(&ov->sheet, image_index, -1, NULL, &dst, 0, 16);
     }
 }
 

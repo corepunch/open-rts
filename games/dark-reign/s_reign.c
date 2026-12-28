@@ -76,12 +76,10 @@ static int sample(int *id, const char *name) {
     sfxinfo_t *sfx = S_Sfx(*id);
     if (!sfx) return 0;
     if (sfx->data) return *id;
-    blob_t wav;
+    lumpview_t wav;
     if ((!expanded || !DR_ReadFtg(M_va("%s/sndfx/SOUNDSEX.FTG", directory), name, &wav)) &&
         !DR_ReadFtg(M_va("%s/sndfx/SOUNDS.FTG", directory), name, &wav)) return 0;
-    bool ok = S_LoadSound(*id, wav.bytes, wav.size);
-    W_FreeFile(&wav);
-    return ok ? *id : 0;
+    return S_LoadSound(*id, wav.bytes, wav.size) ? *id : 0;
 }
 
 static int actor_sound(const mobj_t *actor, soundevent_t event) {

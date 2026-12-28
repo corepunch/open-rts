@@ -65,7 +65,7 @@ static int effect_blend(void) {
         CHECK(W_LoadIndexedSheet(path, &source));
         const uint8_t *table = effect->indexed_blend_table;
         CHECK(table[64] == 64);
-        CHECK(!memcmp(table + 256, source.lumps[0].indices, (size_t)source.frame_size.h * 256));
+        CHECK(!memcmp(table + 256, source.images[0].indices, (size_t)source.frame_size.h * 256));
         R_FreeSprite(&source);
     }
     return 0;

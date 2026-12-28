@@ -416,11 +416,11 @@ static int native_art(const char *path) {
             w2_blob_free(&blob);
             const cachedsprite_t *full = R_CacheFind(&cache, sprnames[W2_TANK_FULL_SPRITE + side]);
             const cachedsprite_t *site = R_CacheFind(&cache, sprnames[W2_NAVAL_SITE_SPRITE + 2 + side]);
-            CHECK(full && site && full->sprite.spritedef.numframes == 3 && site->sprite.numlumps >= 2 && platform.numlumps == 3);
+            CHECK(full && site && full->sprite.spritedef.numframes == 3 && site->sprite.numimages >= 2 && platform.numimages == 3);
             CHECK(full->sprite.spritedef.spriteframes[0].rotations == 8);
             for (int building = 0; building < 8; ++building) {
                 const cachedsprite_t *art = R_CacheFind(&cache, sprnames[W2_NAVAL_SITE_SPRITE + building]);
-                CHECK(art && art->sprite.numlumps >= 2);
+                CHECK(art && art->sprite.numimages >= 2);
             }
             if (image) {
                 const spritesheet_t *sheets[] = {&empty, &full->sprite, &site->sprite, &site->sprite, &platform, &platform};
@@ -430,7 +430,7 @@ static int native_art(const char *path) {
                     const spritecell_t *cell = &sheet->cells[cells[col]];
                     CHECK(cell->rect.w <= 112 && cell->rect.h <= 112);
                     for (int y = 0; y < cell->rect.h; ++y) for (int x = 0; x < cell->rect.w; ++x) {
-                        uint8_t ink = sheet->lumps[cells[col]].indices[y * cell->rect.w + x];
+                        uint8_t ink = sheet->images[cells[col]].indices[y * cell->rect.w + x];
                         if (!ink) continue;
                         int dx = col * 112 + (112 - cell->rect.w) / 2 + x;
                         int dy = (era * 2 + side) * 112 + (112 - cell->rect.h) / 2 + y;

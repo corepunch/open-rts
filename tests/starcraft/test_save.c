@@ -623,9 +623,9 @@ int main(void) {
     blob_t art = {0}; spritesheet_t expected = {0}; uint32_t palette[256] = {0};
     CHECK(f10 && f10->sheet && sc_read("data/STARCRAFT", "dlgs/protoss.grp", &art));
     CHECK(sc_decode_grp(&art, palette, false, &expected));
-    CHECK(f10->sheet->numlumps == expected.numlumps);
+    CHECK(f10->sheet->numimages == expected.numimages);
     size_t pixels = (size_t)expected.cells[1].rect.w * expected.cells[1].rect.h;
-    CHECK(!memcmp(f10->sheet->lumps[1].indices, expected.lumps[1].indices, pixels));
+    CHECK(!memcmp(f10->sheet->images[1].indices, expected.images[1].indices, pixels));
     R_FreeSprite(&expected); W_FreeFile(&art); G_ShutdownHUD(); M_Shutdown(); SDL_Quit();
     free(saved); P_FreeLevel(&level);
     puts("PASS: StarCraft mission save round trip, malformed runtime rejection, and file-based save/load");

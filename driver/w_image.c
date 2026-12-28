@@ -60,7 +60,7 @@ bool W_DecodeLBM(const blob_t *file, spritesheet_t *out) {
         }
     }
     if (!R_AllocSpriteCells(out, 1)) goto invalid;
-    out->lumps[0].indices = pixels;
+    out->images[0].indices = pixels;
     out->cells[0].rect = out->cells[0].bounds = (irect_t){0, 0, w, h};
     out->frame_size = (isize2_t){w, h};
     out->indexed = true;
@@ -205,7 +205,7 @@ bool W_LoadIndexedSheet(const char *path, spritesheet_t *out) {
         SDL_FreeSurface(surface);
         return false;
     }
-    out->lumps[0].indices = indices;
+    out->images[0].indices = indices;
     out->cells[0].rect = (irect_t){0, 0, w, h};
     out->cells[0].bounds = out->cells[0].rect;
     out->frame_size = (isize2_t){w, h};

@@ -38,12 +38,12 @@ bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images,
     sc_asset_path(path, sizeof(path), root, M_va("tileset/%s/dark.pcx", map->tileset_name));
     spritesheet_t shade = {0};
     if (!W_LoadIndexedSheet(path, &shade) || shade.frame_size.w != 256 || shade.frame_size.h != 32 ||
-        !shade.lumps || !shade.lumps[0].indices) {
+        !shade.images || !shade.images[0].indices) {
         R_FreeSprite(&shade);
         return true; /* Missing optional light table on older installs. */
     }
     /* OpenBW ui/ui.h selects dark.pcx row 18 for draw modifier 10. */
-    memcpy(darken, shade.lumps[0].indices + 18 * 256, sizeof(darken));
+    memcpy(darken, shade.images[0].indices + 18 * 256, sizeof(darken));
     R_FreeSprite(&shade);
 
     uint8_t *seen = malloc(script->size);
@@ -100,15 +100,15 @@ void sc_draw_shadow(const unitoverlaycontext_t *ctx) {
     if (!pose->rotations) return;
     int dir = angle_to_direction(mo->core.angle, pose->rotations, ANG90, false);
     const spritelayer_t *part = pose->directions[dir].layers;
-    if (!part || part->lump >= sheet->numlumps) return;
-    const spritecell_t *cell = &sheet->cells[part->lump];
+    if (!part || part->cell >= sheet->numimages) return;
+    const spritecell_t *cell = &sheet->cells[part->cell];
     bool flip = (part->flags & RTS_FRAME_FLIP_X) != 0;
     ivec2_t pivot = cell->ground_point;
     if (flip) pivot.x = cell->rect.w - pivot.x;
     ivec2_t anchor = {(int)lroundf(ctx->anchor.x),
         (int)lroundf(ctx->anchor.y + fixed_to_float(mo->core.position.z) * ctx->app->cell.h)};
     ivec2_t at = ivec2_sub(ivec2_add(anchor, shadow->offset), pivot);
-    V_DrawSilhouetteColormap(at, sheet->lumps[part->lump].indices,
+    V_DrawSilhouetteColormap(at, sheet->images[part->cell].indices,
                              (isize2_t){cell->rect.w, cell->rect.h}, cell->rect.w,
                              darken, flip ? V_FLIP_X : 0);
 }

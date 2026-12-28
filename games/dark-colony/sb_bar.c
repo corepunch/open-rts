@@ -428,12 +428,12 @@ static void draw_minimap(const menu_t *menu, const menuitem_t *item, irect_t r) 
 // the two darkest cyan shades mark unlit segments in MFONTO7 and MAINBUT
 static void clear_unlit_segments(spritesheet_t *sheet, int first)                                                  {
     enum { SEGMENT_OFF = 142, SEGMENT_DIM = 143, DIGITS = 10 };
-    if (!sheet->lumps || !sheet->cells || first < 0 || first > sheet->numlumps - DIGITS) {
+    if (!sheet->images || !sheet->cells || first < 0 || first > sheet->numimages - DIGITS) {
         return;
     }
     for (int digit = first; digit < first + DIGITS; ++digit) {
         irect_t  r      = sheet->cells[digit].rect;
-        uint8_t *pixels = sheet->lumps[digit].indices;
+        uint8_t *pixels = sheet->images[digit].indices;
         if (!pixels) {
             continue;
         }
@@ -456,7 +456,7 @@ static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect
     const spritesheet_t *buttons = R_CacheLookup(images, "INTRFACE/MAINBUT.SPR");
     int resources = level.player_resources[consoleplayer][0];
     snprintf(text, sizeof(text), "%d", resources < 0 ? 0 : resources);
-    if (buttons && money->picture >= 0 && money->picture + 9 < buttons->numlumps) {
+    if (buttons && money->picture >= 0 && money->picture + 9 < buttons->numimages) {
         int x = field.x + field.w;
         for (int i = (int)strlen(text) - 1; i >= 0; --i) {
             int frame = money->picture + text[i] - '0';
@@ -468,8 +468,8 @@ static void draw_status(const menu_t *menu, const menuitem_t *item, irect_t rect
         }
     }
     const spritesheet_t *dial = R_CacheLookup(images, "SPRITES/CLOC.SPR");
-    if (dial && dial->numlumps >= 2 && level.daylight.duration > 0) {
-        int half = dial->numlumps / 2;
+    if (dial && dial->numimages >= 2 && level.daylight.duration > 0) {
+        int half = dial->numimages / 2;
         int frame = (int)((int64_t)level.daylight.tics * half / level.daylight.duration);
         if (frame >= half) frame = half - 1;
         frame += level.daylight.phase * half;
@@ -628,15 +628,14 @@ static void refresh(menu_t *menu)                                               
 /* The font draws through PALETTE.RMP's (intensity*8+remap) maps, like
  * MAINBUT, and its colours are matched into the level's palette. */
 static bool load_font(dc_hud_t *h, const char *data_root)                                                          {
-    blob_t rmp;
+    lumpview_t rmp;
     if (!HU_LoadFont(data_root, &h->font) ||
-        !W_ReadFile(M_va("%s/PALETTE.RMP", data_root), &rmp)) return false;
+        !W_GameFileView(M_va("%s/PALETTE.RMP", data_root), "RMP", &rmp)) return false;
     spritepalettemap_t *maps = rmp.size >= 256 * 256 ? calloc(256, sizeof(*maps)) : NULL;
     for (int i = 0; maps && i < 256; ++i) {
         maps[i].id = i;
         memcpy(maps[i].indices, rmp.bytes + i * 256, 256);
     }
-    W_FreeFile(&rmp);
     if (!maps) return false;
     free(h->font.sprite.palette_maps);
     h->font.sprite.palette_maps      = maps;

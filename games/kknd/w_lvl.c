@@ -22,18 +22,17 @@ void map_data_destroy(void *opaque) {
     free(data);
 }
 
-bool open_lvl(const char *path, blob_t *blob, const uint8_t **segment,
-                   size_t *segment_size) {
-    if (!W_ReadFile(path, blob)) return false;
-    if (blob->size < 12 || memcmp(blob->bytes, "DATA", 4) != 0) {
+bool open_lvl(const char *path, const uint8_t **segment, size_t *segment_size) {
+    lumpview_t blob;
+    if (!W_GameFileView(path, "LVL", &blob)) return false;
+    if (blob.size < 12 || memcmp(blob.bytes, "DATA", 4) != 0) {
         fprintf(stderr, "%s is not a KKnD DATA/LVL container\n", path);
-        W_FreeFile(blob);
         return false;
     }
-    size_t declared = read_u32_be(blob->bytes + 4);
-    size_t available = blob->size - 8;
+    size_t declared = read_u32_be(blob.bytes + 4);
+    size_t available = blob.size - 8;
     if (declared == 0 || declared > available) declared = available;
-    *segment = blob->bytes + 8;
+    *segment = blob.bytes + 8;
     *segment_size = declared;
     return true;
 }
@@ -70,6 +69,18 @@ bool lvl_asset(const uint8_t *segment, size_t size, const char type[4],
     return true;
 }
 
+/* LVL directory entries give offsets, not lengths. The decoder may follow
+ * references anywhere in the declared DATA segment, including before the
+ * member. Keep its origin and bound the readable tail by the segment end. */
+lumpnum_t KK_LevelLump(const char *path, const char *type, int index, size_t *segment_size) {
+    const uint8_t *segment;
+    uint32_t offset;
+    if (!open_lvl(path, &segment, segment_size) ||
+        !lvl_asset(segment, *segment_size, type, index, &offset)) return -1;
+    return W_AddLumpFile(M_va("%s|%.4s:%d", path, type, index), path, W_SOURCE_GAME,
+                         type, (size_t)offset + 8, *segment_size - offset, 8);
+}
+
 static bool cplc_node_ok(uint32_t offset, uint32_t cplc_end, size_t size) {
     return offset >= 20 && offset < cplc_end &&
            range_ok(size, offset, 64) && offset + 64 <= cplc_end;
@@ -78,23 +89,20 @@ static bool cplc_node_ok(uint32_t offset, uint32_t cplc_end, size_t size) {
 int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
     if (!out || max_units <= 0) return 0;
 
-    blob_t blob;
     const uint8_t *segment;
     size_t size;
-    if (!open_lvl(path, &blob, &segment, &size)) return 0;
+    if (!open_lvl(path, &segment, &size)) return 0;
 
     uint32_t cplc, mapd;
     bool ok = lvl_asset(segment, size, "CPLC", 0, &cplc) &&
               lvl_asset(segment, size, "MAPD", 0, &mapd) &&
               cplc < mapd && range_ok(size, cplc, 20);
     if (!ok) {
-        W_FreeFile(&blob);
         return 0;
     }
 
     uint32_t cplc_size = read_u32_le(segment + cplc);
     if (cplc_size < 20 || cplc_size > mapd - cplc) {
-        W_FreeFile(&blob);
         return 0;
     }
     /* The header's file_size covers the structured data, but its strings are
@@ -104,7 +112,6 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
     size_t visited_size = (size_t)cplc_end;
     uint8_t *visited = calloc(visited_size, 1);
     if (!visited) {
-        W_FreeFile(&blob);
         return 0;
     }
 
@@ -120,7 +127,6 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
             if (!cplc_node_ok(node, cplc_end, size)) {
                 fprintf(stderr, "%s has an invalid CPLC node at 0x%x\n", path, node);
                 free(visited);
-                W_FreeFile(&blob);
                 return 0;
             }
             size_t visit = node;
@@ -161,7 +167,6 @@ int load_kknd_map_units(const char *path, KkndMapUnit *out, int max_units) {
     }
 
     free(visited);
-    W_FreeFile(&blob);
     if (lan && count == 12 && (num_starts == 6 || num_starts == 7) && count + num_starts <= max_units) {
         for (int i = 0; i < count; ++i)
             if (out[i].native_team || strcmp(out[i].name, "UNIT_SURV_BARBEDWIRE")) return count;

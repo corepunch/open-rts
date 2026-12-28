@@ -55,9 +55,9 @@ static void check_globe(const SDL_Surface *surface) {
     spritesheet_t globe = {0}, background = {0};
     CHECK(DC_LoadSpriteImage("data/DCOLONY/INTRFACE/BLEW.SPR", &globe));
     CHECK(W_LoadGIFTexture("data/DCOLONY/INTRFACE/NET.GIF", &background));
-    CHECK(globe.numlumps == 61);
+    CHECK(globe.numimages == 61);
     bool matched = false;
-    for (int frame = 1; frame < globe.numlumps && !matched; ++frame) {
+    for (int frame = 1; frame < globe.numimages && !matched; ++frame) {
         const spritecell_t *cell = &globe.cells[frame];
         int compared = 0;
         bool same = true;
@@ -65,7 +65,7 @@ static void check_globe(const SDL_Surface *surface) {
             const uint32_t *row = (const uint32_t *)((const uint8_t *)surface->pixels +
                 (24 + cell->displacement.y + y) * surface->pitch);
             for (int x = 0; x < cell->rect.w; ++x) {
-                uint8_t index = globe.lumps[frame].indices[y * cell->rect.w + x];
+                uint8_t index = globe.images[frame].indices[y * cell->rect.w + x];
                 if (!index) continue;
                 if (row[336 + cell->displacement.x + x] != background.source_palette[index]) {
                     same = false;
@@ -268,7 +268,7 @@ int main(int argc, char **argv) {
             const uint32_t *row = (const uint32_t *)((const uint8_t *)surface->pixels +
                 (y + cell->displacement.y) * surface->pitch);
             for (int x = 0; x < cell->rect.w; ++x) {
-                uint8_t index = logo.lumps[28].indices[y * cell->rect.w + x];
+                uint8_t index = logo.images[28].indices[y * cell->rect.w + x];
                 if ((logo.source_palette[index] >> 24) != 255) continue;
                 CHECK(row[130 + x + cell->displacement.x] == menu_background.source_palette[index]);
                 ++compared;
@@ -465,7 +465,7 @@ int main(int argc, char **argv) {
     int ink = 0;
     for (int y = 0; y < glyph->rect.h; ++y)
         for (int x = 0; x < glyph->rect.w; ++x) {
-            if (!font.sprite.lumps['A' - 31].indices[y * glyph->rect.w + x]) continue;
+            if (!font.sprite.images['A' - 31].indices[y * glyph->rect.w + x]) continue;
             const uint32_t *row = (const uint32_t *)((const uint8_t *)surface->pixels +
                 (200 + y + glyph->displacement.y) * surface->pitch);
             CHECK(row[29 + x + glyph->displacement.x] == 0xff000000u);

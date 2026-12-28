@@ -33,13 +33,13 @@ static void hash_indexed(const uint8_t *indices, size_t count, const uint32_t pa
 }
 
 static void hash_sprite(const spritesheet_t *sprite) {
-    HASH(sprite->numlumps); HASH(sprite->frame_size);
-    for (int i = 0; i < sprite->numlumps; ++i) {
+    HASH(sprite->numimages); HASH(sprite->frame_size);
+    for (int i = 0; i < sprite->numimages; ++i) {
         HASH(sprite->cells[i]);
-        if (!sprite->lumps[i].indices) continue;
+        if (!sprite->images[i].indices) continue;
         int width = sprite->cells[i].rect.w, height = sprite->cells[i].rect.h;
         HASH(width); HASH(height);
-        hash_indexed(sprite->lumps[i].indices, (size_t)width * (size_t)height,
+        hash_indexed(sprite->images[i].indices, (size_t)width * (size_t)height,
                      sprite->source_palette);
     }
     HASH(sprite->spritedef.numframes);

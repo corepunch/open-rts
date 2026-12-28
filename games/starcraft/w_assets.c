@@ -57,7 +57,7 @@ bool sc_decode_grp(const blob_t *file,const uint32_t *palette,bool turns,sprites
         /* Empty native pictures still have a cell, but no visible bounds. */
         int aw=w?w:1,ah=h?h:1;
         uint8_t *pixels=calloc((size_t)aw*ah,1); if(!pixels) goto bad;
-        out->lumps[f].indices=pixels;
+        out->images[f].indices=pixels;
         /* The crop offset lives in ground_point only; a displacement too
          * would shift unflipped layers right of their selection bounds. */
         out->cells[f]=(spritecell_t){.rect={0,0,aw,ah},.bounds={0,0,w,h},
@@ -92,14 +92,14 @@ bool sc_decode_grp(const blob_t *file,const uint32_t *palette,bool turns,sprites
     if(!R_InitSpriteDef(out,turns?frames+count:frames,turns?32:1)) goto bad;
     for(int f=0;f<frames;f++) for(int d=0;d<(turns?32:1);d++) {
         int facing=(32-d)%32,slot=facing<=16?facing:32-facing;
-        int lump=turns?f*17+slot:f;
-        if(lump>=count) continue;
-        if(!R_InstallSpriteLump(out,f,d,lump,turns&&facing>16)) goto bad;
+        int image_index=turns?f*17+slot:f;
+        if(image_index>=count) continue;
+        if(!R_InstallSpriteCell(out,f,d,image_index,turns&&facing>16)) goto bad;
     }
-    if(turns) for(int lump=0;lump<count;lump++) {
-        spriteframe_t *exact=&out->spritedef.spriteframes[frames+lump];
+    if(turns) for(int image_index=0;image_index<count;image_index++) {
+        spriteframe_t *exact=&out->spritedef.spriteframes[frames+image_index];
         free(exact->directions); exact->directions=NULL; exact->rotations=0;
-        if(!R_AllocSpriteDirections(exact,1)||!R_InstallSpriteLump(out,frames+lump,0,lump,false)) goto bad;
+        if(!R_AllocSpriteDirections(exact,1)||!R_InstallSpriteCell(out,frames+image_index,0,image_index,false)) goto bad;
     }
     return true;
 bad:
@@ -207,9 +207,9 @@ int sc_iscript_sounds(const blob_t *script,unsigned id,int anim,uint16_t *out,in
  * frame. */
 static int script_tileset;
 static int script_frame(const spritesheet_t *sheet,bool turns,unsigned arg,bool fixed) {
-    if(arg>=(unsigned)sheet->numlumps) return -1;
+    if(arg>=(unsigned)sheet->numimages) return -1;
     if(!turns) return (int)arg;
-    int turning=(sheet->numlumps+16)/17;
+    int turning=(sheet->numimages+16)/17;
     return !fixed&&arg%17==0?(int)arg/17:turning+(int)arg;
 }
 typedef struct {
@@ -238,7 +238,7 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             /* playframtile's operand plus the CHK ERA names one of the tileset's own frames. */
             int f=script_frame(sheet,turns,read_u16_le(arg)+(unsigned)script_tileset,fixed); if(f<0) break; frame=f;
         }
-        /* setfldirect pins the picture to one facing: a raw lump for the rest
+        /* setfldirect pins the picture to one facing: a raw image index for the rest
          * of this pass, and the heading the renderer keeps for the state. */
         else if(op==0x34) { fixed=true; dir1=(uint8_t)(arg[0]+1); }
         else if(op==23) flip=arg[0]!=0;
@@ -335,7 +335,7 @@ static bool load_image_blends(const char *root, const char *tileset) {
         image_blends[i].loaded = false;
         if (!W_LoadIndexedSheet(path, &table) || table.frame_size.w != 256 ||
             table.frame_size.h <= 0 || table.frame_size.h >= 256 ||
-            !table.lumps || !table.lumps[0].indices) {
+            !table.images || !table.images[0].indices) {
             R_FreeSprite(&table);
             if (i == 0) return false; /* Existing SCV glow dependency. */
             continue;
@@ -343,7 +343,7 @@ static bool load_image_blends(const char *root, const char *tileset) {
         for (int source = 0; source < 256; ++source) {
             uint8_t *row = image_blends[i].map + source * 256;
             if (source > 0 && source <= table.frame_size.h)
-                memcpy(row, table.lumps[0].indices + (source - 1) * 256, 256);
+                memcpy(row, table.images[0].indices + (source - 1) * 256, 256);
             else for (int dest = 0; dest < 256; ++dest) row[dest] = (uint8_t)dest;
         }
         R_FreeSprite(&table);
@@ -472,16 +472,16 @@ static bool compose_turrets(const char *root, const blob_t *units, const blob_t 
         if (!no || nf>(locations.size-8)/4) { W_FreeFile(&locations); return false; }
         int tf=states[1+sub*2].frame;
         if (tf<0 || tf>=turret->spritedef.numframes) { W_FreeFile(&locations); return false; }
-        int turning=(body->numlumps+16)/17;
+        int turning=(body->numimages+16)/17;
         for (int f=0;f<turning&&f<body->spritedef.numframes;f++) {
             const spriteframe_t *frame=&body->spritedef.spriteframes[f];
             for (int d=0;d<frame->rotations;d++) {
                 const spritelayer_t *part=frame->directions[d].layers;
                 if (!part) continue;
-                if (part->lump>=nf) { W_FreeFile(&locations); return false; }
-                unsigned off=read_u32_le(locations.bytes+8+part->lump*4);
+                if (part->cell>=nf) { W_FreeFile(&locations); return false; }
+                unsigned off=read_u32_le(locations.bytes+8+part->cell*4);
                 if (off>locations.size || no*2u>locations.size-off) { W_FreeFile(&locations); return false; }
-                spritecell_t *bc=&body->cells[part->lump];
+                spritecell_t *bc=&body->cells[part->cell];
                 bc->mount=ivec2_add(bc->ground_point,
                                     (ivec2_t){(int8_t)locations.bytes[off],(int8_t)locations.bytes[off+1]});
             }
@@ -683,7 +683,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         for(int team=0;team<8;team++) {
             spritepalettemap_t *map=&sheet->palette_maps[team]; map->id=team;
             for(int k=0;k<256;k++)map->indices[k]=k;
-            for(int k=0;k<8;k++)map->indices[8+k]=ramp.lumps[0].indices[team*8+k];
+            for(int k=0;k<8;k++)map->indices[8+k]=ramp.images[0].indices[team*8+k];
         }
     }
     R_FreeSprite(&ramp);

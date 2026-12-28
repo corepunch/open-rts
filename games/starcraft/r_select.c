@@ -22,8 +22,8 @@ static bool load_pcx_row(const char *root, const char *name, uint8_t *out, int c
     spritesheet_t sheet = {0};
     sc_asset_path(path, sizeof(path), root, name);
     if (!W_LoadIndexedSheet(path, &sheet)) return false;
-    bool ok = sheet.numlumps > 0 && sheet.frame_size.w * sheet.frame_size.h >= count;
-    if (ok) memcpy(out, sheet.lumps[0].indices, (size_t)count);
+    bool ok = sheet.numimages > 0 && sheet.frame_size.w * sheet.frame_size.h >= count;
+    if (ok) memcpy(out, sheet.images[0].indices, (size_t)count);
     R_FreeSprite(&sheet);
     return ok;
 }

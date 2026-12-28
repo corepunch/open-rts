@@ -1539,7 +1539,7 @@ typedef struct {
 
 typedef struct spritelayer_s {
     ivec2_t offset;
-    uint16_t lump;
+    uint16_t cell;
     uint8_t remap; /* Native FIN drawing mode, not a team/palette ID. */
     uint8_t intensity;
     uint8_t layer;
@@ -1563,9 +1563,9 @@ typedef struct spritedef_s {
     spriteframe_t *spriteframes;
 } spritedef_t;
 
-typedef struct spritelump_s {
+typedef struct spriteimage_s {
     uint8_t *indices;
-} spritelump_t;
+} spriteimage_t;
 
 /* Sprite geometry, indexed by the layer cell number; no renderer resources. */
 typedef struct spritecell_s {
@@ -1578,8 +1578,8 @@ typedef struct spritecell_s {
 
 typedef struct spritesheet_s {
     spritecell_t *cells;
-    spritelump_t *lumps;
-    int numlumps;
+    spriteimage_t *images;
+    int numimages;
     isize2_t frame_size;
     spritedef_t spritedef;
     bool indexed;
@@ -1779,8 +1779,29 @@ uint32_t read_u32_le(const uint8_t *p);
 const char *W_AlternatePath(const char *path);
 bool        W_ReadFile(const char *path, blob_t *out);
 void        W_FreeFile(blob_t *blob);
+/* Runtime-only handles, never serialized or sent to peers. Views last until shutdown. */
+typedef int lumpnum_t;
+typedef struct { const uint8_t *bytes; size_t size; } lumpview_t;
+typedef enum { W_SOURCE_ENGINE, W_SOURCE_GAME, W_SOURCE_GENERATED } w_source_t;
+void W_InitLumps(void);
+void W_ShutdownLumps(void);
+lumpnum_t W_AddLumpFile(const char *name, const char *path, w_source_t source,
+                        const char *format, size_t offset, size_t length,
+                        size_t parent_offset);
+lumpnum_t W_LumpFile(const char *path, w_source_t source, const char *format);
+bool W_GameFileView(const char *path, const char *format, lumpview_t *view);
+lumpnum_t W_AddLumpData(const char *name, w_source_t source, const char *format,
+                        const void *data, size_t length);
+lumpnum_t W_GetNumForName(const char *name);
+const uint8_t *W_CacheLumpNum(lumpnum_t lump);
+const uint8_t *W_CacheLumpParent(lumpnum_t lump);
+size_t W_LumpLength(lumpnum_t lump);
+size_t W_LumpOffset(lumpnum_t lump);
+w_source_t W_LumpSource(lumpnum_t lump);
+const char *W_LumpFormat(lumpnum_t lump);
+bool W_ReadLump(lumpnum_t lump, void *dest);
 SDL_Surface *W_LoadImage(const char *path);
-/* Decode a BMP or PCX into one indexed spritesheet cell. Owns the lump pixels. */
+/* Decode a BMP or PCX into one indexed spritesheet cell. Owns the image pixels. */
 bool W_LoadIndexedSheet(const char *path, spritesheet_t *out);
 /* Eight-bit IFF ILBM/PBM, optionally ByteRun1, including its CMAP. */
 bool W_DecodeLBM(const blob_t *file, spritesheet_t *out);
@@ -1919,8 +1940,8 @@ const spritesheet_t *R_StateSprite(const spritecache_t *cache, const gameinfo_t 
 const spritesheet_t *R_CacheLookup(const spritecache_t *cache, const char *name);
 bool R_InitSpriteDef(spritesheet_t *sprite, int numframes, int rotations);
 bool R_AllocSpriteDirections(spriteframe_t *frame, int rotations);
-bool R_InstallSpriteLump(spritesheet_t *sprite, int frame, int rotation,
-                         int lump, bool flip);
+bool R_InstallSpriteCell(spritesheet_t *sprite, int frame, int rotation,
+                         int image_index, bool flip);
 
 void P_MoveOrder(const level_t *map, mobj_t *const *units, int unit_count, cell_t goal);
 bool P_HasMoveOrder(const mobj_t *unit);

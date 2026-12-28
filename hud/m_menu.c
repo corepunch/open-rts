@@ -680,7 +680,7 @@ void M_DrawNineSlice(const spritesheet_t *sheet, int cell, int palette, irect_t 
 
 void M_MenuDrawPicture(const menuitem_t *item, menustate_t state, irect_t rect) {
     const menulook_t *look = &item->look[state];
-    if (!item->sheet || look->cell < 0 || look->cell >= item->sheet->numlumps) return;
+    if (!item->sheet || look->cell < 0 || look->cell >= item->sheet->numimages) return;
     const spritecell_t *cell = &item->sheet->cells[look->cell];
     irect_t src = look->part.w > 0 ? look->part : cell->rect;
     if (item->stretch && item->slice > 0) {
@@ -977,7 +977,7 @@ void M_MenuDrawer(menu_t *menu) {
         V_SetClip(clip);
         V_SetDrawScale(menu_scale(menu));
     }
-    if (menu->background && menu->background->numlumps) {
+    if (menu->background && menu->background->numimages) {
         irect_t dst = menu->background->cells[0].rect;
         if (menu->fit) {
             isize2_t size = screen_size(menu);

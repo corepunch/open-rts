@@ -403,15 +403,15 @@ const spritesheet_t *R_StateSprite(const spritecache_t *cache, const gameinfo_t 
 bool R_AllocSpriteCells(spritesheet_t *sprite, int count) {
     if (count <= 0) return false;
     spritecell_t *cells = calloc((size_t)count, sizeof(*cells));
-    spritelump_t *lumps = calloc((size_t)count, sizeof(*lumps));
-    if (!cells || !lumps) {
+    spriteimage_t *images = calloc((size_t)count, sizeof(*images));
+    if (!cells || !images) {
         free(cells);
-        free(lumps);
+        free(images);
         return false;
     }
     sprite->cells = cells;
-    sprite->lumps = lumps;
-    sprite->numlumps = count;
+    sprite->images = images;
+    sprite->numimages = count;
     return true;
 }
 
@@ -459,12 +459,12 @@ bool R_InitSpriteDef(spritesheet_t *sprite, int numframes, int rotations) {
     return true;
 }
 
-bool R_InstallSpriteLump(spritesheet_t *sprite, int frame, int rotation,
-                         int lump, bool flip) {
+bool R_InstallSpriteCell(spritesheet_t *sprite, int frame, int rotation,
+                         int image_index, bool flip) {
     if (!sprite || !sprite->spritedef.spriteframes || frame < 0 ||
         frame >= sprite->spritedef.numframes || rotation < 0 ||
-        rotation >= sprite->spritedef.spriteframes[frame].rotations || lump < 0 ||
-        lump >= sprite->numlumps) return false;
+        rotation >= sprite->spritedef.spriteframes[frame].rotations || image_index < 0 ||
+        image_index >= sprite->numimages) return false;
     spriteframe_t *spriteframe = &sprite->spritedef.spriteframes[frame];
     spritedirection_t *direction = &spriteframe->directions[rotation];
     spritelayer_t *layers = calloc(2, sizeof(*layers));
@@ -473,7 +473,7 @@ bool R_InstallSpriteLump(spritesheet_t *sprite, int frame, int rotation,
     direction->layers = layers;
     snprintf(direction->layers[0].sprite_name,
              sizeof(direction->layers[0].sprite_name), ".");
-    direction->layers[0].lump = lump;
+    direction->layers[0].cell = image_index;
     direction->layers[0].intensity = 16;
     direction->layers[0].flags = flip ? RTS_FRAME_FLIP_X : 0;
     return true;
@@ -515,14 +515,14 @@ static const spritelayer_t *sprite_body_part(const spritesheet_t *sprite, int fr
     return fallback;
 }
 
-static int sprite_lump_for_frame(const spritesheet_t *sprite, int frame,
+static int sprite_cell_for_frame(const spritesheet_t *sprite, int frame,
                                  angle_t angle, bool *flip) {
     if (flip) *flip = false;
     int rotation = sprite_rotation_for_frame(sprite, frame, angle);
     const spritelayer_t *part = sprite_body_part(sprite, frame, rotation);
     if (!part) return -1;
     if (flip) *flip = (part->flags & RTS_FRAME_FLIP_X) != 0;
-    return part->lump;
+    return part->cell;
 }
 
 
@@ -543,20 +543,20 @@ static int decoration_animation_step(const app_t *app, const mapdecoration_t *de
 
 static int decoration_sprite_frame(app_t *app, const mapdecoration_t *dec, const spritesheet_t *sprite,
                                    int frame_index) {
-    if (frame_index >= sprite->numlumps) {
-        int lump = sprite_lump_for_frame(sprite, frame_index, dec->angle, NULL);
-        return lump >= 0 ? lump : 0;
+    if (frame_index >= sprite->numimages) {
+        int image_index = sprite_cell_for_frame(sprite, frame_index, dec->angle, NULL);
+        return image_index >= 0 ? image_index : 0;
     }
     if (frame_index >= 0) return frame_index;
     if (frame_index < 0 && dec->animation_frame_count > 0) {
         int step = decoration_animation_step(app, dec);
         int authored_frame = dec->animation_frames[step].sprite_frame;
-        if (authored_frame >= 0 && authored_frame < sprite->numlumps) return authored_frame;
+        if (authored_frame >= 0 && authored_frame < sprite->numimages) return authored_frame;
     }
     if (frame_index < 0) {
         uint32_t frame_ms = dec->frame_interval_ms > 0 ?
             (uint32_t)dec->frame_interval_ms : 250u;
-        return (int)((app->ticks_ms / frame_ms) % (uint32_t)sprite->numlumps);
+        return (int)((app->ticks_ms / frame_ms) % (uint32_t)sprite->numimages);
     }
     return 0;
 }
@@ -565,8 +565,8 @@ static int decoration_sprite_frame(app_t *app, const mapdecoration_t *dec, const
  * 0x463bc0 repeat rows using an 8-bit accumulator and remap the destination. */
 bool R_RenderSpriteShadow(app_t *app, const spritesheet_t *sprite, int frame,
                           irect_t ground_dst, uint32_t flags) {
-    if (!app || !sprite || !sprite->shadowmap || !sprite->lumps || !screens[0].pixels ||
-        frame < 0 || frame >= sprite->numlumps || !sprite->lumps[frame].indices)
+    if (!app || !sprite || !sprite->shadowmap || !sprite->images || !screens[0].pixels ||
+        frame < 0 || frame >= sprite->numimages || !sprite->images[frame].indices)
         return false;
     if (gameinfo && gamesettings.detail < gameinfo->shadow_detail_min) return true;
     irect_t source = sprite->cells[frame].rect;
@@ -580,7 +580,7 @@ bool R_RenderSpriteShadow(app_t *app, const spritesheet_t *sprite, int frame,
     int source_y = top < 0 ? -top * 256 / 296 : 0;
     int rows = top < 0 ? bottom : height;
     if (top < 0) top = 0;
-    const uint8_t *indices = sprite->lumps[frame].indices;
+    const uint8_t *indices = sprite->images[frame].indices;
     unsigned stretch = 0;
     bool repeated = false;
     for (int row = 0; row < rows && source_y < source.h; ++row) {
@@ -611,14 +611,14 @@ bool R_RenderIndexedBlend(app_t *app, const spritesheet_t *sprite, int frame,
                           irect_t dst, uint32_t flags, int selector) {
     (void)app;
     if (!sprite || !sprite->indexed || !sprite->indexed_blend_table ||
-        selector != sprite->indexed_blend_selector || !sprite->lumps ||
-        frame < 0 || frame >= sprite->numlumps || !sprite->lumps[frame].indices)
+        selector != sprite->indexed_blend_selector || !sprite->images ||
+        frame < 0 || frame >= sprite->numimages || !sprite->images[frame].indices)
         return false;
     if (gameinfo && gamesettings.detail < gameinfo->blend_detail_min) return true;
     irect_t source = sprite->cells[frame].rect;
     if (source.w <= 0 || source.h <= 0) return false;
     uint32_t draw_flags = (flags & RTS_FRAME_FLIP_X) ? V_FLIP_X : 0;
-    V_DrawBlockTranslucent((ivec2_t){dst.x, dst.y}, sprite->lumps[frame].indices,
+    V_DrawBlockTranslucent((ivec2_t){dst.x, dst.y}, sprite->images[frame].indices,
                            (isize2_t){source.w, source.h}, source.w,
                            sprite->indexed_blend_table, draw_flags);
     return true;
@@ -723,7 +723,7 @@ static void render_decoration_sprite(app_t *app, const level_t *map,
             (fvec2_t){ (float)footprint.w, (float)footprint.h }, 0.5f));
         R_MapToScreen(app, map, anchor.x, anchor.y, &sx, &sy);
         SDL_Point ground;
-        if (sprite->lumps) {
+        if (sprite->images) {
             ground = sprite_ground_point(sprite, anchor_frame);
         } else {
             /* Preserve the legacy decoration anchor for formats without an
@@ -807,7 +807,7 @@ static bool circle_intersects_rect(fvec2_t center, float radius, irect_t r) {
 }
 
 static irect_t sprite_visible_bounds(const spritesheet_t *sprite, int frame) {
-    if (sprite && sprite->lumps && frame >= 0 && frame < sprite->numlumps) {
+    if (sprite && sprite->images && frame >= 0 && frame < sprite->numimages) {
         irect_t r = sprite->cells[frame].bounds;
         if (r.w > 0 && r.h > 0) return r;
     }
@@ -817,7 +817,7 @@ static irect_t sprite_visible_bounds(const spritesheet_t *sprite, int frame) {
 }
 
 static irect_t sprite_frame_rect(const spritesheet_t *sprite, int frame) {
-    if (sprite && sprite->lumps && frame >= 0 && frame < sprite->numlumps &&
+    if (sprite && sprite->images && frame >= 0 && frame < sprite->numimages &&
         sprite->cells[frame].rect.w > 0 && sprite->cells[frame].rect.h > 0) {
         return sprite->cells[frame].rect;
     }
@@ -827,7 +827,7 @@ static irect_t sprite_frame_rect(const spritesheet_t *sprite, int frame) {
 }
 
 static SDL_Point sprite_frame_raw_displacement(const spritesheet_t *sprite, int frame) {
-    if (sprite && sprite->lumps && frame >= 0 && frame < sprite->numlumps) {
+    if (sprite && sprite->images && frame >= 0 && frame < sprite->numimages) {
         return (SDL_Point){ sprite->cells[frame].displacement.x,
                             sprite->cells[frame].displacement.y };
     }
@@ -836,7 +836,7 @@ static SDL_Point sprite_frame_raw_displacement(const spritesheet_t *sprite, int 
 
 
 static SDL_Point sprite_ground_point(const spritesheet_t *sprite, int frame) {
-    if (sprite && sprite->lumps && frame >= 0 && frame < sprite->numlumps) {
+    if (sprite && sprite->images && frame >= 0 && frame < sprite->numimages) {
         return (SDL_Point){ sprite->cells[frame].ground_point.x,
                             sprite->cells[frame].ground_point.y };
     }
@@ -861,8 +861,8 @@ static int unit_frame_for_view(const spritesheet_t *sprite, const mobj_t *unit,
     bool has_state_frames = game_info && game_info->states && game_info->state_count > 0;
     int logical_frame = has_state_frames ? unit->core.frame : 0;
     angle_t angle = game_info && game_info->draw_angle ? game_info->draw_angle(unit) : unit->core.angle;
-    int     lump  = sprite_lump_for_frame(sprite, logical_frame, angle, flip);
-    return lump >= 0 ? lump : 0;
+    int     image_index  = sprite_cell_for_frame(sprite, logical_frame, angle, flip);
+    return image_index >= 0 ? image_index : 0;
 }
 
 static bool unit_screen_rect_for_view(const app_t *app, const level_t *map, const mobj_t *unit,
@@ -878,7 +878,7 @@ static bool unit_screen_rect_for_view(const app_t *app, const level_t *map, cons
     fixed3_t position = game_info && game_info->draw_position ? game_info->draw_position(unit) : unit->core.position;
     R_MapPositionToScreen(app, map, position, &sx, &sy);
     const spritesheet_t *sprite = unit_sprite_sheet_for_view(unit, fallback_sprite, cache, game_info);
-    if (!sprite || !sprite->lumps || sprite->numlumps <= 0) {
+    if (!sprite || !sprite->images || sprite->numimages <= 0) {
         float radius = unit_pick_radius_px(app, unit);
         irect_t fallback = {
             (int)floorf(sx - radius),
@@ -964,9 +964,9 @@ int R_PickUnit(const app_t *app, const level_t *map, mobj_t *const *units, int u
         int plane = 1;
         if (unit->traits & MF_FLY) {
             plane = 2;
-            if (sprite && sprite->lumps && frame >= 0 && frame < sprite->numlumps && sprite->lumps[frame].indices && irect_contains(dst, (ivec2_t){x, y})) {
+            if (sprite && sprite->images && frame >= 0 && frame < sprite->numimages && sprite->images[frame].indices && irect_contains(dst, (ivec2_t){x, y})) {
                 int column = flip ? dst.w - 1 - (x - dst.x) : x - dst.x;
-                if (!sprite->lumps[frame].indices[(size_t)(y - dst.y) * dst.w + column]) {
+                if (!sprite->images[frame].indices[(size_t)(y - dst.y) * dst.w + column]) {
                     plane = 0;
                 }
             }
@@ -1062,10 +1062,10 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
     for (const spritelayer_t *part = parts; part->sprite_name[0] != '\0'; ++part) {
         const spritesheet_t *source = sprite_layer_source(
             cache, sprite, part->sprite_name);
-        if (!source || !source->lumps || part->lump >= source->numlumps)
+        if (!source || !source->images || part->cell >= source->numimages)
             continue;
-        irect_t source_rect = sprite_frame_rect(source, part->lump);
-        SDL_Point displacement = sprite_frame_raw_displacement(source, part->lump);
+        irect_t source_rect = sprite_frame_rect(source, part->cell);
+        SDL_Point displacement = sprite_frame_raw_displacement(source, part->cell);
         uint32_t part_flags = part->flags;
         irect_t part_dst = {
             origin.x + part->offset.x + ((part_flags & RTS_FRAME_FLIP_X) ? 0 : displacement.x),
@@ -1076,7 +1076,7 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
         if (part->layer == 1 || part->layer == 2) {
             irect_t ground_dst = part_dst;
             ground_dst.y += (int)lroundf(fixed_to_float(u->core.position.z) * app_cell_h(app));
-            R_RenderSpriteShadow(app, source, part->lump, ground_dst, part_flags);
+            R_RenderSpriteShadow(app, source, part->cell, ground_dst, part_flags);
         }
         if (source->shadowmap && part->layer == 2) {
             continue;
@@ -1085,7 +1085,7 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
         if (game_info && game_info->state_coord_mode == RTS_STATE_COORDS_FIN_TOP_LEFT && (part_flags & RTS_FRAME_FLIP_X)) {
             ++part_dst.x;
         }
-        if (R_RenderIndexedBlend(app, source, part->lump, part_dst,
+        if (R_RenderIndexedBlend(app, source, part->cell, part_dst,
                                  part_flags, part->layer)) continue;
         /* DC.EXE queues object team color separately from FIN remap,
          * which selects a clipping path, not a palette translation. */
@@ -1099,30 +1099,30 @@ static void draw_sprite_layers(app_t *app, const mobj_t *u, const spritesheet_t 
             const uint8_t *team = R_PaletteMap(source, translation);
             const uint8_t *table = additive_table(source, team, part->intensity);
             V_DrawBlockTranslucent((ivec2_t){part_dst.x, part_dst.y},
-                                   source->lumps[part->lump].indices,
+                                   source->images[part->cell].indices,
                                    (isize2_t){source_rect.w, source_rect.h}, source_rect.w,
                                    table, part_flip);
             continue;
         }
         const uint8_t *colors = game_info && game_info->sprite_colors ? game_info->sprite_colors(translation) : NULL;
         if (colors) {
-            V_DrawSpriteCell((ivec2_t){part_dst.x, part_dst.y}, source, part->lump, colors, part_flip);
+            V_DrawSpriteCell((ivec2_t){part_dst.x, part_dst.y}, source, part->cell, colors, part_flip);
         } else {
-            R_DrawSprite(source, part->lump, translation, NULL, &part_dst, part_flip, part->intensity);
+            R_DrawSprite(source, part->cell, translation, NULL, &part_dst, part_flip, part->intensity);
         }
     }
 }
 
-/* A turret over its hull picture `hull_lump` drawn at `hull_dst`: its own
+/* A turret over its hull picture `hull_cell` drawn at `hull_dst`: its own
  * sheet turned by the unit's aim, its ground point on the hull's mount
  * point. Attacking, it shows its fire frame plus as far as the body has
  * gone into its attack run, where the sheet has that frame. */
-static void draw_turret(app_t *app, const mobj_t *u, const spritesheet_t *hull, int hull_lump,
+static void draw_turret(app_t *app, const mobj_t *u, const spritesheet_t *hull, int hull_cell,
                         irect_t hull_dst, bool hull_flip,
                         const spritecache_t *cache, const gameinfo_t *game_info) {
     const spritesheet_t *turret = R_TurretSprite(cache, u);
-    if (!turret || !turret->lumps || turret->spritedef.numframes <= 0 || !hull->lumps ||
-        hull_lump < 0 || hull_lump >= hull->numlumps || !game_info || !game_info->states) return;
+    if (!turret || !turret->images || turret->spritedef.numframes <= 0 || !hull->images ||
+        hull_cell < 0 || hull_cell >= hull->numimages || !game_info || !game_info->states) return;
     int frame = u->info->turret.frame;
     const state_t *state = u->core.state_id >= 0 && u->core.state_id < game_info->state_count ?
         &game_info->states[u->core.state_id] : NULL;
@@ -1135,13 +1135,13 @@ static void draw_turret(app_t *app, const mobj_t *u, const spritesheet_t *hull, 
     }
     angle_t aim = u->core.angle + u->attack.aim;
     bool flip = false;
-    int lump = sprite_lump_for_frame(turret, frame, aim, &flip);
+    int image_index = sprite_cell_for_frame(turret, frame, aim, &flip);
     int rotation = sprite_rotation_for_frame(turret, frame, aim);
-    if (lump < 0 || rotation < 0) return;
-    ivec2_t mount = hull->cells[hull_lump].mount;
-    if (hull_flip) mount.x = sprite_frame_rect(hull, hull_lump).w - mount.x;
-    irect_t rect = sprite_frame_rect(turret, lump);
-    SDL_Point ground = sprite_ground_point(turret, lump);
+    if (image_index < 0 || rotation < 0) return;
+    ivec2_t mount = hull->cells[hull_cell].mount;
+    if (hull_flip) mount.x = sprite_frame_rect(hull, hull_cell).w - mount.x;
+    irect_t rect = sprite_frame_rect(turret, image_index);
+    SDL_Point ground = sprite_ground_point(turret, image_index);
     if (flip) ground.x = rect.w - ground.x;
     ivec2_t at = {hull_dst.x + mount.x, hull_dst.y + mount.y}; /* the mount on screen */
     irect_t dst = {at.x - ground.x, at.y - ground.y, rect.w, rect.h};
@@ -1150,7 +1150,7 @@ static void draw_turret(app_t *app, const mobj_t *u, const spritesheet_t *hull, 
         draw_sprite_layers(app, u, turret, parts, layer_origin(game_info, dst, at), cache, game_info);
         return;
     }
-    R_DrawSprite(turret, lump, mobj_remap(u, game_info), NULL, &dst, flip ? V_FLIP_X : 0,
+    R_DrawSprite(turret, image_index, mobj_remap(u, game_info), NULL, &dst, flip ? V_FLIP_X : 0,
                  u->core.render_intensity);
 }
 
@@ -1182,8 +1182,8 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
        SetShadowImage.  The original treats its shadow data specially; our
        cache resolves that name to the already-loaded colour body sheet, so
        drawing it here would create a second vehicle that mirrors every move. */
-    if (shadow && shadow != sprite && shadow->lumps && shadow->numlumps > 0) {
-        int shadow_frame = frame < shadow->numlumps ? frame : 0;
+    if (shadow && shadow != sprite && shadow->images && shadow->numimages > 0) {
+        int shadow_frame = frame < shadow->numimages ? frame : 0;
         irect_t shadow_rect = sprite_frame_rect(shadow, shadow_frame);
         irect_t shadow_dst = { dst.x, dst.y, shadow_rect.w, shadow_rect.h };
         R_DrawSprite(shadow, shadow_frame, -1, NULL, &shadow_dst, 0, 16);
@@ -1199,8 +1199,8 @@ static void draw_unit_sprite(app_t *app, const level_t *map,
     int                  order = DC_OverlayFrame(u, &sheet, &row);
     const spritesheet_t *fx    = order != DC_OVERLAY_NONE ? R_StateSprite(cache, game_info, sheet, NULL) : NULL;
     const spritelayer_t *extra = NULL;
-    if (fx && row < fx->spritedef.numframes - fx->numlumps) {
-        const spriteframe_t *overlay = &fx->spritedef.spriteframes[fx->numlumps + row];
+    if (fx && row < fx->spritedef.numframes - fx->numimages) {
+        const spriteframe_t *overlay = &fx->spritedef.spriteframes[fx->numimages + row];
         if (overlay->directions) {
             extra = overlay->directions[0].layers;
         }
@@ -1542,7 +1542,7 @@ static void render_centered_mobj(app_t *app, const level_t *map, const mobj_t *e
     int i = (int)effect->id;
     const spritesheet_t *sprite = R_StateSprite(cache, game_info,
                                                 (effect->core.state_id > 0) ? effect->core.sprite_id : -1, effect->core.sprite_name);
-    if (!sprite || !sprite->lumps || sprite->numlumps <= 0) {
+    if (!sprite || !sprite->images || sprite->numimages <= 0) {
         debug_effects_log("render skip slot=%d sprite=%s reason=missing-cache",
                           i, effect->core.sprite_name);
         return;
@@ -1551,8 +1551,8 @@ static void render_centered_mobj(app_t *app, const level_t *map, const mobj_t *e
     float sx, sy;
     fvec2_t position = fixed3_xy_to_fvec2(effect->core.position);
     R_MapPositionToScreen(app, map, effect->core.position, &sx, &sy);
-    int frame = sprite_lump_for_frame(sprite, effect->core.frame, effect->core.angle, NULL);
-    if (frame < 0 || frame >= sprite->numlumps) frame = 0;
+    int frame = sprite_cell_for_frame(sprite, effect->core.frame, effect->core.angle, NULL);
+    if (frame < 0 || frame >= sprite->numimages) frame = 0;
     irect_t frame_rect = sprite_frame_rect(sprite, frame);
     int sprite_w = frame_rect.w;
     int sprite_h = frame_rect.h;
@@ -1562,7 +1562,7 @@ static void render_centered_mobj(app_t *app, const level_t *map, const mobj_t *e
         dst.x + dst.w < 0 || dst.y + dst.h < 0) {
         debug_effects_log("render skip slot=%d sprite=%s frame_count=%d pos=%.2f,%.2f dst=%d,%d,%d,%d reason=offscreen",
                           i, effect->core.sprite_name,
-                          sprite->numlumps, position.x, position.y,
+                          sprite->numimages, position.x, position.y,
                           dst.x, dst.y, dst.w, dst.h);
         return;
     }
@@ -1948,14 +1948,14 @@ void R_FreeTileset(tileset_t *tileset) {
 
 void R_FreeSprite(spritesheet_t *sprite) {
     if (!sprite) return;
-    for (int i = 0; i < sprite->numlumps; ++i) {
-        spritelump_t *lump = &sprite->lumps[i];
-        R_DropIndexed(lump->indices, 0);
-        free(lump->indices);
+    for (int i = 0; i < sprite->numimages; ++i) {
+        spriteimage_t *image = &sprite->images[i];
+        R_DropIndexed(image->indices, 0);
+        free(image->indices);
     }
     free_sprite_def(&sprite->spritedef);
     free(sprite->cells);
-    free(sprite->lumps);
+    free(sprite->images);
     free(sprite->palette_maps);
     memset(sprite, 0, sizeof(*sprite));
 }

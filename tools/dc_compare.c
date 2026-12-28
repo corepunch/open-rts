@@ -169,7 +169,7 @@ static bool frames(FILE *reference, int turn, const spritecache_t *cache) {
         const spritesheet_t  *sheet = R_StateSprite(cache, gameinfo, id, unit->core.sprite_name);
         const spriteframe_t  *frame = sheet && index >= 0 && index < sheet->spritedef.numframes ? &sheet->spritedef.spriteframes[index] : NULL;
         const dc_animation_t *anim  = &unit->anim;
-        int                   row   = sheet ? index - sheet->numlumps : -1;
+        int                   row   = sheet ? index - sheet->numimages : -1;
         int                   dir   = frame && frame->directions && frame->rotations > 0 ? angle_to_direction(gameinfo->draw_angle(unit), frame->rotations, ANG90, false) : -1;
         snprintf(line, sizeof(line), "pose %u %u %u %d %d %d %d %u %s %d %d %s %u %u %u %u %d\n", unit->id, unit->team, unit->native_type_id,
                  unit->core.position.x / DC_NATIVE_SCALE, unit->core.position.y / DC_NATIVE_SCALE, unit->core.position.z / DC_NATIVE_SCALE, unit->hp, unit->core.angle >> 24,
@@ -179,7 +179,7 @@ static bool frames(FILE *reference, int turn, const spritecache_t *cache) {
         }
         const spritelayer_t *parts = dir < 0 ? NULL : frame->directions[dir].layers;
         for (const spritelayer_t *part = parts; part && *part->sprite_name; ++part) {
-            snprintf(line, sizeof(line), "layer %s %u %d %d %u %u %u %u\n", part->sprite_name, part->lump, part->offset.x, part->offset.y, part->remap, part->intensity, part->layer, part->flags);
+            snprintf(line, sizeof(line), "layer %s %u %d %d %u %u %u %u\n", part->sprite_name, part->cell, part->offset.x, part->offset.y, part->remap, part->intensity, part->layer, part->flags);
             if (!emit(reference, line)) {
                 return false;
             }

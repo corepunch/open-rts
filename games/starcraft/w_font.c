@@ -17,7 +17,7 @@ bool sc_font(const char *root,const char *name,bitmapfont_t *font) {
     for(int i=0;i<n;i++) {
         unsigned off=read_u32_le(b.bytes+8+i*4);
         uint8_t *pixels=calloc((size_t)w*h,1); if(!pixels) goto done;
-        s->lumps[i].indices=pixels; s->cells[i].rect=s->cells[i].bounds=(irect_t){0,0,w,h};
+        s->images[i].indices=pixels; s->cells[i].rect=s->cells[i].bounds=(irect_t){0,0,w,h};
         font->glyph_index[low+i]=i;
         if(!off) continue;
         if(off+4>b.size) goto done;
@@ -47,7 +47,7 @@ bool sc_font_colors(const char *root,const char *name,bitmapfont_t *font) {
     if(!s->palette_maps){R_FreeSprite(&ramp);return false;}
     s->palette_map_count=5;
     for(int k=0;k<5;k++) for(int i=0;i<8;i++) {
-        s->palette[k*8+i+1]=ramp.palette[ramp.lumps[0].indices[k*8+i]];
+        s->palette[k*8+i+1]=ramp.palette[ramp.images[0].indices[k*8+i]];
         if(s->palette_maps) { s->palette_maps[k].id=k; s->palette_maps[k].indices[i+1]=k*8+i+1; }
     }
     memcpy(s->source_palette,s->palette,sizeof(s->palette)); R_FreeSprite(&ramp);return true;

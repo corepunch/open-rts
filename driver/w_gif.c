@@ -212,13 +212,13 @@ bool W_LoadGIFTexture(const char *path, spritesheet_t *out) {
         R_FreeSprite(out);
         return false;
     }
-    out->lumps[0].indices = canvas;
+    out->images[0].indices = canvas;
     out->indexed = true;
     W_FreeFile(&blob);
     out->cells[0].rect = (irect_t){ 0, 0, canvas_w, canvas_h };
     out->cells[0].bounds = out->cells[0].rect;
     out->cells[0].ground_point = (ivec2_t){ canvas_w / 2, canvas_h };
-    if (!R_InstallSpriteLump(out, 0, 0, 0, false)) {
+    if (!R_InstallSpriteCell(out, 0, 0, 0, false)) {
         R_FreeSprite(out);
         return false;
     }

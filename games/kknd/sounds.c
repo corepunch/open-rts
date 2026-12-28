@@ -71,10 +71,9 @@ static bool load_sound(const char *root) {
         FILE *file = fopen(path, "rb");
         if (!file) continue;
         fclose(file);
-        blob_t blob;
         const uint8_t *data;
         size_t size;
-        if (!open_lvl(path, &blob, &data, &size)) continue;
+        if (!open_lvl(path, &data, &size)) continue;
         for (int object = 0; object < 200; ++object) {
             uint32_t off;
             if (!lvl_asset(data, size, "SOUN", object, &off) || !range_ok(size, off, 72)) continue;
@@ -88,7 +87,6 @@ static bool load_sound(const char *root) {
                     S_LoadPCM(bank[side][i], data + start, (size_t)samples * stride, rate, 1, bits);
             }
         }
-        W_FreeFile(&blob);
     }
     return true;
 }

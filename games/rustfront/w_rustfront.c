@@ -297,7 +297,7 @@ bool RF_LoadAssets(const char *root, const level_t *map, tileset_t *tileset) {
     for (int t = 0; t < count; ++t)
         for (int y = 0; y < RF_TILE_H; ++y)
             memcpy(tileset->indices + ((size_t)t * RF_TILE_H + y) * RF_TILE_W,
-                   atlas.lumps[0].indices + ((size_t)(t / cols) * RF_TILE_H + y) * aw + (t % cols) * RF_TILE_W,
+                   atlas.images[0].indices + ((size_t)(t / cols) * RF_TILE_H + y) * aw + (t % cols) * RF_TILE_W,
                    RF_TILE_W);
     memcpy(tileset->palette, atlas.source_palette, sizeof(tileset->palette));
     tileset->palette[0] = 0xff000000u;
@@ -325,7 +325,7 @@ static int slot_for(int facing, int n) {
     return ((facing - n / 4) % n + n) % n;
 }
 
-/* The tight box of a lump's opaque pixels: picking, selection and health bars use it. */
+/* The tight box of an image's opaque pixels: picking, selection and health bars use it. */
 static irect_t opaque_bounds(const uint8_t *px, int w, int h) {
     int x0 = w, y0 = h, x1 = -1, y1 = -1;
     for (int y = 0; y < h; ++y)
@@ -361,16 +361,16 @@ static bool install_palette(spritesheet_t *sheet, const uint32_t source[256], bo
     return true;
 }
 
-/* Logical frame and rotation slot of lump `lump` in a sheet of `def`'s unit. Infantry sheets
+/* Logical frame and rotation slot of cell `image_index` in a sheet of `def`'s unit. Infantry sheets
  * hold every animation (rf_anims); the rest hold one picture per facing. */
-static void lump_place(const rf_sheetdef_t *def, int lump, int *frame, int *slot, int *frames, int *rotations) {
+static void cell_place(const rf_sheetdef_t *def, int image_index, int *frame, int *slot, int *frames, int *rotations) {
     int first = 0;
     for (size_t i = 0; i < sizeof(rf_anims) / sizeof(*rf_anims); ++i) {
         const rf_animdef_t *a = &rf_anims[i];
         if (strcmp(a->unit, def->unit)) continue;
         int span = a->frames * a->facings;
-        if (lump >= a->start && lump < a->start + span) {
-            int off = lump - a->start;
+        if (image_index >= a->start && image_index < a->start + span) {
+            int off = image_index - a->start;
             *frame = first + off % a->frames;
             *slot = slot_for(off / a->frames, a->facings);
             *rotations = a->facings;
@@ -380,9 +380,9 @@ static void lump_place(const rf_sheetdef_t *def, int lump, int *frame, int *slot
     }
     if (first) return;
     *frames = def->frames;
-    *frame = lump % def->frames;
+    *frame = image_index % def->frames;
     *rotations = def->count / def->frames;
-    *slot = slot_for(lump / def->frames, *rotations);
+    *slot = slot_for(image_index / def->frames, *rotations);
 }
 
 static bool load_sheet(const char *root, const rf_sheetdef_t *def, spritesheet_t *sheet) {
@@ -400,22 +400,22 @@ static bool load_sheet(const char *root, const rf_sheetdef_t *def, spritesheet_t
         return false;
     }
     int frames = 1, rotations = 1, frame, slot;
-    lump_place(def, 0, &frame, &slot, &frames, &rotations);
+    cell_place(def, 0, &frame, &slot, &frames, &rotations);
     bool ok = R_AllocSpriteCells(sheet, def->count) && R_InitSpriteDef(sheet, frames, rotations);
-    for (int lump = 0; ok && lump < def->count; ++lump) {
+    for (int image_index = 0; ok && image_index < def->count; ++image_index) {
         uint8_t *px = malloc((size_t)def->w * def->h);
         if (!px) { ok = false; break; }
-        int col = lump % def->columns, row = lump / def->columns;
+        int col = image_index % def->columns, row = image_index / def->columns;
         for (int y = 0; y < def->h; ++y)
             memcpy(px + (size_t)y * def->w,
-                   image.lumps[0].indices + ((size_t)row * def->h + y) * iw + (size_t)col * def->w, def->w);
-        sheet->lumps[lump].indices = px;
-        spritecell_t *cell = &sheet->cells[lump];
+                   image.images[0].indices + ((size_t)row * def->h + y) * iw + (size_t)col * def->w, def->w);
+        sheet->images[image_index].indices = px;
+        spritecell_t *cell = &sheet->cells[image_index];
         cell->rect = (irect_t){0, 0, def->w, def->h};
         cell->bounds = opaque_bounds(px, def->w, def->h);
         cell->ground_point = (ivec2_t){def->pivot_x, def->pivot_y};
-        lump_place(def, lump, &frame, &slot, &frames, &rotations);
-        ok = R_InstallSpriteLump(sheet, frame, slot, lump, false);
+        cell_place(def, image_index, &frame, &slot, &frames, &rotations);
+        ok = R_InstallSpriteCell(sheet, frame, slot, image_index, false);
     }
     sheet->frame_size = (isize2_t){def->w, def->h};
     ok = ok && install_palette(sheet, image.source_palette, !strcmp(def->layer, "shadow"));
@@ -425,9 +425,9 @@ static bool load_sheet(const char *root, const rf_sheetdef_t *def, spritesheet_t
 
 /* A hull's mount points: where its turret's ground point sits in each hull picture. */
 static void set_mounts(spritesheet_t *hull, const rf_sheetdef_t *hulldef, const rf_sheetdef_t *turret) {
-    for (int lump = 0; lump < hull->numlumps; ++lump) {
-        const short *m = turret->mount[lump / hulldef->frames];
-        hull->cells[lump].mount = (ivec2_t){hulldef->pivot_x + m[0], hulldef->pivot_y + m[1]};
+    for (int image_index = 0; image_index < hull->numimages; ++image_index) {
+        const short *m = turret->mount[image_index / hulldef->frames];
+        hull->cells[image_index].mount = (ivec2_t){hulldef->pivot_x + m[0], hulldef->pivot_y + m[1]};
     }
 }
 

@@ -86,8 +86,8 @@ static int unit_turns_before_moving(int type, const char *stem) {
         RTS_CHECK(frame->rotations == 16, tag, "turning renders all sixteen poses");
         int rotation = angle_to_direction(unit->core.angle, frame->rotations, ANG90, false);
         if (rotation & 1) {
-            static const int lumps[8] = { 7, 5, 3, 1, 1, 3, 5, 7 };
-            RTS_CHECK(frame->directions[rotation].layers[0].lump == lumps[rotation / 2],
+            static const int images[8] = { 7, 5, 3, 1, 1, 3, 5, 7 };
+            RTS_CHECK(frame->directions[rotation].layers[0].cell == images[rotation / 2],
                       tag, "intermediate angle selects the authored stationary body");
             saw_intermediate_pose = true;
         }

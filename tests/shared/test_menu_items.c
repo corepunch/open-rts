@@ -70,13 +70,13 @@ static uint8_t cell_pixels[3] = {1, 2, 3};
 static spritecell_t cells[3] = {
     {.rect = {0, 0, 1, 1}}, {.rect = {0, 0, 1, 1}}, {.rect = {0, 0, 1, 1}, .displacement = {2, 1}},
 };
-static spritelump_t lumps[3] = {{&cell_pixels[0]}, {&cell_pixels[1]}, {&cell_pixels[2]}};
-static spritesheet_t sheet = {.cells = cells, .lumps = lumps, .numlumps = 3};
+static spriteimage_t images[3] = {{&cell_pixels[0]}, {&cell_pixels[1]}, {&cell_pixels[2]}};
+static spritesheet_t sheet = {.cells = cells, .images = images, .numimages = 3};
 static uint8_t glyph_pixels[GLYPH * GLYPH] = {9, 9, 9, 9};
 static spritecell_t glyph_cell = {.rect = {0, 0, GLYPH, GLYPH}};
-static spritelump_t glyph_lump = {glyph_pixels};
+static spriteimage_t glyph_image = {glyph_pixels};
 static bitmapfont_t font = {
-    .sprite = {.cells = &glyph_cell, .lumps = &glyph_lump, .numlumps = 1},
+    .sprite = {.cells = &glyph_cell, .images = &glyph_image, .numimages = 1},
     .glyph_size = {GLYPH, GLYPH}, .line_h = GLYPH, .draw_divisor = 1,
 };
 
@@ -375,9 +375,9 @@ static int drawing(void) {
     CHECK(pixel(30, 0) == 2 && pixel(33, 5) == 2 && pixel(34, 5) == MARKER);
     uint8_t offset_pixels[] = {3};
     spritecell_t offset_cell = {.rect = {0, 0, 1, 1}, .displacement = {2, 1}};
-    spritelump_t offset_lump = {offset_pixels};
-    spritesheet_t offset_sheet = {.cells = &offset_cell, .lumps = &offset_lump,
-        .numlumps = 1, .frame_size = {4, 4}};
+    spriteimage_t offset_image = {offset_pixels};
+    spritesheet_t offset_sheet = {.cells = &offset_cell, .images = &offset_image,
+        .numimages = 1, .frame_size = {4, 4}};
     memcpy(offset_sheet.source_palette, palette, sizeof(palette));
     items[BUTTON].sheet = &offset_sheet;
     items[BUTTON].rect = (irect_t){30, 0, 8, 8};
@@ -603,11 +603,11 @@ static int layout(void) {
     for (int i = 0; i < 256; ++i) colors[i] = 0xff000000u | (uint32_t)i * 0x010101u;
     I_SetPalette(colors);
     static uint8_t bold_pixels[GLYPH * GLYPH] = {11, 11, 11, 11};
-    static spritelump_t bold_lump = {bold_pixels};
+    static spriteimage_t bold_image = {bold_pixels};
     static spritecell_t bold_cell = {.rect = {0, 0, GLYPH, GLYPH}};
     bitmapfont_t bold = font;
     bold.sprite.cells = &bold_cell;
-    bold.sprite.lumps = &bold_lump;
+    bold.sprite.images = &bold_image;
     for (int i = 0; i < 128; ++i) font.glyph_index[i] = bold.glyph_index[i] = 0;
     for (int i = 0; i < NUMITEMS; ++i) if (i != BUTTON) items[i].visible = false;
     items[BUTTON].sheet = NULL;
@@ -653,10 +653,10 @@ static int text_alignment(void) {
     I_SetPalette(palette);
     uint8_t pixels[12] = {0, 0, 0, 0, 9, 9, 9, 9, 0, 0, 0, 0};
     spritecell_t cell = {.rect = {0, 0, 2, 6}, .bounds = {0, 2, 2, 2}, .displacement = {0, 1}};
-    spritelump_t lump = {pixels};
+    spriteimage_t image = {pixels};
     bitmapfont_t padded = font;
     padded.sprite.cells = &cell;
-    padded.sprite.lumps = &lump;
+    padded.sprite.images = &image;
     padded.glyph_size = (isize2_t){2, 6};
     padded.line_h = 6;
     padded.native_origin = true;

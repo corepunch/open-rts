@@ -13,7 +13,7 @@ typedef struct {
     const short (*mount)[2]; /* Turret layers: offset of the mount from the hull pivot, per hull facing. */
 } rf_sheetdef_t;
 
-/* Infantry animation: lump = start + facing * frames + frame. */
+/* Infantry animation: image_index = start + facing * frames + frame. */
 typedef struct {
     const char *unit, *name;
     int start, frames, facings;

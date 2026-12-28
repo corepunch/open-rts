@@ -154,7 +154,7 @@ static void show_slot(int slot,unsigned unit) {
         sc_movie(path,&slots[slot].idle.sheet,&slots[slot].idle.ms,&slots[slot].idle.palettes);
     if(sc_portrait_movie(asset_root,id,true,path,sizeof(path)))
         sc_movie(path,&slots[slot].talk.sheet,&slots[slot].talk.ms,&slots[slot].talk.palettes);
-    slots[slot].shown=slots[slot].idle.sheet.numlumps>0;
+    slots[slot].shown=slots[slot].idle.sheet.numimages>0;
 }
 static void say(int text,unsigned length) {
     if(text<0)return;
@@ -195,7 +195,7 @@ static void run_script(unsigned ms) {
 void sc_briefing_advance(unsigned ms) { run_script(ms); }
 bool sc_briefing_slot(int slot,bool *talking) {
     if(slot<0||slot>=4)return false;
-    if(talking)*talking=script_clock<slots[slot].talk_until&&slots[slot].talk.sheet.numlumps>0;
+    if(talking)*talking=script_clock<slots[slot].talk_until&&slots[slot].talk.sheet.numimages>0;
     return slots[slot].shown;
 }
 /* A 60x56 portrait drawn twice its size in the middle of the 128x118 frame. */
@@ -205,13 +205,13 @@ static void draw_slot(const menu_t *menu,const menuitem_t *item,irect_t rect) {
     if(slot<0||slot>=4||!slots[slot].shown)return;
     bool talking=false;sc_briefing_slot(slot,&talking);
     const movie_t *movie=talking?&slots[slot].talk:&slots[slot].idle;
-    if(!movie->sheet.numlumps||!movie->ms)return;
-    unsigned frame=I_GetTicks()/movie->ms%movie->sheet.numlumps;
+    if(!movie->sheet.numimages||!movie->ms)return;
+    unsigned frame=I_GetTicks()/movie->ms%movie->sheet.numimages;
     isize2_t size=movie->sheet.frame_size;
     int scale=item->rect.w>0?rect.w/item->rect.w:1;if(scale<1)scale=1;
     irect_t dst={0,0,size.w*2*scale,size.h*2*scale};
     dst.x=rect.x+(rect.w-dst.w)/2;dst.y=rect.y+(rect.h-dst.h)/2;
-    R_DrawIndexed(movie->sheet.lumps[frame].indices,size,movie->palettes+frame*256,NULL,NULL,&dst,V_OPAQUE);
+    R_DrawIndexed(movie->sheet.images[frame].indices,size,movie->palettes+frame*256,NULL,NULL,&dst,V_OPAQUE);
 }
 static int briefing_lines(const menuitem_t *text) {
     if(!text->font||text->font->line_h<1)return 0;
@@ -333,7 +333,7 @@ static void draw_glue_part(const menu_t *menu,const spritesheet_t *sheet,int fra
 }
 /* Nine pieces: corners once, edges and centre repeated (tile.grp's 8x8). */
 static void draw_glue_panel(const menu_t *menu,const spritesheet_t *sheet,irect_t rect,int base) {
-    if(sheet->numlumps<base+9)return;
+    if(sheet->numimages<base+9)return;
     irect_t first=sheet->cells[base].rect,last=sheet->cells[base+8].rect;
     int x[]={rect.x,rect.x+first.w,rect.x+rect.w-last.w};
     int y[]={rect.y,rect.y+first.h,rect.y+rect.h-last.h};
@@ -415,11 +415,11 @@ static bool draw_front(const menu_t *menu,const menuitem_t *item,menustate_t sta
         if(((ref->flags&8)!=0)!=hover || (hover && state!=MS_FOCUS && state!=MS_PUSHED))continue;
         const movie_t *movie=&a->movies[j];
         unsigned frame=I_GetTicks()/movie->ms;
-        if(ref->flags&4) frame%=movie->sheet.numlumps;
-        else if(frame>=(unsigned)movie->sheet.numlumps)frame=movie->sheet.numlumps-1;
+        if(ref->flags&4) frame%=movie->sheet.numimages;
+        else if(frame>=(unsigned)movie->sheet.numimages)frame=movie->sheet.numimages-1;
         irect_t dst={rect.x+ref->offset.x*rect.w/c->rect.w,rect.y+ref->offset.y*rect.h/c->rect.h,
                     movie->sheet.frame_size.w*rect.w/c->rect.w,movie->sheet.frame_size.h*rect.h/c->rect.h};
-        R_DrawIndexed(movie->sheet.lumps[frame].indices,movie->sheet.frame_size,movie->palettes+frame*256,NULL,NULL,&dst,0);
+        R_DrawIndexed(movie->sheet.images[frame].indices,movie->sheet.frame_size,movie->palettes+frame*256,NULL,NULL,&dst,0);
     }
     return false;
 }
@@ -428,9 +428,9 @@ static bool grp(const char *root,const char *name,const uint32_t *palette,sprite
     bool ok=sc_decode_grp(&b,palette,false,sheet); W_FreeFile(&b); return ok;
 }
 static void draw_portrait(const menu_t *menu,const menuitem_t *item,irect_t rect) {
-    (void)menu;(void)item;if(!portrait.sheet.numlumps)return;
-    unsigned frame=I_GetTicks()/portrait.ms % portrait.sheet.numlumps;
-    R_DrawIndexed(portrait.sheet.lumps[frame].indices,portrait.sheet.frame_size,portrait.palettes+frame*256,NULL,NULL,&rect,V_OPAQUE);
+    (void)menu;(void)item;if(!portrait.sheet.numimages)return;
+    unsigned frame=I_GetTicks()/portrait.ms % portrait.sheet.numimages;
+    R_DrawIndexed(portrait.sheet.images[frame].indices,portrait.sheet.frame_size,portrait.palettes+frame*256,NULL,NULL,&rect,V_OPAQUE);
 }
 static theme_t *load_theme(const char *root,const char *palette) {
     char directory[128];snprintf(directory,sizeof(directory),"%s",palette);
@@ -443,9 +443,9 @@ static theme_t *load_theme(const char *root,const char *palette) {
     char path[2048],name[256];native_path(path,sizeof(path),root,palette);
     if(!W_LoadIndexedSheet(path,&theme->background))return NULL;
     snprintf(name,sizeof(name),"%s/dlg.grp",directory);
-    if(!grp(root,name,theme->background.palette,&theme->widgets)||theme->widgets.numlumps<139)return NULL;
+    if(!grp(root,name,theme->background.palette,&theme->widgets)||theme->widgets.numimages<139)return NULL;
     snprintf(name,sizeof(name),"%s/tile.grp",directory);
-    if(!grp(root,name,theme->background.palette,&theme->panel)||theme->panel.numlumps!=9)return NULL;
+    if(!grp(root,name,theme->background.palette,&theme->panel)||theme->panel.numimages!=9)return NULL;
     const char *names[]={"font10","font14","font16","font16x"};
     snprintf(name,sizeof(name),"%s/tfont.pcx",directory);
     for(int i=0;i<4;i++)
@@ -2618,7 +2618,7 @@ static void refresh(menu_t *menu) {
         char path[2048];
         if(sc_portrait(asset_root,id,path,sizeof(path)))sc_movie(path,&portrait.sheet,&portrait.ms,&portrait.palettes);
     }
-    huditems[portrait_item].visible=portrait.sheet.numlumps>0;
+    huditems[portrait_item].visible=portrait.sheet.numimages>0;
     if(selection_count>1)for(int i=0;i<selection_count;i++) {
         menuitem_t *icon=&huditems[selection_icon_start+i];
         icon->visible=icon->enabled=true;
@@ -2834,12 +2834,12 @@ static bool palette_from(const char *root,const char *name,spritesheet_t *sheet,
     char path[2048];native_path(path,sizeof(path),root,name);spritesheet_t ramp={0};
     if(!W_LoadIndexedSheet(path,&ramp))return false;
     memcpy(sheet->palette,ramp.palette,sizeof(sheet->palette));
-    for(int i=0;i<colors;i++)sheet->palette[i]=ramp.palette[ramp.lumps[0].indices[i]];
+    for(int i=0;i<colors;i++)sheet->palette[i]=ramp.palette[ramp.images[0].indices[i]];
     if(sheet==&wireframe) {
         /* Full-health wireframe maps from Stargus's Starcraft Palettes notes. */
         const int index[]={192,193,208,209,210,211,216,217,218,219};
         const int pixel[]={3,4,1,1,1,1,0,1,18,10};
-        for(int i=0;i<10;i++)sheet->palette[index[i]]=ramp.palette[ramp.lumps[0].indices[pixel[i]]];
+        for(int i=0;i<10;i++)sheet->palette[index[i]]=ramp.palette[ramp.images[0].indices[pixel[i]]];
     }
     sheet->palette[0]=0;memcpy(sheet->source_palette,sheet->palette,sizeof(sheet->palette));
     R_FreeSprite(&ramp);return true;
@@ -2852,9 +2852,9 @@ static bool grey_ramp(const char *root,spritesheet_t *sheet) {
     char path[2048];native_path(path,sizeof(path),root,"unit/cmdbtns/ticon.pcx");spritesheet_t ramp={0};
     if(!W_LoadIndexedSheet(path,&ramp))return false;
     bool used[256]={0};
-    for(int f=0;f<sheet->numlumps;f++) {
+    for(int f=0;f<sheet->numimages;f++) {
         const spritecell_t *c=&sheet->cells[f];
-        for(int p=0;p<c->rect.w*c->rect.h;p++)used[sheet->lumps[f].indices[p]]=true;
+        for(int p=0;p<c->rect.w*c->rect.h;p++)used[sheet->images[f].indices[p]]=true;
     }
     int slots[16],count=0;
     for(int k=255;k>=16&&count<15;k--)if(!used[k])slots[count++]=k;
@@ -2864,7 +2864,7 @@ static bool grey_ramp(const char *root,spritesheet_t *sheet) {
         maps->id=ICON_GREY;
         for(int k=0;k<256;k++)maps->indices[k]=(uint8_t)k;
         for(int k=1;k<16;k++) {
-            sheet->palette[slots[k-1]]=sheet->source_palette[slots[k-1]]=ramp.palette[ramp.lumps[0].indices[16+k]];
+            sheet->palette[slots[k-1]]=sheet->source_palette[slots[k-1]]=ramp.palette[ramp.images[0].indices[16+k]];
             maps->indices[k]=(uint8_t)slots[k-1];
         }
         free(sheet->palette_maps);sheet->palette_maps=maps;sheet->palette_map_count=1;
@@ -2894,7 +2894,7 @@ menu_t *G_InitHUD(app_t *app,const char *root) {
     /* Command GRP frames are cropped inside a native 36x34 button canvas.
      * Centre each crop in that canvas; the gameplay sheets keep their own
      * ground points and are never modified for UI placement. */
-    for(int f=0;f<icons.numlumps;f++)
+    for(int f=0;f<icons.numimages;f++)
         icons.cells[f].displacement=(ivec2_t){(icons.frame_size.w-icons.cells[f].rect.w)/2,
                                               (icons.frame_size.h-icons.cells[f].rect.h)/2};
     if(!palette_from(root,"game/tunit.pcx",&console,0)||

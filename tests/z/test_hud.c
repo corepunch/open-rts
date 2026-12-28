@@ -10,7 +10,7 @@
 static menuitem_t *button(menu_t *hud, int native) {
     for (int i = 0; i < hud->numitems; ++i) {
         menuitem_t *item = &hud->items[i];
-        if (item->kind == MI_BUTTON && item->sheet && item->sheet->numlumps == Z_UI_WINDOW + 123 &&
+        if (item->kind == MI_BUTTON && item->sheet && item->sheet->numimages == Z_UI_WINDOW + 123 &&
             item->look[MS_NORMAL].cell == Z_UI_WINDOW + native - Z_UI_FIRST) return item;
     }
     return NULL;

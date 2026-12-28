@@ -100,9 +100,9 @@ bool DR_ShellImage(const char *name, spritesheet_t *out) {
     int w = ok ? read_u16_le(pixl + 12) : 0, h = ok ? read_u16_le(pixl + 14) : 0;
     ok = ok && w > 0 && h > 0 && (size_t)read_i32_le(pixl + 4) == 16 + (size_t)w * h &&
          R_AllocSpriteCells(out, 1);
-    if (ok) ok = (out->lumps[0].indices = malloc((size_t)w * h)) != NULL;
+    if (ok) ok = (out->images[0].indices = malloc((size_t)w * h)) != NULL;
     if (ok) {
-        memcpy(out->lumps[0].indices, pixl + 16, (size_t)w * h);
+        memcpy(out->images[0].indices, pixl + 16, (size_t)w * h);
         out->cells[0].rect = out->cells[0].bounds = (irect_t){0, 0, w, h};
         out->frame_size = (isize2_t){w, h};
         out->indexed = true;
@@ -121,8 +121,8 @@ bool DR_ShellImage(const char *name, spritesheet_t *out) {
 bool DR_StripFont(const spritesheet_t *strip, int top, bitmapfont_t *out) {
     memset(out, 0, sizeof(*out));
     for (int i = 0; i < 128; ++i) out->glyph_index[i] = -1;
-    if (!strip->numlumps) return false;
-    const uint8_t *pixels = strip->lumps[0].indices;
+    if (!strip->numimages) return false;
+    const uint8_t *pixels = strip->images[0].indices;
     int w = strip->cells[0].rect.w, h = strip->cells[0].rect.h - top;
     if (h <= 0 || !R_AllocSpriteCells(&out->sprite, 128)) return false;
     memcpy(out->sprite.palette, strip->palette, sizeof(out->sprite.palette));
@@ -136,7 +136,7 @@ bool DR_StripFont(const spritesheet_t *strip, int top, bitmapfont_t *out) {
         uint8_t *glyph = malloc((size_t)gw * h);
         if (!glyph) { HU_FreeFont(out); return false; }
         for (int y = 0; y < h; ++y) memcpy(glyph + y * gw, pixels + (size_t)(y + top) * w + start, gw);
-        out->sprite.lumps[code].indices = glyph;
+        out->sprite.images[code].indices = glyph;
         out->sprite.cells[code].rect = out->sprite.cells[code].bounds = (irect_t){0, 0, gw, h};
         out->glyph_index[code] = code;
         out->glyph_width[code] = (uint8_t)gw;

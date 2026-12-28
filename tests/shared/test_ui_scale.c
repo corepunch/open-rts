@@ -63,8 +63,8 @@ int main(void) {
     I_SetPalette(palette);
     uint8_t glyph[] = {8, 0, 8, 8};
     spritecell_t cell = {.rect = {0, 0, 2, 2}, .displacement = {1, 1}};
-    spritelump_t lump = {glyph};
-    spritesheet_t sheet = {.cells = &cell, .lumps = &lump, .numlumps = 1};
+    spriteimage_t image = {glyph};
+    spritesheet_t sheet = {.cells = &cell, .images = &image, .numimages = 1};
     memcpy(sheet.source_palette, palette, sizeof(palette));
     bitmapfont_t font = {.sprite = sheet, .glyph_size = {2, 2}, .line_h = 3};
     font.glyph_width['A'] = font.glyph_width['B'] = 3;

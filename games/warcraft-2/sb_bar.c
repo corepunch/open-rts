@@ -123,7 +123,7 @@ void w2_draw_selection(const unitoverlaycontext_t *ctx) {
 
 void w2_draw_buffs(const unitoverlaycontext_t *ctx) {
     const mobj_t *unit = ctx->unit;
-    if (unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT || !art.spell_icons.numlumps) return;
+    if (unit->hp <= 0 || unit->type_id > W2_TYPE_COUNT || !art.spell_icons.numimages) return;
     isize2_t foot = mobjinfo[unit->type_id].w2.footprint;
     fvec2_t corner = fvec2_sub(fixed3_xy_to_fvec2(unit->core.position),
                               (fvec2_t){foot.w * 0.5f, foot.h * 0.5f});
@@ -210,7 +210,7 @@ void        w2_production_notice(int error) {
 
 static void draw_ink(int x, int y, const char *text) {
     if (!text || !text[0]) return;
-    if (art.font.sprite.numlumps > 0) {
+    if (art.font.sprite.numimages > 0) {
         V_DrawText((ivec2_t){ x, y }, &art.font, text, V_RemapPalette(art.font.sprite.source_palette));
         return;
     }
@@ -248,7 +248,7 @@ static void pretty_name(const char *src, char *dst, size_t n) {
 }
 
 static void use_sheet(menuitem_t *item, const spritesheet_t *sheet) {
-    item->sheet = sheet && sheet->numlumps ? sheet : NULL;
+    item->sheet = sheet && sheet->numimages ? sheet : NULL;
     item->opaque = true;
     int cell = item->sheet ? 0 : -1;
     for (int s = 0; s < MS_STATES; ++s) item->look[s].cell = cell;
@@ -503,8 +503,8 @@ static void apply_commands(void) {
         }
         int frame = cmd->icon;
         item->visible = item->enabled = true;
-        item->sheet = art.icons.numlumps ? &art.icons : NULL;
-        if (!item->sheet || frame < 0 || frame >= item->sheet->numlumps) frame = -1;
+        item->sheet = art.icons.numimages ? &art.icons : NULL;
+        if (!item->sheet || frame < 0 || frame >= item->sheet->numimages) frame = -1;
         for (int s = 0; s < MS_STATES; ++s) item->look[s].cell = frame;
         item->hotkey = cmd->key;
         item->tooltip = cmd->tip;
@@ -643,8 +643,8 @@ static void refresh(menu_t *menu) {
         }
         int frame = -1;
         if (show) frame = icon_of((int)shown_unit->type_id - 1);
-        slot->sheet = show && art.icons.numlumps ? &art.icons : NULL;
-        if (!slot->sheet || frame < 0 || frame >= slot->sheet->numlumps) frame = -1;
+        slot->sheet = show && art.icons.numimages ? &art.icons : NULL;
+        if (!slot->sheet || frame < 0 || frame >= slot->sheet->numimages) frame = -1;
         for (int s = 0; s < MS_STATES; ++s) slot->look[s].cell = frame;
     }
     /* use the five seconds of display time from Wargus UI.MessageScrollSpeed */
@@ -1254,7 +1254,7 @@ menu_t  *G_InitHUD(app_t *app, const char *data_root) {
     use_sheet(&items[IT_RESOURCE], &art.resource);
     use_sheet(&items[IT_STATUS], &art.status);
     use_sheet(&items[IT_FILLER], &art.filler);
-    items[IT_MENU].font = art.font.sprite.numlumps ? &art.font : NULL;
+    items[IT_MENU].font = art.font.sprite.numimages ? &art.font : NULL;
     items[IT_MENU].ink = 0;
     for (int s = 0; s < MS_STATES; ++s) {
         items[IT_MENU].look[s].cell = s == MS_PUSHED ? 5 : 4;

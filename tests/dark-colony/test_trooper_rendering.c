@@ -88,13 +88,13 @@ static void check_death(app_t *app, SDL_Surface *surface, spritecache_t *cache, 
     int elapsed = 0, native = 0;
     level_t map = {0};
     for (int f = SDL_SwapLE16(label->start); f <= SDL_SwapLE16(label->end); ++f) {
-        assert(unit->core.frame == sheet->numlumps + f);
+        assert(unit->core.frame == sheet->numimages + f);
         spritedirection_t frame = {0};
         assert(DC_FINFrame(&fin, f, &frame));
         const spritelayer_t *part = frame.layers;
         assert(part[0].sprite_name[0] && !part[1].sprite_name[0]);
-        const spritecell_t *cell = &sheet->cells[part->lump];
-        const spritelump_t *lump = &sheet->lumps[part->lump];
+        const spritecell_t *cell = &sheet->cells[part->cell];
+        const spriteimage_t *image = &sheet->images[part->cell];
         assert(part->flags == 0 && part->intensity == 16);
         irect_t dst = {(int)app->cam.x + part->offset.x + cell->displacement.x,
                       (int)app->cam.y + part->offset.y - cell->rect.h,
@@ -105,7 +105,7 @@ static void check_death(app_t *app, SDL_Surface *surface, spritecache_t *cache, 
         int team_pixels = 0;
         for (int y = 0; y < dst.h; ++y)
             for (int x = 0; x < dst.w; ++x) {
-                int index = lump->indices[y * dst.w + x];
+                int index = image->indices[y * dst.w + x];
                 if (index >= 138 && index <= 143) {
                     index += (unit->team - 7) * 6;
                     ++team_pixels;

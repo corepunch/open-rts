@@ -16,7 +16,7 @@ int main(void) {
         mobj_t *images[] = {&image};
         CHECK(R_InitSprites("data/7LEGION", &level, images, 1, &cache));
         const spritesheet_t *sprite = R_CacheLookup(&cache, type->sprite_name);
-        CHECK(sprite && sprite->numlumps == 1);
+        CHECK(sprite && sprite->numimages == 1);
         CHECK(sprite->frame_size.w == type->footprint.w * 32 && sprite->frame_size.h == type->footprint.h * 32);
         CHECK(sprite->cells[0].ground_point.x == 0 && sprite->cells[0].ground_point.y == 0);
         I_SetPalette(sprite->palette);
@@ -35,7 +35,7 @@ int main(void) {
     uint32_t offset = read_u32_le(bytes + 4);
     const spritesheet_t *base = R_CacheLookup(&cache, "bt_base");
     for (int row = 0; row < 32; ++row)
-        CHECK(!memcmp(base->lumps[0].indices + row * base->frame_size.w, bytes + offset + 4 + row * 32, 32));
+        CHECK(!memcmp(base->images[0].indices + row * base->frame_size.w, bytes + offset + 4 + row * 32, 32));
     W_FreeFile(&bim);
     if (getenv("OPEN_RTS_BUILDINGS_BMP")) {
         SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, 640, 480, 32, SDL_PIXELFORMAT_ARGB8888);

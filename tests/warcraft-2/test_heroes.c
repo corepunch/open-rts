@@ -102,11 +102,11 @@ static int roster(const char *path) {
         if (image) {
             const int poses[] = {0, 2, 5, heroes[i] == MT_GULDAN ? 7 : 8, 9, 11};
             for (int col = 0; col < 6; ++col) {
-                int lump = poses[col] * 5 + 2;
-                const spritecell_t *cell = &sprite->sprite.cells[lump];
+                int image_index = poses[col] * 5 + 2;
+                const spritecell_t *cell = &sprite->sprite.cells[image_index];
                 CHECK(cell->rect.w <= 72 && cell->rect.h <= 72);
                 for (int y = 0; y < cell->rect.h; ++y) for (int x = 0; x < cell->rect.w; ++x) {
-                    uint8_t ink = sprite->sprite.lumps[lump].indices[y * cell->rect.w + x];
+                    uint8_t ink = sprite->sprite.images[image_index].indices[y * cell->rect.w + x];
                     if (!ink) continue;
                     int dx = col * 72 + (72 - cell->rect.w) / 2 + x;
                     int dy = i * 72 + (72 - cell->rect.h) / 2 + y;

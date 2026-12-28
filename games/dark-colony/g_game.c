@@ -663,7 +663,7 @@ bool DC_LoadFont(const char *data_root, const char *name,
     int max_w = 0, max_h = 0;
     for (int ch = font_offset; ch < font->glyph_limit; ++ch) {
         int frame = ch - font_offset;
-        if (frame >= font->sprite.numlumps) break;
+        if (frame >= font->sprite.numimages) break;
         font->glyph_index[ch] = frame;
         irect_t rect = font->sprite.cells[frame].rect;
         if (rect.w > max_w) max_w = rect.w;

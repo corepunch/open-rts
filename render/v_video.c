@@ -506,15 +506,15 @@ void V_DrawSilhouetteColormap(ivec2_t at, const uint8_t *src, isize2_t size, int
 
 static bool sprite_source(const spritesheet_t *sprite, int frame, const irect_t *src,
                           const uint8_t **indices, isize2_t *size) {
-    if (!sprite || !sprite->cells || !sprite->lumps || frame < 0 || frame >= sprite->numlumps)
+    if (!sprite || !sprite->cells || !sprite->images || frame < 0 || frame >= sprite->numimages)
         return false;
     irect_t cell = sprite->cells[frame].rect;
-    if (cell.w <= 0 || cell.h <= 0 || !sprite->lumps[frame].indices) return false;
+    if (cell.w <= 0 || cell.h <= 0 || !sprite->images[frame].indices) return false;
     irect_t rect = src ? *src : cell;
     if (rect.x < cell.x || rect.y < cell.y || rect.w <= 0 || rect.h <= 0 ||
         rect.x + rect.w > cell.x + cell.w || rect.y + rect.h > cell.y + cell.h)
         return false;
-    *indices = sprite->lumps[frame].indices +
+    *indices = sprite->images[frame].indices +
         ((size_t)(rect.y - cell.y) * (size_t)cell.w + (size_t)(rect.x - cell.x));
     *size = (isize2_t){rect.w, rect.h};
     return true;
@@ -617,7 +617,7 @@ irect_t V_TextBounds(const bitmapfont_t *font, const char *text) {
         unsigned char ch = *p;
         if (ch >= (font->glyph_limit ? font->glyph_limit : 128) || font->glyph_index[ch] < 0) ch = '?';
         int frame = font->glyph_index[ch];
-        if (frame < 0 || frame >= font->sprite.numlumps) continue;
+        if (frame < 0 || frame >= font->sprite.numimages) continue;
         const spritecell_t *cell = &font->sprite.cells[frame];
         irect_t bounds = cell->bounds.w > 0 && cell->bounds.h > 0 ? cell->bounds :
                           (irect_t){0, 0, cell->rect.w, cell->rect.h};
@@ -632,7 +632,7 @@ irect_t V_TextBounds(const bitmapfont_t *font, const char *text) {
 
 static void draw_glyphs(ivec2_t at, const bitmapfont_t *font, const char *text,
                         const uint8_t *remap, int scale) {
-    if (!font || !font->sprite.lumps || !text || scale <= 0) return;
+    if (!font || !font->sprite.images || !text || scale <= 0) return;
     int line_h = (font->line_h > 0 ? font->line_h : font->glyph_size.h) * scale;
     int cx = at.x, cy = at.y;
     int divisor = font->draw_divisor > 0 ? font->draw_divisor : 1;
@@ -647,7 +647,7 @@ static void draw_glyphs(ivec2_t at, const bitmapfont_t *font, const char *text,
         if (ch >= (font->glyph_limit ? font->glyph_limit : 128) || font->glyph_index[ch] < 0) ch = '?';
         int frame = font->glyph_index[ch];
         int advance = glyph_advance(font, ch) * scale;
-        if (frame >= 0 && frame < font->sprite.numlumps) {
+        if (frame >= 0 && frame < font->sprite.numimages) {
             const spritecell_t *cell = &font->sprite.cells[frame];
             irect_t src = cell->rect;
             if (!font->native_origin && cell->bounds.w > 0 && cell->bounds.h > 0) {

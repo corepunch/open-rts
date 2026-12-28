@@ -77,17 +77,14 @@ static bool decode_mapd(const uint8_t *segment, size_t size, uint32_t mapd_offse
 
 bool load_kknd_map(const char *map_path, level_t *out) {
     memset(out, 0, sizeof(*out));
-    blob_t blob;
-    const uint8_t *segment;
     size_t size;
-    if (!open_lvl(map_path, &blob, &segment, &size)) return false;
+    lumpnum_t member = KK_LevelLump(map_path, "MAPD", 0, &size);
+    if (member < 0) return false;
     KkndMapData *native = calloc(1, sizeof(*native));
     out->native_data = native;
     out->destroy_native_data = map_data_destroy;
-    uint32_t mapd;
-    bool ok = native && lvl_asset(segment, size, "MAPD", 0, &mapd) &&
-              decode_mapd(segment, size, mapd, out, native);
-    W_FreeFile(&blob);
+    bool ok = native && decode_mapd(W_CacheLumpParent(member), size,
+                                   (uint32_t)W_LumpOffset(member), out, native);
     if (!ok) {
         fprintf(stderr, "%s has an invalid or unsupported KKnD MAPD asset\n", map_path);
         P_FreeLevel(out);

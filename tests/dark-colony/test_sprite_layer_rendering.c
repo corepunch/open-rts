@@ -27,10 +27,10 @@ int main(void) {
     sheet.cells[0].rect = (irect_t){ 0, 0, 2, 1 };
     const uint32_t colors[2] = { 0xff123456, 0xffabcdef };
     const uint32_t remapped[2] = { 0xff804020, 0xff204080 };
-    sheet.lumps[0].indices = malloc(2);
+    sheet.images[0].indices = malloc(2);
     sheet.palette_maps = calloc(1, sizeof(*sheet.palette_maps));
-    CHECK(sheet.lumps[0].indices && sheet.palette_maps);
-    sheet.lumps[0].indices[0] = 1; sheet.lumps[0].indices[1] = 2;
+    CHECK(sheet.images[0].indices && sheet.palette_maps);
+    sheet.images[0].indices[0] = 1; sheet.images[0].indices[1] = 2;
     sheet.source_palette[1] = colors[0]; sheet.source_palette[2] = colors[1];
     sheet.source_palette[3] = remapped[0]; sheet.source_palette[4] = remapped[1];
     sheet.palette_map_count = 1;
@@ -46,7 +46,7 @@ int main(void) {
     sheet.source_palette[8] = additive[0]; sheet.source_palette[9] = additive[1];
     sheet.source_palette[10] = dim_additive[0]; sheet.source_palette[11] = dim_additive[1];
     I_SetPalette(sheet.source_palette);
-    CHECK(R_InitSpriteDef(&sheet, 1, 1) && R_InstallSpriteLump(&sheet, 0, 0, 0, false));
+    CHECK(R_InitSpriteDef(&sheet, 1, 1) && R_InstallSpriteCell(&sheet, 0, 0, 0, false));
     spritelayer_t *part = sheet.spritedef.spriteframes[0].directions[0].layers;
     part->offset = (ivec2_t){ 0, 1 };
     part->layer = 1;

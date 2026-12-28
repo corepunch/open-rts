@@ -13,11 +13,10 @@
    BIM transparency is encoded by absent scan-line spans, so every palette
    entry (including index zero) remains opaque. */
 static bool sl_load_col_palette(const char *path, uint32_t palette[256]) {
-    blob_t blob;
-    if (!W_ReadFile(path, &blob)) return false;
+    lumpview_t blob;
+    if (!W_GameFileView(path, "COL", &blob)) return false;
     if (blob.size < 256 * 3) {
         fprintf(stderr, "7legion: %s too short for 256-colour palette\n", path);
-        W_FreeFile(&blob);
         return false;
     }
     const uint8_t *p = (const uint8_t *)blob.bytes;
@@ -28,7 +27,6 @@ static bool sl_load_col_palette(const char *path, uint32_t palette[256]) {
         palette[i] = 0xff000000u | ((uint32_t)r << 16) |
                      ((uint32_t)g << 8) | (uint32_t)b;
     }
-    W_FreeFile(&blob);
     return true;
 }
 
@@ -43,15 +41,14 @@ static bool sl_load_bim_tileset(const char *path,
                                 const uint32_t palette[256], tileset_t *out) {
     memset(out, 0, sizeof(*out));
 
-    blob_t blob;
-    if (!W_ReadFile(path, &blob)) return false;
-    if (blob.size < 4) { W_FreeFile(&blob); return false; }
+    lumpview_t blob;
+    if (!W_GameFileView(path, "BIM", &blob)) return false;
+    if (blob.size < 4) return false;
 
     const uint8_t *data = (const uint8_t *)blob.bytes;
     uint32_t first_offset = read_u32_le(data);
     if (first_offset == 0 || first_offset % 4 != 0 || first_offset > blob.size) {
         fprintf(stderr, "7legion: %s: bad BIM offset table\n", path);
-        W_FreeFile(&blob);
         return false;
     }
     int tile_count = (int)(first_offset / 4);
@@ -69,13 +66,12 @@ static bool sl_load_bim_tileset(const char *path,
     }
     if (usable == 0) {
         fprintf(stderr, "7legion: %s: no usable 32×32 tiles\n", path);
-        W_FreeFile(&blob);
         return false;
     }
 
     size_t tile_bytes = (size_t)TILE_W * TILE_H;
     out->indices = malloc((size_t)usable * tile_bytes);
-    if (!out->indices) { W_FreeFile(&blob); return false; }
+    if (!out->indices) return false;
 
     for (int i = 0; i < usable; ++i) {
         uint32_t off = read_u32_le(data + (size_t)i * 4);
@@ -88,7 +84,6 @@ static bool sl_load_bim_tileset(const char *path,
     out->tile_w     = TILE_W;
     out->tile_h     = TILE_H;
 
-    W_FreeFile(&blob);
     return true;
 }
 
@@ -214,14 +209,13 @@ static bool sl_load_bim_sprite(const char *path,
                                const uint32_t palette[256], spritesheet_t *out) {
     memset(out, 0, sizeof(*out));
 
-    blob_t blob;
-    if (!W_ReadFile(path, &blob)) return false;
+    lumpview_t blob;
+    if (!W_GameFileView(path, "BIM", &blob)) return false;
     uint8_t *frame_buf = NULL;
+    blob_t expanded = {0};
     if (blob.size >= 4 && memcmp(blob.bytes, "VCLZ", 4) == 0) {
-        blob_t expanded = {0};
         if (!sl_expand_vclz(blob.bytes, blob.size, &expanded.bytes, &expanded.size)) goto fail;
-        W_FreeFile(&blob);
-        blob = expanded;
+        blob = (lumpview_t){ expanded.bytes, expanded.size };
     }
     if (blob.size < 4) goto fail;
     const uint8_t *data = blob.bytes;
@@ -244,7 +238,7 @@ static bool sl_load_bim_sprite(const char *path,
         if (info.height) frame_count = i + 1;
     }
     if (!frame_count) goto fail;
-    out->numlumps = frame_count;
+    out->numimages = frame_count;
     out->frame_size = canvas;
     size_t pixels = (size_t)canvas.w * canvas.h;
     frame_buf = calloc(pixels, 1);
@@ -277,9 +271,9 @@ static bool sl_load_bim_sprite(const char *path,
                 }
             }
         }
-        out->lumps[i].indices = malloc(pixels);
-        if (!out->lumps[i].indices) goto fail;
-        memcpy(out->lumps[i].indices, frame_buf, pixels);
+        out->images[i].indices = malloc(pixels);
+        if (!out->images[i].indices) goto fail;
+        memcpy(out->images[i].indices, frame_buf, pixels);
     }
     /* Movement sheets are arranged as eight contiguous facing blocks. */
     int rotations = frame_count >= 8 && frame_count % 8 == 0 ? 8 : 1;
@@ -287,14 +281,14 @@ static bool sl_load_bim_sprite(const char *path,
     if (!R_InitSpriteDef(out, frames, rotations)) goto fail;
     for (int frame = 0; frame < frames; ++frame)
         for (int rotation = 0; rotation < rotations; ++rotation)
-            R_InstallSpriteLump(out, frame, (rotations - rotation) % rotations,
+            R_InstallSpriteCell(out, frame, (rotations - rotation) % rotations,
                                 rotation * frames + frame, false);
     free(frame_buf);
-    W_FreeFile(&blob);
+    W_FreeFile(&expanded);
     return true;
 fail:
     free(frame_buf);
-    W_FreeFile(&blob);
+    W_FreeFile(&expanded);
     R_FreeSprite(out);
     return false;
 }
@@ -370,12 +364,12 @@ static bool sl_load_building(const char *root, const level_t *map, int native,
     if (!sl_load_bim_tileset(path, palette, &tiles)) goto fail;
     out->frame_size = (isize2_t){footprint.w * TILE_W, footprint.h * TILE_H};
     out->cells = calloc(1, sizeof(*out->cells));
-    out->lumps = calloc(1, sizeof(*out->lumps));
-    out->numlumps = 1;
-    if (!out->cells || !out->lumps) goto fail;
+    out->images = calloc(1, sizeof(*out->images));
+    out->numimages = 1;
+    if (!out->cells || !out->images) goto fail;
     size_t pixels = (size_t)out->frame_size.w * out->frame_size.h;
-    out->lumps[0].indices = calloc(pixels, 1);
-    if (!out->lumps[0].indices) goto fail;
+    out->images[0].indices = calloc(pixels, 1);
+    if (!out->images[0].indices) goto fail;
     out->cells[0].rect = out->cells[0].bounds = (irect_t){0, 0, out->frame_size.w, out->frame_size.h};
     memcpy(out->palette, palette, sizeof(out->palette));
     memcpy(out->source_palette, palette, sizeof(out->source_palette));
@@ -385,11 +379,11 @@ static bool sl_load_building(const char *root, const level_t *map, int native,
             int tile = read_u16_le(record + 64 + y * 20 + x * 2);
             if (tile >= tiles.count) goto fail;
             for (int row = 0; row < TILE_H; ++row)
-                memcpy(out->lumps[0].indices + (size_t)(y * TILE_H + row) * out->frame_size.w + x * TILE_W,
+                memcpy(out->images[0].indices + (size_t)(y * TILE_H + row) * out->frame_size.w + x * TILE_W,
                        tiles.indices + (size_t)tile * TILE_W * TILE_H + row * TILE_W, TILE_W);
         }
     if (!R_InitSpriteDef(out, 1, 1)) goto fail;
-    R_InstallSpriteLump(out, 0, 0, 0, false);
+    R_InstallSpriteCell(out, 0, 0, 0, false);
     R_FreeTileset(&tiles);
     W_FreeFile(&exe);
     return true;

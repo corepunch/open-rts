@@ -114,7 +114,7 @@ static int chain(int state, int *extras, int *exact, const spritesheet_t *sheet)
     while (state != S_NULL && n < 256) {
         const state_t *s = &states[state];
         if (s->sprite >= SC_TYPES && s->sprite != last_sprite) ++*extras;
-        if (s->sprite < SC_TYPES && sheet && s->frame >= (sheet->numlumps + 16) / 17) ++*exact;
+        if (s->sprite < SC_TYPES && sheet && s->frame >= (sheet->numimages + 16) / 17) ++*exact;
         last_sprite = s->sprite;
         if (s->nextstate == state) return -1; /* a death must end */
         state = s->nextstate;
@@ -152,7 +152,7 @@ static int animations(void) {
     CHECK(states[bunker[3]].sprite == MT_BUNKER - 1 && states[bunker[3]].frame == 1);
     CHECK(sc_construction_worker_state > 0 && states[sc_construction_worker_state].group == SC_GROUP_CONSTRUCT);
     const spritesheet_t *grenade=R_CacheLookup(&cache,"sc-img-532");
-    CHECK(grenade&&grenade->numlumps==4&&sc_projectile_states[4]>0);
+    CHECK(grenade&&grenade->numimages==4&&sc_projectile_states[4]>0);
     int projectile_state=sc_projectile_states[4];
     CHECK(states[projectile_state].sprite>=SC_TYPES&&
           !strcmp(sprnames[states[projectile_state].sprite],"sc-img-532")&&
@@ -165,11 +165,11 @@ static int animations(void) {
     CHECK(shot&&(shot->traits&MF_RENDERABLE)&&shot->core.sprite_id==states[projectile_state].sprite);
     P_RemoveMobj(shot);P_RemoveMobj(vulture);P_RemoveMobj(victim);
     const spritesheet_t *marine = R_CacheLookup(&cache, "sc-000");
-    CHECK(marine && marine->numlumps == 229);
+    CHECK(marine && marine->numimages == 229);
     /* Turning sets of 17, then one single-direction frame per picture. */
     CHECK(marine->spritedef.numframes == 14 + 229);
     CHECK(marine->spritedef.spriteframes[14 + 221].rotations == 1);
-    CHECK(marine->spritedef.spriteframes[14 + 221].directions[0].layers[0].lump == 221);
+    CHECK(marine->spritedef.spriteframes[14 + 221].directions[0].layers[0].cell == 221);
     /* Idle is set 4 (0x44); walking waits a tick in that pose, then 0x55 onward. */
     CHECK(states[1].frame == 4 && states[2].frame == 4 && states[states[2].nextstate].frame == 5);
     CHECK(states[2].group == 2 && states[2].action == A_Chase);

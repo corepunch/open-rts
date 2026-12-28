@@ -198,7 +198,7 @@ int main(void) {
         for (int y = 0; y < 18; ++y)
             for (int x = 270; x < 296; ++x) {
                 uint8_t actual = screens[0].pixels[(list->rect.y + row * 18 + y) * 640 + list->rect.x + x];
-                uint8_t expected = widgets->lumps[46].indices[y * 300 + x];
+                uint8_t expected = widgets->images[46].indices[y * 300 + x];
                 CHECK(vpalette[actual] == widgets->source_palette[expected]);
             }
     /* WAR2.EXE 0x5e83c: a 28-pixel button centres MAINDAT 282's 14-pixel

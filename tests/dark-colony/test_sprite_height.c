@@ -11,10 +11,10 @@ int main(void) {
     spritesheet_t sheet = {0};
     assert(R_AllocSpriteCells(&sheet, 1));
     sheet.cells[0].rect = (irect_t){0, 0, 2, 64};
-    sheet.lumps[0].indices = malloc(128);
+    sheet.images[0].indices = malloc(128);
     sheet.palette_maps = calloc(1, sizeof(*sheet.palette_maps));
-    assert(sheet.lumps[0].indices && sheet.palette_maps);
-    memset(sheet.lumps[0].indices, 1, 128);
+    assert(sheet.images[0].indices && sheet.palette_maps);
+    memset(sheet.images[0].indices, 1, 128);
     sheet.source_palette[0] = 0xff000000;
     sheet.source_palette[1] = 0xffff0000;
     sheet.source_palette[2] = 0xff00ff00;
@@ -24,8 +24,8 @@ int main(void) {
     sheet.palette_maps[0].indices[1] = 2;
     /* Two frames share indexed pixels; the elevated object belongs to green. */
     assert(R_InitSpriteDef(&sheet, 2, 1));
-    assert(R_InstallSpriteLump(&sheet, 0, 0, 0, false));
-    assert(R_InstallSpriteLump(&sheet, 1, 0, 0, false));
+    assert(R_InstallSpriteCell(&sheet, 0, 0, 0, false));
+    assert(R_InstallSpriteCell(&sheet, 1, 0, 0, false));
     sheet.spritedef.spriteframes[1].directions[0].layers[0].remap = 4;
     state_t states[3] = {{0}, {.tics = -1}, {.frame = 1, .tics = -1}};
     gameinfo_t game = {.states = states, .state_count = 3,

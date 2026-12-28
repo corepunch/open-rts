@@ -20,8 +20,8 @@ int main(void) {
     spritesheet_t sprite = {0};
     assert(R_AllocSpriteCells(&sprite, 1));
     sprite.cells[0].rect = (irect_t){0, 0, 4, 16};
-    sprite.lumps[0].indices = calloc(64, 1);
-    assert(sprite.lumps[0].indices);
+    sprite.images[0].indices = calloc(64, 1);
+    assert(sprite.images[0].indices);
     uint8_t shadowmap[256];
     for (int i = 0; i < 256; ++i) {
         sprite.palette[i] = 0xff000000u | (unsigned)i * 0x010101u;
@@ -31,10 +31,10 @@ int main(void) {
     sprite.source_palette[0] = 0;
     /* A different single pixel in each row exposes row duplication and flip. */
     for (int y = 0; y < 16; ++y) {
-        sprite.lumps[0].indices[y * 4 + y % 4] = y + 1;
+        sprite.images[0].indices[y * 4 + y % 4] = y + 1;
         sprite.source_palette[y + 1] = 0xffffffff;
     }
-    assert(R_InitSpriteDef(&sprite, 1, 1) && R_InstallSpriteLump(&sprite, 0, 0, 0, false));
+    assert(R_InitSpriteDef(&sprite, 1, 1) && R_InstallSpriteCell(&sprite, 0, 0, 0, false));
     /* Instruction-derived source rows: carry after source rows 6 and 12
      * repeats each once. A uniform scale has different rounding here. */
     const int rows[] = {0,1,2,3,4,5,6,6,7,8,9,10,11,12,12,13,14,15};
@@ -129,7 +129,7 @@ int main(void) {
             assert(DC_LoadFIN("data/DCOLONY/ANIMATE/TRSC.FIN", &fin));
             const dc_fin_label_t *standing = DC_FINLabel(&fin, "TRSCSTAND0");
             assert(standing);
-            unit.core.frame = sprite.numlumps + SDL_SwapLE16(standing->start);
+            unit.core.frame = sprite.numimages + SDL_SwapLE16(standing->start);
             unit.core.position = (fixed3_t){0};
             app.cam = (fvec2_t){40, 56};
             const uint8_t *native_shadowmap = sprite.shadowmap;

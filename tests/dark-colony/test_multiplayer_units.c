@@ -74,7 +74,7 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
     SDL_Surface *strip = SDL_CreateRGBSurfaceWithFormat(0, 512, 128, 32, SDL_PIXELFORMAT_ARGB8888);
     assert(strip);
     for (int frame = 0; frame < 4; ++frame) {
-        assert(osprey->core.frame == sprite->numlumps + 32 + frame);
+        assert(osprey->core.frame == sprite->numimages + 32 + frame);
         const spriteframe_t *pose = &sprite->spritedef.spriteframes[osprey->core.frame];
         assert(pose->rotations == 8);
         const spritelayer_t *body = pose->directions[4].layers; /* Native direction 0. */
@@ -89,11 +89,11 @@ static void check_osprey(const spritecache_t *cache, mobj_t *osprey, SDL_Surface
         int turns = frame ? 2 : 1;
         int until = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) + turns;
         while (leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE) < until) {
-            assert(osprey->core.frame == sprite->numlumps + 32 + frame);
+            assert(osprey->core.frame == sprite->numimages + 32 + frame);
             P_Ticker();
         }
     }
-    assert(osprey->core.frame == sprite->numlumps + 32);
+    assert(osprey->core.frame == sprite->numimages + 32);
     assert(SDL_SaveBMP(strip, "/private/tmp/dc-osprey-idle.bmp") == 0);
     SDL_FreeSurface(strip);
     assert(osprey->core.state_id == S_SCGM_STND);

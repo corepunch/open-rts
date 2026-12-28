@@ -30,13 +30,13 @@ static int check_anchors(const spritecache_t *cache) {
         CHECK(layer);
         bool flip = (layer->flags & RTS_FRAME_FLIP_X) != 0;
         CHECK(flip == (pose > 0 && pose < 8));
-        const spritecell_t *cell = &sprite->cells[layer->lump];
+        const spritecell_t *cell = &sprite->cells[layer->cell];
         float sx, sy;
         R_MapPositionToScreen(&app, &level, unit->core.position, &sx, &sy);
         irect_t dst = {(int)sx-anchor.x, (int)sy-anchor.y, cell->rect.w, cell->rect.h};
         I_SetPalette(sprite->source_palette);
         V_BeginFrame(0xff000000u);
-        CHECK(R_DrawSprite(sprite, layer->lump, unit->team, NULL, &dst, flip ? V_FLIP_X : 0, 16));
+        CHECK(R_DrawSprite(sprite, layer->cell, unit->team, NULL, &dst, flip ? V_FLIP_X : 0, 16));
         V_ReadPixels(expected, app.win.w*4);
         V_BeginFrame(0xff000000u);
         R_DrawThings(&app, &unit, 1, NULL, cache, gameinfo, 0);
@@ -64,7 +64,7 @@ int main(void) {
     const spritesheet_t *rifleman = R_StateSprite(cache, gameinfo, SPR_SURV_RIFLEMAN, NULL);
     const spritesheet_t *rig = R_StateSprite(cache, gameinfo, SPR_SURV_DRILLRIG, NULL);
     CHECK(rifleman && !rig);
-    const uint8_t *retained = rifleman->lumps[0].indices;
+    const uint8_t *retained = rifleman->images[0].indices;
     CHECK(rifleman->indexed && retained);
     P_FreeMobjList(&units);
     for (int i = 0; i < num_actor_types; ++i)
@@ -73,7 +73,7 @@ int main(void) {
     CHECK(R_InitSprites(config.data_root, &level, units.items, units.count, cache));
     CHECK(cache->count == NUMSPRITES + 1); /* and the Pickup's own gun */
     CHECK(check_anchors(cache) == 0);
-    CHECK(R_StateSprite(cache, gameinfo, SPR_SURV_RIFLEMAN, NULL)->lumps[0].indices == retained);
+    CHECK(R_StateSprite(cache, gameinfo, SPR_SURV_RIFLEMAN, NULL)->images[0].indices == retained);
     const spritesheet_t *derrick = R_StateSprite(cache, gameinfo, SPR_SURV_MOBILE_DERRICK, NULL);
     const spritesheet_t *wolf = R_StateSprite(cache, gameinfo, SPR_MUTE_DIRE_WOLF, NULL);
     CHECK(derrick->spritedef.numframes == 4 && wolf->spritedef.numframes == 55);
