@@ -118,6 +118,42 @@ static int trail_lifecycle(void) {
     for(int i=0;i<count;i++)CHECK(P_MobjById(ids[i])==NULL);
     P_FreeLevel(&level);return 0;
 }
+/* AcidSporeDeath emits imgol 510 before waiting. Its Init program is
+ * twelve poses of one native frame each, beginning on the damage tick. */
+static int acid_impact(void) {
+    mobj_t *source=spawn(MT_GUARDIAN,FIXED2_LIT(8,8),0);
+    mobj_t *target=spawn(MT_ZEALOT,FIXED2_LIT(12,8),1);
+    CHECK(source&&target&&source->info->attack.native_id==46);
+    sc_start(target);
+    int shields=target->sc.shields;
+    mobj_t *shot=fire(source,target);
+    CHECK(shot&&shot->sc.projectile.weapon==46&&!shot->sc.projectile.missed);
+    for(int t=0;t<3*RTS_TICRATE&&shot->sc.projectile.weapon>=0&&!shot->remove;++t)flight(shot,1);
+    CHECK(target->sc.shields<shields&&shot->sc.projectile.weapon==-1);
+    CHECK(effect_for_image(510)==shot&&shot->core.frame==0);
+    int elapsed=0;
+    for(int pose=0;pose<12;++pose) {
+        CHECK(!shot->remove&&shot->core.frame==pose&&effects_for_image(510)==1);
+        if(pose==3) {
+            uint32_t id=shot->id,hash=G_Consistency();
+            app_t app={0}; AiContext ai={0}; hudtext_t hud={0};
+            void *data=NULL; size_t length=0;
+            CHECK(G_SaveGameBlob(&data,&length,"Impact",&app,&ai,&hud));
+            flight(shot,4);
+            CHECK(G_LoadGameBlob(data,length,&app,&ai,&hud));
+            free(data);
+            shot=P_MobjById(id);
+            CHECK(shot&&shot->core.frame==pose&&G_Consistency()==hash&&effect_for_image(510)==shot);
+        }
+        int ticks=shot->core.tics;
+        CHECK(ticks>0&&ticks<=2);
+        elapsed+=ticks;
+        flight(shot,ticks);
+    }
+    CHECK(shot->remove&&elapsed==RTS_TICRATE/2);
+    return 0;
+}
+
 static bool state_chain_has_sprite(int state,const char *name) {
     for(int n=0;state>0&&state<SC_STATES&&n<256;n++,state=states[state].nextstate) {
         int sprite=states[state].sprite;
@@ -133,8 +169,18 @@ static int scenario(void) {
     CHECK(sc_projectile_death_state(4)>0&&sc_projectile_trail_state(4)>0);
     CHECK(sc_projectile_death_state(16)>0&&sc_projectile_death_state(18)>0);
     CHECK(!sc_projectile_trail_repeats(4)&&sc_projectile_trail_repeats(48));
-    CHECK(state_chain_has_sprite(sc_projectile_death_state(4),"sc-img-440"));
-    CHECK(state_chain_has_sprite(sc_projectile_death_state(16),"sc-img-447"));
+    /* Each of the eleven distinct Death programs with an impact effect
+     * emits it before the first wait. Check the head, not just reachability. */
+    static const struct { int weapon, image; } hits[]={
+        {4,440},{8,530},{15,530},{16,447},{19,447},{46,510},{48,512},
+        {52,512},{66,427},{74,442},{80,427}
+    };
+    for(size_t i=0;i<sizeof(hits)/sizeof(*hits);++i) {
+        int state=sc_projectile_death_state(hits[i].weapon);
+        CHECK(state>0&&state<SC_STATES);
+        char name[16];snprintf(name,sizeof(name),"sc-img-%03d",hits[i].image);
+        CHECK(!strcmp(sprnames[states[state].sprite],name));
+    }
     CHECK(state_chain_has_sprite(sc_projectile_trail_state(48),"sc-img-513"));
     mobj_t *source=spawn(MT_VULTURE,FIXED2_LIT(8,8),0),*target=spawn(MT_ZEALOT,FIXED2_LIT(12,8),1);
     CHECK(source&&target); source->core.angle=0; sc_start(target);
@@ -167,6 +213,7 @@ static int scenario(void) {
     level.upgrades[sc_weapons[4].upgrade][0].weapon=2; /* evaluated at impact */
     for(int i=0;i<RTS_TICRATE*3&&!shot->remove&&shot->sc.projectile.weapon>=0;i++)flight(shot,1);
     CHECK(!shot->remove&&shot->sc.projectile.weapon==-1&&shot->core.state_id==shot->sc.projectile.death_state);
+    CHECK(effect_for_image(440)==shot&&shot->core.frame==0);
     CHECK(fixed2_equal(shot->movement.goal,aim));
     flight(shot,RTS_TICRATE*3);CHECK(shot->remove);
     CHECK(target->sc.shields==shields-(24<<8));
@@ -349,6 +396,7 @@ int main(void) {
     CHECK(!effect_blend());
     CHECK(!building_death());
     P_FreeMobjList(&units);P_FreeThinkers();P_InitThinkers();CHECK(P_InitSight());
+    CHECK(!acid_impact());P_FreeThinkers();P_InitThinkers();
     CHECK(!scenario());P_InitThinkers();CHECK(!bounce());P_InitThinkers();CHECK(!trail_lifecycle());P_InitThinkers();CHECK(!homing());
     P_InitThinkers();CHECK(!bounce_lifetimes());P_InitThinkers();CHECK(!bounce_order());
     puts("PASS: native flight delay, acceleration, fixed aim, upgrades, dead shooter and save");

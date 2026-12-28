@@ -275,6 +275,7 @@ static int script_frame(const spritesheet_t *sheet,bool turns,unsigned arg,bool 
 }
 typedef struct {
     int image, sprite, sprite_count, image_state;
+    bool immediate, parent_pose;
     ivec2_t image_offset;
 } sc_trail_t;
 /* Returns the last state compiled, or -1. A death or effect ends in S_NULL
@@ -286,15 +287,16 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
     if(!start||start>=script->size) return -1;
     bool once=group==SC_GROUP_DEATH,fixed=false,strike=false,struck=false,flip=false;
     uint8_t dir1=0;
-    (void)once;
     unsigned at=start,stack[16],sp=0,visited[128]; int ids[128],n=0,last=-1;
     unsigned sound_pc=0, melee_pc=0;
+    int wait_remainder=12;
     for(int step=0;step<2048 && at<script->size;step++) {
         unsigned here=at,op=script->bytes[at++];
         int size=sc_iscript_op_length(op,script->bytes+at,script->size-at);
         if(size<0) break;
         unsigned len=(unsigned)size;
         const uint8_t *arg=script->bytes+at; at+=len;
+        if(trail&&(op==0||op==1)) trail->parent_pose=true;
         if(group==SC_GROUP_ATTACK&&n&&!sound_pc&&
            (op==0x18||op==0x19||op==0x1a))sound_pc=here;
         if (group == SC_GROUP_ATTACK && op == 28 && arg[0]) melee_pc = here;
@@ -317,7 +319,13 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             int ticks=arg[0]; if(ticks<1) ticks=1;
             int ticks_max=op==6&&arg[1]>arg[0]?arg[1]:0;
             /* Native script waits count 24 Hz frames; engine ticks are 30 Hz. */
-            ticks=(ticks*RTS_TICRATE+12)/24;
+            /* Carry the fractional tick across an effect's fixed waits.
+             * Twelve wait-1 poses last half a second at 24 Hz. */
+            if(once&&sprite>=SC_TYPES&&op==5) {
+                int scaled=ticks*RTS_TICRATE+wait_remainder;
+                ticks=scaled/24;
+                wait_remainder=scaled%24;
+            } else ticks=(ticks*RTS_TICRATE+12)/24;
             if(ticks_max) ticks_max=(ticks_max*RTS_TICRATE+12)/24;
             actionf_p1 action=group==SC_GROUP_ATTACK?(strike?A_Attack:NULL):group==SC_GROUP_WALK?A_Chase:
                               group==SC_GROUP_IDLE?A_Look:NULL;
@@ -345,10 +353,14 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
         else if(op==27||op==28||op==37||op==38||op==40||op==68) strike=!struck;
         else if(trail&&(op==8||op==9||op==13||op==14)&&trail->image<0) {
             trail->image=read_u16_le(arg);
+            trail->immediate=!n;
             trail->image_offset=(ivec2_t){(int8_t)arg[2],(int8_t)arg[3]};
         }
         else if(trail&&(op==15||op==16||op==17||op==19||op==20||op==21||op==66)) {
-            if(trail->sprite<0)trail->sprite=read_u16_le(arg);
+            if(trail->sprite<0) {
+                trail->sprite=read_u16_le(arg);
+                trail->immediate=!n;
+            }
             if(trail->sprite==read_u16_le(arg))++trail->sprite_count;
         }
         else if(op==0x16) break;
@@ -471,11 +483,9 @@ static int effect_state(const sc_effects_t *e,unsigned image,bool per_actor) {
     return head;
 }
 
-static int effect(const sc_effects_t *e,int tail,unsigned image) {
+static void append_remnant(const sc_effects_t *e,int tail,unsigned image) {
     int head=effect_state(e,image,false);
-    if(!head) return tail;
-    states[tail].nextstate=head;
-    return -1;
+    if(head) states[tail].nextstate=head;
 }
 
 int sc_construction_site_states[SC_TYPES][4], sc_construction_worker_state;
@@ -678,7 +688,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
                         states[attach].action=A_DeathOverlay;
                     }
                 }
-                if(remnant) effect(&effects,tail,read_u16_le(sprites.bytes+trail.sprite*2));
+                if(remnant) append_remnant(&effects,tail,read_u16_le(sprites.bytes+trail.sprite*2));
             }
         }
         /* A worker mines with its ground attack's repeat: the cutter swings. */
@@ -745,10 +755,17 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
             int death_tail=animation(&script,death,SC_TYPES+k,death_head,
                 images.bytes[ni*4+image]!=0,SC_GROUP_DEATH,sheet,&impact,0);
             if(death_tail>=0) {
-                if(impact.image>=0) death_tail=effect(&effects,death_tail,(unsigned)impact.image);
-                if(impact.sprite>=0&&(unsigned)impact.sprite<ns)
-                    death_tail=effect(&effects,death_tail,
-                        read_u16_le(sprites.bytes+(size_t)impact.sprite*2));
+                int hit=impact.image;
+                if(hit<0&&impact.sprite>=0&&(unsigned)impact.sprite<ns)
+                    hit=read_u16_le(sprites.bytes+(size_t)impact.sprite*2);
+                int overlay=hit>=0?effect_state(&effects,(unsigned)hit,false):0;
+                /* The installed Death programs emit the hit image before
+                 * their first wait without drawing another missile pose.
+                 * Reuse the projectile for that image on the impact tick.
+                 * The sound cursor still executes Death independently. */
+                if(overlay&&impact.immediate&&!impact.parent_pose&&death_head==death_tail)
+                    death_head=overlay;
+                else if(overlay) states[death_tail].nextstate=overlay;
                 projectile_death_states[w]=death_head;
             }
         }
