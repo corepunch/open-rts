@@ -136,5 +136,5 @@ Neither changes any other game.
 2. Run `python3 games/rustfront/art/sfx.py NAME`.
 3. Add an `RF_SND_*` to `rustfront.h` and its row to `SOUNDS` in `s_rustfront.c`. Then map
    it to an event, or call `RF_PlaySound` with it.
-4. `make test-rustfront`: `tests/rustfront/test_sound.c` checks that every registered
+4. In `make test-rustfront`, `tests/rustfront/test_event_sound.c` checks that every registered
    sound and variant loads and plays, and that the events map as described above.
