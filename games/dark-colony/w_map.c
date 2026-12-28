@@ -90,6 +90,7 @@ typedef struct {
     bool            skirmish;
     dc_skirmish_t   setup;
     dc_zones_t      zones;
+    blob_t          overview;
 } ScenarioFile;
 
 static int parse_dark_colony_int_list(const char *token, int *out, int max_count) {
@@ -110,6 +111,7 @@ static void scenario_destroy(ScenarioFile *scenario) {
     if (!scenario) return;
     free(scenario->zones.search);
     W_FreeFile(&scenario->zones.file);
+    W_FreeFile(&scenario->overview);
     free(scenario->objects);
     memset(scenario, 0, sizeof(*scenario));
 }
@@ -119,6 +121,11 @@ static void scenario_free(void *ptr) {
     if (!scenario) return;
     scenario_destroy(scenario);
     free(scenario);
+}
+
+const uint8_t *DC_Overview(const level_t *map) {
+    const ScenarioFile *scenario = map->native_data;
+    return scenario ? scenario->overview.bytes : NULL;
 }
 
 const dc_zones_t *DC_Zones(const level_t *map) {
@@ -529,16 +536,6 @@ static void load_dark_colony_camera_from_scenario(const ScenarioFile *scenario,
     }
 }
 
-static uint32_t rgb565_to_rgba(uint16_t value) {
-    uint8_t r5 = (uint8_t)((value >> 11) & 0x1f);
-    uint8_t g6 = (uint8_t)((value >> 5) & 0x3f);
-    uint8_t b5 = (uint8_t)(value & 0x1f);
-    uint8_t r = (uint8_t)((r5 << 3) | (r5 >> 2));
-    uint8_t g = (uint8_t)((g6 << 2) | (g6 >> 4));
-    uint8_t b = (uint8_t)((b5 << 3) | (b5 >> 2));
-    return 0xff000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-}
-
 bool load_dark_colony_map(const char *map_path, level_t *out) {
     memset(out, 0, sizeof(*out));
     MapFile map;
@@ -580,16 +577,6 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
     if (!out->tile_ids || !out->blocked || !out->tile_flags || !out->tile_overlays[0] ||
         !out->tile_transforms[0] || !out->tile_transforms[1]) goto fail;
 
-    blob_t overview = {0};
-    if (!map.terrain) {
-        char path[1024];
-        replace_extension(path, sizeof(path), map.path, ".OVH");
-        if (W_ReadFile(path, &overview) && overview.size >= count * 2) {
-            out->cell_colors = calloc(count, sizeof(*out->cell_colors));
-            if (!out->cell_colors) { W_FreeFile(&overview); goto fail; }
-            out->render_capabilities |= MAP_RENDER_CAP_CELL_COLORS;
-        }
-    }
     for (int y = 0; y < out->height; ++y) {
         for (int x = 0; x < out->width; ++x) {
             size_t dst = (size_t)y * out->width + x;
@@ -608,11 +595,8 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
                 out->tile_ids[dst] = map.file.bytes[2 + src];
                 out->tile_flags[dst] = MAP_SIGHT_PASS;
             }
-            if (out->cell_colors)
-                out->cell_colors[dst] = rgb565_to_rgba(read_u16_le(overview.bytes + src * 2));
         }
     }
-    W_FreeFile(&overview);
     W_FreeFile(&map.file);
 
     // keep the next-hop matrix for Krusty. Family zero also blocks movement.
@@ -646,6 +630,10 @@ bool load_dark_colony_map(const char *map_path, level_t *out) {
     replace_extension(path, sizeof(path), map.path, ".SCN");
     bool loaded = scenario_load(path, scenario, &out->resource_digest);
     scenario->zones.file = pth;
+    /* DC.EXE 0x437550 loads two fixed-size indexed pictures for every map. */
+    replace_extension(path, sizeof(path), map.path, ".OVH");
+    if (W_ReadFile(path, &scenario->overview) && scenario->overview.size != 2 * DC_OVH_PLANE)
+        W_FreeFile(&scenario->overview);
     if (pth.bytes && !DC_InitPaths(&scenario->zones, count)) {
         goto fail;
     }

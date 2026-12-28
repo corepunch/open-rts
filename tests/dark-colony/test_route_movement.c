@@ -113,6 +113,11 @@ static int artifact_flight(void)                                {
         RTS_CHECK(unit && unit->speed == DC_SPEED(47), "flight", "native speed");
         RTS_CHECK(unit->core.position.z == DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE, "flight", "initial height");
         unit->core.angle = 0;
+        if (!i) {
+            /* The first real movement reservation happens between sweeps. */
+            level.sight.cells[L_Index(&level, 56, 62)] = SIGHT_EXPLORED;
+            level.sight.cells[L_Index(&level, 57, 63)] = SIGHT_EXPLORED;
+        }
         G_RunTiccmd(0, &(ticcmd_t){.order = TC_MOVE, .count = 1, .units = {unit->id}, .position = fixed3_from_fixed2(goal, 0)});
         int      first   = leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
         unsigned frames  = 0;
@@ -124,6 +129,11 @@ static int artifact_flight(void)                                {
             if (turn == 1) {
                 RTS_CHECK((core->angle >> 24) == DC_FLIGHT_TURN && core->position.x == start.x, "flight", "turn before advancing");
                 RTS_CHECK(DC_Occupant((ivec2_t){57, 63}, true, false) == unit, "flight", "reserve destination during turn");
+                if (!i) {
+                    RTS_CHECK(P_SightBrightness(&level, (ivec2_t){56, 62}) == 16 &&
+                              P_SightBrightness(&level, (ivec2_t){57, 63}) == 16,
+                              "flight", "both endpoints are visible on the reservation turn");
+                }
             }
             if (turn == 4 && core->momentum.x) {
                 RTS_CHECK(core->position.x == start.x + 33 * DC_NATIVE_SCALE && core->position.y == start.y + 33 * DC_NATIVE_SCALE, "flight", "diagonal first in native precision");

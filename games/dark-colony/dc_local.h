@@ -150,6 +150,8 @@ int               DC_ArmyStrength(const int *counts);
 void              DC_ObserveZones(const dc_zones_t *zones, dc_influence_t *intel, dc_army_t *army, int owner, mobj_t *const *units, int count);
 void              DC_BuildZones(dc_zones_t *zones, const level_t *map, const ivec2_t *starts);
 const dc_zones_t *DC_Zones(const level_t *map);
+enum { DC_OVH_WIDTH = 96, DC_OVH_HEIGHT = 84, DC_OVH_PLANE = DC_OVH_WIDTH * DC_OVH_HEIGHT };
+const uint8_t *DC_Overview(const level_t *map);
 dc_army_t        *DC_Army(level_t *map, int owner);
 void              DC_ArmyChanged(level_t *map, int owner);
 void              DC_KrustyTurn(AiContext *ctx, level_t *map, int owner, mobj_t *const *units, int count);
