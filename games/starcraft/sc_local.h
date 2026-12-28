@@ -117,6 +117,7 @@ typedef struct {
 extern sc_upgrade_t sc_upgrades[SC_UPGRADES];
 /* Catalog ui id of upgrade research: SC_UPGRADE_UI + upgrade * 4 + the level it starts from. */
 enum { SC_UPGRADE_UI = 1000 };
+enum { SC_UPGRADE_U238 = 16, SC_UPGRADE_GROOVED_SPINES = 30, SC_UPGRADE_SINGULARITY = 33 };
 int sc_upgrade_level(int owner, int upgrade);
 int sc_upgrade_product(int upgrade, int level);
 /* False for an upgrade level other than the owner's next one. */

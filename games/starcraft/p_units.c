@@ -6,7 +6,6 @@
  * Bunkers that hold infantry, Nuclear Silos, and High Templar merging into
  * an Archon. Everything is an ordinary mobj with a parent id. */
 enum {
-    SC_UPGRADE_U238 = 16, SC_UPGRADE_GROOVED_SPINES = 30, SC_UPGRADE_SINGULARITY = 33,
     SC_UPGRADE_REAVER_CAPACITY = 36, SC_UPGRADE_CARRIER_CAPACITY = 43,
     SC_UPGRADE_CHARON_BOOSTERS = 46, /* BW: Goliath air range +4 cells */
     SC_SCARAB_FRAMES = 90, /* A scarab that has not struck by then fizzles. */

@@ -176,7 +176,9 @@ earlier entries.
   preserve active scripts and random state through save/load.
   [THG2 loading](SC_EXE_FINDINGS.md#thg2-ownership-and-trap-initialization)
   now assigns neutral door ownership and disables authored traps.
-  Campaign town management, waves and door transitions still require work.
+  [SuiR](SC_EXE_FINDINGS.md#suir-return-fire-and-target-retention) keeps a
+  stationary engagement when the current enemy can fire back.
+  Moving targets, town management, waves and door transitions still require work.
 - **#99.** [Command and morph regressions](SC_CONSTRUCTION_READINESS.md#command-and-morph-regressions)
   exercise CHK cloak and burrow toggles, egg cancellation, hatchery
   morphs and orphaned larvae. [Creep art](SC_CONSTRUCTION_READINESS.md#terrain-art)
