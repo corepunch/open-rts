@@ -346,6 +346,9 @@ static int task_six(bool destroy_first) {
     mobj_t *lead = robot(MT_UNIT_GRUNT, 1, (ivec2_t){flag.x + 24, flag.y + 8}, 209, UINT8_MAX, 2);
     mobj_t *human = robot(MT_UNIT_GRUNT, 0, (ivec2_t){flag.x + 64, flag.y - 64}, 210, UINT8_MAX, 0);
     if (!lead || !human) return fail("task 6 fixture");
+    /* Start inside the no-scatter radius so the hit tests the BUILD aim. */
+    ivec2_t aim = aim_of(first);
+    put(lead, (ivec2_t){aim.x - 40, aim.y});
     map->computer.intelligence = 127;
     map->computer.allocation = 0;
     think(0);
@@ -361,12 +364,24 @@ static int task_six(bool destroy_first) {
     task->pending = false;
     map->ai.delay = 0;
     think(1);
-    ivec2_t aim = aim_of(first);
     task = task_of(lead);
     if (!task || task->task != 6 || task->pending || task->point)
         return fail("task 6 is set and its command was delivered (execute_at is now, intelligence 127)");
     if (lead->z.point_mode != 1 || !ivec2_equal(lead->z.point, aim))
         return fail("task 6 aims at the first BUILD record's descriptor point, destroyed or live");
+    /* A sighting triggers the order. The unit then leaves the flag so
+     * automatic targeting cannot interrupt the coordinate attack. */
+    put(human, (ivec2_t){aim.x + 400, aim.y});
+    int hp = first->hp, before = count_type(MT_GRENADE);
+    bool thrown = false;
+    for (int step = 0; step < 120; ++step) {
+        if (!tick(model, 1)) return fail("tick task 6 point order");
+        thrown |= count_type(MT_GRENADE) > before;
+        if (thrown && !Z_PointActive(lead) && count_type(MT_GRENADE) == before) break;
+    }
+    if (!thrown || count_type(MT_GRENADE) != before || lead->z.grenades != 1 || Z_PointActive(lead) ||
+        (destroy_first ? first->hp != 0 : first->hp >= hp))
+        return fail("task 6 throws once, damages a live BUILD and completes on either record");
     /* Capture retires the task (0x99818). */
     task = task_of(lead);
     map->territories[t].team = 1;
