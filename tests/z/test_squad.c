@@ -90,6 +90,7 @@ int main(void) {
     uint32_t hash = G_Consistency();
     if (!G_SaveGameBlob(&save, &size, "Squad promotion", &app, rts_game_model_ai(model), &hud) ||
         !G_LoadGameBlob(save, size, &app, rts_game_model_ai(model), &hud)) return fail("save promoted squad");
+    if (rts_game_model_ai(model)->features != 0) return fail("restoring a disabled commander must keep it disabled");
     free(save);
     first = P_MobjById(first_id); late = P_MobjById(late_id);
     leader = P_MobjById(leader_id); enemy = P_MobjById(enemy_id);
