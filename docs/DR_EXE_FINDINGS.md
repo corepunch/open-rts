@@ -178,12 +178,12 @@ remain separate from the combined image catalog.
 
 **Correction to the earlier catalog claim.** The executable/data audit test
 matches 65 non-training `UNITS.TXT` definitions to runtime actors. The earlier
-statement that all 71 non-T units have runtime entries was incorrect. Six
-remain unmapped: FG attached weapons 4100/4101/4102, shielded SCARAB 1026,
-Temporal Rift weapon 11103 and Camera Tower attachment 3006. Their definitions
-are confirmed, but adding ordinary standalone actors would not establish the
-retail attachment/alternate-state behavior. Do not hide these omissions with
-aliases to similarly named building actors.
+statement that all 71 non-T units have runtime entries was incorrect.
+The [six internal unit definitions](DR_UNIT_BEHAVIORS.md#catalog-coverage)
+resolve to five active-part types and one alternate. They include two
+instances of type 4102 on building 10014 and the shared type 3006 on
+buildings 10010 and 11011. The parent products are represented.
+Part behavior and the SCARAB alternate transition remain open.
 
 **Remaining capability work, confirmed from authored definitions.** RAT,
 Invader, civilian convoy and Phase Runner carry units; Phase Runner boomerangs.
