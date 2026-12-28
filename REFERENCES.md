@@ -327,6 +327,11 @@ existing Warcraft II extra-state hooks, not the retail SNX format.
   and reuses lift/land add-on rules; directly moved add-ons and placement remain
   incomplete or approximate.
 
+- [OpenBW target acquisition](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L1841-L1918)
+  ranks return fire, workers, Bunker occupants and incomplete targets before
+  distance. See [the construction audit](docs/SC_CONSTRUCTION_READINESS.md)
+  for local differences and the automatic targeting regression.
+
 - [OpenBW pinned source](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h):
   collision rectangles/distance, `order_Follow`, `order_Repair`,
   `order_BuildingLiftoff`, `order_LiftingOff`, `order_BuildingLand`,

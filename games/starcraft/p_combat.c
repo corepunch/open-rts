@@ -833,6 +833,32 @@ static bool can_target(const mobj_t *attacker, const mobj_t *victim) {
         !(attacker->sc.flags & SC_BURROWED);
 }
 
+/* OpenBW unit_target_attack_priority compares the threat posed by the
+ * candidate, including the first occupant of a Bunker, before distance. */
+static int target_priority(const mobj_t *attacker, const mobj_t *target) {
+    if (!(attacker->traits & MF_ATTACK) || !sc_type(target)) return 0;
+    bool occupied = false;
+    if (target->type_id == MT_BUNKER) {
+        for (int i = 0; i < SC_CARGO; ++i) {
+            const mobj_t *passenger = P_MobjById(target->sc.cargo[i]);
+            if (passenger && (passenger->sc.flags & SC_LOADED) && passenger->sc.parent == target->id) {
+                target = passenger;
+                occupied = true;
+                break;
+            }
+        }
+    }
+    if (target->type_id == MT_LARVA || target->type_id == MT_EGG ||
+        target->type_id == MT_COCOON || target->type_id == MT_LURKER_EGG) return 5;
+    int priority = 0;
+    if (sc_unit(target)->flags & SC_UNIT_WORKER) priority = 2;
+    else if (!(target->traits & MF_ATTACK) || !P_CanTarget(target, attacker)) {
+        if (target->traits & MF_ATTACK) priority = 2;
+        else priority = (target->traits & MF_MOBILE) ? 3 : 4;
+    }
+    return priority + (occupied || !G_ModelUnitReady(target));
+}
+
 /* A passenger aboard a mobile transport may not fire at all; one set down
  * from it may not fire until the
  * timers OpenBW unit_unload sets run out: a Reaver's main-order timer
@@ -855,6 +881,7 @@ static bool attack_blocked(const mobj_t *attacker, const mobj_t *target) {
 }
 
 void sc_init_combat(void) {
+    game_info.target_priority = target_priority;
     game_info.attack_blocked = attack_blocked;
     game_info.can_target = can_target;
     game_info.hit_damage = hit_damage;
