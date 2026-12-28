@@ -573,15 +573,28 @@ outright. Otherwise `v = rand(2V) - V` and, with falloff
 truncating. A class with no rows takes the raw damage. The RNG is one global
 LCG (`seed*0x8e1+0x1f`, 0x4bc210).
 
-**Impacts, PersistentDamage and self-destruct (2026-11-20).** Confirmed: an
-impact (0x449e60) uses the global minimum at `0x5b2244` only for the broad-phase
-candidate rectangle. The executable stores 6 there. At 0x44a3ca it
-computes `6 * 3 * 8 = 144`, or six 24-unit cells. For damage calculation,
-0x449cf0 subtracts SetHitSize from center distance and passes the
-projectile's original area at +0x8c to the formula at 0x474b40.
+**Impacts, PersistentDamage and self-destruct (updated 2026-12-28).**
+Impact 0x449e60 uses the global at `0x5b2244` only
+to widen its broad-phase candidate rectangle. Its EXE data default is 6, but
+the shipped `data/REIGN/dark/deftxt/GENERAL.TXT:15` sets
+`SetUnitResponseRadius(3)`. The command parser at 0x47cc70 passes the global's address at 0x47ce6f.
+At 0x44a3c4 the routine loads the raw weapon area from +0x8c, then 0x44a3ca
+forms `global * 3 * 8` (24 world units per configured tile) and 0x44a3d6
+compares it with that area. The `jg` at 0x44a3d8 keeps the raw area only
+if it is greater. Otherwise 0x44a3da replaces it with the floor. Thus the cold
+EXE default gives 144, while shipped config gives 72. Weapon parsing recognizes
+`SetOffense` at 0x484a9a and stores its area argument at +0x8c at 0x484f77.
+The impact path uses that field directly. With shipped data, Shredder
+(area 1), SeismicWave (5), RailGun (8), Chaff (50), and SelfDestruct1 (70)
+enumerate at 72. ArtilleryShell and IMPArtilleryShell (100) stay at 100.
+For damage calculation, 0x449cf0 subtracts SetHitSize from center distance
+and passes the original, unclamped projectile area at +0x8c to the formula
+at 0x474b40. The clamp therefore does not expand damage falloff.
 The port already scans the full thinker ring. In `test_damage` the SPA
 has area 100. A Tank Hunter five cells away takes no damage because
-`5 * 24 - 15 = 105` lies outside that area.
+`5 * 24 - 15 = 105` lies outside that area. Chaff also tests the floor directly.
+Sky Bikes at 48 and 72 units have gaps of 32 and 56 after hit size.
+Only the first takes damage from the initial or repeated 50-unit blast.
 
 **Victim filters (2026-12-28).** After a flags check at 0x44a47c,
 0x49a340 excludes objects whose class at +8 is 4. The weapon properties
@@ -590,10 +603,11 @@ The predicates at 0x49a260 and 0x49a2b0 check a sign bit in the candidate
 type and class 1 respectively. Other branches inspect weapon bytes
 +0x9c..+0x9f and +0xc9. The negative-strength path at 0x44a0e5..0x44a108
 compares candidate +0xe0 with type +0x19c. The field meanings and any
-alliance rule remain unresolved.
+alliance rule remain unresolved. The decoded class/type predicates do not
+establish an ownership or alliance test.
 
 ```sh
-r2 -q -c 'pxw 4 @ 0x5b2244' -c 'pd 112 @ 0x44a3ca' -c 'pd 48 @ 0x449cf0' -c 'pd 12 @ 0x44a0e5' -c q data/REIGN/dkreign.exe
+r2 -q -c 'pxw 4 @ 0x5b2244' -c 'pd 16 @ 0x47ce5e' -c 'pd 24 @ 0x44a3c4' -c 'pd 12 @ 0x44a3d6' -c 'pd 48 @ 0x449cf0' -c 'pd 12 @ 0x44a0e5' -c q data/REIGN/dkreign.exe
 SDL_VIDEODRIVER=dummy build/bin/tests/dark-reign/test_damage
 ```
 

@@ -133,7 +133,7 @@ static int splash(void) {
     mobj_t *spa = spawn(MT_FG_SPA, 0, FIXED2_LIT(10, 10));
     mobj_t *target = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(30, 30));
     /* SPA's 100-unit area is exact damage radius. Tank Hunter SetHitSize is
-     * 15: x=35 is 120 - 15 = 105, outside, despite broadphase minimum 144. */
+     * 15, so x=35 gives 120 - 15 = 105, outside the area. */
     mobj_t *near = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(31, 30));
     mobj_t *edge = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(35, 30));
     mobj_t *far = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(37, 30));
@@ -198,11 +198,18 @@ static int lingering(void) {
     mobj_t *flak = spawn(MT_FG_MAD, 0, FIXED2_LIT(10, 10));
     mobj_t *bike = spawn(MT_FG_SKY_BIKE, 1, FIXED2_LIT(14, 10));
     mobj_t *ground = spawn(MT_FG_RAIDER, 1, FIXED2_LIT(14, 10));
-    CHECK(flak && bike && ground && (bike->traits & MF_FLY));
+    /* SetUnitResponseRadius(3) searches 72 world units. After the Sky
+     * Bike's hit size of 16, the two gaps are 32 and 56. Only the first
+     * is in Chaff's 50-unit damage area, even on a repeated strike. */
+    mobj_t *inner = spawn(MT_FG_SKY_BIKE, 1, FIXED2_LIT(16, 10));
+    mobj_t *outer = spawn(MT_FG_SKY_BIKE, 1, FIXED2_LIT(17, 10));
+    CHECK(flak && bike && ground && inner && outer && (bike->traits & MF_FLY));
     CHECK(DR_Attack(flak, &flak->info->attack, bike));
+    CHECK(inner->hp < inner->max_hp && outer->hp == outer->max_hp);
     int bike_hp = bike->hp;
     for (int tic = 0; tic < 50; ++tic) DR_TickEffects();
     CHECK(bike->hp < bike_hp && ground->hp == ground->max_hp);
+    CHECK(outer->hp == outer->max_hp);
     rts_game_model_destroy(model);
     printf("PASS: PersistentDamage re-strikes on its cadence, survives save/load and keeps its layer\n");
     return 0;
