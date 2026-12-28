@@ -188,6 +188,7 @@ static const AiGameInterface dc_ai_interface = {
     .can_purchase  = dc_ai_can_purchase,
     .purchase      = dc_ai_purchase,
     .is_base       = dc_ai_is_base,
+    .is_anchor     = dc_ai_is_base,
     .is_busy       = dc_ai_busy,
     .script        = dc_ai_tick,
 };

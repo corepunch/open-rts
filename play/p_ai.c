@@ -3,11 +3,30 @@
 #include <math.h>
 #include <string.h>
 
+static bool resource_base(const mobj_t *unit) {
+    return (unit->traits & MF_RESOURCE_BASE) != 0;
+}
+
+static bool generic_plan(const level_t *map, int owner, int level, AiPlan *plan) {
+    (void)map; (void)owner; (void)level;
+    /* A game without a production ladder can start with just one fighter. */
+    plan->wave_min_size = 1;
+    return true;
+}
+
+static const AiGameInterface generic_ai = {
+    .name = "generic",
+    .features = AI_FEATURE_ECONOMY | AI_FEATURE_DEFENSE | AI_FEATURE_ATTACK,
+    .think_interval_tics = 1,
+    .is_anchor = resource_base,
+    .plan = generic_plan,
+};
+
 void P_AiInit(AiContext *ctx) {
     if (!ctx) return;
     memset(ctx, 0, sizeof(*ctx));
     ctx->initialized = true;
-    ctx->features = AI_FEATURE_ALL;
+    P_AiAttachGame(ctx, NULL);
     for (int t = 0; t < AI_MAX_TEAMS; ++t) {
         ctx->teams[t].attack_wave_timer_ms = AI_ATTACK_WAVE_INTERVAL_MS;
     }
@@ -15,8 +34,8 @@ void P_AiInit(AiContext *ctx) {
 
 void P_AiAttachGame(AiContext *ctx, const AiGameInterface *game) {
     if (!ctx) return;
-    ctx->game = game;
-    ctx->features = game ? game->features : AI_FEATURE_ALL;
+    ctx->game = game ? game : &generic_ai;
+    ctx->features = ctx->game->features;
     for (int t = 0; t < AI_MAX_TEAMS; ++t) ctx->teams[t].plan_loaded = false;
 }
 
@@ -61,13 +80,11 @@ void P_AiEmit(AiContext *ctx, AiEventType type, int owner, int value) {
 }
 
 static bool ai_is_base(const AiContext *ctx, const mobj_t *u) {
-    if (ctx && ctx->game && ctx->game->is_base) return ctx->game->is_base(u);
-    return (u->traits & MF_RESOURCE_BASE) != 0;
+    return ctx->game->is_base ? ctx->game->is_base(u) : resource_base(u);
 }
 
 static bool ai_is_anchor(const AiContext *ctx, const mobj_t *u) {
-    if (ctx && ctx->game && ctx->game->is_anchor) return ctx->game->is_anchor(u);
-    return ai_is_base(ctx, u);
+    return ctx->game->is_anchor ? ctx->game->is_anchor(u) : G_AiIsStructure(u);
 }
 
 bool P_AiIsBusy(const AiContext *ctx, const mobj_t *u) {
@@ -108,10 +125,22 @@ static void ai_tick_harvesting(AiContext *ctx, AiTeamState *team, int owner,
                                 level_t *map, mobj_t *const *units, int unit_count) {
     if (!team || !map) return;
 
+    /* A thinker removal compacts the unit list. Resolve the saved ID before
+     * dispatch so a newly freed vent is available in this same think. */
+    int write = 0;
+    for (int i = 0; i < team->harvest_assignment_count; ++i) {
+        AiHarvestAssignment a = team->harvest_assignments[i];
+        const mobj_t *worker = P_MobjById(a.unit_id);
+        if (worker && worker->owner == owner && worker->harvest.phase != HARVEST_PHASE_NONE &&
+            worker->harvest.target == a.vent_index)
+            team->harvest_assignments[write++] = a;
+    }
+    team->harvest_assignment_count = write;
+
     for (int i = 0; i < unit_count; ++i) {
         mobj_t *u = units[i];
         if (!is_idle_slug(ctx, u, owner)) continue;
-        if (ctx->game && ctx->game->assign_harvester) {
+        if (ctx->game->assign_harvester) {
             if (!ctx->game->assign_harvester(map, owner, u)) continue;
             team->stats.harvest_orders++;
             P_AiEmit(ctx, AI_EVENT_HARVEST_ASSIGNED, owner, -1);
@@ -145,7 +174,7 @@ static void ai_tick_harvesting(AiContext *ctx, AiTeamState *team, int owner,
             if (!P_HarvestUnitTo(map, u, vent->attachment)) continue;
             AiHarvestAssignment *a = &team->harvest_assignments[team->harvest_assignment_count++];
             a->vent_index = best_vent;
-            a->slug_unit_index = i;
+            a->unit_id = u->id;
             team->stats.harvest_orders++;
             P_AiEmit(ctx, AI_EVENT_HARVEST_ASSIGNED, owner, best_vent);
 
@@ -159,7 +188,7 @@ static void ai_tick_harvesting(AiContext *ctx, AiTeamState *team, int owner,
 
     /* Recall far-flung returns to the base, unless the game routes its
      * own workers (to the nearest of several depots). */
-    for (int i = 0; i < unit_count && !(ctx->game && ctx->game->assign_harvester); ++i) {
+    for (int i = 0; i < unit_count && !ctx->game->assign_harvester; ++i) {
         mobj_t *u = units[i];
         if (u->hp <= 0 || u->remove) continue;
         if (u->owner != owner) continue;
@@ -175,20 +204,6 @@ static void ai_tick_harvesting(AiContext *ctx, AiTeamState *team, int owner,
             }
         }
     }
-
-    int write = 0;
-    for (int read = 0; read < team->harvest_assignment_count; ++read) {
-        AiHarvestAssignment *a = &team->harvest_assignments[read];
-        if (a->slug_unit_index < 0 || a->slug_unit_index >= unit_count ||
-            units[a->slug_unit_index]->hp <= 0 || units[a->slug_unit_index]->remove ||
-            units[a->slug_unit_index]->harvest.phase == HARVEST_PHASE_NONE) {
-            continue;
-        }
-        if (write != read)
-            team->harvest_assignments[write] = *a;
-        write++;
-    }
-    team->harvest_assignment_count = write;
 }
 
 bool P_AiIsAlly(const level_t *map, const AiTeamState *team, int owner, const mobj_t *other) {
@@ -214,7 +229,7 @@ static void ai_tick_defense(AiContext *ctx, AiTeamState *team, int owner,
     for (int i = 0; i < unit_count; ++i) {
         mobj_t *enemy = units[i];
         if (enemy->hp <= 0 || enemy->remove) continue;
-        if (ctx->game && (enemy->owner >= AI_MAX_TEAMS || (enemy->traits & MF_NOBLOCKMAP))) continue;
+        if (enemy->owner >= AI_MAX_TEAMS || (enemy->traits & MF_NOBLOCKMAP)) continue;
 #ifdef RTS_MODULE_WARCRAFT_2
         /* prisoners waiting to change hands are not intruders */
         if (enemy->allegiance == ALLEGIANCE_NEUTRAL || (map->native_data && !G_PlayerSide(enemy->owner))) {
@@ -238,10 +253,9 @@ static void ai_tick_defense(AiContext *ctx, AiTeamState *team, int owner,
                 continue;
             }
 #endif
-            if (ctx->game && !(defender->traits & MF_MOBILE)) continue;
+            if (!(defender->traits & MF_MOBILE)) continue;
             if (defender->harvest.phase != HARVEST_PHASE_NONE) continue;
-            /* Fresh spawns never "arrive"; in game mode idle means no order. */
-            if (ctx->game ? !P_HasMoveOrder(defender) : defender->movement.order_arrived) {
+            if (!P_HasMoveOrder(defender)) {
                 defender->attack.target = units[i];
                 fixed2_t enemy_pos = fixed3_xy(enemy->core.position);
                 P_MoveUnitTo(map, defender, enemy_pos);
@@ -259,69 +273,24 @@ static bool ai_unit_alive(const mobj_t *u) {
     return u->hp > 0 && !u->remove;
 }
 
-/* Legacy generic waves: fixed cadence, nearest MF_RESOURCE_BASE objective. */
-static void ai_tick_attack_waves(AiContext *ctx, AiTeamState *team, int owner,
-                                  level_t *map, mobj_t *const *units, int unit_count,
-                                  int dt_ms) {
-    if (!team || !team->has_base || !map) return;
-
-    team->attack_wave_timer_ms -= dt_ms;
-    if (team->attack_wave_timer_ms > 0) return;
-    team->attack_wave_timer_ms = AI_ATTACK_WAVE_INTERVAL_MS;
-
-    int enemy_base = -1;
-    int64_t enemy_dist2 = INT64_MAX;
-    for (int i = 0; i < unit_count; ++i) {
-        if (units[i]->hp <= 0 || units[i]->remove) continue;
-        if (P_AiIsAlly(map, team, owner, units[i])) continue;
-        if (!ai_is_base(ctx, units[i])) continue;
-        int64_t dist2 = fixed2_distance_squared64(fixed3_xy(units[i]->core.position), team->base_position);
-        if (dist2 < enemy_dist2) {
-            enemy_dist2 = dist2;
-            enemy_base = i;
-        }
-    }
-    if (enemy_base < 0) return;
-
-    fixed2_t target = fixed3_xy(units[enemy_base]->core.position);
-    int dispatched = 0;
-    for (int i = 0; i < unit_count && dispatched < AI_ATTACK_WAVE_MAX_SIZE; ++i) {
-        mobj_t *u = units[i];
-        if (u->hp <= 0 || u->remove) continue;
-        if (u->owner != owner) continue;
-        if ((u->traits & MF_ATTACK) == 0) continue;
-        if (u->harvest.phase != HARVEST_PHASE_NONE) continue;
-        if (!u->movement.order_arrived) continue;
-        u->attack.target = units[enemy_base];
-        P_MoveUnitTo(map, u, target);
-        dispatched++;
-    }
-    team->attack_wave_active = dispatched >= AI_ATTACK_WAVE_MIN_SIZE;
-    if (dispatched > 0) {
-        team->stats.waves++;
-        team->stats.wave_units += dispatched;
-        P_AiEmit(ctx, AI_EVENT_WAVE_LAUNCHED, owner, dispatched);
-    }
-}
-
-/* ── interface-driven modules ─────────────────────────────────────────── */
-
 enum { AI_PURCHASES_PER_THINK = 2 };
 
 /* Serves the goal ladder in priority order. A goal that is merely short of
  * credits stops the scan so cheaper low-priority goals cannot starve it. */
 static void ai_ensure_plan(const AiContext *ctx, AiTeamState *team, int owner,
                            level_t *map) {
-    if (team->plan_loaded) return;
+    bool replan = team->plan_loaded;
+    if (replan && (!ctx->game->should_replan || !ctx->game->should_replan(map, owner))) return;
     if (!ctx->game->plan && R_Rules()->faction_count <= 0) return;
     memset(&team->plan, 0, sizeof(team->plan));
     team->plan_loaded = ctx->game->plan ?
         ctx->game->plan(map, owner, team->level, &team->plan) :
         R_OwnerPlan(map, owner, team->level, &team->plan);
     if (team->plan.goal_count > AI_MAX_GOALS) team->plan.goal_count = AI_MAX_GOALS;
-    /* The first wave waits one full interval after the plan is chosen. */
-    team->attack_wave_timer_ms = team->plan.wave_interval_ms > 0 ?
-        team->plan.wave_interval_ms : AI_ATTACK_WAVE_INTERVAL_MS;
+    /* Reconsidering the ladder must not postpone an approaching wave. */
+    if (!replan && team->attack_wave_timer_ms > 0)
+        team->attack_wave_timer_ms = team->plan.wave_interval_ms > 0 ?
+            team->plan.wave_interval_ms : AI_ATTACK_WAVE_INTERVAL_MS;
 }
 
 /* The game's answer, or the catalog's. */
@@ -548,14 +517,18 @@ static void ai_census(const AiContext *ctx, AiTeamState *team, const level_t *ma
     }
 }
 
-static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
-                         int unit_count, const gameinfo_t *game_info, int dt_ms) {
+void P_AiTick(AiContext *ctx, level_t *map, mobj_t *const *units, int unit_count,
+              const gameinfo_t *game_info, int dt_ms) {
+    if (!ctx || !ctx->initialized || !map || !units || unit_count <= 0) return;
+    ctx->clock_ms += dt_ms;
     const AiGameInterface *game = ctx->game;
     ctx->think_counter++;
     int interval = game->think_interval_tics > 0 ? game->think_interval_tics : AI_THINK_INTERVAL_TICKS;
     for (int t = 0; t < AI_MAX_TEAMS; ++t) {
         AiTeamState *team = &ctx->teams[t];
-        int level = game->player_level ? game->player_level(map, t) : AI_LEVEL_NONE;
+        if (!game->player_level) ai_census(ctx, team, map, t, units, unit_count);
+        int level = game->player_level ? game->player_level(map, t) :
+            (team->has_base ? P_AiLevelNonHuman(map, t) : AI_LEVEL_NONE);
         if (level != team->level) team->plan_loaded = false;
         team->level = level;
         if (level == AI_LEVEL_NONE) {
@@ -572,7 +545,7 @@ static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
         }
         int elapsed_ms = dt_ms * interval;
         team->stats.thinks++;
-        ai_census(ctx, team, map, t, units, unit_count);
+        if (game->player_level) ai_census(ctx, team, map, t, units, unit_count);
         if (ctx->features & (AI_FEATURE_PRODUCTION | AI_FEATURE_ATTACK))
             ai_ensure_plan(ctx, team, t, map);
         P_AiScout(ctx, team, t, map, units, unit_count, elapsed_ms);
@@ -590,28 +563,5 @@ static void ai_tick_game(AiContext *ctx, level_t *map, mobj_t *const *units,
         }
         if (game->tactics && (ctx->features & (AI_FEATURE_DEFENSE | AI_FEATURE_ATTACK)))
             game->tactics(map, t, units, unit_count);
-    }
-}
-
-void P_AiTick(AiContext *ctx, level_t *map, mobj_t *const *units, int unit_count,
-              const gameinfo_t *game_info, int dt_ms) {
-    if (!ctx || !ctx->initialized || !map || !units || unit_count <= 0) return;
-    ctx->clock_ms += dt_ms;
-    if (ctx->game) {
-        ai_tick_game(ctx, map, units, unit_count, game_info, dt_ms);
-        return;
-    }
-
-    for (int t = 0; t < AI_MAX_TEAMS; ++t) {
-        AiTeamState *team = &ctx->teams[t];
-        ai_census(ctx, team, map, t, units, unit_count);
-    }
-
-    for (int t = 0; t < AI_MAX_TEAMS; ++t) {
-        AiTeamState *team = &ctx->teams[t];
-        if (D_PlayerIsHuman(t) || !team->has_base) continue;
-        ai_tick_harvesting(ctx, team, t, map, units, unit_count);
-        ai_tick_defense(ctx, team, t, map, units, unit_count, game_info);
-        ai_tick_attack_waves(ctx, team, t, map, units, unit_count, dt_ms);
     }
 }

@@ -157,7 +157,6 @@ static const AiGameInterface rf_ai = {
     .player_level = player_level,
     .plan = plan,
     .purchase = purchase,
-    .is_anchor = G_AiIsStructure,
     .is_busy = busy,
     .tactics = tactics,
 };

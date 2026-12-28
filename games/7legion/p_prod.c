@@ -177,11 +177,17 @@ int G_ModelRadarLevel(int owner) {
     return 2;
 }
 
+/* The Mobile Base anchors a starting army before it builds any structures. */
+static bool sl_ai_anchor(const mobj_t *unit) {
+    return (unit->traits & MF_RESOURCE_BASE) != 0;
+}
+
 static const AiGameInterface sl_ai_interface = {
     .name = "7legion",
     .features = AI_FEATURE_ECONOMY | AI_FEATURE_PRODUCTION |
                 AI_FEATURE_DEFENSE | AI_FEATURE_ATTACK | AI_FEATURE_DOCTRINE,
     .player_level = P_AiLevelNonHuman,
+    .is_anchor = sl_ai_anchor,
 };
 
 const AiGameInterface *G_AiInterface(void) { return &sl_ai_interface; }

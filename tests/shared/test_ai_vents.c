@@ -7,9 +7,25 @@
 static AiContext ctx;
 static mobj_t *units[2];
 
-static int dummy_level(int owner) { (void)owner; return AI_LEVEL_NORMAL; }
-static int level_of(const level_t *map, int owner) { (void)map; return owner == 1 ? dummy_level(owner) : AI_LEVEL_NONE; }
-static const AiGameInterface game = { .name = "vents", .features = AI_FEATURE_ECONOMY, .player_level = level_of };
+static int level_of(const level_t *map, int owner) {
+    (void)map;
+    return owner == 1 ? AI_LEVEL_NORMAL : AI_LEVEL_NONE;
+}
+
+static bool replan(const level_t *map, int owner) {
+    return map->player_resources[owner][0] > 0;
+}
+
+static bool plan(const level_t *map, int owner, int level, AiPlan *out) {
+    (void)level;
+    P_AiPlanAdd(out, 1, 1 + map->player_resources[owner][0]);
+    return true;
+}
+
+static const AiGameInterface game = {
+    .name = "vents", .features = AI_FEATURE_ECONOMY | AI_FEATURE_ATTACK,
+    .player_level = level_of, .plan = plan, .should_replan = replan,
+};
 
 /* The nearest vent sits inside a walled-off pocket; the harvester must fall
  * through to the next vent instead of idling forever. */
@@ -40,7 +56,35 @@ int main(void) {
     for (int i = 0; i < 8; ++i) P_AiTick(&ctx, &map, units, 1, NULL, 33);
     CHECK(slug->harvest.target == 1);
     CHECK(P_AiStats(&ctx, 1)->harvest_orders == 1);
+    /* A new list can put an idle worker in the old worker's slot. The
+     * occupied vent must remain reserved across successive thinks. */
+    mobj_t *other = spawn_mobj_fixture((mobj_t){
+        .owner = slug->owner, .hp = 100, .traits = slug->traits,
+        .allegiance = slug->allegiance, .radius = slug->radius,
+        .core.position = { 7 << 16, 30 << 16, 0 },
+    });
+    units[0] = other;
+    units[1] = slug;
+    for (int i = 0; i < 2 * AI_THINK_INTERVAL_TICKS; ++i)
+        P_AiTick(&ctx, &map, units, 2, NULL, 33);
+    CHECK(other->harvest.phase == HARVEST_PHASE_NONE);
+    CHECK(P_AiStats(&ctx, 1)->harvest_orders == 1);
+    P_RemoveMobj(slug);
+    for (int i = 0; i < AI_THINK_INTERVAL_TICKS; ++i)
+        P_AiTick(&ctx, &map, units, 1, NULL, 33);
+    CHECK(other->harvest.target == 1);
+    CHECK(P_AiStats(&ctx, 1)->harvest_orders == 2);
+    CHECK(ctx.teams[1].harvest_assignment_count == 1);
+    AiTeamState *team = &ctx.teams[1];
+    CHECK(team->plan.goal_count == 1 && team->plan.goals[0].count == 1);
+    map.player_resources[1][0] = 2;
+    team->attack_wave_timer_ms = 100;
+    for (int i = 0; i < AI_THINK_INTERVAL_TICKS; ++i)
+        P_AiTick(&ctx, &map, units, 1, NULL, 33);
+    CHECK(team->plan.goal_count == 1 && team->plan.goals[0].count == 3);
+    CHECK(team->attack_wave_timer_ms == 100); /* No base, so the clock stays put. */
+    P_FreeThinkers();
     free(map.blocked); free(map.resource_vents);
-    puts("PASS: ai harvesters skip an unreachable vent and take the next one");
+    puts("PASS: AI vent assignments survive list reordering and expire on removal");
     return 0;
 }

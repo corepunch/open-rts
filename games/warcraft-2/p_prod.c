@@ -1077,7 +1077,6 @@ static const AiGameInterface w2_ai_interface = {
     .can_purchase = w2_ai_can_purchase,
     .purchase = w2_ai_purchase,
     .is_base = w2_ai_is_town,
-    .is_anchor = G_AiIsStructure,
     .is_busy = w2_ai_busy,
     .assign_harvester = w2_ai_assign_harvester,
     .supply = w2_ai_supply,

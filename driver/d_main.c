@@ -842,67 +842,23 @@ load_level:
                 if (!playback.file) NetUpdate();
                 continue;
             }
-            /* A campaign trigger can freeze the world while the mission
-             * ticker keeps running (G_WorldFrozen). */
-            bool frozen = !app.cinematic_view && G_WorldFrozen();
-            if (!frozen) P_Ticker();
-            P_FreeMobjList(&objects);
-            objects = P_ListMobjs();
+            tickresult_t tick = G_SimulationTick(&objects, &ai, &hud_text, RTS_TICK_MS, app.cinematic_view);
             units = objects.items;
             unit_count = objects.count;
             if (!app.cinematic_view && level.mission) {
-                int before_count = unit_count;
-                G_MissionTicker(&level, units, &unit_count,
-                                &hud_text, RTS_TICK_MS);
-                {
-                    fvec2_t camera_cell;
-                    if (G_TakeCameraRequest(&camera_cell)) {
-                        focus_camera_on_grid(&app, &level, camera_cell.x, camera_cell.y);
-                        R_ClampCamera(&app, &level, G_WorldViewportWidth(&app), app.win.h);
-                    }
+                fvec2_t camera_cell;
+                if (G_TakeCameraRequest(&camera_cell)) {
+                    focus_camera_on_grid(&app, &level, camera_cell.x, camera_cell.y);
+                    R_ClampCamera(&app, &level, G_WorldViewportWidth(&app), app.win.h);
                 }
-                P_FreeMobjList(&objects);
-                objects = P_ListMobjs();
-                units = objects.items;
-                unit_count = objects.count;
-                if (unit_count != before_count) {
+                if (tick.mission_changed) {
                     if (!level.has_camera) focus_camera_on_first_player_unit(&app, &level, units, unit_count);
                     R_ClampCamera(&app, &level, G_WorldViewportWidth(&app), app.win.h);
-                    if (!R_InitSprites(data_root, &level,
-                                             units, unit_count,
-                                             &decoration_sprites)) {
-                        I_DriverLog("warning: failed to load scripted runtime sprites\n");
-                    }
                 }
             }
-            /* After the mission, before production, as rts_game_model_tick orders it. */
-            if (!app.cinematic_view) G_OutcomeTicker(units, unit_count);
-            int before_production_count = unit_count;
-            bool production_spawned;
-            /* Every game's computer players buy through the universal AI. */
-            bool after_production = ai.game && ai.game->after_production;
-            if (!frozen && !app.cinematic_view && !after_production) {
-                P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
-            }
-            production_spawned = !frozen && G_UpdateProduction(&level, units, &unit_count, RTS_TICK_MS);
-            P_FreeMobjList(&objects);
-            objects = P_ListMobjs();
-            units = objects.items;
-            unit_count = objects.count;
-            if (!frozen && !app.cinematic_view && after_production) {
-                P_AiTick(&ai, &level, units, unit_count, gameinfo, RTS_TICK_MS);
-                P_FreeMobjList(&objects);
-                objects    = P_ListMobjs();
-                units      = objects.items;
-                unit_count = objects.count;
-            }
-            if (production_spawned || unit_count != before_production_count) {
-                if (!R_InitSprites(data_root, &level,
-                                         units, unit_count,
-                                         &decoration_sprites)) {
-                    I_DriverLog("warning: failed to load produced unit sprite\n");
-                }
-            }
+            if ((tick.mission_changed || tick.production_changed) &&
+                !R_InitSprites(data_root, &level, units, unit_count, &decoration_sprites))
+                I_DriverLog("warning: failed to load runtime sprites\n");
 #ifdef RTS_ROLLBACK
             if (net_replaying) {
                 ++gametic;

@@ -360,7 +360,6 @@ static const AiGameInterface kk_ai_interface = {
     .owned = kk_ai_owned,
     .can_purchase = kk_ai_can_purchase,
     .purchase = kk_ai_purchase,
-    .is_anchor = G_AiIsStructure,
 };
 
 const AiGameInterface *G_AiInterface(void) { return &kk_ai_interface; }
