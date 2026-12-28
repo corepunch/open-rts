@@ -167,7 +167,9 @@ earlier entries.
 - **#100.** [Fire Truck reaction](Z_EXE_FINDINGS.md#fire-truck-flame-reaction-in-level20)
   produced four pairs of shots in controlled DOS runs.
   [Shared flights](Z_EXE_FINDINGS.md#shared-flight-slots-and-flame-response-in-level20)
-  now use 50 slots in native order. Z saves require layout 34.
+  now use 50 slots in native order. [Ground fire](Z_EXE_FINDINGS.md#ground-fire-and-shared-effect-capacity)
+  consumes three draws even when all 200 object slots are occupied.
+  Z saves require layout 35.
   The radius and movement start were measured with a supplied candidate.
   The [ambient burst probe](Z_EXE_FINDINGS.md#ambient-burst-landing-and-chained-damage)
   gives four in-bounds landing times in particle updates.
@@ -182,7 +184,10 @@ earlier entries.
   [Concurrent AI scripts](SC_EXE_FINDINGS.md#concurrent-campaign-ai-scripts)
   capture their initial rectangles and run newest first at 24 Hz.
   [Random jumps](SC_EXE_FINDINGS.md#campaign-ai-random-jumps) use the
-  shared mission draw and take equality. StarCraft saves require layout 35.
+  shared mission draw and take equality.
+  [Time jumps and child scripts](SC_EXE_FINDINGS.md#ai-elapsed-time-branches-and-child-scripts)
+  cover the installed threshold and 26 launch destinations.
+  StarCraft saves require layout 36.
   [THG2 loading](SC_EXE_FINDINGS.md#thg2-ownership-and-trap-initialization)
   assigns neutral door ownership and disables authored traps.
   [Door orders](SC_EXE_FINDINGS.md#door-signals-and-collision-in-the-installation-missions)
@@ -195,9 +200,9 @@ earlier entries.
   exercise CHK cloak and burrow toggles, egg cancellation, hatchery
   morphs and orphaned larvae. [Creep art](SC_CONSTRUCTION_READINESS.md#terrain-art)
   now follows the growth grid on all five installed tilesets.
-  The [final Zerg phase](SC_CONSTRUCTION_FINDINGS.md#zerg-final-construction-phase)
-  uses the native construction image. The earlier morph and live retail
-  frame comparisons remain open.
+  [Zerg construction](SC_CONSTRUCTION_FINDINGS.md#zerg-final-construction-phase)
+  follows the native image through both loop transitions and AlmostBuilt.
+  Underlays and live retail frame comparisons remain open.
 - **#101.** [Sound allocation](SC_EXE_FINDINGS.md#sound-channel-allocation)
   established the last-free and first-lowest rules. The
   [projectile sound inventory](SC_AUDIO_FINDINGS.md#projectile-sound-inventory-and-bounce-playback)
@@ -206,6 +211,8 @@ earlier entries.
   now starts eleven weapon rows on the emitted image immediately.
   [Attack sounds](SC_AUDIO_FINDINGS.md#unit-attack-and-death-sound-timing-2026-12-28)
   now follow cumulative fixed waits through the Ultralisk and Zealot swings.
+  [Melee damage](SC_EXE_FINDINGS.md#melee-hits-within-one-attack)
+  now follows the two blade cues even across save/load.
   Projectile trajectories and visual branches still need retail playback.
 
 ### Z: commander, orders and object lifecycle
