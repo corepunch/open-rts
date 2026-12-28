@@ -504,11 +504,30 @@ static int hold_animation(const sc_effects_t *e, unsigned script, int anim, int 
 }
 
 static void load_construction(const sc_effects_t *e, const blob_t *units, const unsigned *body) {
-    enum { CONSTRUCTION = SC_TYPES * (1 + 2 + 2) + (202 - 106) * 2, TERRAN = 2 };
+    enum { CONSTRUCTION = SC_TYPES * (1 + 2 + 2) + (202 - 106) * 2, ZERG = 1, TERRAN = 2 };
+    /* Several Zerg buildings share each construction image. The
+     * compiled sequence is immutable and independent of the unit row. */
+    uint16_t morph[SC_EXTRA_SPRITES] = {0};
     memset(sc_construction_site_states, 0, sizeof(sc_construction_site_states));
     for (int type = 0; type < SC_TYPES; ++type) {
-        if (!(sc_units[type].flags & SC_UNIT_BUILDING) || !(sc_units[type].race & TERRAN)) continue;
+        if (!(sc_units[type].flags & SC_UNIT_BUILDING)) continue;
         unsigned image = read_u32_le(units->bytes + CONSTRUCTION + type * 4);
+        if (sc_units[type].race & ZERG) {
+            /* Zerg morphs run AlmostBuilt on the units.dat construction image
+             * during their final hand-over. Terran construction uses that
+             * image for its first three phases and the body for AlmostBuilt. */
+            if (!image || image >= e->ni) continue;
+            unsigned script = read_u32_le(e->images->bytes + e->ni * 10 + image * 4);
+            if (!sc_iscript_animation(e->script, script, SC_ALMOST_BUILT)) continue;
+            int picture = extra_sprite(e, image);
+            if (picture < 0) continue;
+            if (!morph[picture])
+                morph[picture] = hold_animation(e, script, SC_ALMOST_BUILT, SC_TYPES + picture,
+                    extra_slot[picture], e->images->bytes[e->ni * 4 + image] != 0, SC_GROUP_HOLD, 0);
+            sc_construction_site_states[type][3] = morph[picture];
+            continue;
+        }
+        if (!(sc_units[type].race & TERRAN)) continue;
         int picture = image ? extra_sprite(e, image) : -1;
         int *stages = sc_construction_site_states[type];
         if (picture >= 0) {
