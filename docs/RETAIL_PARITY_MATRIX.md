@@ -353,7 +353,7 @@ All three headless smoke checks passed. Z layout 35 and StarCraft layout
 
 | Issue and fixture | Expected and observed | Remaining comparison |
 |---|---|---|
-| #100, LEVEL01 Pyro | [Three draws](Z_EXE_FINDINGS.md#ground-fire-and-shared-effect-capacity) advanced seed 0x1234 to 0xfa2f at capacity. The next impact reused slot 72. | Capture the native display limits and ambient interactions in a moving firefight. |
+| #100, LEVEL01 Pyro and controlled LEVEL20 retail call | [Retail and engine](Z_EXE_FINDINGS.md#ground-fire-allocation-in-level20) agreed on seeds 0xfa2f and 0xf103, a full table refusing fire, and reuse of slot 72 before 200. | Capture the native display limits and ambient interactions in a moving firefight. |
 | #99, Extractor and Spawning Pool | [Main image transitions](SC_EXE_FINDINGS.md#zerg-construction-image-transitions) started at 447 and 297 frames remaining for the Extractor, 897 and 597 for the Pool. The Pool replay hash matched across the first transition. | Compare the main image and underlay together during retail construction. |
 | #101, Zealot against a Marine | [Two blade cues](SC_EXE_FINDINGS.md#melee-hits-within-one-attack) changed HP from 40 to 32 to 24, including reload between hits. | Capture changes of target and orders between strikes. |
 | #98, installed AI bank | [Time and child branches](SC_EXE_FINDINGS.md#ai-elapsed-time-branches-and-child-scripts) left ZMCu at 0x3467 before 20 minutes and 0x347f at the threshold. TMCu started a child at 0x09b8. | Replay full mission scripts. The installed campaigns do not directly launch the three custom scripts containing these branches. |
