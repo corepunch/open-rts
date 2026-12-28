@@ -54,6 +54,7 @@ static const sc_script_host_t host = {host_random, host_op, host_cond, host_soun
 typedef struct {
     sc_script_t cursor;
     int frame, strike, first_sound, first_row, delayed, sound_count;
+    int last_sound, same_frame;
 } sound_inventory_t;
 
 static uint32_t inventory_random(void *ctx, int source) {
@@ -78,6 +79,8 @@ static void inventory_sound(void *ctx, int row) {
         scan->first_row = row;
         scan->first_sound = scan->frame;
     }
+    if (scan->sound_count > 1 && scan->last_sound == scan->frame) ++scan->same_frame;
+    scan->last_sound = scan->frame;
     if (scan->frame > 0) scan->delayed = 1;
 }
 
@@ -95,7 +98,7 @@ static int audio_inventory(void) {
         int anim = scans[s].anim;
         bool projectile = scans[s].projectile;
         const char *name = scans[s].name;
-        int entries = 0, audible = 0, delayed = 0, multiple = 0, offset = 0;
+        int entries = 0, audible = 0, delayed = 0, multiple = 0, offset = 0, same_frame = 0;
         for (int i = 0; i < (projectile ? SC_WEAPONS : SC_TYPES); ++i) {
             if (projectile && (!sc_projectile_states[i] ||
                 (anim == SC_ANIM_SPECIAL1 && sc_weapons[i].behavior != SC_BEHAVIOR_BOUNCE))) continue;
@@ -111,6 +114,11 @@ static int audio_inventory(void) {
             ++audible;
             delayed += scan.delayed;
             multiple += scan.sound_count > 1;
+            same_frame += scan.same_frame > 0;
+            if (!projectile && scan.sound_count > 1)
+                printf("%s %s script %d: %d sounds from frame %d to %d, same-frame repeats=%d\n",
+                       name, sc_units[i].name, script, scan.sound_count,
+                       scan.first_sound, scan.last_sound, scan.same_frame);
             if (projectile) {
                 printf("%s weapon %d script %d: first sound row %d frame %d, count %d\n",
                        name, i, script, scan.first_row, scan.first_sound, scan.sound_count);
@@ -120,8 +128,8 @@ static int audio_inventory(void) {
                        name, sc_units[i].name, scan.first_row, scan.first_sound, scan.strike);
             }
         }
-        printf("%s: entries=%d audible=%d delayed=%d multiple=%d off-strike=%d\n",
-               name, entries, audible, delayed, multiple, offset);
+        printf("%s: entries=%d audible=%d delayed=%d multiple=%d same-frame=%d off-strike=%d\n",
+               name, entries, audible, delayed, multiple, same_frame, offset);
     }
     return 0;
 }
@@ -415,14 +423,19 @@ static int delayed_attack_sound(void) {
     ultra = P_MobjById(id);
     target = P_MobjById(victim);
     CHECK(ultra && target && ultra->attack.target == target && G_Consistency() == hash);
-    for (int i = 0; i < 5; ++i) step(ultra);
+    /* At 30 Hz, the cumulative 1 + 2 + 2 script frames reach tick 6. */
+    for (int i = 0; i < 4; ++i) step(ultra);
     CHECK(target->hp == hp && sound_count == 1);
     step(ultra);
-    CHECK(target->hp < hp && sound_count == 2 && sounds[1].tick == start + 7);
+    CHECK(target->hp < hp && sound_count == 2 && sounds[1].tick == start + 6);
     CHECK(sounds[1].row == 894 || sounds[1].row == 895);
     CHECK(gameinfo->sound->actor_sound(ultra, SE_ATTACK) == 0);
 
-    /* Each of the Zealot's two melee opcodes has its own sound. */
+    /* Compare both melee sounds against the native script frame numbers. */
+    event_count = frame_now = draws = 0;
+    CHECK(sc_script_start(sc_iscript_bin(), &cursor, sc_unit_script[MT_ZEALOT - 1], 2, &host));
+    for (frame_now = 1; frame_now <= 6; ++frame_now) sc_script_frame(sc_iscript_bin(), &cursor, &host);
+    CHECK(has(1, 's', 662) && has(4, 's', 664) && has(6, 's', 664));
     clear_level();
     mobj_t *zealot = spawn(MT_ZEALOT, FIXED2_LIT(5, 5), 0);
     target = spawn(MT_MARINE, FIXED2_LIT(6, 5), 1);
@@ -431,10 +444,10 @@ static int delayed_attack_sound(void) {
     sound_count = 0;
     start = leveltime;
     CHECK(P_SetMobjState(zealot, mobjinfo[MT_ZEALOT].missilestate));
-    for (int i = 0; i < 6; ++i) step(zealot);
+    for (int i = 0; i < 8; ++i) step(zealot);
     CHECK(sound_count == 3 && sounds[0].tick == start + 1 && (sounds[0].row == 662 || sounds[0].row == 663));
-    CHECK(sounds[1].tick == start + 4 && sounds[1].row == 664);
-    CHECK(sounds[2].tick == start + 6 && sounds[2].row == 664);
+    CHECK(sounds[1].tick == start + 5 && sounds[1].row == 664);
+    CHECK(sounds[2].tick == start + 8 && sounds[2].row == 664);
     S_Shutdown();
     clear_level();
     return 0;
