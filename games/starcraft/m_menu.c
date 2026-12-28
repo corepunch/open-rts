@@ -2412,18 +2412,18 @@ static int burrow_button(bool *up) {
  * first unit that cannot cloak decide, as Burrow does; the mixed Ghost and
  * Wraith card (button set 0xf4, 0x495d00) skips it. Decloak (0x495ca0,
  * 0x495d60): every unit may use its cloak and is cloaked. Passive cloaking
- * (status 0x800, an Arbiter's field) is not modelled. */
+ * (status 0x800, an Arbiter's field) is never toggleable. */
 static int cloak_button(bool mixed,bool *off) {
     *off=false;
     for(int i=0;i<selection_count;i++) {
         const mobj_t *u=selection_units[i];
         int use=can_use_tech(u,sc_cloak_tech(u->type_id));
         if(use!=1) { if(mixed)continue; return use; }
-        if(!(u->traits&MF_CLOAKED))return 1;
+        if(!u->sc.field_cloak&&!(u->traits&MF_CLOAKED))return 1;
     }
     for(int i=0;i<selection_count;i++) {
         const mobj_t *u=selection_units[i];
-        if(!(u->traits&MF_CLOAKED)||can_use_tech(u,sc_cloak_tech(u->type_id))!=1)return 0;
+        if(u->sc.field_cloak||!(u->traits&MF_CLOAKED)||can_use_tech(u,sc_cloak_tech(u->type_id))!=1)return 0;
     }
     *off=true;
     return 1;
@@ -2439,6 +2439,7 @@ static void toggle(menu_t *m,menuitem_t *i,menuaction_t a) {
     for(int j=0;j<hudview.unit_count&&order.count<MAXCOMMANDUNITS;j++) {
         mobj_t *u=hudview.units[j];
         if(!P_MobjIsSelected(u)||u->owner!=consoleplayer||u->hp<=0)continue;
+        if(tech!=SC_TECH_BURROWING&&u->sc.field_cloak)continue;
         bool on=tech==SC_TECH_BURROWING?burrowable(u)&&(u->sc.flags&SC_BURROWED):
             sc_cloak_tech(u->type_id)>=0&&(u->traits&MF_CLOAKED);
         if(tech==SC_TECH_BURROWING?!burrowable(u):sc_cloak_tech(u->type_id)<0)continue;

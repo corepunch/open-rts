@@ -190,17 +190,59 @@ hotkeys (U, C from stat_txt), and a press goes only to the units on the button's
 side; sets 0xf4 and 0xf5 for mixed selections. `p_units.c` maps a cloak order to
 each unit's own cloak tech. Tests: `toggle_cards` in `tests/starcraft/test_gameplay.c`.
 
-**Residual unknowns.** (1) Passive cloaking (status 0x800, an Arbiter's field) is not
-modelled locally, so it never blocks Cloak or Decloak. (2) Set 0xf3 (mixed workers)
-and the shared-record rule for other types (Marine and Firebat Stim, for one) are not
-modelled: a mixed selection still shows only movement buttons plus 0xf4/0xf5. (3)
-Button positions: the local card lays abilities out in order, not at the retail
-positions (Burrow 9, Cloak 7) except on the mixed cards. (4) The exact role of the flag
-that `0xff02` "current unit is" clears (it reads the unit-count table 0x4f5afc and
-seems to turn a later failed group from -1 into a skip) was not traced; it does not
-change the result for these casters, whose research group runs first. (5) Cheat flag 0x50a100 bit 0x1000/0x800 meaning not identified.
-(4) Timers +0x10f/+0x111 named by community CUnit layout, not verified here.
-(5) Lurker is absent from this executable's whitelist (it predates Brood War).
-Commands: `make build/bin/starcraft`; `TEST_JOBS=4 TEST_BUDGET=60 make -o starcraft-maps
-test-starcraft` (33 tests; test_multiplayer failed once with "Address already in use" from a
-concurrent worktree and passed on rerun).
+### Arbiter fields and manual cloak controls
+
+The installed `starcraft.exe` has SHA-256
+`16cd8f0d1098f8bcd0625d5e13964c2facf2df4874636acb01c2e0bfb062b2f5`.
+In the mixed card's Cloak predicate, `0x495d2e` tests status 0x800.
+A passive unit contributes zero and the loop continues at `0x495d43`.
+An eligible, uncloaked Wraith still enables Cloak when a field covers
+the selected Ghost. Decloak at `0x495d8e` tests the same bit but branches
+through `0x495d9f` to failure at `0x495db6`. Every member must qualify.
+The one-type card at `0x495c30/0x495ca0` keeps the tech gate described above.
+
+The field simulation follows the pinned OpenBW
+[`bwgame.h`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L8306-L8327).
+`order_InitializeArbiter` excludes hallucinations and `execute_secondary_order`
+skips disabled sources. `secondary_order_CloakNearbyUnits` uses the air
+weapon's range, a square search with an exclusive upper edge, then the
+distance between collision boxes. It covers the same owner's eligible units.
+Other Arbiters (including Danimoth), buildings, hallucinations, powerups,
+nuclear missiles and units absent from the spatial search are excluded.
+The units.dat powerup flag 0x800 and the runtime passive status 0x800
+belong to different fields.
+
+The port recomputes coverage from the live thinkers at the end of each
+24 Hz frame. It records whether the field is the sole source of cloak.
+Overlapping emitters can leave in either order. The last departure restores
+self-cloak upkeep, permanent cloak or burrow as applicable. A field-covered
+Ghost gains 8/256 energy per frame. A self-cloaked Ghost outside the field
+spends 13/256. These follow `update_unit_energy` and the end-of-frame
+cloak pass at lines 12949–12962. The model resolves sources together
+after movement. Exact retail ordering within a frame, cloak animation and
+the detector refresh phase still need a live comparison.
+
+Save layout 30 uses a former padding byte for this distinction. Earlier
+layouts are rejected. The consistency hash includes the marker and the
+loader rejects values outside the three defined states or field coverage
+without the cloaked trait. The combat fixture checks overlapping sources,
+disabled and ineligible units, the exact upper edge, manual toggle rejection
+and both energy rates. The gameplay fixture tests single and mixed cards,
+including stale callbacks. The save fixture round-trips coverage and checks
+the hash and validation.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true \
+  -c 'pd 64 @ 0x495c30' -c 'pd 76 @ 0x495d00' -c q \
+  data/STARCRAFT/install/files/starcraft.exe
+SDL_VIDEODRIVER=dummy make test-starcraft
+```
+
+**Other open questions.** The mixed worker card 0xf3 and the shared-record
+rule for other types such as Marine and Firebat Stim remain unmodelled.
+Outside mixed cards, the local order of abilities can differ from the
+retail positions for Burrow (9) and Cloak (7). The role of the flag cleared
+by `0xff02` after reading 0x4f5afc is unresolved. The research group runs
+first for these casters. Cheat bits 0x1000/0x800 at 0x50a100 and the names
+of timers +0x10f/+0x111 remain unverified. This executable predates Brood
+War and omits the Lurker from its whitelist.

@@ -269,6 +269,58 @@ static bool unit_box_overlaps(const mobj_t *unit, const mobj_t *area) {
     return al < ur && ar >= ul && at < ud && ad >= ut;
 }
 
+static bool arbiter(const mobj_t *unit) {
+    return unit->type_id == MT_ARBITER || unit->type_id == HERO_DANIMOTH;
+}
+
+static bool field_unit(const mobj_t *unit) {
+    return unit->thinker.function == P_MobjThinker && !unit->remove && unit->hp > 0 &&
+           !(unit->sc.flags & (SC_LOADED | SC_HALLUCINATION)) &&
+           !(unit->traits & (MF_NOBLOCKMAP | MF_MISSILE)) && sc_unit(unit);
+}
+
+/* OpenBW secondary_order_CloakNearbyUnits uses find_units_noexpand
+ * (inclusive lower edge, exclusive upper edge), then box distance. */
+static void cloak_nearby(const mobj_t *source) {
+    const sc_weapon_t *weapon = sc_weapon(sc_unit(source)->air_weapon);
+    if (!weapon) return;
+    int range = weapon->max_range;
+    ivec2_t at = {source->core.position.x / SC_PIXELS(1), source->core.position.y / SC_PIXELS(1)};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (!field_unit(unit) || unit->owner != source->owner || arbiter(unit) || unit->sc.field_cloak ||
+            unit->type_id == MT_NUCLEAR_MISSILE ||
+            (sc_unit(unit)->flags & (SC_UNIT_BUILDING | SC_UNIT_TURRET | SC_UNIT_POWERUP))) continue;
+        irect_t box = sc_unit(unit)->bounds;
+        int x = unit->core.position.x / SC_PIXELS(1) + box.x;
+        int y = unit->core.position.y / SC_PIXELS(1) + box.y;
+        if (x >= at.x + range || x + box.w <= at.x - range ||
+            y >= at.y + range || y + box.h <= at.y - range ||
+            sc_unit_distance(source, unit) > range) continue;
+        unit->sc.field_cloak = (unit->traits & MF_CLOAKED) ? SC_FIELD_OVER_CLOAK : SC_FIELD_ONLY;
+        unit->traits |= MF_CLOAKED;
+    }
+}
+
+/* Remove just the previous field contribution, then form the union of
+ * the active Arbiters. Overlapping sources can leave in either order. */
+void sc_cloak_fields(void) {
+    thinker_t *first = NULL;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function != P_MobjThinker) continue;
+        if (unit->sc.field_cloak == SC_FIELD_ONLY && !(unit->sc.flags & SC_BURROWED) &&
+            !(unit->info->traits & MF_CLOAKED)) unit->traits &= ~MF_CLOAKED;
+        unit->sc.field_cloak = SC_FIELD_NONE;
+        if (!first && arbiter(unit)) first = th;
+    }
+    for (thinker_t *th = first; th && th != &thinkercap; th = th->next) {
+        const mobj_t *source = (const mobj_t *)th;
+        if (th->function == P_MobjThinker && arbiter(source) && field_unit(source) && !sc_disabled(source))
+            cloak_nearby(source);
+    }
+}
+
 static void storm_strike(mobj_t *storm) {
     fixed2_t at = where(storm);
     const sc_weapon_t *w = sc_weapon(SC_WEAPON_STORM);
@@ -353,8 +405,11 @@ static void dug_in(mobj_t *mo) {
 void sc_unburrow(mobj_t *mo) {
     if (!(mo->sc.flags & SC_BURROWED)) return;
     mo->sc.flags &= ~SC_BURROWED;
-    mo->traits &= ~MF_CLOAKED;
-    mo->traits |= mo->info->traits & MF_CLOAKED;
+    if (mo->sc.field_cloak) mo->sc.field_cloak = SC_FIELD_ONLY;
+    else {
+        mo->traits &= ~MF_CLOAKED;
+        mo->traits |= mo->info->traits & MF_CLOAKED;
+    }
     mo->sc.order = (sc_order_t){.kind = SC_ORDER_UNBURROW};
     int state = sc_burrow_states[mo->type_id - 1][1];
     if (state) P_SetMobjState(mo, state);
@@ -637,7 +692,7 @@ bool sc_cast(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
     const sc_spell_t *s = spell(tech);
     if (!caster || caster->remove || caster->hp <= 0 || !s || !casts(caster->type_id, s) ||
         (caster->sc.flags & SC_HALLUCINATION) || !sc_unit_has_tech(caster, tech)) return false;
-    if (cloak(tech) && sc_disabled(caster)) return false; /* Retail 0x4019f0 refuses a disabled unit. */
+    if (cloak(tech) && (sc_disabled(caster) || caster->sc.field_cloak)) return false;
     sc_start(caster);
     if (cloak(tech)) {
         if (caster->traits & MF_CLOAKED) { caster->traits &= ~MF_CLOAKED; return true; }

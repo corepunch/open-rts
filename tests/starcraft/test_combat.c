@@ -402,6 +402,76 @@ static int cloaking(void) {
     return 0;
 }
 
+/* Arbiter fields cloak eligible units of the same owner without replacing a
+ * unit's own cloak state. */
+static int cloak_fields(void) {
+    reset();
+    level.upgrades[SC_UPGRADES + SC_TECH_CLOAKING_FIELD][0].weapon = 1;
+    level.upgrades[SC_UPGRADES + SC_TECH_PERSONNEL_CLOAKING][0].weapon = 1;
+    mobj_t *arb1 = spawn(MT_ARBITER, FIXED2_LIT(8.5, 8.5), 0);
+    mobj_t *arb2 = spawn(MT_ARBITER, FIXED2_LIT(10.5, 8.5), 0);
+    mobj_t *ghost = spawn(MT_GHOST, FIXED2_LIT(9.5, 8.5), 0);
+    mobj_t *enemy = spawn(MT_GHOST, FIXED2_LIT(9.5, 9.5), 1);
+    mobj_t *building = spawn(MT_BUNKER, FIXED2_LIT(8.5, 9.5), 0);
+    mobj_t *illusion = spawn(MT_GHOST, FIXED2_LIT(10.5, 9.5), 0);
+    mobj_t *disabled_arb = spawn(MT_ARBITER, FIXED2_LIT(24.5, 24.5), 0);
+    mobj_t *disabled_ghost = spawn(MT_GHOST, FIXED2_LIT(25.5, 24.5), 0);
+    CHECK(arb1 && arb2 && ghost && enemy && building && illusion && disabled_arb && disabled_ghost);
+    illusion->sc.flags |= SC_HALLUCINATION;
+    disabled_arb->sc.timers[SC_TIMER_LOCKDOWN] = 10;
+    sc_start(ghost);
+    CHECK(ghost->sc.energy == 50 * 256);
+    leveltime = 2; /* 24 Hz frame boundary */
+    G_ClockEnd(0, 0);
+    CHECK(ghost->sc.field_cloak && (ghost->traits & MF_CLOAKED));
+    CHECK(!enemy->sc.field_cloak && !building->sc.field_cloak && !illusion->sc.field_cloak);
+    CHECK(!arb1->sc.field_cloak && !arb2->sc.field_cloak && !disabled_ghost->sc.field_cloak);
+    int energy = ghost->sc.energy;
+    CHECK(!sc_cast(ghost, SC_TECH_PERSONNEL_CLOAKING, NULL, (fixed2_t){0}) && ghost->sc.energy == energy);
+    for (int t = 0; t < RTS_TICRATE; t++) { ++leveltime; gameinfo->mobj_ticker(ghost); }
+    CHECK(ghost->sc.energy - energy == 8 * 24);
+
+    /* Removing either source leaves the second field active. Removing both
+     * clears the passive cloak without toggling or charging the Ghost. */
+    P_RemoveMobj(arb1);
+    sc_cloak_fields();
+    CHECK(ghost->sc.field_cloak && (ghost->traits & MF_CLOAKED));
+    P_RemoveMobj(arb2);
+    sc_cloak_fields();
+    CHECK(!ghost->sc.field_cloak && !(ghost->traits & MF_CLOAKED));
+
+    /* A unit's manually paid cloak remains self-owned while covered, then
+     * starts draining again when it leaves the field. */
+    mobj_t *arb = spawn(MT_ARBITER, FIXED2_LIT(8.5, 8.5), 0);
+    mobj_t *self = spawn(MT_GHOST, FIXED2_LIT(9.5, 8.5), 0);
+    CHECK(arb && self && sc_cast(self, SC_TECH_PERSONNEL_CLOAKING, NULL, (fixed2_t){0}));
+    sc_cloak_fields();
+    CHECK(self->sc.field_cloak && (self->traits & MF_CLOAKED));
+    energy = self->sc.energy;
+    for (int t = 0; t < RTS_TICRATE; t++) { ++leveltime; gameinfo->mobj_ticker(self); }
+    CHECK(self->sc.energy - energy == 8 * 24);
+    energy = self->sc.energy;
+    self->core.position = fixed3_from_fixed2(FIXED2_LIT(30.5, 30.5), 0);
+    sc_cloak_fields();
+    CHECK(self->sc.field_cloak == SC_FIELD_NONE && (self->traits & MF_CLOAKED));
+    for (int t = 0; t < RTS_TICRATE; t++) { ++leveltime; gameinfo->mobj_ticker(self); }
+    CHECK(energy - self->sc.energy == 13 * 24);
+
+    /* A target's first pixel on the upper edge is excluded even when the
+     * distance between the two collision boxes is well within range. */
+    const sc_weapon_t *weapon = sc_weapon(sc_unit(arb)->air_weapon);
+    CHECK(weapon && weapon->max_range > 0);
+    self->core.position = arb->core.position;
+    self->core.position.x += SC_PIXELS(weapon->max_range - sc_unit(self)->bounds.x);
+    sc_cloak_fields();
+    CHECK(!self->sc.field_cloak);
+    self->core.position.x -= SC_PIXELS(1);
+    sc_cloak_fields();
+    CHECK(self->sc.field_cloak == SC_FIELD_OVER_CLOAK);
+    reset();
+    return 0;
+}
+
 /* A Goliath facing north turns its turret, not its hull, to a Marine on
  * its right, fires only once the turret is on it, and turns the turret
  * back once the Marine is gone. */
@@ -516,6 +586,7 @@ int main(void) {
     CHECK(!burning());
     CHECK(!splash_and_bounce());
     CHECK(!cloaking());
+    CHECK(!cloak_fields());
     CHECK(!turrets());
     CHECK(!speeds());
     CHECK(!immediate_misses());

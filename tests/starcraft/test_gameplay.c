@@ -926,6 +926,7 @@ static int toggle_cards(void) {
     level.upgrades[SC_UPGRADES + SC_TECH_CLOAKING_FIELD][consoleplayer].weapon = 1;
     mobj_t *cloakers[2] = {beside(MT_GHOST, hall, 3, 6), beside(MT_WRAITH, hall, 3, 8)};
     CHECK(cloakers[0] && cloakers[1]);
+    sc_start(cloakers[0]); sc_start(cloakers[1]);
     cloakers[0]->sc.energy = cloakers[1]->sc.energy = 200 << 8;
     menuitem_t *cloak = card("Cloak", cloakers, 2);
     CHECK(usable(cloak) && cloak->look[MS_NORMAL].cell == 252);
@@ -936,6 +937,27 @@ static int toggle_cards(void) {
     cloakers[1]->traits &= ~MF_CLOAKED;
     click(card("Cloak", cloakers, 2));
     CHECK((cloakers[0]->traits & MF_CLOAKED) && (cloakers[1]->traits & MF_CLOAKED));
+    /* Retail status 0x800 blocks both buttons for a field-cloaked unit. The
+     * mixed card can cloak the Wraith, but Decloak requires every unit. */
+    cloakers[0]->traits &= ~MF_CLOAKED;
+    const char *personnel=sc_techs[SC_TECH_PERSONNEL_CLOAKING].name;
+    menuitem_t *stale_cloak=card(personnel,&cloakers[0],1); CHECK(usable(stale_cloak));
+    menuitem_t cloak_copy=*stale_cloak;
+    cloakers[0]->traits |= MF_CLOAKED;
+    menuitem_t *stale_decloak=card("Decloak",&cloakers[0],1); CHECK(usable(stale_decloak));
+    menuitem_t decloak_copy=*stale_decloak;
+    cloakers[0]->sc.field_cloak=SC_FIELD_ONLY;
+    CHECK(!card(personnel, &cloakers[0], 1) && !card("Decloak", &cloakers[0], 1));
+    cloak_copy.routine(hudmenu,&cloak_copy,MA_ACTIVATE);
+    decloak_copy.routine(hudmenu,&decloak_copy,MA_ACTIVATE);
+    CHECK(cloakers[0]->traits&MF_CLOAKED);
+    cloakers[1]->traits &= ~MF_CLOAKED;
+    menuitem_t *mixed_cloak=card("Cloak",cloakers,2);
+    CHECK(usable(mixed_cloak)); click(mixed_cloak);
+    CHECK(cloakers[0]->sc.field_cloak&&(cloakers[0]->traits&MF_CLOAKED)&&
+          (cloakers[1]->traits&MF_CLOAKED));
+    CHECK(!card("Decloak",cloakers,2) && !card("Cloak",cloakers,2));
+    cloakers[0]->sc.field_cloak=SC_FIELD_NONE; cloakers[0]->traits &= ~MF_CLOAKED;
     /* The mixed card skips a unit that cannot cloak; the one-type card
      * lets it decide. */
     level.upgrades[SC_UPGRADES + SC_TECH_PERSONNEL_CLOAKING][consoleplayer].weapon = 0;
