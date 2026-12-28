@@ -434,7 +434,7 @@ static int sc_actor_sound(const mobj_t *actor, soundevent_t event) {
         else id = race == RACE_TERRAN ? SFX_TERRAN_BUILD_DONE : race == RACE_ZERG ? SFX_ZERG_MORPH_DONE : 0;
         break;
     case SE_ATTACK: {
-        if (sc_attack_opening_sound(actor)) return 0; /* Already played on windup. */
+        if (sc_attack_has_script_sound(actor)) return 0; /* The attack script owns its cue timing. */
         const mobj_t *target = actor->attack.target;
         id = s->attack[target && (target->traits & MF_FLY) ? 1 : 0];
         if (!id && target && !sc_hangar_type(actor->type_id)) {

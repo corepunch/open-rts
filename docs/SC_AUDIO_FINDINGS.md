@@ -115,10 +115,28 @@ first frames differ. It measures the script, independent of port playback.
 | Ground Attack Init | 109 | 38 | 23 | 4 | 18 |
 | Air Attack Init | 78 | 16 | 11 | 0 | 4 |
 
-An Ultralisk's first sound at frame 1 precedes its strike at frame 5.
-The Zealot's frame 1 cue precedes its strike at frame 4. Randomized
-and multi-hit swings still require timing work. This deterministic sample
-does not exhaust other branches or measure live retail playback.
+The installed `scripts/iscript.bin` for the Ultralisk (script 29, Ground
+Attack Init) places `playsndrand` rows 891–893 after `wait 1`, then
+`attackmelee` rows 894–895 after two more waits of two frames each.
+The interpreter records sounds at frames 1 and 5. The corresponding
+compiled states run at engine ticks 1 and 7 after rounding each wait to
+30 Hz. For the Zealot, the windup selects row 662 or 663 at frame 1,
+then each of the two melee opcodes plays row 664 at frames 4 and 6.
+
+OpenBW `bwgame.h` at revision `4b046d5f65302b10cb0a745f0fecd37ec85b20a8`,
+lines 14707–14714 and 14883–14886, applies melee damage before selecting
+the sound with random source 4. Compiled states now retain the opcode
+offset and the original action. They use the interpreter's row selection
+and suppress duplicate weapon sounds only for the matching target class.
+`delayed_attack_sound` in `tests/starcraft/test_iscript.c` checks the two
+Ultralisk draws in the interpreter, saves the compiled attack between cues,
+checks the restored hash and impact, and verifies all three Zealot cues.
+
+The compiled path can retain one ordinary cue and one melee cue per wait.
+Separate air animations, conditional branches and the timing of damage
+within multi-hit attacks still need comparison. The Zealot's damage is
+still combined into one strike. These checks use installed script data
+and the reference implementation. Live retail playback remains unverified.
 
 Reproduce the inventory and the attack checks with the installed data.
 
@@ -181,8 +199,8 @@ To reproduce, list that directory and run `test_sounds` with
 Several broader audio omissions remain documented in
 `docs/SC_EXE_FINDINGS.md` and require additional source work:
 
-- Spells, attack sounds after a wait, conditional and random attack sounds,
-  and multiple sounds in one swing still need broader script integration.
+- Spells, conditional attack sounds and multiple ordinary sounds between
+  consecutive waits still need broader script integration.
   Death uses the first sound at the death event.
 - Arbitrary scripts' idle loops are not played, so their random draws are not
   made (retail draws them).
