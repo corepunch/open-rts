@@ -10,7 +10,8 @@
  * `point_shots`; a unit about to throw or fire at the point carries
  * `point_throw` with its own copy of the point (0x753d4..0x753f8). */
 
-enum { MODE_ATTACK = 1, MODE_MOVE = 2, MODE_VEHICLE = 3, PHASE_THROWING = 1, PHASE_APPROACH = 2, TOUGH_SHOTS = 2 };
+enum { MODE_ATTACK = 1, MODE_MOVE = 2, MODE_VEHICLE = 3, MODE_APC_GROUND = 4 };
+enum { PHASE_THROWING = 1, PHASE_APPROACH = 2, TOUGH_SHOTS = 2 };
 
 static const int throw_states[] = {
 #define Z_UNIT(t, type, ...) S_##type##_THROW,
@@ -32,7 +33,7 @@ static bool live(const mobj_t *mo) { return mo && !mo->remove && mo->hp > 0; }
 
 /* Classes 0 and 0x10 (Grunt, Sniper, Psycho, Laser) take the grenade path
  * at 0x753bb; Tough (class 3) the launcher action 0x13 at 0x752bc. The Pyro
- * (0x752ff) and vehicles (action ids 0x35..0x3c) are not ported. */
+ * (0x752ff) still needs its separate terrain ray and launch path. */
 static bool grenadier(int type) {
     return type == MT_UNIT_GRUNT - MT_UNITS || type == MT_UNIT_SNIPER - MT_UNITS ||
            type == MT_UNIT_PSYCHO - MT_UNITS || type == MT_UNIT_LASER - MT_UNITS;
@@ -169,6 +170,25 @@ void Z_PointCancel(mobj_t *unit) {
     unit->z.point_mode = unit->z.point_phase = unit->z.point_shots = 0;
 }
 
+/* Command 12 latches a fixed point (+0x67 bit 5), distinct from task 6.
+ * The APC's own firing state consumes the point on every ready salvo. */
+bool Z_APCGroundActive(const mobj_t *apc) { return apc->z.point_mode == MODE_APC_GROUND; }
+
+void Z_APCGroundOrder(mobj_t *apc, ivec2_t point) {
+    if (!live(apc) || !Z_PyroAPC(apc) || !(apc->traits & MF_ATTACK) ||
+        point.x < 0 || point.y < 0 || !L_Contains(&level, point.x / Z_TILE, point.y / Z_TILE)) return;
+    Z_DetourCancel(apc);
+    Z_CancelService(apc);
+    apc->z.route = (zroute_t){0};
+    apc->waypoints = (waypoints_t){0};
+    apc->attack.target = NULL;
+    apc->move_only = false;
+    P_ClearMove(apc);
+    Z_PointCancel(apc);
+    apc->z.point = point;
+    apc->z.point_mode = MODE_APC_GROUND;
+}
+
 /* 0x75423 / 0x79049 / 0x7cdaf: the order ends, done or not. */
 static void finish(mobj_t *unit) {
     Z_PointCancel(unit);
@@ -186,10 +206,13 @@ bool Z_PointPhaseValid(const mobj_t *unit) {
     memcpy(&flag, &unit->z.point_throw, 1);
     if (flag > 1) return false;
     if (!unit->z.point_mode && !unit->z.point_phase && !unit->z.point_shots && !flag) return true;
+    if (unit->z.point.x < 0 || unit->z.point.y < 0 || unit->z.point.x >= Z_MAP_STRIDE * Z_TILE ||
+        unit->z.point.y >= Z_MAP_STRIDE * Z_TILE) return false;
+    if (Z_APCGroundActive(unit))
+        return Z_PyroAPC(unit) && !unit->z.point_phase && !unit->z.point_shots && !flag;
     return unit->z.point_mode <= MODE_VEHICLE && unit->z.point_phase <= PHASE_APPROACH &&
            unit->z.point_shots <= TOUGH_SHOTS &&
-           (unit->z.point_mode == MODE_VEHICLE ? tank(type) : Z_IsRobot(type)) && unit->z.point.x >= 0 && unit->z.point.y >= 0 &&
-           unit->z.point.x < Z_MAP_STRIDE * Z_TILE && unit->z.point.y < Z_MAP_STRIDE * Z_TILE;
+           (unit->z.point_mode == MODE_VEHICLE ? tank(type) : Z_IsRobot(type));
 }
 
 /* 0x75432: action 0x31 for a grenade carrier, facing the point. */

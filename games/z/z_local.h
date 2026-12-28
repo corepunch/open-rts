@@ -195,6 +195,8 @@ void A_ZToss(mobj_t *mo);
 /* p_point.c: the robot coordinate attack (ZED.EXE command 5, target 0x0d80). */
 bool Z_PointCanAttack(const mobj_t *unit);
 bool Z_PointVehicle(const mobj_t *unit);
+bool Z_APCGroundActive(const mobj_t *apc);
+void Z_APCGroundOrder(mobj_t *apc, ivec2_t point);
 bool Z_PointAttackable(ivec2_t point);
 bool Z_PointInRange(const mobj_t *unit, ivec2_t point);
 bool Z_PointMoveDone(const mobj_t *unit, ivec2_t point);
@@ -228,10 +230,12 @@ static inline int Z_NativeSteps(int64_t tick, int hz) {
     return (int)((tick + 1) * hz / RTS_TICRATE - tick * hz / RTS_TICRATE);
 }
 bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target);
-/* p_apc.c: the APC scanner salvo of travelling flames (0x1ea5c). */
+/* APC scanner (0x1ea5c) and command 12 (0x1eb04) share the flame flight path. */
+bool Z_LaunchFlame(mobj_t *attacker, ivec2_t start, ivec2_t aim);
 bool Z_FireFlameFrom(mobj_t *attacker, mobj_t *target, const ivec2_t *port);
-bool Z_UsesAPCScanner(const mobj_t *apc);
-bool Z_APCScannerReady(const mobj_t *apc);
+bool Z_PyroAPC(const mobj_t *apc);
+bool Z_APCGroundPyro(mobj_t *apc);
+bool Z_APCFireReady(const mobj_t *apc);
 bool Z_APCScannerPyro(mobj_t *apc);
 void Z_APCAdvancePhases(mobj_t *apc);
 void A_ZBlastImpact(mobj_t *missile);

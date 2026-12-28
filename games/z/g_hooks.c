@@ -27,6 +27,7 @@ void G_UnitDamaged(mobj_t *victim, const mobj_t *source, int old_hp) {
     Z_BodyDamaged(victim, old_hp);
     if (old_hp > 0 && victim->hp <= 0) {
         victim->z.zero_hp = false;
+        if (Z_APCGroundActive(victim)) Z_PointCancel(victim);
         Z_SquadLeave(victim);
         Z_DetourCancel(victim);
         victim->z.route = (zroute_t){0};
@@ -49,6 +50,9 @@ int G_WeaponCooldown(const mobj_t *unit, const weapondef_t *weapon, int cooldown
         const mobjtype_t *driver = P_ActorType(MT_UNITS + unit->z.driver - 1);
         if (driver && driver->attack.cooldown_ms > 0) {
             int steps = (driver->attack.cooldown_ms * Z_NATIVE_HZ + 999) / 1000;
+            /* 0x1ec07 reads the mutable body rate instead of scanner +0x75. */
+            if (Z_APCGroundActive(unit))
+                return (unit->z.body_tracked ? 100 - unit->z.body_fire : steps) * 1000 / Z_NATIVE_HZ;
             return (steps + steps / 2) * 1000 / Z_NATIVE_HZ;
         }
     }
@@ -69,6 +73,12 @@ bool G_GameUnitCommand(int player, const ticcmd_t *cmd, mobj_t *const *units,
     if (Z_RouteCommand(player, cmd, units, count)) return true;
     if (cmd->order == TC_ORDER && (Z_CliffOrder(cmd, units, count) || Z_BridgeOrder(cmd, units, count))) return true;
     switch (cmd->order) {
+    case TC_ATTACK_GROUND:
+        if (L_Contains(&level, fixed_floor_int(cmd->position.x), fixed_floor_int(cmd->position.y))) {
+            ivec2_t point = fixed2_cell(fixed2_scale(fixed3_xy(cmd->position), FIXED_FROM_INT(Z_TILE)));
+            for (int i = 0; i < count; ++i) Z_APCGroundOrder(units[i], point);
+        }
+        return true;
     case TC_UNLOAD:
         for (int i = 0; i < count; ++i) Z_EjectCrew(units[i]);
         return true;
