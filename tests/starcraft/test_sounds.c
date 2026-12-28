@@ -50,6 +50,8 @@ static int bank(void) {
     }
     printf("StarCraft: %d native WAV samples and %d sound groups loaded\n", loaded, groups);
     CHECK(loaded > 700 && groups > 100);
+    /* Glave Wurm SpecialState1 can choose either bounce. Death uses the third sample. */
+    CHECK(named(91, "ZQuHit00.wav") && named(92, "ZQuHit01.wav") && named(93, "ZQuHit02.wav"));
     CHECK(named(gameinfo->sound->ui[UI_SOUND_CLICK], "Misc\\Button.wav"));
     sc_mission_t mission={0}; level.mission=&mission;
     const char *const placement[]={"ZBldgPlc.wav","TBldgPlc.wav","PBldgPlc.wav"};

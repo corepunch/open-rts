@@ -81,14 +81,23 @@ static void inventory_sound(void *ctx, int row) {
 
 static int audio_inventory(void) {
     enum { GROUND_ATTACK_INIT = 2, AIR_ATTACK_INIT = 3, MAX_FRAMES = 256 };
-    static const char *names[] = {"death", "ground-attack-init", "air-attack-init"};
+    static const struct { const char *name; int anim; bool projectile; } scans[] = {
+        {"death", SC_ANIM_DEATH, false}, {"ground-attack-init", GROUND_ATTACK_INIT, false},
+        {"air-attack-init", AIR_ATTACK_INIT, false}, {"projectile-init", SC_ANIM_INIT, true},
+        {"projectile-flight", GROUND_ATTACK_INIT, true}, {"projectile-death", SC_ANIM_DEATH, true},
+        {"projectile-bounce", SC_ANIM_SPECIAL1, true}
+    };
     const blob_t *bin = sc_iscript_bin();
     CHECK(bin);
-    for (int anim = SC_ANIM_DEATH; anim <= AIR_ATTACK_INIT; ++anim) {
-        const char *name = names[anim - SC_ANIM_DEATH];
+    for (size_t s = 0; s < sizeof(scans) / sizeof(*scans); ++s) {
+        int anim = scans[s].anim;
+        bool projectile = scans[s].projectile;
+        const char *name = scans[s].name;
         int entries = 0, audible = 0, delayed = 0, multiple = 0, offset = 0;
-        for (int i = 0; i < SC_TYPES; ++i) {
-            int script = sc_unit_script[i];
+        for (int i = 0; i < (projectile ? SC_WEAPONS : SC_TYPES); ++i) {
+            if (projectile && (!sc_projectile_states[i] ||
+                (anim == SC_ANIM_SPECIAL1 && sc_weapons[i].behavior != SC_BEHAVIOR_BOUNCE))) continue;
+            int script = projectile ? sc_weapon_script[i] : sc_unit_script[i];
             if (script < 0 || !sc_iscript_animation(bin, (unsigned)script, anim)) continue;
             ++entries;
             sound_inventory_t scan = {.strike = -1};
@@ -100,7 +109,10 @@ static int audio_inventory(void) {
             ++audible;
             delayed += scan.delayed;
             multiple += scan.sound_count > 1;
-            if (anim >= GROUND_ATTACK_INIT && scan.strike >= 0 && scan.first_sound != scan.strike) {
+            if (projectile) {
+                printf("%s weapon %d script %d: first sound row %d frame %d, count %d\n",
+                       name, i, script, scan.first_row, scan.first_sound, scan.sound_count);
+            } else if (anim >= GROUND_ATTACK_INIT && scan.strike >= 0 && scan.first_sound != scan.strike) {
                 ++offset;
                 printf("%s %s: first sound row %d frame %d, strike frame %d\n",
                        name, sc_units[i].name, scan.first_row, scan.first_sound, scan.strike);
@@ -419,7 +431,7 @@ static int real_scripts(void) {
     CHECK(sc_unit_script[hall] >= 0 && sc_weapon_script[48] == 264 && sc_unit_script[MT_SPIDER_MINE - 1] >= 0);
     /* iscript.bin by hand: Lift Off plays row 471 on its first frame; Landing plays 472 on
      * its 18th and ends; a Glave Wurm's Death plays 93, spawns, damages, and ends the next
-     * frame, while its bounce (SpecialState1) plays 91 and then loops its trail. */
+     * frame, while its bounce (SpecialState1) chooses 91 or 92 and loops its trail. */
     sc_script_t c;
     event_count = 0; frame_now = 0;
     sc_script_start(&bin, &c, (unsigned)sc_unit_script[hall], SC_ANIM_LIFT_OFF, &host);
@@ -434,10 +446,13 @@ static int real_scripts(void) {
     sc_script_start(&bin, &c, 264, SC_ANIM_DEATH, &host);
     for (frame_now = 1; frame_now < 4 && c.active; ++frame_now) sc_script_frame(&bin, &c, &host);
     CHECK(event_count == 4 && is(0, 0, 's', 93) && is(1, 0, 'o', 15) && is(2, 0, 'o', 27) && is(3, 1, 'e', 0));
-    event_count = 0; frame_now = 0;
-    sc_script_start(&bin, &c, 264, SC_ANIM_SPECIAL1, &host);
-    for (frame_now = 1; frame_now < 30; ++frame_now) sc_script_frame(&bin, &c, &host);
-    CHECK(is(0, 0, 's', 91) && c.active);
+    for (int choice = 0; choice < 2; ++choice) {
+        event_count = frame_now = draws = 0;
+        rolls[0] = choice;
+        sc_script_start(&bin, &c, 264, SC_ANIM_SPECIAL1, &host);
+        for (frame_now = 1; frame_now < 30; ++frame_now) sc_script_frame(&bin, &c, &host);
+        CHECK(is(0, 0, 's', 91 + choice) && c.active);
+    }
     event_count = 0; frame_now = 0;
     sc_script_start(&bin, &c, (unsigned)sc_unit_script[MT_SPIDER_MINE - 1], SC_ANIM_BURROW, &host);
     CHECK(has(0, 's', 354));

@@ -197,10 +197,10 @@ RNG sequence differ from retail after these animations).
 Verified timings from the real script (`test_iscript`): Lift Off plays row 471
 on its first frame, Landing row 472 on frame 18 (frame 15 to 25 for the other
 Terran buildings), a Spider Mine's Burrow and UnBurrow row 354 on frame 0, a
-Glave Wurm's bounce row 91 and final Death row 93 on frame 0 of their
-animations. Zerg burrow scripts contain no sound. Rows are loaded with the bank
-because the sound loader walks every reachable `playsnd` operand of these
-animations (`sounds.c`).
+Glave Wurm's bounce row 91 or 92 and final Death row 93 on frame 0 of their
+animations. Zerg burrow scripts contain no sound. The [projectile sound
+inventory](SC_AUDIO_FINDINGS.md#projectile-sound-inventory-and-bounce-playback)
+records the two previously unloaded bounce samples and the bank test.
 
 Frame to tick mapping is the engine's existing one: script frame `k` after a
 start runs on the `k`-th tick whose 24 Hz frame counter advances. The compiled

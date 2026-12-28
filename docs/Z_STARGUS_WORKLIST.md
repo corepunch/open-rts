@@ -183,9 +183,10 @@ earlier entries.
   now follows the growth grid on all five installed tilesets. Retail
   frame comparisons remain open.
 - **#101.** [Sound allocation](SC_EXE_FINDINGS.md#sound-channel-allocation)
-  established the last-free and first-lowest rules. Native bank and
-  trigger tests pass. Projectile trajectories and visual branches still
-  need retail playback.
+  established the last-free and first-lowest rules. The
+  [projectile sound inventory](SC_AUDIO_FINDINGS.md#projectile-sound-inventory-and-bounce-playback)
+  exposed two missing Glave Wurm bounce samples. The bank now loads both.
+  Projectile trajectories and visual branches still need retail playback.
 
 ### Z: commander, orders and object lifecycle
 
