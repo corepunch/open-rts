@@ -2664,8 +2664,8 @@ to 2), and `0x7ba9a` (starts movement toward that destination where permitted).
 This is a flame-specific movement reaction and does not establish that the
 previously traced generic missile reaction action 0x2b displaces units.
 One test in this routine reads `[ebp+0x67]` while EBP refers to the 44-byte
-projectile record; its intended meaning and effects of that out-of-record
-read need runtime verification before reproducing the radius formula. Given
+projectile record. The [LEVEL20 radius probe](#flame-radius-and-destination)
+confirms its effect for a supplied candidate with unit byte +2 set to 40. Given
 the 44-byte stride, for projectile slots 0..47 that address is byte +0x0f
 of the slot two positions later; for slots 48 and 49 it is beyond the
 50-record array. It is not the candidate unit's +0x67. Another apparent
@@ -5549,8 +5549,8 @@ renderer has queued this frame, which depends on the viewport and drawing
 order; open-rts builds no such lists, and the point where `0x1d3cb0` is
 cleared was not found (no explicit store of 0 exists, so a bulk clear is
 inferred). Inventing an occupancy would make fire lifetime depend on an
-unrelated renderer number. The in-flight unit reaction at `0x59894` remains
-untraced beyond the earlier notes.
+unrelated renderer number. The later [flight probe](#flame-radius-and-destination)
+measures the radius, destination and movement start at `0x59894`.
 
 Verification this pass: `git diff --check` only; no code or test changed.
 Reproduce the list pass with `r2 -q -e bin.cache=true -e bin.relocs.apply=true
@@ -7702,3 +7702,117 @@ and replay. The existing [damage and slot checks](#damage-signs-and-slot-order-i
 and [Laser frame comparisons](#laser-tracer-comparison-in-level20)
 cover the other combat boundaries. Verification with dummy SDL video
 and audio passed all 35 cases of `make test-z` and `build/bin/z --check`.
+
+## Shared flight slots and flame response in LEVEL20
+
+For #100, repeat the [LEVEL20 setup](#level20-debugger-comparison-of-command-5-and-apc-gates)
+with the [Laser comparison executable and relocation](#laser-tracer-comparison-in-level20).
+Addresses without a prefix are hexadecimal live offsets in CS 0160 or DS
+0168. These are isolated calls with supplied records, separate from a
+continuous mission playback.
+
+### Flight capacity and processing order
+
+Static calls at `0x59f3e` (straight shot), `0x5a030` (water),
+`0x5a0ca` (flame) and `0x5a274` (arc) reach `0x5a39e`. Its call
+at `0x5a3d7` enters `0x592a8`. The allocator walks 50 records of
+44 bytes from 36C7E0, looking for a first word of FFFF. The clear
+at `0x592c9` writes only that word. The update calls at `0x15387`
+and `0x154a0` run the separate 200 bullets (`0x5a8e6`) first and
+these 50 flights (`0x592df`) second, in ascending address order.
+
+Set the first word of each record to 0034 with `SMV 36C7E0 34 00`
+and repeat at intervals of 2C through 36D04C. Clear prior breakpoints.
+Set `BP 160:2682C5` and `BP 160:2682C8`, then `SR EIP 2682A8`
+and `RUN`. Repeat from that entry after each edit below.
+
+| Edit | Return address | Carry | EBP | Meaning |
+|---|---|---|---|---|
+| All occupied | 2682C5 | Set | 36D078 | One past the table, launch refused |
+| `SMV 36D04C FF FF` | 2682C8 | Clear | 36D04C | Last record, index 49 |
+| Also `SMV 36C838 FF FF` | 2682C8 | Clear | 36C838 | First free record, index 2 |
+
+On failure `0x5a3df` preserves carry. The arc caller propagates it via
+`0x5a20f`. The grenade handler branches at `0x636fd` to return at
+`0x63711`, skipping the inventory decrement at `0x6370b`. There is
+no ordinary weapon shot on this path.
+
+The engine stores one-based slots on the existing projectile thinkers.
+At each native step the two passes use temporary indexes. Entering a
+blast releases the slot even when the impact occurs outside that pass.
+New ground fire advances only through steps after impact in the same tic.
+For terrain 76, impacts on steps 1 and 8 ended on steps 2 and 9 with
+frames 1 and 0 respectively and lifetime 246 in both cases. These are
+engine measurements. The flight limit is independent of the renderer's
+400/300 sprite lists and the 100 ambient records.
+
+[Projectile slot tests](../tests/z/test_projectile_slots.c) fill all
+50 records, reject a throw with ammunition intact, allow an ordinary
+bullet, reuse a flame slot for a shell and order simultaneous impacts
+when slot 3 was created after slot 4. They also check invalid slots,
+the consistency hash and replay after loading. The cliff and combat
+fixtures save during the blast. Z save layout 34 rejects older layouts.
+
+### Flame radius and destination
+
+The caller `0x59894` scans nine bins around the aim. This probe begins
+at 26891C with a candidate already selected. It measures the distance
+and response branches only. Set EBP to 36C7E0, EDI to 361AA8 and write
+the following bytes before the first run.
+
+```text
+SMV 361AAA 40
+SMV 361AD4 30 01 50 06
+SMV 36C802 38 01 60 06
+SMV 36C7E0 1F 01 50 06
+SMV 36C847 00
+SMV 361B0F 00
+SMV 2F3CDF 34 12
+BP 160:2688D1
+BP 160:268A0D
+SR EIP 26891C
+RUN
+```
+
+Reset both registers and the seed for each row. Change the X word at
+36C7E0, the bytes at 36C847 and 361B0F and the seed at 2F3CDF as shown.
+The unit is at (0130,0650), the aim at (0138,0660) and the projectile
+Y at 0650. Read AX and BX at 268A0D or EAX at 2688D1. Columns are hex
+except for distance in pixels.
+
+| X | Distance | Flight +67 | Unit +67 | Seed in | Result | Seed out |
+|---|---:|---|---|---|---|---|
+| 011F | 17 | 00 | 00 or 80 | 1234 | Accept 0150,0688 | 5B52 |
+| 011F | 17 | 80 | 00 | 1234 | Skip, threshold squared 0100 | 1234 |
+| 0120 | 16 | 80 | 00 | 1234 | Accept | 5B52 |
+| 011C | 20 | 00 | 00 | 1234 | Accept 0150,0688 | 5B52 |
+| 011B | 21 | 00 | 00 | 1234 | Skip, threshold squared 0190 | 1234 |
+| 011C | 20 | 00 | 00 | 0001 | Accept 010A,0688 | 0004 |
+
+The read at `0x5997c` really uses EBP. Changing the unit byte alone
+had no effect here. Equality passed at both radii. For seed 1234
+the draws 32EA and 5B52 give offsets +2 and −6. The second offset
+at `0x599f0` changes AX. Its sign controls the branch for BX even
+though the candidate's Y plus eight is below the aim Y. The observed
+destinations rule out symmetric jitter in this case.
+
+For the first row with both +67 bytes clear, also set unit +35 to 01,
++62, +89, +5C and class +79 to 00. Continue to `BP 160:268A2C`.
+The unit now has +35=02, +39=03, +62=40, +89=02, with words
+0038,0038,001C,0020 at +48,+4A,+4C,+4E. This confirms movement
+initialization for the supplied candidate.
+
+For zero-based flight indices 0 through 47 the read aliases byte +0F
+of the record two slots later. The arc path at `0x5a30d` stores a
+segment length at +0E. For indices 48 and 49 the read lands at 36D087
+and 36D0B3, in records 1 and 5 of the following 10-byte table at
+36D078 (`0x59da0`). A dump with `MEMDUMPBIN 168:36C7E0 8F0 PRJ.BIN`
+had zero at all 50 offsets before editing. A single snapshot cannot
+establish that those bytes stay zero after reuse. The engine does not
+yet reproduce this reaction. Outstanding evidence includes the lifetime
+of those bytes, the clearing of +62, normal candidate selection in play,
+Fire Truck boarding direction and the renderer's ground-fire limit.
+
+With dummy SDL video and audio and local UDP access,
+`TEST_JOBS=5 TEST_BUDGET=30 make -o Makefile -sj6 test-z` passed all
+36 cases. `build/bin/z --check` passed the LEVEL01 smoke check.

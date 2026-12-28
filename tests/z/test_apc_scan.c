@@ -94,12 +94,12 @@ static int coordinate_salvo(zmap_t *map) {
     CHECK(P_TickMobjState(apc) && P_TickMobjState(apc) && G_Consistency() == hash);
     CHECK(flame(0));
     mobj_t *shot = P_MobjById(flame(0)->id);
-    for (int i = 0; i < 40 && !shot->remove; ++i) A_ZPyroFlame(shot);
+    for (int i = 0; i < 40 && flame(0); ++i) Z_RunProjectiles();
     CHECK(shot->remove && !shot->z.flame.remaining);
     int fires = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
         if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_GROUND_FIRE) ++fires;
-    CHECK(fires == 1);
+    CHECK(!flame(0) && fires == 14);
     cmd.order = TC_STOP;
     G_RunTiccmd(0, &cmd);
     CHECK(!Z_PointActive(apc) && !Z_APCFireReady(apc));
@@ -161,7 +161,7 @@ static int tough_salvo(zmap_t *map) {
     mobj_t *shell = P_MobjById(shell_id);
     CHECK(shell && shell->core.state_id == S_SHELL);
     fixed2_t goal = shell->movement.goal;
-    for (int i = 0; i < 40 && shell->core.state_id == S_SHELL; ++i) A_ZWater(shell);
+    for (int i = 0; i < 40 && shell->core.state_id == S_SHELL; ++i) Z_RunProjectiles();
     CHECK(shell->core.state_id == S_SHELL_BLAST && fixed2_equal(fixed3_xy(shell->core.position), goal));
     cmd.order = TC_STOP;
     G_RunTiccmd(0, &cmd);

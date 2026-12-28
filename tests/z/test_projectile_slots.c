@@ -1,0 +1,185 @@
+#include "t_local.h"
+#include "engine.h"
+#include "../../games/z/z_local.h"
+#include "../../games/z/info.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fail(const char *s) { return rts_fail("z projectile slots", s); }
+
+static RtsGameModel *load(void) {
+    RtsGameModel *m = rts_game_model_create();
+    RtsGameModelConfig c = {.data_root = "data/Z"};
+    if (m && rts_game_model_load(m, &c)) return m;
+    rts_game_model_destroy(m);
+    return NULL;
+}
+
+static bool tick(RtsGameModel *m) { RtsRenderSnapshot s; return rts_tick(m, &s); }
+
+static mobj_t *unit(int type) {
+    mobj_t *u = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){40, 40}), 0), (uint16_t)type);
+    if (u) { Z_SetTeam(u, 0); u->traits &= ~MF_ATTACK; }
+    return u;
+}
+
+static mobj_t *slot(int n) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *m = (mobj_t *)th;
+        if (th->function == P_MobjThinker && !m->remove && m->z.flight_slot == n) return m;
+    }
+    return NULL;
+}
+
+static bool bullet_present(void) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_BULLET) return true;
+    return false;
+}
+
+static int count_flights(void) {
+    int n = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *m = (mobj_t *)th;
+        if (th->function == P_MobjThinker && !m->remove && m->z.flight_slot) ++n;
+    }
+    return n;
+}
+
+static bool launch(mobj_t *u, ivec2_t from, int dx, int dy) {
+    return Z_LaunchFlame(u, from, (ivec2_t){from.x + dx, from.y + dy});
+}
+
+static mobj_t *fire_at(ivec2_t p) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *m = (mobj_t *)th;
+        if (th->function != P_MobjThinker || m->remove || m->type_id != MT_GROUND_FIRE) continue;
+        ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(m->core.position), FIXED_FROM_INT(Z_TILE)));
+        if (ivec2_equal(at, p)) return m;
+    }
+    return NULL;
+}
+
+static int test_capacity_reuse_validation(void) {
+    RtsGameModel *m = load();
+    if (!m) return fail("load capacity fixture");
+    mobj_t *pyro = unit(MT_UNIT_PYRO);
+    if (!pyro) return fail("spawn Pyro");
+    ivec2_t from = {40 * Z_TILE + 8, 40 * Z_TILE + 8};
+    for (int i = 1; i <= Z_FLIGHT_SLOTS; i++) {
+        if (!launch(pyro, from, 120 + i, 0)) return fail("launch flame into each slot");
+        mobj_t *f = slot(i);
+        if (!f || f->type_id != MT_PYRO_PROJECTILE || f->z.flame.major <= 0 ||
+            f->z.flame.remaining != f->z.flame.major) return fail("slot and flame shape");
+    }
+    if (count_flights() != Z_FLIGHT_SLOTS) return fail("all 50 slots filled");
+    uint32_t hash = G_Consistency();
+    if (!launch(pyro, from, 200, 0) || count_flights() != Z_FLIGHT_SLOTS || G_Consistency() != hash)
+        return fail("full pool rejects another flight without state change");
+    mobj_t *grunt = unit(MT_UNIT_GRUNT), *jeep = unit(MT_UNIT_JEEP);
+    if (!grunt || !jeep) return fail("spawn thrower and vehicle");
+    jeep->core.position.x += FIXED_FROM_INT(3);
+    Z_SetTeam(jeep, 1);
+    grunt->z.grenades = 1;
+    if (Z_ThrowAtPoint(grunt, (ivec2_t){from.x + 48, from.y}) ||
+        !Z_Attack(grunt, &grunt->info->attack, jeep) || grunt->z.grenades != 1 ||
+        count_flights() != Z_FLIGHT_SLOTS) return fail("rejected throws retain ammunition");
+    if (bullet_present()) return fail("rejected throw fell through to regular shot");
+    grunt->z.grenades = 0;
+    if (!Z_Attack(grunt, &grunt->info->attack, jeep) || !bullet_present())
+        return fail("ordinary shot uses separate bullet pool");
+    mobj_t *old = slot(3);
+    if (!old) return fail("find slot three");
+    P_RemoveMobj(old);
+    mobj_t *tough = unit(MT_UNIT_TOUGH);
+    if (!tough || !Z_ShellAtPoint(tough, (ivec2_t){from.x + 150, from.y + 20}))
+        return fail("launch Tough shell after release");
+    mobj_t *shell = slot(3);
+    if (!shell || shell->type_id != MT_SHELL || shell->z.water.major <= 0 ||
+        shell->z.water.remaining <= 0) return fail("shell reuses slot three with valid flight state");
+    mobj_t *objects[Z_FLIGHT_SLOTS];
+    const int n = Z_FLIGHT_SLOTS;
+    for (int i = 0; i < n; ++i) {
+        objects[i] = slot(i + 1);
+        if (!objects[i]) return fail("every slot is occupied");
+    }
+    if (!G_SavedObjectsValid(objects, n)) return fail("valid unique slots pass save checks");
+    hash = G_Consistency();
+    mobj_t *later = slot(4);
+    if (!later) return fail("find slot four");
+    uint8_t original = shell->z.flight_slot;
+    shell->z.flight_slot = later->z.flight_slot;
+    if (G_SavedObjectsValid(objects, n) || G_Consistency() == hash) return fail("duplicate slot rejected and hashed");
+    shell->z.flight_slot = 0;
+    if (G_SavedObjectsValid(objects, n)) return fail("zero slot rejected");
+    shell->z.flight_slot = Z_FLIGHT_SLOTS + 1;
+    if (G_SavedObjectsValid(objects, n)) return fail("out-of-range slot rejected");
+    shell->z.flight_slot = original;
+    pyro->z.flight_slot = 1;
+    if (G_SavedObjectsValid(&pyro, 1)) return fail("unrelated object cannot own a flight slot");
+    pyro->z.flight_slot = 0;
+    rts_game_model_destroy(m);
+    return 0;
+}
+
+static int test_save_resume(void) {
+    RtsGameModel *m = load();
+    if (!m) return fail("load save fixture");
+    mobj_t *pyro = unit(MT_UNIT_PYRO);
+    ivec2_t from = {40 * Z_TILE + 8, 40 * Z_TILE + 8};
+    if (!pyro || !launch(pyro, from, 100, 20) || !tick(m)) return fail("launch and advance flame");
+    mobj_t *f = slot(1);
+    if (!f || f->z.flame.remaining <= 0 || f->z.flame.remaining >= f->z.flame.major)
+        return fail("flame remains in flight after advancing");
+    uint32_t id = f->id, hash = G_Consistency(); int remaining = f->z.flame.remaining;
+    fixed3_t position = f->core.position;
+    app_t app = {0}; hudtext_t hud = {0}; void *blob = NULL; size_t bytes = 0;
+    if (!G_SaveGameBlob(&blob, &bytes, "Projectile slots", &app, rts_game_model_ai(m), &hud) ||
+        !tick(m)) return fail("save and advance midflight");
+    uint32_t expected = G_Consistency();
+    if (!G_LoadGameBlob(blob, bytes, &app, rts_game_model_ai(m), &hud)) return fail("load midflight");
+    free(blob); f = P_MobjById(id);
+    if (!f || f->z.flight_slot != 1 || f->z.flame.remaining != remaining ||
+        memcmp(&f->core.position, &position, sizeof(position)) || G_Consistency() != hash)
+        return fail("restore slot and exact flight progress");
+    if (!tick(m) || G_Consistency() != expected) return fail("resumed flight diverged");
+    f = P_MobjById(id);
+    if (!f || f->remove || f->z.flight_slot != 1 || f->z.flame.remaining >= remaining)
+        return fail("resumed flight advances");
+    rts_game_model_destroy(m);
+    return 0;
+}
+
+static int test_same_step_order(void) {
+    RtsGameModel *m = load();
+    if (!m) return fail("load ordering fixture");
+    mobj_t *pyro = unit(MT_UNIT_PYRO);
+    ivec2_t from = {40 * Z_TILE + 8, 40 * Z_TILE + 8};
+    if (!pyro || !launch(pyro, from, 120, 0) || !launch(pyro, from, 121, 0) ||
+        !launch(pyro, from, 122, 0)) return fail("occupy slots one through three");
+    ivec2_t p4 = {from.x, from.y + 12};
+    if (!launch(pyro, p4, 2, 0)) return fail("launch slot four impact");
+    mobj_t *old3 = slot(3), *four = slot(4);
+    if (!old3 || !four) return fail("find slots three and four");
+    P_RemoveMobj(old3);
+    ivec2_t p3 = {from.x, from.y + 24};
+    if (!launch(pyro, p3, 2, 0)) return fail("reuse slot three for impact");
+    mobj_t *three = slot(3); four = slot(4);
+    if (!three || !four || three->id <= four->id) return fail("slot three is newer in thinker order");
+    uint32_t four_id = four->id;
+    if (!tick(m)) return fail("advance same-step impacts");
+    mobj_t *fire3 = fire_at((ivec2_t){p3.x - 1, p3.y - 3});
+    mobj_t *fire4 = fire_at((ivec2_t){p4.x - 1, p4.y - 3});
+    if (!fire3 || !fire4 || fire3->id >= fire4->id || P_MobjById(four_id) || slot(3) || slot(4))
+        return fail("slot three impact precedes slot four in same pass");
+    rts_game_model_destroy(m);
+    return 0;
+}
+
+int main(void) {
+    if (test_capacity_reuse_validation() || test_save_resume() || test_same_step_order()) return 1;
+    puts("PASS: Z projectile slots allocate, validate, save, resume and order impacts");
+    return 0;
+}

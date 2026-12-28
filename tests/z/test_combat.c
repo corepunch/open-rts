@@ -311,11 +311,11 @@ static int test_bullet_slots(void) {
     uint32_t old_id = old->id, young_id = young->id, target_id = target->id, shooter_id = shooter->id;
     if (!G_SaveGameBlob(&save, &bytes, "Reused bullet slot", &app, rts_game_model_ai(model), &hud))
         return fail("save reused slot");
-    Z_RunBullets();
+    Z_RunProjectiles();
     if (P_MobjById(young_id) || !P_MobjById(old_id) || target->hp > 0) return fail("simultaneous bullet slot order");
     hash = G_Consistency();
     if (!G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(model), &hud)) return fail("load reused slot");
-    Z_RunBullets();
+    Z_RunProjectiles();
     if (G_Consistency() != hash) return fail("slot replay after reload");
     if (!G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(model), &hud)) return fail("load bullet substep");
     free(save);
@@ -325,7 +325,7 @@ static int test_bullet_slots(void) {
     if (!young || !target || !shooter) return fail("restore slot participants");
     young->core.position.x -= 15 * (FIXED_ONE / Z_TILE);
     young->z.water.start.x -= 15;
-    Z_RunBullets();
+    Z_RunProjectiles();
     if (P_MobjById(old_id) || !P_MobjById(young_id) || target->hp > 0)
         return fail("each native step visits all slots before advancing again");
     target = blast_unit(MT_UNIT_GRUNT, 1, at, 500);
@@ -794,7 +794,7 @@ static int test_pyro_cadence(void) {
 static int test_pyro_flame_lifecycle(void) {
     RtsGameModel *model = load();
     if (!model) return fail("load for Pyro flame lifecycle");
-    if (G_SaveLayout() != 33 || S_WATER != S_PYRO_RECOVER + 1 ||
+    if (G_SaveLayout() != 34 || S_WATER != S_PYRO_RECOVER + 1 ||
         S_PYRO_PROJECTILE != S_BULLET + 1 || S_GROUND_FIRE + 1 != NUMSTATES)
         return fail("Pyro states preserve prior IDs and version the Z save layout");
     fixed2_t at = fixed2_cell_center((ivec2_t){20, 20});
@@ -911,6 +911,7 @@ static int test_pyro_fire_geometry_and_byte_lifetime(void) {
             fixed2_scale(fixed2_from_cell((ivec2_t){tile.x * Z_TILE - 1, tile.y * Z_TILE + 8}),
                          FIXED_ONE / Z_TILE), 0), MT_PYRO_PROJECTILE);
         if (!projectile) return fail("spawn high-bit Pyro projectile");
+        projectile->z.flight_slot = 1;
         projectile->team = 0;
         projectile->missile.age = 3;
         projectile->missile.damage = 20;
@@ -1839,7 +1840,7 @@ static int test_shell_empty_object(void) {
     if (!shell) return fail("find empty-object shell");
     shell->movement.goal = fixed2_scale(fixed2_from_cell(ivec2_add(origin, (ivec2_t){8,8})), FIXED_ONE / Z_TILE);
     shell->missile.damage = 1;
-    A_ZBlastImpact(shell);
+    P_ExplodeMissile(shell);
     if (jeep->z.object_hp != 1 || jeep->hp != 25 || box->remove)
         return fail("earlier empty Jeep takes damage before overlapping box");
     uint32_t jeep_id = jeep->id, box_id = box->id, shell_id = shell->id;
@@ -2015,13 +2016,13 @@ static int test_grenade_terrain(void) {
     mobj_t *bad = P_SpawnMobj(fixed3_from_fixed2(at, 0), MT_GRENADE);
     if (!bad) return fail("spawn invalid grenade fixture");
     bad->z.grenade.arc = 5;
-    A_ZGrenade(bad);
+    Z_GrenadeStep(bad);
     if (!bad->remove) return fail("invalid saved grenade arc is rejected");
     bad = P_SpawnMobj(fixed3_from_fixed2(at, 0), MT_GRENADE);
     if (!bad) return fail("spawn invalid grenade speed fixture");
     bad->z.grenade = (zgrenade_t){.start = start, .direction = {1,0}, .remaining = 20,
         .major = 20, .minor = 0, .error = 10, .range = 120, .speed = 1000000000};
-    A_ZGrenade(bad);
+    Z_GrenadeStep(bad);
     if (!bad->remove) return fail("invalid saved grenade speed is rejected");
     rts_game_model_destroy(model);
     return 0;
@@ -3033,6 +3034,7 @@ static int test_shell_wreck_preemption(void) {
         mobj_t *ordinary = blast_unit(MT_BOX, Z_NEUTRAL, at, 100);
         mobj_t *shell = P_SpawnMobj(fixed3_from_fixed2(at, 0), MT_SHELL);
         if (!wreck || !box || !ordinary || !shell) return fail("spawn wreck impact fixture");
+        shell->z.flight_slot = 1;
         ordinary->z.object_slot = 1; wreck->z.object_slot = 2; box->z.object_slot = 3;
         wreck->z.object_hp = box->z.object_hp = 2;
         shell->movement.goal = fixed2_scale(fixed2_from_cell(ivec2_add(origin, (ivec2_t){33, 8})), FIXED_ONE / Z_TILE);
@@ -3041,7 +3043,9 @@ static int test_shell_wreck_preemption(void) {
         int index = cell.y * Z_MAP_STRIDE + cell.x;
         zmap_t *map = level.native_data;
         map->ground_attr[index] = 0x87;
-        A_ZBlastImpact(shell);
+        P_ExplodeMissile(shell);
+        if (shell->core.state_id != S_SHELL_BLAST || shell->z.flight_slot)
+            return fail("shell releases its flight slot on entering the blast state");
         if (wreck->z.object_hp != 2 || box->z.object_hp != 2) return fail("wreck probe excludes 25 pixels");
         shell->movement.goal = fixed2_scale(fixed2_from_cell(ivec2_add(origin, (ivec2_t){32, 8})), FIXED_ONE / Z_TILE);
         A_ZBlastImpact(shell);
@@ -3100,6 +3104,7 @@ static int test_ejected_hull_impact(void) {
         ivec2_t origin = ivec2_sub(centre, (ivec2_t){size.w / 2, size.h / 2});
         mobj_t *shell = P_SpawnMobj(fixed3_from_fixed2(at, 0), MT_SHELL);
         if (!shell) return fail("spawn ejected hull shell");
+        shell->z.flight_slot = 1;
         shell->movement.goal = fixed2_scale(fixed2_from_cell(ivec2_add(origin, (ivec2_t){8, 8})), FIXED_ONE / Z_TILE);
         shell->missile.damage = 1; shell->attack.target = hull; shell->team = 1;
         uint32_t hull_id = hull->id, shell_id = shell->id;

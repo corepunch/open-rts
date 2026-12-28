@@ -682,9 +682,41 @@ static void init_arc(mobj_t *projectile, const mobj_t *attacker, ivec2_t start, 
     flight->segment = flight->segment_length = flight->major / (2 * flight->arc + 1);
 }
 
+static bool in_flight(const mobj_t *mo) {
+    return (mo->type_id == MT_SHELL && mo->core.state_id == S_SHELL) ||
+           (mo->type_id == MT_WATER && mo->core.state_id == S_WATER) ||
+           (mo->type_id == MT_GRENADE && mo->core.state_id == S_GRENADE) ||
+           (mo->type_id == MT_PYRO_PROJECTILE && mo->core.state_id == S_PYRO_PROJECTILE);
+}
+
+/* 0x5a39e uses the same 50 records for all four launchers. Only the
+ * one-based slot travels with a thinker. The index is a temporary view. */
+static int index_flights(mobj_t *slots[Z_FLIGHT_SLOTS]) {
+    int end = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        int n = mo->z.flight_slot;
+        if (n < 1 || n > Z_FLIGHT_SLOTS || !in_flight(mo)) continue;
+        slots[n - 1] = mo;
+        if (n > end) end = n;
+    }
+    return end;
+}
+
+static int free_flight_slot(void) {
+    mobj_t *slots[Z_FLIGHT_SLOTS] = {0};
+    index_flights(slots);
+    for (int i = 0; i < Z_FLIGHT_SLOTS; ++i) if (!slots[i]) return i + 1;
+    return 0;
+}
+
 static void fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, bool scatter, bool water, int port, const ivec2_t *shared_aim) {
+    int slot = free_flight_slot();
+    if (!slot) return;
     mobj_t *shell = P_SpawnMobj(attacker->core.position, water ? MT_WATER : MT_SHELL);
     if (!shell) return;
+    shell->z.flight_slot = slot;
     ivec2_t aim = shared_aim ? *shared_aim : Z_BlastAnchor(target);
     if (water && Z_UnitType(target) >= 0)
         aim = ivec2_add(Z_AITopLeft(target), (ivec2_t){12, 8}); /* 0x76849/0x76aa3. */
@@ -823,10 +855,16 @@ static int free_bullet_slot(void) {
 }
 
 bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
-    bool used[Z_BULLET_SLOTS] = {false};
+    bool used[Z_BULLET_SLOTS] = {false}, flights[Z_FLIGHT_SLOTS] = {false};
     for (int i = 0; i < count; ++i) {
         const mobj_t *mo = objects[i];
-        if (!mo->thinker.function || mo->type_id != MT_BULLET) continue;
+        if (!mo->thinker.function) continue;
+        int slot = mo->z.flight_slot;
+        if (in_flight(mo)) {
+            if (slot < 1 || slot > Z_FLIGHT_SLOTS || flights[slot - 1]) return false;
+            flights[slot - 1] = true;
+        } else if (slot) return false;
+        if (mo->type_id != MT_BULLET) continue;
         int n = mo->z.water.bullet_slot;
         if (n < 1 || n > Z_BULLET_SLOTS || used[n - 1]) return false;
         if (mo->z.water.sprite && mo->z.water.sprite != Z_LASER_FRAME) return false;
@@ -908,9 +946,12 @@ bool Z_LaunchFlame(mobj_t *attacker, ivec2_t start, ivec2_t aim) {
     int dx = abs(delta.x), dy = abs(delta.y);
     if (!dx && !dy) return true;
 
+    int slot = free_flight_slot();
+    if (!slot) return true;
     mobj_t *flame = P_SpawnMobj(fixed3_from_fixed2(
         fixed2_scale(fixed2_from_cell(start), FIXED_ONE / Z_TILE), 0), MT_PYRO_PROJECTILE);
     if (!flame) return true;
+    flame->z.flight_slot = slot;
     flame->team = attacker->team;
     flame->owner = attacker->owner;
     const mobjtype_t *pyro = P_ActorType(MT_UNIT_PYRO);
@@ -936,8 +977,11 @@ static bool launch_grenade(mobj_t *attacker, mobj_t *target, ivec2_t aim) {
     fixed2_t source = fixed2_scale(fixed2_from_cell(start), FIXED_ONE / Z_TILE);
     fixed2_t destination = fixed2_scale(fixed2_from_cell(aim), FIXED_ONE / Z_TILE);
     if (fixed2_equal(source, destination)) return true; /* 0x5a205 rejects a zero-length throw. */
+    int slot = free_flight_slot();
+    if (!slot) return false;
     mobj_t *grenade = P_SpawnMissile(attacker, target ? target : attacker, MT_GRENADE);
     if (!grenade) return false;
+    grenade->z.flight_slot = slot;
     grenade->core.position = fixed3_from_fixed2(source, 0);
     /* Native strength / 8, from the first shipped robot record for
      * each grenade-capable type (0x636d4 and 0x510fd). */
@@ -976,7 +1020,10 @@ bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
         } else aim = fixed2_cell(fixed2_scale(fixed3_xy(target->core.position), FIXED_FROM_INT(Z_TILE)));
         aim = scatter_aim(attacker, Z_AITopLeft(attacker), aim, target_type < 0 ? 2 : 4);
         if (target_type >= 0) aim = ivec2_add(aim, (ivec2_t){8, 8});
-        if (launch_grenade(attacker, target, aim)) return true;
+        /* 0x636fd skips the inventory decrement on a rejected launch.
+         * The attempted throw still replaces the ordinary weapon shot. */
+        launch_grenade(attacker, target, aim);
+        return true;
     }
     int t = Z_UnitType(attacker);
     if ((t == MT_UNIT_GRUNT - MT_UNITS || t == MT_UNIT_SNIPER - MT_UNITS ||
@@ -1148,7 +1195,7 @@ static void blast_object(ivec2_t impact, int damage) {
 }
 
 /* 0x5a4c8, 0x59440 and 0x594a8: travel, range and arc-height terrain. */
-void A_ZGrenade(mobj_t *grenade) {
+void Z_GrenadeStep(mobj_t *grenade) {
     static const uint8_t arcs[5][9] = {
         {16}, {16,12,16}, {16,12,8,12,16},
         {16,12,8,4,8,12,16}, {16,12,8,4,0,4,8,12,16}
@@ -1165,41 +1212,39 @@ void A_ZGrenade(mobj_t *grenade) {
         P_RemoveMobj(grenade);
         return;
     }
-    for (int steps = Z_NativeSteps(leveltime, Z_NATIVE_HZ); steps-- > 0;) {
-        ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(grenade->core.position), FIXED_FROM_INT(Z_TILE)));
-        int moved = 0;
-        for (; moved < flight->speed && flight->remaining > 0; ++moved) {
-            flight->error -= flight->minor;
-            if (flight->vertical) at.y += flight->direction.y;
-            else at.x += flight->direction.x;
-            if (flight->error < 0) {
-                flight->error += flight->major;
-                if (flight->vertical) at.x += flight->direction.x;
-                else at.y += flight->direction.y;
-            }
-            --flight->remaining;
+    ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(grenade->core.position), FIXED_FROM_INT(Z_TILE)));
+    int moved = 0;
+    for (; moved < flight->speed && flight->remaining > 0; ++moved) {
+        flight->error -= flight->minor;
+        if (flight->vertical) at.y += flight->direction.y;
+        else at.x += flight->direction.x;
+        if (flight->error < 0) {
+            flight->error += flight->major;
+            if (flight->vertical) at.x += flight->direction.x;
+            else at.y += flight->direction.y;
         }
-        ++grenade->missile.age;
-        flight->segment -= moved;
-        grenade->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
-        if (!flight->remaining || ivec2_distance_squared64(at, flight->start) >= (int64_t)flight->range * flight->range) {
-            if (grenade->type_id == MT_SHELL) grenade->movement.goal = fixed3_xy(grenade->core.position);
-            P_ExplodeMissile(grenade);
-            return;
-        }
-        if (flight->segment < 0) {
-            flight->segment = flight->segment_length;
-            if (flight->sample < 2 * flight->arc) ++flight->sample;
-        }
-        int height = 16 - arcs[flight->arc][flight->sample];
-        grenade->core.position.z = (fixed_t)((int64_t)height * FIXED_ONE / Z_TILE);
-        if (map && (at.x < 0 || at.y < 0 ||
-            Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height + height / 2)) {
-            grenade->core.position.z = 0;
-            if (grenade->type_id == MT_SHELL) grenade->movement.goal = fixed3_xy(grenade->core.position);
-            P_ExplodeMissile(grenade);
-            return;
-        }
+        --flight->remaining;
+    }
+    ++grenade->missile.age;
+    flight->segment -= moved;
+    grenade->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
+    if (!flight->remaining || ivec2_distance_squared64(at, flight->start) >= (int64_t)flight->range * flight->range) {
+        if (grenade->type_id == MT_SHELL) grenade->movement.goal = fixed3_xy(grenade->core.position);
+        P_ExplodeMissile(grenade);
+        return;
+    }
+    if (flight->segment < 0) {
+        flight->segment = flight->segment_length;
+        if (flight->sample < 2 * flight->arc) ++flight->sample;
+    }
+    int height = 16 - arcs[flight->arc][flight->sample];
+    grenade->core.position.z = (fixed_t)((int64_t)height * FIXED_ONE / Z_TILE);
+    if (map && (at.x < 0 || at.y < 0 ||
+        Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height + height / 2)) {
+        grenade->core.position.z = 0;
+        if (grenade->type_id == MT_SHELL) grenade->movement.goal = fixed3_xy(grenade->core.position);
+        P_ExplodeMissile(grenade);
+        return;
     }
     grenade->core.frame = grenade->type_id == MT_SHELL ? 1634 : Z_GRENADE_SPRITE + (grenade->missile.age & 3);
 }
@@ -1288,21 +1333,11 @@ void Z_BulletStep(mobj_t *bullet) {
     }
 }
 
-/* The native 70 Hz pass visits occupied slots in ascending order each step.
- * Thinkers own the projectiles. This transient index is rebuilt each tic. */
-void Z_RunBullets(void) {
-    mobj_t *slots[Z_BULLET_SLOTS] = {0};
-    int end = index_bullets(slots);
-    for (int steps = Z_NativeSteps(leveltime, Z_NATIVE_HZ); steps-- > 0;)
-        for (int i = 0; i < end; ++i)
-            if (slots[i] && !slots[i]->remove) Z_BulletStep(slots[i]);
-}
-
 /* 0x5a4c8 and 0x59b63: advance each native update with an accelerating
  * Bresenham major axis, then stop on terrain above the launch threshold. */
-void A_ZWater(mobj_t *water) {
+static void water_step(mobj_t *water) {
     if (water->type_id == MT_SHELL && water->z.grenade.major) {
-        A_ZGrenade(water);
+        Z_GrenadeStep(water);
         return;
     }
     const zmap_t *map = level.native_data;
@@ -1317,31 +1352,29 @@ void A_ZWater(mobj_t *water) {
         P_RemoveMobj(water);
         return;
     }
-    for (int steps = Z_NativeSteps(leveltime, Z_NATIVE_HZ); steps-- > 0;) {
-        ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(water->core.position), FIXED_FROM_INT(Z_TILE)));
-        int speed = water->missile.age < water->z.water.speed ? water->missile.age + 1 : water->z.water.speed;
-        for (int i = 0; i < speed && water->z.water.remaining > 0; ++i) {
-            water->z.water.error -= water->z.water.minor;
-            if (water->z.water.vertical) at.y += water->z.water.direction.y;
-            else at.x += water->z.water.direction.x;
-            if (water->z.water.error < 0) {
-                water->z.water.error += water->z.water.major;
-                if (water->z.water.vertical) at.x += water->z.water.direction.x;
-                else at.y += water->z.water.direction.y;
-            }
-            --water->z.water.remaining;
+    ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(water->core.position), FIXED_FROM_INT(Z_TILE)));
+    int speed = water->missile.age < water->z.water.speed ? water->missile.age + 1 : water->z.water.speed;
+    for (int i = 0; i < speed && water->z.water.remaining > 0; ++i) {
+        water->z.water.error -= water->z.water.minor;
+        if (water->z.water.vertical) at.y += water->z.water.direction.y;
+        else at.x += water->z.water.direction.x;
+        if (water->z.water.error < 0) {
+            water->z.water.error += water->z.water.major;
+            if (water->z.water.vertical) at.x += water->z.water.direction.x;
+            else at.y += water->z.water.direction.y;
         }
-        ++water->missile.age;
-        water->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), water->core.position.z);
-        if (!water->z.water.remaining || (water->z.water.range &&
-            ivec2_distance_squared64(at, water->z.water.start) >= (int64_t)water->z.water.range * water->z.water.range) ||
-            (map && (at.x < 0 || at.y < 0 ||
-            Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > water->z.water.height))) {
-            water->core.position.z = 0;
-            water->movement.goal = fixed3_xy(water->core.position);
-            P_ExplodeMissile(water);
-            return;
-        }
+        --water->z.water.remaining;
+    }
+    ++water->missile.age;
+    water->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), water->core.position.z);
+    if (!water->z.water.remaining || (water->z.water.range &&
+        ivec2_distance_squared64(at, water->z.water.start) >= (int64_t)water->z.water.range * water->z.water.range) ||
+        (map && (at.x < 0 || at.y < 0 ||
+        Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > water->z.water.height))) {
+        water->core.position.z = 0;
+        water->movement.goal = fixed3_xy(water->core.position);
+        P_ExplodeMissile(water);
+        return;
     }
     water->core.frame = water->z.water.sprite ? water->z.water.sprite : 1622 + (water->missile.age & 3);
 }
@@ -1436,42 +1469,65 @@ static bool spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint32_t
     fire->z.fire.sprite = (uint8_t)effect;
     fire->z.fire.frame_count = sprite_index == 1 || sprite_index == 5 || sprite_index == 6 ? 6 : 4;
     fire->core.frame = sprites[sprite_index];
+    /* The projectile pass runs after thinkers. Catch the new effect up
+     * only through the native steps following its impact in this tic. */
+    A_ZGroundFire(fire);
     return true;
 }
 
-void A_ZPyroFlame(mobj_t *flame) {
+static void flame_step(mobj_t *flame, uint32_t native_step) {
     zflame_t *flight = &flame->z.flame;
     const zmap_t *map = level.native_data;
     if (!map || flight->remaining <= 0 || flight->major <= 0 || flame->missile.age < 0) {
         P_RemoveMobj(flame);
         return;
     }
-    int steps = Z_NativeSteps(leveltime, Z_NATIVE_HZ);
-    uint32_t native_step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
-    for (int step = 0; step < steps; ++step) {
-        ++native_step;
-        ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(flame->core.position), FIXED_FROM_INT(Z_TILE)));
-        int speed = flame->missile.age < 4 ? flame->missile.age + 1 : 4;
-        for (int i = 0; i < speed && flight->remaining > 0; ++i) {
-            flight->error -= flight->minor;
-            if (flight->vertical) at.y += flight->direction.y;
-            else at.x += flight->direction.x;
-            if (flight->error < 0) {
-                flight->error += flight->major;
-                if (flight->vertical) at.x += flight->direction.x;
-                else at.y += flight->direction.y;
-            }
-            --flight->remaining;
+    ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(flame->core.position), FIXED_FROM_INT(Z_TILE)));
+    int speed = flame->missile.age < 4 ? flame->missile.age + 1 : 4;
+    for (int i = 0; i < speed && flight->remaining > 0; ++i) {
+        flight->error -= flight->minor;
+        if (flight->vertical) at.y += flight->direction.y;
+        else at.x += flight->direction.x;
+        if (flight->error < 0) {
+            flight->error += flight->major;
+            if (flight->vertical) at.x += flight->direction.x;
+            else at.y += flight->direction.y;
         }
-        ++flame->missile.age;
-        flame->core.position = fixed3_from_fixed2(
-            fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
-        bool hit_height = at.x < 0 || at.y < 0 || !L_Contains(&level, at.x / Z_TILE, at.y / Z_TILE) ||
-            Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height;
-        if (hit_height || !flight->remaining) {
-            spawn_ground_fire(flame, at, native_step);
-            P_RemoveMobj(flame);
-            return;
+        --flight->remaining;
+    }
+    ++flame->missile.age;
+    flame->core.position = fixed3_from_fixed2(
+        fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
+    bool hit_height = at.x < 0 || at.y < 0 || !L_Contains(&level, at.x / Z_TILE, at.y / Z_TILE) ||
+        Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height;
+    if (hit_height || !flight->remaining) {
+        spawn_ground_fire(flame, at, native_step);
+        P_RemoveMobj(flame);
+        return;
+    }
+}
+
+/* Each 70 Hz update visits bullets (0x15387) before the separate
+ * 50-record pass (0x154a0), both in ascending slot order. */
+void Z_RunProjectiles(void) {
+    mobj_t *bullets[Z_BULLET_SLOTS] = {0}, *slots[Z_FLIGHT_SLOTS] = {0};
+    int bullet_end = index_bullets(bullets);
+    int end = index_flights(slots);
+    uint32_t step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
+    for (int count = Z_NativeSteps(leveltime, Z_NATIVE_HZ); count-- > 0;) {
+        ++step;
+        for (int i = 0; i < bullet_end; ++i)
+            if (bullets[i] && !bullets[i]->remove) Z_BulletStep(bullets[i]);
+        for (int i = 0; i < end; ++i) {
+            mobj_t *mo = slots[i];
+            if (!mo || mo->remove) continue;
+            if (mo->type_id == MT_PYRO_PROJECTILE) flame_step(mo, step);
+            else if (mo->type_id == MT_GRENADE) Z_GrenadeStep(mo);
+            else water_step(mo);
+            if (mo->remove || !in_flight(mo)) {
+                mo->z.flight_slot = 0;
+                slots[i] = NULL;
+            }
         }
     }
 }
@@ -1538,6 +1594,7 @@ static void blast_units(mobj_t *missile, ivec2_t impact) {
 /* 0x8476c damages effects/buildings immediately, while the unit pass runs
  * at explosion frame 3 (0x85c24). Three 30 Hz tics approximate that delay. */
 void A_ZBlastImpact(mobj_t *missile) {
+    missile->z.flight_slot = 0;
     ivec2_t impact = blast_impact(missile);
     blast_object(impact, missile->missile.damage);
     blast_building(ivec2_add(impact, (ivec2_t){4, -8}), missile->target, missile->missile.damage);
