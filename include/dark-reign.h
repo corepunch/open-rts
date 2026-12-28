@@ -246,7 +246,7 @@ bool DR_HarvestDropoffMatches(const mobj_t *unit,
                               fixed2_t *position);
 
 
-enum { DR_PAGE_BUILD, DR_PAGE_ORDERS, DR_PAGE_PATHS };
+enum { DR_PAGE_BUILD, DR_PAGE_ORDERS, DR_PAGE_PATHS, DR_PAGE_SPECIAL };
 /* HUD items named for the shell and the tests. */
 enum { DR_HUD_MOVE = 1, DR_HUD_ATTACK, DR_HUD_WAYPOINT };
 

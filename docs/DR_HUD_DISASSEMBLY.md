@@ -72,9 +72,39 @@ production entry has exactly one retail menu icon, from `SetMenuImage` or
 the third `SetBuildingImages` argument. Availability uses the shared producer,
 technology, money and queue rules.
 
-**Unported:** COMMS/ORDERS/SPECIAL contents, full MENU behavior, upgrade
-and decoy interactions. MENU currently opens an engine resume/quit popup.
-Those interactions are not certified retail page behavior.
+**Unported areas** include COMMS, ORDERS, other SPECIAL actions, full
+MENU behavior, upgrade and decoy interactions. MENU opens the shell's
+options screen.
+
+## SPECIAL self-destruct control
+
+**Confirmed in the installed executable.** The 0x467f20 constructor
+passes `IGI_SPSELF` to 0x4669f0 at 0x467fa8–c8 with control ID 90,
+callback 0x463fa0, position (504,150), style 1 and page mask 0x100.
+The second sequence at 0x468215–30 uses the same ID, position, style
+and label. `dark/local/MLSTRING.CFG:38` supplies “Self Destruct”.
+
+The button constructor reads width and height at 0x69d92c + 8 × style
+and the following byte (0x466a24–2b). Setup at 0x495a30 sets height 22,
+style 0 width 71 at 0x495a63 and style 1 width 103 at 0x495a84.
+0x495ada stores 0x11c at 0x69d936. This selects the wide SBTNS cell
+at x=284, like Add Waypoints. Using a 71-pixel button would miss clicks
+in its rightmost 32 pixels.
+
+The 0x463fa0 callback checks control 90 through 0x45c1c0. With an active
+selection it passes the selected units at 0x69ac7c to 0x46dac0, which
+writes command byte 0x0c at 0x46dba7. The engine routes the click through
+the same `TC_SPELL` command as Shift+D. `test_mission_hud` clicks (604,160)
+and verifies the live local tank dies, an ineligible selected rig survives
+and the button vanishes. It also checks an enemy tank cannot enable the
+action. These selection and visibility rules are engine checks. Native
+disabled-state presentation and complete page behavior remain unverified.
+
+```sh
+r2 -q -e bin.cache=true -c 'pd 48 @ 0x467f20' -c 'pd 42 @ 0x4669f0' \
+   -c 'pd 56 @ 0x495a30' -c 'pd 35 @ 0x463fa0' -c 'pd 86 @ 0x46dac0' \
+   -c q data/REIGN/dkreign.exe
+```
 
 ## PATHS controls and traversal
 

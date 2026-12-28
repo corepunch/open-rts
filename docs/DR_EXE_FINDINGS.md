@@ -623,8 +623,12 @@ lists `Shift+D` for “Tachion Tank self-destruct”. The HUD now binds Shift+D
 to the existing command path, which gathers only selected, owned units that
 carry a self-destruct weapon. Plain D and repeated keydown events do not
 issue it. `dark/local/MLSTRING.CFG:38` supplies the Special page label
-`IGI_SPSELF` (“Self Destruct”). The control rectangle, art and dispatch
-on that page still need a native trace. Rolls
+`IGI_SPSELF` (“Self Destruct”). The [SPECIAL button trace](DR_HUD_DISASSEMBLY.md#special-self-destruct-control)
+uses installed `dkreign.exe` SHA-256
+`3e089777cea09b0fa7cb772c72c871677594515f3508baa04fc13d4dad84a965`.
+Constructor 0x467f20 assigns control 90 the wide SBTNS style at (504,150).
+Its callback 0x463fa0 dispatches to 0x46dac0. The button and Shift+D now
+share a selection filter and command. Rolls
 hash shared state (tic, ids, hp) instead of the native global stream. The
 relationship filter on splash victims remains undecoded. Not ported: AmperAmp
 and the Rift's vortex. Verified by `tests/dark-reign/test_damage.c` and `make

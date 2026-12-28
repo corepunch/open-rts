@@ -54,7 +54,12 @@ static const hudaction_t actions[] = {
     { "MENU", H_OPTIONS, {576, 0, 64, 32}, 3, {128, 0, 64, 32}, 0 },
     { "ORDERS", H_NONE, {448, 32, 64, 32}, 3, {0, 32, 64, 32}, 0 },
     { "PATHS", H_PAGE, {512, 32, 64, 32}, 3, {64, 32, 64, 32}, DR_PAGE_PATHS },
-    { "SPECIAL", H_NONE, {576, 32, 64, 32}, 3, {128, 32, 64, 32}, 0 },
+    { "SPECIAL", H_PAGE, {576, 32, 64, 32}, 3, {128, 32, 64, 32}, DR_PAGE_SPECIAL },
+};
+
+/* Native 0x467f20: IGI_SPSELF, control 90, at (504,150). */
+static const hudaction_t special_action = {
+    "Self Destruct", H_SELF_DESTRUCT, {504,150,103,22}, 12, {284,0,103,22}, 0
 };
 
 /* 00467d60 constructs these controls; 00490900 selects TRAILMDE states. */
@@ -141,7 +146,7 @@ enum {
     CHROME, MINIMAP = CHROME + 9, END_LEFT, END_RIGHT, MONEY,
     PATHS_BACK, PATHS_TABS, BASIC, ADVANCED, DIRECTION, CURRENT, SAVED, TRAIL,
     ACTIONS, CATEGORY = ACTIONS + NUMACTIONS, PATHS, LIST = PATHS + NUMPATHACTIONS,
-    GRID, ICONS, SLOT = ICONS + SLOTS, PREVIOUS = SLOT + SLOTS, NEXT, UPGRADE, DECOY,
+    GRID, ICONS, SLOT = ICONS + SLOTS, PREVIOUS = SLOT + SLOTS, NEXT, UPGRADE, DECOY, SPECIAL,
     KEYS, NUMITEMS = KEYS + NUMKEYS
 };
 static menuitem_t items[NUMITEMS];
@@ -247,7 +252,7 @@ static void target(menu_t *menu, menuitem_t *item) {
 }
 
 /* QSELFDESTRUCT for every selected unit of ours that carries the weapon. */
-static void self_destruct(void) {
+static ticcmd_t self_destruct_order(void) {
     ticcmd_t order = {.order = TC_SPELL, .product = DR_SPELL_SELF_DESTRUCT};
     mobjlist_t units = P_ListMobjs();
     for (int i = 0; i < units.count && order.count < MAXCOMMANDUNITS; ++i) {
@@ -256,7 +261,7 @@ static void self_destruct(void) {
             order.units[order.count++] = unit->id;
     }
     P_FreeMobjList(&units);
-    if (order.count) G_QueueTiccmd(&order);
+    return order;
 }
 
 static void action(menu_t *menu, menuitem_t *item, menuaction_t event) {
@@ -272,7 +277,11 @@ static void action(menu_t *menu, menuitem_t *item, menuaction_t event) {
     /* MENU opens the native options screen instead of a HUD popup. */
     case H_OPTIONS: DR_OpenOptions(menu->app); break;
     case H_STOP: HU_SelectedOrder(TC_STOP, (fvec2_t){0}, 0); break;
-    case H_SELF_DESTRUCT: self_destruct(); break;
+    case H_SELF_DESTRUCT: {
+        ticcmd_t order = self_destruct_order();
+        if (order.count) G_QueueTiccmd(&order);
+        break;
+    }
     case H_MOVE: case H_ATTACK: M_MenuTarget(menu, item); break;
     case H_WAYPOINT: M_MenuTarget(menu, menu->target == item ? NULL : item); break;
     case H_CLEAR: HU_PathClear(&drhud.paths); break;
@@ -495,6 +504,8 @@ static void refresh(menu_t *menu) {
         button->visible = button->enabled = build;
     }
     for (int i = PREVIOUS; i <= DECOY; ++i) items[i].visible = build;
+    items[SPECIAL].visible = items[SPECIAL].enabled =
+        drhud.page == DR_PAGE_SPECIAL && self_destruct_order().count > 0;
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────────── */
@@ -600,6 +611,13 @@ static bool build_table(void) {
     text(&items[DECOY], (irect_t){568, 316, 71, 22}, "Decoy", FONT_TEXT);
     items[DECOY].inset = (ivec2_t){18, 7};
     set_picture(&items[DECOY], &drhud.images[12], (irect_t){0, 0, 71, 22}, 0, true);
+    text(&items[SPECIAL], special_action.rect, special_action.label, FONT_TEXT);
+    items[SPECIAL].kind = MI_BUTTON;
+    items[SPECIAL].routine = action;
+    items[SPECIAL].userdata = &special_action;
+    items[SPECIAL].inset = (ivec2_t){9, 5};
+    set_picture(&items[SPECIAL], &drhud.images[special_action.image], special_action.source,
+                special_action.source.w, true);
     for (int i = 0; i < NUMKEYS; ++i)
         items[KEYS + i] = (menuitem_t){.kind = MI_BUTTON, .enabled = true, .hotkey = hotkeys[i],
             .shift_hotkey = keys[i].order == H_SELF_DESTRUCT,
