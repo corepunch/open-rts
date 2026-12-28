@@ -11248,8 +11248,33 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/dark-colony \
 
 The versions have different window and camera defaults. A comparison of
 their defaults would draw different areas. This measurement excludes
-simulation and file I/O. It does not establish accelerated display behavior
-on machines affected by the GPU tile problem.
+simulation and file I/O.
+
+**Metal presentation.** On the arm64 macOS host with SDL 2.32.10, the
+accelerated Metal renderer matched all 921,600 RGB values across three
+640×480 presentations of that indexed BMP. The second frame pans by 37
+pixels. The third pans by 74 after a simulated renderer reset. The video
+test intercepts presentation only in its test build to read SDL's back
+buffer before the swap, then calls the real present function. Each pixel
+is compared with the palette entry for the corresponding framebuffer byte.
+This exercises the single full-screen texture upload that replaced the
+per-tile copies implicated in repeated tiles.
+
+To repeat the check on a Mac with a display, generate the BMP above, then
+run the following opt-in test. The default headless test uses SDL's dummy
+driver and software renderer.
+
+```sh
+make build/bin/test_video_lifecycle
+SDL_VIDEODRIVER=cocoa SDL_RENDER_DRIVER=metal build/bin/test_video_lifecycle \
+  --accelerated /private/tmp/bottlenecks.bmp
+```
+
+**HUD tables.** The current shared widget definition is `menuitem_t`.
+`hud/m_menu.c` draws the table and handles focus and input. `hud/hu_bar.c`
+provides counters, the clock and product pages. Games supply their native
+artwork and specific controls. These are the current names for the shared
+HUD roles described in issue #34.
 
 **Input.** A field used to check the currently held button to distinguish
 a click from Enter. This suppressed Enter while the mouse was still down.

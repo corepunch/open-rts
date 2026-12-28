@@ -4,12 +4,69 @@
 
 #define CHECK(c) RTS_CHECK(c, "video lifecycle", #c)
 
-static uint32_t pixel(SDL_Renderer *renderer) {
-    uint32_t value = 0;
-    SDL_Rect area = {0, 0, 1, 1};
-    if (SDL_RenderReadPixels(renderer, &area, SDL_PIXELFORMAT_ARGB8888, &value, sizeof(value)))
-        return 0;
-    return value;
+static int frames;
+static bool matched;
+
+/* The video test build redirects only i_video.c's present call here. */
+void SDLCALL CaptureFrame(SDL_Renderer *renderer) {
+    int w, h;
+    matched = false;
+    ++frames;
+    if (!SDL_GetRendererOutputSize(renderer, &w, &h) && w == screens[0].w && h == screens[0].h) {
+        size_t count = (size_t)w * h;
+        uint32_t *pixels = malloc(count * sizeof(*pixels));
+        if (pixels && !SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, pixels, w * 4)) {
+            matched = true;
+            for (size_t i = 0; i < count; ++i) {
+                uint32_t expected = vpalette[screens[0].pixels[i]];
+                if ((pixels[i] ^ expected) & 0xffffff) {
+                    fprintf(stderr, "Pixel %zu,%zu: got %08x, expected %08x\n",
+                            i % w, i / w, pixels[i], expected);
+                    matched = false;
+                    break;
+                }
+            }
+        }
+        free(pixels);
+    }
+    SDL_RenderPresent(renderer);
+}
+
+/* Opt in on a real display with an indexed screenshot from the game. */
+static int accelerated(const char *path) {
+    SDL_Surface *bmp = SDL_LoadBMP(path);
+    CHECK(bmp && bmp->format->format == SDL_PIXELFORMAT_INDEX8);
+    app_t app = {.win = {bmp->w, bmp->h}};
+    CHECK(I_InitGraphics(&app, bmp->w, bmp->h, true, false));
+    SDL_RendererInfo info;
+    CHECK(!SDL_GetRendererInfo(app.renderer, &info) && (info.flags & SDL_RENDERER_ACCELERATED));
+    uint32_t palette[256] = {0};
+    for (int i = 0; i < bmp->format->palette->ncolors; ++i) {
+        SDL_Color color = bmp->format->palette->colors[i];
+        palette[i] = 0xff000000u | (color.r << 16) | (color.g << 8) | color.b;
+    }
+    I_SetPalette(palette);
+    for (int frame = 0; frame < 3; ++frame) {
+        if (frame == 2) {
+            SDL_Event event = {.type = SDL_RENDER_DEVICE_RESET};
+            I_GraphicsEvent(&event);
+        }
+        /* Pan across tile boundaries to catch stale or repeated uploads. */
+        int shift = (frame * 37) % bmp->w;
+        for (int y = 0; y < bmp->h; ++y) {
+            uint8_t *dst = screens[0].pixels + (size_t)y * bmp->w;
+            const uint8_t *src = (uint8_t *)bmp->pixels + (size_t)y * bmp->pitch;
+            memcpy(dst, src + shift, bmp->w - shift);
+            memcpy(dst + bmp->w - shift, src, shift);
+        }
+        I_FinishUpdate();
+        CHECK(frames == frame + 1 && matched);
+    }
+    printf("PASS: %s, %d accelerated %dx%d frames matched every indexed pixel\n",
+           info.name, frames, bmp->w, bmp->h);
+    SDL_FreeSurface(bmp);
+    I_ShutdownGraphics();
+    return 0;
 }
 
 static int screenshot_bmp(void) {
@@ -43,7 +100,9 @@ static int screenshot_bmp(void) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--accelerated")) return accelerated(argv[2]);
+    CHECK(argc == 1);
     RTS_RUN(screenshot_bmp());
     app_t app = {.win = {64, 64}};
     CHECK(I_InitGraphics(&app, 64, 64, true, true));
@@ -52,24 +111,24 @@ int main(void) {
     I_SetPalette(palette);
     memset(screens[0].pixels, 77, (size_t)screens[0].w * screens[0].h);
     I_FinishUpdate();
-    CHECK(pixel(app.renderer) == palette[77]);
+    CHECK(frames == 1 && matched);
 
     SDL_Event event = {.type = SDL_APP_WILLENTERBACKGROUND};
     I_GraphicsEvent(&event);
     memset(screens[0].pixels, 88, (size_t)screens[0].w * screens[0].h);
     I_FinishUpdate();
-    CHECK(pixel(app.renderer) == palette[77]);
+    CHECK(frames == 1);
     event.type = SDL_RENDER_DEVICE_RESET;
     I_GraphicsEvent(&event);
     event.type = SDL_APP_DIDENTERFOREGROUND;
     I_GraphicsEvent(&event);
     I_FinishUpdate();
-    CHECK(pixel(app.renderer) == palette[88]);
+    CHECK(frames == 2 && matched);
     // A second reset must also recreate the texture from the indexed framebuffer.
     event.type = SDL_RENDER_DEVICE_RESET;
     I_GraphicsEvent(&event);
     I_FinishUpdate();
-    CHECK(pixel(app.renderer) == palette[88]);
+    CHECK(frames == 3 && matched);
     I_ShutdownGraphics();
     puts("PASS: background blocks presentation; device reset preserves indexed pixels");
     return 0;
