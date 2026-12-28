@@ -41,7 +41,7 @@ typedef struct {
 typedef struct {
     uint32_t id;       /* The four script characters, as stored in the CHK. */
     uint32_t location; /* Raw location field; zero for action 15. */
-    uint32_t runs;
+    uint32_t runs;     /* Successful thread starts, including multirun children. */
 } sc_ai_script_t;
 
 enum { SC_AI_FALLBACK_LOG = 64 };

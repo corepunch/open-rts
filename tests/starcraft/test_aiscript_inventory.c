@@ -40,7 +40,7 @@ static const char *const names[LAST_OPCODE + 1] = {
 
 typedef struct {
     uint32_t id, offset, end;
-    int opcodes, first, bw, bad, uses, kinds[16];
+    int opcodes, first, bw, bad, uses, kinds[16], time_jumps, multiruns;
     int last;
 } script_t;
 static script_t scripts[MAX_SCRIPTS];
@@ -75,6 +75,16 @@ static bool load_table(void) {
             if (pad == end && at > scripts[i].offset) { at = end; break; }
             unsigned op = bin.bytes[at++];
             if (op > BW_LAST_OPCODE) { scripts[i].bad++; break; }
+            if (op == 0x31 || op == 0x48) {
+                if (operands[op] > end - at) return false;
+                uint32_t address = at + (op == 0x31);
+                unsigned dest = bin.bytes[address] | bin.bytes[address + 1] << 8;
+                if (dest < scripts[i].offset || dest >= end) return false;
+                if (op == 0x31) {
+                    if (at - 1 != 0x3460 || bin.bytes[at] != 20 || dest != 0x346a) return false;
+                    ++scripts[i].time_jumps;
+                } else ++scripts[i].multiruns;
+            }
             if (op > LAST_OPCODE) scripts[i].bw++;
             scripts[i].opcodes++;
             scripts[i].last = (int)op;
@@ -185,6 +195,15 @@ int main(int argc, char **argv) {
     for (int i = 0; i < script_count; i++) CHECK(!scripts[i].bad && !scripts[i].bw);
     CHECK(scan_campaigns() == 35);
     CHECK(action_uses[0] == 9 && action_uses[1] == 89);
+    /* All 27 destinations lie in their own script. The installed campaign
+     * trigger lists never request these three melee scripts directly. */
+    const script_t *terran = find("TMCu"), *zerg = find("ZMCu"), *protoss = find("PMCu");
+    CHECK(terran && terran->multiruns == 9 && !terran->uses);
+    CHECK(zerg && zerg->multiruns == 7 && zerg->time_jumps == 1 && !zerg->uses);
+    CHECK(protoss && protoss->multiruns == 10 && !protoss->uses);
+    int branches = 0;
+    for (int i = 0; i < script_count; ++i) branches += scripts[i].time_jumps + scripts[i].multiruns;
+    CHECK(branches == 27);
     if (argc > 1 && !strcmp(argv[1], "--table")) { print_table(); return 0; }
     /* The nine short scripts are one command and stop; the campaigns use
      * each as recorded in docs/SC_EXE_FINDINGS.md. */
