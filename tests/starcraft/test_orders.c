@@ -382,6 +382,15 @@ static int cloaked_ghost(void) {
     P_ProvokeMobj(ghost,enemy);CHECK(ghost->attack.target==enemy && P_Attack(ghost));
     ghost->attack.target=NULL;ghost->attack.cooldown_left_ms=0;
     ghost->sc.flags|=SC_HOLD;CHECK(P_Attack(ghost));
+    mobj_t *nearby=spawn(MT_MARINE,FIXED2_LIT(7.5,6.5),1);CHECK(nearby);
+    fixed3_t enemy_position=enemy->core.position;
+    enemy->core.position=fixed3_from_fixed2(FIXED2_LIT(19.5,5.5),0);
+    ghost->attack.target=enemy;
+    ghost->attack.cooldown_left_ms=0;
+    CHECK(!P_InAttackRange(ghost,enemy)&&P_InAttackRange(ghost,nearby));
+    /* Hold keeps the explicit target while it is out of weapon range. */
+    CHECK(!P_Attack(ghost)&&ghost->attack.target==enemy&&!P_HasMoveOrder(ghost));
+    enemy->core.position=enemy_position;
     mobj_t *hero=spawn(MT_SARAH_KERRIGAN,FIXED2_LIT(5.5,6.5),0);
     mobj_t *wraith=spawn(MT_WRAITH,FIXED2_LIT(5.5,7.5),0);CHECK(hero&&wraith);
     hero->traits|=MF_CLOAKED;wraith->traits|=MF_CLOAKED;
