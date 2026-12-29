@@ -403,8 +403,8 @@ static void dug_in(mobj_t *mo) {
 }
 /* Up: UnBurrow, then it stands and may move and fight again. */
 void sc_unburrow(mobj_t *mo) {
-    if (!(mo->sc.flags & SC_BURROWED)) return;
-    mo->sc.flags &= ~SC_BURROWED;
+    if (mo->sc.order.kind == SC_ORDER_UNBURROW || !(mo->sc.flags & SC_BURROWED)) return;
+    /* Keep SC_BURROWED through the animation until its signal handover. */
     if (mo->sc.field_cloak) mo->sc.field_cloak = SC_FIELD_ONLY;
     else {
         mo->traits &= ~MF_CLOAKED;
@@ -417,13 +417,21 @@ void sc_unburrow(mobj_t *mo) {
 }
 static void dug_out(mobj_t *mo) {
     /* A mine only bursts; it keeps the prey it woke for. */
+    mo->sc.flags &= ~SC_BURROWED;
     mo->traits |= mo->info->traits & (mo->type_id == MT_SPIDER_MINE ? MF_MOBILE : MF_MOBILE | MF_ATTACK);
     mo->sc.order = (sc_order_t){.target = mo->sc.order.target};
     P_SetMobjState(mo, mobjinfo[mo->type_id].spawnstate);
 }
+static bool burrow_animation_done(const mobj_t *mo, int anim) {
+    if (mo->sc.order.time & 4) return true;
+    bool running = mo->sc.script.active && mo->sc.script.anim == anim;
+    return !running && settled(mo);
+}
 static void burrow_step(mobj_t *mo) {
-    if (mo->sc.order.kind == SC_ORDER_BURROW) { hold(mo); if (settled(mo)) dug_in(mo); }
-    else if (mo->sc.order.kind == SC_ORDER_UNBURROW && settled(mo)) dug_out(mo);
+    if (mo->sc.order.kind == SC_ORDER_BURROW) {
+        hold(mo);
+        if (burrow_animation_done(mo, SC_ANIM_BURROW)) dug_in(mo);
+    } else if (mo->sc.order.kind == SC_ORDER_UNBURROW && burrow_animation_done(mo, SC_ANIM_UNBURROW)) dug_out(mo);
 }
 
 /* ── Recall and Stasis Field ─────────────────────────────────────────── */
