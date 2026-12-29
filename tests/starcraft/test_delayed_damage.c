@@ -30,6 +30,11 @@ static int user_of(int w, const weapondef_t **def) {
     return 0;
 }
 static int vitals(const mobj_t *u) { return u->hp * 256 + u->sc.shields; }
+static bool shot_pose(const mobj_t *shot, const char *image, int pose) {
+    int index = shot->core.sprite_id;
+    return !shot->remove && (shot->traits & MF_RENDERABLE) && index >= SC_TYPES && index < SC_SPRITES &&
+           sprnames[index] && !strcmp(sprnames[index], image) && shot->core.frame == pose;
+}
 /* The engine tick on which script frame k runs for a bullet fired during tick start. */
 static int tick_of_frame(int start, int k) {
     int tick = start;
@@ -75,6 +80,7 @@ static int damage_tick(int w) {
     int start = fire_start = leveltime, before = vitals(victim);
     mobj_t *shot = fire();
     if (!shot && sc_weapons[w].behavior != 2) return -2;
+    if (w == 45) CHECK(shot && !(shot->traits & MF_RENDERABLE) && !sc_projectile_death_state(w));
     int hit = -1;
     if (vitals(victim) < before) hit = 0;
     same_tick(shot);
@@ -108,12 +114,20 @@ static int frames(void) {
 static int single_target(void) {
     /* The target moves: the hit still lands on it. */
     CHECK(setup(53));
+    int start = leveltime;
     int before = vitals(victim);
     mobj_t *shot = fire(); CHECK(shot && shot->sc.projectile.pending);
+    CHECK(shot_pose(shot, "sc-img-506", 0));
     same_tick(shot);
     victim->core.position = fixed3_from_fixed2(FIXED2_LIT(30, 30), 0);
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
-    CHECK(shot->remove && vitals(victim) < before);
+    for (int t = 0; t < 40 && vitals(victim) == before; ++t) {
+        tick(shot);
+        if (leveltime < tick_of_frame(start, 5)) CHECK(shot->core.frame < 5);
+    }
+    CHECK(vitals(victim) < before && !shot->sc.projectile.pending && shot->sc.projectile.weapon == -1);
+    CHECK(shot_pose(shot, "sc-img-506", 5));
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
+    CHECK(shot->remove); /* Death's base and child images finish after the hit. */
 
     /* The target is gone before the frame: no damage and no pending bullet left. */
     CHECK(setup(53));
@@ -123,7 +137,7 @@ static int single_target(void) {
     same_tick(shot);
     P_RemoveMobj(victim);
     CHECK(!shot->attack.target);
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
     CHECK(shot->remove && vitals(bystander) == marine);
 
     /* A target that died (hp 0, not yet removed) takes nothing more. */
@@ -131,7 +145,7 @@ static int single_target(void) {
     shot = fire(); CHECK(shot);
     same_tick(shot);
     victim->hp = 0;
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
     CHECK(shot->remove && victim->hp == 0);
 
     /* A missed roll deals nothing to a single target. */
@@ -143,7 +157,7 @@ static int single_target(void) {
     shot = P_MobjById(id); CHECK(shot);
     shot->sc.projectile.missed = true;
     same_tick(shot);
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
     CHECK(shot->remove && vitals(victim) == before);
     return 0;
 }
@@ -157,7 +171,7 @@ static int attacker_gone(void) {
     same_tick(shot);
     P_RemoveMobj(shooter);
     CHECK(!shot->target);
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
     CHECK(shot->remove && vitals(victim) < before && victim->sc.attacker == 2);
     /* A lethal hit from a removed attacker kills and is credited to the same player. */
     CHECK(setup(53));
@@ -166,7 +180,7 @@ static int attacker_gone(void) {
     shot = fire(); CHECK(shot);
     same_tick(shot);
     P_RemoveMobj(shooter);
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
     CHECK(shot->remove && victim->hp == 0 && victim->sc.attacker == 2);
     /* An attacker that is dead but not removed: the same. */
     CHECK(setup(53));
@@ -174,7 +188,7 @@ static int attacker_gone(void) {
     shot = fire(); CHECK(shot);
     same_tick(shot);
     shooter->hp = 0;
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
     CHECK(shot->remove && vitals(victim) < before);
     return 0;
 }
@@ -186,6 +200,7 @@ static int splash_centre(void) {
     CHECK(near_centre && far_unit);
     int target0 = vitals(victim), near0 = vitals(near_centre), far0 = vitals(far_unit);
     mobj_t *shot = fire(); CHECK(shot && shot->sc.projectile.pending);
+    CHECK(shot_pose(shot, "sc-img-533", 0));
     fixed2_t centre = fixed3_xy(shot->core.position);
     CHECK(vitals(victim) == target0);
     same_tick(shot);
@@ -193,7 +208,7 @@ static int splash_centre(void) {
     P_RemoveMobj(victim);
     far_unit->core.position = fixed3_from_fixed2(centre, 0);            /* moves into the centre */
     near_centre->core.position = fixed3_from_fixed2(FIXED2_LIT(25, 25), 0); /* leaves it */
-    for (int t = 0; t < 40 && !shot->remove; ++t) tick(shot);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
     CHECK(shot->remove && vitals(far_unit) < far0 && vitals(near_centre) == near0);
     return 0;
 }
@@ -237,6 +252,7 @@ static int source_weapons(void) {
         int start = leveltime;
         mobj_t *shot = fire();
         CHECK(shot && shot->sc.projectile.pending);
+        CHECK(!(shot->traits & MF_RENDERABLE)); /* Sprite 370 is hidden. */
         fixed2_t at = fixed3_xy(shot->core.position), from = fixed3_xy(shooter->core.position);
         CHECK(at.x == from.x && at.y == from.y);
         same_tick(shot);
@@ -318,7 +334,7 @@ static int saved_pending(void) {
     same_tick(shot);
     int hit_tick = tick_of_frame(start, 5);
     while (leveltime < tick_of_frame(start, 2)) tick(shot);
-    CHECK(!shot->remove && shot->sc.script.active && vitals(victim) == before);
+    CHECK(shot->sc.script.active && vitals(victim) == before && shot_pose(shot, "sc-img-506", 2));
     uint32_t hash = G_Consistency();
     sc_projectile_t pending = shot->sc.projectile;
     sc_script_t cursor = shot->sc.script;
@@ -326,7 +342,7 @@ static int saved_pending(void) {
     void *saved = NULL; size_t length = 0;
     CHECK(G_SaveGameBlob(&saved, &length, "pending", &app, &ai, &hud));
     while (leveltime < hit_tick) tick(shot);
-    CHECK(shot->remove && vitals(victim) < before);
+    CHECK(vitals(victim) < before && !shot->sc.projectile.pending && shot->sc.projectile.weapon == -1);
     int hit_hp = vitals(victim);
     uint32_t hit_hash = G_Consistency();
     CHECK(loads_with_weapon(saved, length, shot_id, pending.weapon));
@@ -339,12 +355,14 @@ static int saved_pending(void) {
     shot = P_MobjById(shot_id);
     victim = P_MobjById(victim_id);
     CHECK(shot && victim && shot->sc.projectile.pending && !memcmp(&shot->sc.script, &cursor, sizeof(cursor)) &&
-          shot->sc.projectile.weapon == pending.weapon && shot->attack.target == victim && G_Consistency() == hash);
+          shot->sc.projectile.weapon == pending.weapon && shot->attack.target == victim &&
+          shot_pose(shot, "sc-img-506", 2) && G_Consistency() == hash);
     before = vitals(victim);
     while (leveltime < hit_tick - 1) tick(shot);
     CHECK(vitals(victim) == before && !shot->remove);
     tick(shot);
-    CHECK(vitals(victim) == hit_hp && shot->remove && G_Consistency() == hit_hash);
+    CHECK(vitals(victim) == hit_hp && !shot->remove && shot->sc.projectile.weapon == -1 &&
+          shot_pose(shot, "sc-img-506", 5) && G_Consistency() == hit_hash);
     sc_projectile_script_hit(shot);
     CHECK(vitals(victim) == hit_hp && G_Consistency() == hit_hash);
     saved = NULL;
@@ -352,7 +370,11 @@ static int saved_pending(void) {
     CHECK(G_LoadGameBlob(saved, length, &app, &ai, &hud));
     free(saved);
     victim = P_MobjById(victim_id);
-    CHECK(victim && vitals(victim) == hit_hp && !P_MobjById(shot_id) && G_Consistency() == hit_hash);
+    shot = P_MobjById(shot_id);
+    CHECK(victim && vitals(victim) == hit_hp && shot && shot_pose(shot, "sc-img-506", 5) && !shot->sc.projectile.pending &&
+          shot->sc.projectile.weapon == -1 && G_Consistency() == hit_hash);
+    for (int t = 0; t < 120 && !shot->remove; ++t) tick(shot);
+    CHECK(shot->remove && vitals(victim) == hit_hp);
     return 0;
 }
 

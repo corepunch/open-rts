@@ -182,7 +182,7 @@ static irect_t collision_box(const mobj_t *unit, fixed2_t at) {
     ivec2_t origin=ivec2_add(pixels(at),(ivec2_t){box.x,box.y});
     return (irect_t){origin.x,origin.y,box.w,box.h};
 }
-static int distance_xy(int dx,int dy) {
+int sc_distance_xy(int dx,int dy) {
     if(dx<dy){int swap=dx;dx=dy;dy=swap;}
     return dx/4<dy?dx-dx/16+dy*3/8-dx/64+dy*3/256:dx;
 }
@@ -191,14 +191,14 @@ int sc_point_distance(const mobj_t *unit, fixed2_t at) {
     ivec2_t point=pixels(at);
     int dx=SDL_max(0,SDL_max(box.x-point.x,point.x-box.x-box.w));
     int dy=SDL_max(0,SDL_max(box.y-point.y,point.y-box.y-box.h));
-    return distance_xy(dx,dy);
+    return sc_distance_xy(dx,dy);
 }
 int sc_unit_distance(const mobj_t *a, const mobj_t *b) {
     irect_t x=collision_box(a,fixed3_xy(a->core.position));
     irect_t y=collision_box(b,fixed3_xy(b->core.position));
     int dx=SDL_max(0,SDL_max(x.x-y.x-y.w,y.x-x.x-x.w));
     int dy=SDL_max(0,SDL_max(x.y-y.y-y.h,y.y-x.y-x.h));
-    return distance_xy(dx,dy);
+    return sc_distance_xy(dx,dy);
 }
 static int overlap(irect_t a, irect_t b) {
     return SDL_max(0,SDL_min(a.x+a.w,b.x+b.w)-SDL_max(a.x,b.x))*

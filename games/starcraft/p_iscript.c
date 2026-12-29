@@ -221,10 +221,7 @@ bool G_SavedObjectValid(const mobj_t *mo) {
     if (mo->sc.doodad_disabled > 1 || (mo->sc.doodad_disabled && !sc_unit(mo))) return false;
     if (!sc_door_valid(mo)) return false;
     if (mo->sc.order.kind == SC_ORDER_CAST && mo->sc.order.time &&
-        (!sc_cast_pending(mo) || mo->sc.order.tech != SC_TECH_PSIONIC_STORM ||
-         !mo->sc.script.active || mo->sc.script.anim != SC_ANIM_CAST || mo->sc.order.target ||
-         (mo->type_id != MT_HIGH_TEMPLAR && mo->type_id != MT_TASSADAR &&
-          mo->type_id != MT_INFESTED_KERRIGAN))) return false;
+        !sc_spell_script_valid(mo)) return false;
     if (mo->sc.field_cloak > SC_FIELD_OVER_CLOAK ||
         (mo->sc.field_cloak && (!sc_unit(mo) || !(mo->traits & MF_CLOAKED)))) return false;
     /* A pending hit needs a weapon row to deal it from. */
@@ -240,7 +237,6 @@ static blob_t program;
 static char program_path[2048];
 int sc_unit_script[SC_TYPES];
 int sc_weapon_script[SC_WEAPONS];
-
 const blob_t *sc_iscript_bin(void) { return program.size ? &program : NULL; }
 
 bool sc_iscript_load(const char *root) {
@@ -257,18 +253,28 @@ bool sc_iscript_load(const char *root) {
 
 static uint32_t host_random(void *ctx, int source) { (void)ctx; (void)source; return sc_random(); }
 
-/* waitrand's compiled wait: the state table carries both ends of the roll, and
- * P_SetMobjStateFrame has already set the minimum when the action runs
- * (play/p_mobj.c executes the action on state entry, after the tics). */
+/* waitrand's compiled wait keeps the original script-frame bounds. */
 static const state_t *wait_state(const mobj_t *unit) {
     if (!gameinfo || !gameinfo->states || unit->core.state_id < 0 ||
         unit->core.state_id >= gameinfo->state_count) return NULL;
     return &gameinfo->states[unit->core.state_id];
 }
+/* A transition enters its compiled pose just before starting its cursor.
+ * The cursor owns the random wait for that pose, including the first roll. */
+static bool cursor_wait(const mobj_t *unit, const state_t *st) {
+    int order = unit->sc.order.kind;
+    return (st->group == SC_GROUP_HOLD && (order == SC_ORDER_BURROW || order == SC_ORDER_UNBURROW)) ||
+           (st->group == SC_GROUP_WORK && (order == SC_ORDER_LIFT || order == SC_ORDER_LAND));
+}
+static int script_wait_tics(unsigned frames) {
+    return (int)((frames * RTS_TICRATE + 12) / 24);
+}
 void A_WaitRand(mobj_t *unit) {
     const state_t *st = wait_state(unit);
-    if (!st || st->tics_max <= st->tics) return;
-    unit->core.tics = st->tics + (int)(sc_random() % (uint32_t)(st->tics_max - st->tics + 1));
+    if (!st || !st->wait_max || st->wait_max < st->wait_min || cursor_wait(unit, st)) return;
+    unsigned draw = sc_random() & 0xff;
+    unsigned frames = st->wait_min + draw % (st->wait_max - st->wait_min + 1);
+    unit->core.tics = script_wait_tics(frames);
 }
 /* The group's own action, so a random wait still looks and acts like the wait
  * it replaces. w_assets.c names this only where that action exists. */
@@ -283,7 +289,8 @@ void A_WaitRandAction(mobj_t *unit) {
 /* A pending hit's sound is the weapon's own, played when it fires (sounds.c). */
 static void host_sound(void *ctx, int row) {
     const mobj_t *mo = ctx;
-    if (mo->type_id == MT_SC_PROJECTILE && mo->sc.projectile.pending) return;
+    if (mo->type_id == MT_SC_PROJECTILE && mo->sc.projectile.pending &&
+        !sc_weapon_spell(sc_weapon(mo->sc.projectile.weapon))) return;
     sc_script_play(ctx, row);
 }
 
@@ -305,6 +312,9 @@ static bool host_cond(void *ctx, int op, const int *arg) {
 }
 /* The cursor supplies signals; the receiving order owns completion. */
 static void script_signal(mobj_t *mo, int mask) {
+    /* The compiled unit state path owns its post-sigorder idle/walk waits and
+     * frame changes. This cursor only carries order events; keeping it alive
+     * would create a second animation clock and can repeat waitrand draws. */
     int anim = mo->sc.script.anim;
     sc_order_t *order = &mo->sc.order;
     if ((mask & 1) && sc_door_type(mo->type_id - 1)) order->time = 1;
@@ -340,19 +350,22 @@ void sc_script_begin(mobj_t *mo, int script, int anim) {
     host.ctx = mo;
     mo->sc.script = (sc_script_t){0};
     if (bin && script >= 0) sc_script_start(bin, &mo->sc.script, (unsigned)script, anim, &host);
+    /* P_SetMobjState may have entered a compiled wait just before this call.
+     * The cursor has already consumed that wait's sole draw; mirror its exact
+     * frame count in engine tics so the two animation clocks stay aligned. */
+    const state_t *st = wait_state(mo);
+    if (mo->sc.script.active && st && st->wait_max && cursor_wait(mo, st))
+        mo->core.tics = script_wait_tics((unsigned)mo->sc.script.wait + 1);
 }
 
-/* A sub-unit's (turret's) animation plays only its first frame here, which is
- * where the installed scripts put the sounds of the animations the game starts
- * on it (Siege Tank turret SpecialState2: playsnd 318 before its first wait);
- * the cursor is a throwaway, so the turret's later frames are not run. */
-static void turret_first_frame(mobj_t *mo, int anim) {
+/* The Siege Tank turret and flame overlay play their sounds before the
+ * first wait. Use a separate cursor so the unit keeps its own animation. */
+void sc_script_first_frame(mobj_t *mo, int script, int anim) {
     const blob_t *bin = sc_iscript_bin();
-    int sub = mo->type_id >= 1 && mo->type_id <= SC_TYPES ? sc_units[mo->type_id - 1].subunit : -1;
-    if (!bin || sub < 0 || sub >= SC_TYPES || sc_unit_script[sub] < 0) return;
+    if (!bin || script < 0) return;
     sc_script_host_t host = {host_random, NULL, NULL, host_sound, mo};
     sc_script_t cursor;
-    sc_script_start(bin, &cursor, (unsigned)sc_unit_script[sub], anim, &host);
+    sc_script_start(bin, &cursor, (unsigned)script, anim, &host);
 }
 
 /* Siege and unsiege (OpenBW order_Sieging and order_Unsieging): the morph into
@@ -362,7 +375,8 @@ static void turret_first_frame(mobj_t *mo, int anim) {
  * engine's fixed deploy time stays; only the sounds follow the scripts. */
 void A_SiegeBegin(mobj_t *mo) {
     sc_script_begin(mo, sc_unit_script[mo->type_id - 1], SC_ANIM_SPECIAL2);
-    turret_first_frame(mo, SC_ANIM_SPECIAL2);
+    int sub = sc_units[mo->type_id - 1].subunit;
+    if ((unsigned)sub < SC_TYPES) sc_script_first_frame(mo, sc_unit_script[sub], SC_ANIM_SPECIAL2);
 }
 void A_SiegeMorph(mobj_t *mo) {
     A_Deploy(mo);

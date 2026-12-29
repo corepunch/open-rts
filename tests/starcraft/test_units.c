@@ -438,7 +438,7 @@ static int protoss_spells(void) {
     CHECK(sc_cast(tassadar, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8.5, 4.5)));
     CHECK(sc_energy(tassadar) == 200 - sc_techs[SC_TECH_HALLUCINATION].energy - sc_techs[SC_TECH_PSIONIC_STORM].energy);
     reset();
-    /* Psionic Storm: researched first, 75 energy, 112 over 2.6 s ignoring
+    /* Psionic Storm: researched first, 75 energy, 128 over its pulse train ignoring
      * armor, storms do not stack, buildings stand. */
     mobj_t *ht = caster(MT_HIGH_TEMPLAR, FIXED2_LIT(4.5, 4.5)), *ht2 = caster(MT_HIGH_TEMPLAR, FIXED2_LIT(4.5, 6.5));
     mobj_t *ultra = spawn(MT_ULTRALISK, FIXED2_LIT(10.5, 4.5), 1), *ling = spawn(MT_ZERGLING, FIXED2_LIT(10.9, 5.0), 1);
@@ -453,8 +453,22 @@ static int protoss_spells(void) {
     G_RunTiccmd(0, &cmd);
     CHECK(sc_energy(ht) == 125 && count_of(MT_MAP_REVEALER, 0) == 1);
     CHECK(sc_cast(ht2, SC_TECH_PSIONIC_STORM, NULL, at_of(ultra)));
-    int regen_frames = tick_wounded(ultra, frames(70), false);
-    CHECK((ultra->max_hp - ultra->hp) * 256 + ultra->sc.wound == 112 * 256 - regen_frames * 4 &&
+    int start_frame = leveltime * 24 / RTS_TICRATE;
+    int pulse_frames[9], pulse_count = 0, regen_frames = 0;
+    bool wounded = false;
+    for (int i = 0; i < frames(70); ++i) {
+        int native = leveltime * 24 / RTS_TICRATE - (leveltime - 1) * 24 / RTS_TICRATE;
+        int hp = ultra->hp;
+        tick(1);
+        if (wounded) regen_frames += native;
+        if (ultra->hp < hp && pulse_count < 9)
+            pulse_frames[pulse_count++] = (leveltime - 1) * 24 / RTS_TICRATE - start_frame;
+        wounded |= ultra->hp < ultra->max_hp || ultra->sc.wound;
+    }
+    static const int expected_pulses[] = {7, 14, 21, 28, 35, 42, 49, 56};
+    CHECK(pulse_count == (int)(sizeof(expected_pulses) / sizeof(*expected_pulses)) &&
+          !memcmp(pulse_frames, expected_pulses, sizeof(expected_pulses)) &&
+          (ultra->max_hp - ultra->hp) * 256 + ultra->sc.wound == 128 * 256 - regen_frames * 4 &&
           !P_MobjById(ling_id) && pool->hp == pool->max_hp);
     CHECK(count_of(MT_MAP_REVEALER, 0) == 0);
     /* A cast from afar walks into range first. */

@@ -238,7 +238,8 @@ static int animations(void) {
     int extras, exact, steps = chain(mobjinfo[MT_MARINE].deathstate, &extras, &exact, marine);
     CHECK(steps == 12 && exact == 9 && extras == 1); /* the last frame holds a tick over lowsprul */
     CHECK(states[mobjinfo[MT_MARINE].deathstate].frame == 14 + 221);
-    CHECK(states[mobjinfo[MT_MARINE].deathstate].group == 4 && !states[mobjinfo[MT_MARINE].deathstate].action);
+    CHECK(states[mobjinfo[MT_MARINE].deathstate].group == SC_GROUP_DEATH &&
+          states[mobjinfo[MT_MARINE].deathstate].action && sc_unit_death_has_script_cue(MT_MARINE));
     CHECK(R_CacheLookup(&cache, "sc-img-241")); /* tmaDeath.grp */
     /* The attack loop strikes on an attack opcode's frame and returns to idle. */
     bool strike = false;

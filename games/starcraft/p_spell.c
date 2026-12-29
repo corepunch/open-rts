@@ -13,15 +13,15 @@ enum {
     SC_LOCKDOWN_FRAMES = 131 * 8, SC_ENSNARE_FRAMES = 75 * 8,
     SC_HALLUCINATION_FRAMES = 1350, SC_BROODLING_FRAMES = 1800,
     SC_SWARM_FRAMES = 900, SC_SWEEP_FRAMES = 262,
-    /* Seven strikes of 16, nine frames apart: 112 over 2.6 seconds. */
-    SC_STORM_STRIKE = 9, SC_STORM_FRAMES = 7 * SC_STORM_STRIKE,
+    /* A four-frame Init precedes the 60-frame weapons.dat lifetime. */
+    SC_STORM_STRIKE = 7, SC_STORM_INIT = 4, SC_STORM_LIFE = 60,
+    SC_STORM_FRAMES = SC_STORM_INIT + SC_STORM_LIFE,
     SC_NUKE_FRAMES = 14 * 24, /* A Ghost paints the target for 14 seconds. */
     /* OpenBW status timers tick every 8 frames: Stim 37, Stasis 131. */
     SC_STIM_FRAMES = 37 * 8, SC_STIM_HP = 10, SC_STASIS_FRAMES = 131 * 8,
     SC_RECALL_DELAY = 22, /* The field opens before anyone is taken. */
-    SC_WEAPON_STASIS = 83,
     SC_CONSUME_ENERGY = 50 << 8,
-    SC_WEAPON_YAMATO = 30, SC_WEAPON_NUKE = 31, SC_WEAPON_EMP = 33, SC_WEAPON_STORM = 84,
+    SC_WEAPON_NUKE = 31, SC_WEAPON_EMP = 33, SC_WEAPON_STORM = 84,
 };
 /* Ensnare and Plague cover this many cells around the spot (weapons.dat
  * leaves their radius 0); EMP's 64 pixels are the same. Irradiate burns
@@ -79,7 +79,7 @@ enum { HERO_GUI_MONTAG = 11, HERO_RAYNOR_VULTURE = 20, HERO_RAYNOR_MARINE = 21, 
 static const sc_spell_t spells[] = {
     {SC_TECH_STIM_PACKS, -1, 0, {MT_MARINE, MT_FIREBAT, HERO_RAYNOR_MARINE, HERO_GUI_MONTAG}, false},
     {SC_TECH_SPIDER_MINES, -1, SC_PIXELS(4), {MT_VULTURE, HERO_RAYNOR_VULTURE}, false},
-    {SC_TECH_LOCKDOWN, 32, 0, {MT_GHOST, MT_SARAH_KERRIGAN}, false},
+    {SC_TECH_LOCKDOWN, SC_WEAPON_LOCKDOWN, 0, {MT_GHOST, MT_SARAH_KERRIGAN}, false},
     {SC_TECH_EMP, SC_WEAPON_EMP, 0, {MT_SCIENCE_VESSEL, MT_MAGELLAN}, false},
     {SC_TECH_SCANNER_SWEEP, -1, -FIXED_ONE, {MT_COMSAT_STATION}, true},
     {SC_TECH_SIEGE_MODE, -1, 0, {MT_SIEGE_TANK, MT_SIEGE_MODE, MT_DUKE_TANK, MT_DUKE_SIEGE}, false},
@@ -230,24 +230,7 @@ static mobj_t *spawn_for(const mobj_t *caster, uint16_t type, fixed2_t at) {
     return mo;
 }
 
-/* OpenBW's area and unit range checks share this integer distance estimate. */
-static int sc_xy_length(int x, int y) {
-    if (x < 0) x = -x;
-    if (y < 0) y = -y;
-    if (x < y) { int t = x; x = y; y = t; }
-    if (x / 4 < y) x = x - x / 16 + y * 3 / 8 - x / 64 + y * 3 / 256;
-    return x;
-}
-static int unit_distance_to_point(const mobj_t *unit, fixed2_t at) {
-    const irect_t bounds = sc_unit(unit)->bounds;
-    ivec2_t pos = {unit->core.position.x / SC_PIXELS(1), unit->core.position.y / SC_PIXELS(1)};
-    ivec2_t point = {at.x / SC_PIXELS(1), at.y / SC_PIXELS(1)};
-    int left = pos.x + bounds.x, top = pos.y + bounds.y;
-    int right = left + bounds.w, bottom = top + bounds.h;
-    int x = point.x < left ? left - point.x : point.x > right ? point.x - right : 0;
-    int y = point.y < top ? top - point.y : point.y > bottom ? point.y - bottom : 0;
-    return sc_xy_length(x, y);
-}
+
 static int max_unit_extent(bool vertical) {
     int extent = 0;
     for (int i = 0; i < SC_TYPES; i++) {
@@ -329,8 +312,10 @@ static void storm_strike(mobj_t *storm) {
         mobj_t *v = (mobj_t *)th;
         /* A unit already hurt by a storm this strike is spared: storms do not stack. */
         if (!body(v) || building(v) || v->sc.timers[SC_TIMER_STORM] > 0 ||
-            unit_distance_to_point(v, at) > w->splash[0]) continue;
-        v->sc.timers[SC_TIMER_STORM] = SC_STORM_STRIKE;
+            sc_point_distance(v, at) > w->splash[0]) continue;
+        /* OpenBW clears this one-frame guard on the unit's 8-frame status
+         * beat, not seven frames after the last strike. */
+        v->sc.timers[SC_TIMER_STORM] = 1;
         int damage = sc_hit(storm->sc.attacker, w, v, w->damage, 1);
         if (damage > 0) P_DamageMobj(v, source, damage);
     }
@@ -543,13 +528,29 @@ void sc_lay_mine(mobj_t *vulture, fixed2_t at) {
     sc_burrow(mine);
 }
 
-static int spell_weapon(int tech);
+/* The spell's reach and its orders.dat weapon agree except for Consume,
+ * which requires a nearby friendly unit and fires row 61. */
+static int spell_weapon(int tech) {
+    const sc_spell_t *s = spell(tech);
+    return tech == SC_TECH_CONSUME ? 61 : s ? s->weapon : -1;
+}
 
-/* The effect itself, in range, energy paid. */
-static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
-    /* Spell-cast sound: the weapon row's bullet Init iscript sound. */
-    int cast_sfx = sc_weapon_sound(spell_weapon(tech));
-    if (cast_sfx > 0 && tech != SC_TECH_PSIONIC_STORM) S_StartSound(caster, cast_sfx);
+static bool spell_order(int tech) { return spell_weapon(tech) >= 0; }
+
+/* OpenBW bullet_hit dispatches by weapons.dat hit type. Storm uses the
+ * radial type and runs on a persistent area instead of an impact. */
+int sc_weapon_spell(const sc_weapon_t *weapon) {
+    static const uint8_t hit[] = {
+        [4] = SC_TECH_LOCKDOWN, [6] = SC_TECH_PARASITE, [7] = SC_TECH_SPAWN_BROODLING,
+        [8] = SC_TECH_EMP, [9] = SC_TECH_IRRADIATE, [10] = SC_TECH_ENSNARE,
+        [11] = SC_TECH_PLAGUE, [12] = SC_TECH_STASIS_FIELD, [13] = SC_TECH_DARK_SWARM,
+        [14] = SC_TECH_CONSUME, [15] = SC_TECH_YAMATO_GUN
+    };
+    return weapon && (unsigned)weapon->explosion < sizeof(hit) ? hit[weapon->explosion] : 0;
+}
+
+/* Once a spell has launched, its impact must leave the caster's next order alone. */
+static void apply_spell(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
     switch (tech) {
     case SC_TECH_LOCKDOWN: target->sc.timers[SC_TIMER_LOCKDOWN] = SC_LOCKDOWN_FRAMES; hold(target); break;
     case SC_TECH_DEFENSIVE_MATRIX:
@@ -601,14 +602,20 @@ static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
         AROUND(v, at, SC_SPELL_RADIUS, caster) v->sc.timers[SC_TIMER_PLAGUE] = SC_PLAGUE_BEATS;
         break;
     case SC_TECH_PSIONIC_STORM: {
-        mobj_t *storm = spawn_area(MT_MAP_REVEALER, at, caster, tech, SC_STORM_FRAMES, SC_NO_TEAM);
-        /* Native Psionic Storm's Init sound is on the projectile at the target
-         * site; the area mobj occupies that site in this implementation. */
-        if (cast_sfx > 0) sc_script_play(storm ? storm : caster, cast_sfx);
-        if (storm) storm_strike(storm);
+        /* Init runs on the release frame. The newly linked area is visited
+         * again this tic, which may span zero native frames. */
+        int lifetime = SC_STORM_FRAMES - 1 + sc_tic_frames();
+        /* OpenBW plays Init at the caster before moving the storm to the field. */
+        int row = sc_weapon_sound(SC_WEAPON_STORM);
+        if (row > 0) sc_script_play(caster, row);
+        spawn_area(MT_MAP_REVEALER, at, caster, tech, lifetime, SC_NO_TEAM);
         break;
     }
-    case SC_TECH_DARK_SWARM: spawn_area(MT_DARK_SWARM, at, caster, tech, SC_SWARM_FRAMES, SC_NO_TEAM); break;
+    case SC_TECH_DARK_SWARM: {
+        mobj_t *field = spawn_area(MT_DARK_SWARM, at, caster, tech, SC_SWARM_FRAMES, SC_NO_TEAM);
+        if (field) sc_spell_impact_sound(field, tech);
+        break;
+    }
     case SC_TECH_SCANNER_SWEEP: {
         mobj_t *sweep = spawn_area(MT_MAP_REVEALER, at, caster, tech, SC_SWEEP_FRAMES, caster->team);
         if (sweep) sweep->traits |= MF_DETECTOR;
@@ -630,39 +637,28 @@ static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
         return;
     }
     }
-    caster->sc.order = (sc_order_t){0};
 }
 
-/* The spells OpenBW runs through order_Spell: its spell_cooldown, set when a
- * passenger leaves a mobile transport, holds the cast back in range. */
-static bool spell_order(int tech) {
-    switch (tech) {
-    case SC_TECH_YAMATO_GUN: case SC_TECH_LOCKDOWN: case SC_TECH_DARK_SWARM: case SC_TECH_PARASITE:
-    case SC_TECH_SPAWN_BROODLING: case SC_TECH_EMP: case SC_TECH_PSIONIC_STORM: case SC_TECH_IRRADIATE:
-    case SC_TECH_PLAGUE: case SC_TECH_CONSUME: case SC_TECH_ENSNARE: case SC_TECH_STASIS_FIELD: return true;
-    }
-    return false;
+void sc_spell_impact(mobj_t *shot, int tech) {
+    mobj_t *target = shot->attack.target, *caster = shot->target;
+    if (needs_target(tech) && (!target || target->remove || target->hp <= 0)) return;
+    if (!caster && (tech == SC_TECH_SPAWN_BROODLING || tech == SC_TECH_CONSUME)) return;
+    if (tech != SC_TECH_DARK_SWARM) sc_spell_impact_sound(target ? target : shot, tech);
+    /* Dark Swarm and Stasis launch an invisible bullet at the caster.
+     * Their field uses the ordered point, even when the caster moves. */
+    fixed2_t at = tech == SC_TECH_DARK_SWARM || tech == SC_TECH_STASIS_FIELD ?
+        shot->movement.goal : where(shot);
+    apply_spell(caster ? caster : shot, tech, target, at);
 }
-/* The weapons.dat row orders.dat gives each spell order (native
- * arr/orders.dat: Fire Yamato Gun 30, Cast Lockdown 32, EMP 33, Irradiate 34,
- * Parasite 56, Spawn Broodlings 57, Ensnare 58, Dark Swarm 59, Plague 60,
- * Consume 61, Stasis 83, Psionic Storm 84). */
-static int spell_weapon(int tech) {
-    switch (tech) {
-    case SC_TECH_YAMATO_GUN: return SC_WEAPON_YAMATO;
-    case SC_TECH_LOCKDOWN: return 32;
-    case SC_TECH_EMP: return SC_WEAPON_EMP;
-    case SC_TECH_IRRADIATE: return 34;
-    case SC_TECH_PARASITE: return 56;
-    case SC_TECH_SPAWN_BROODLING: return 57;
-    case SC_TECH_ENSNARE: return 58;
-    case SC_TECH_DARK_SWARM: return 59;
-    case SC_TECH_PLAGUE: return 60;
-    case SC_TECH_CONSUME: return 61;
-    case SC_TECH_STASIS_FIELD: return SC_WEAPON_STASIS;
-    case SC_TECH_PSIONIC_STORM: return SC_WEAPON_STORM;
+
+static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
+    caster->sc.order = (sc_order_t){0};
+    int weapon = spell_weapon(tech);
+    if (weapon >= 0 && tech != SC_TECH_PSIONIC_STORM && sc_iscript_bin()) {
+        sc_fire_spell(caster, weapon, target, at);
+        return;
     }
-    return -1;
+    apply_spell(caster, tech, target, at);
 }
 /* OpenBW order_Spell sets spell_cooldown as it starts a cast: the spell
  * weapon's modified cooldown plus (lcg_rand(49) & 3) - 1. The caster's
@@ -674,13 +670,33 @@ static void rearm_spell_cooldown(mobj_t *caster, int tech, int frames) {
     int cooldown = sc_modified_cooldown_frames(caster, w->cooldown) + (int)(sc_random() & 3) - 1;
     caster->sc.timers[SC_TIMER_SPELL_COOLDOWN] = cooldown + frames;
 }
+static int cast_script(const mobj_t *caster, int tech, int *anim) {
+    const blob_t *bin = sc_iscript_bin();
+    if (!bin) return -1;
+    int script;
+    *anim = SC_ANIM_CAST;
+    if (tech == SC_TECH_YAMATO_GUN) {
+        script = sc_yamato_cast_child_script;
+        *anim = SC_ANIM_INIT;
+    } else {
+        if (caster->type_id < 1 || caster->type_id > SC_TYPES) return -1;
+        script = sc_unit_script[caster->type_id - 1];
+    }
+    return script >= 0 && sc_iscript_animation(bin, (unsigned)script, *anim) ? script : -1;
+}
+bool sc_spell_script_valid(const mobj_t *caster) {
+    if (!caster || !sc_cast_pending(caster) || !spell_order(caster->sc.order.tech) ||
+        !casts(caster->type_id, spell(caster->sc.order.tech))) return false;
+    if (needs_target(caster->sc.order.tech) != (caster->sc.order.target != 0)) return false;
+    int anim = caster->sc.order.tech == SC_TECH_YAMATO_GUN ? SC_ANIM_INIT : SC_ANIM_CAST;
+    return caster->sc.script.active && caster->sc.script.anim == anim;
+}
 /* Walks into range, then casts; false when the cast cannot go on. */
 static bool step_cast(mobj_t *caster, int frames) {
     sc_order_t *o = &caster->sc.order;
     mobj_t *target = o->target ? P_MobjById(o->target) : NULL;
     if (o->target && !target_ok(caster, o->tech, target)) return false;
-    if (sc_cast_pending(caster))
-        return caster->sc.script.active && caster->sc.script.anim == SC_ANIM_CAST;
+    if (sc_cast_pending(caster)) return sc_spell_script_valid(caster);
     if (caster->sc.energy < energy_cost(o->tech) ||
         (o->tech == SC_TECH_NUCLEAR_STRIKE && !sc_armed_silo(caster->owner)) ||
         (o->tech == SC_TECH_SPIDER_MINES && caster->sc.hangar <= 0)) return false;
@@ -692,16 +708,12 @@ static bool step_cast(mobj_t *caster, int frames) {
         caster->move_only = false;
         int tech = o->tech;
         caster->sc.energy -= energy_cost(tech);
-        if (tech == SC_TECH_PSIONIC_STORM && sc_iscript_bin()) {
-            int script = sc_unit_script[caster->type_id - 1];
-            /* Both installed Storm scripts contain castspell. Start once
-             * and let the retained program determine the release frame. */
-            if (script >= 0 && sc_iscript_animation(sc_iscript_bin(), (unsigned)script, SC_ANIM_CAST)) {
-                o->time = SC_CAST_SCRIPT_PENDING;
-                rearm_spell_cooldown(caster, tech, frames);
-                sc_script_begin(caster, script, SC_ANIM_CAST);
-                return true;
-            }
+        int anim, script = spell_order(tech) ? cast_script(caster, tech, &anim) : -1;
+        if (script >= 0) {
+            o->time = SC_CAST_SCRIPT_PENDING;
+            rearm_spell_cooldown(caster, tech, frames);
+            sc_script_begin(caster, script, anim);
+            return true;
         }
         cast_now(caster, tech, target, at);
         if (spell_order(tech) && caster->hp > 0 && !caster->remove) rearm_spell_cooldown(caster, tech, frames);
@@ -713,21 +725,22 @@ static bool step_cast(mobj_t *caster, int frames) {
     return true;
 }
 
-/* IScript castspell (0x27) releases a paid Storm at the ordered point.
+/* IScript castspell (0x27) releases a paid spell at its ordered point.
  * The following sigorder hands the cursor back to the idle animation. */
 void sc_spell_iscript_cast(mobj_t *caster) {
-    if (!sc_cast_pending(caster) || caster->sc.order.tech != SC_TECH_PSIONIC_STORM ||
-        caster->sc.script.anim != SC_ANIM_CAST) return;
-    fixed2_t at = from_pixel(caster->sc.order.at);
-    if (caster->remove || caster->hp <= 0 || !sc_unit_has_tech(caster, SC_TECH_PSIONIC_STORM) ||
+    if (!sc_spell_script_valid(caster)) return;
+    int tech = caster->sc.order.tech;
+    mobj_t *target = caster->sc.order.target ? P_MobjById(caster->sc.order.target) : NULL;
+    fixed2_t at = target ? where(target) : from_pixel(caster->sc.order.at);
+    if (caster->remove || caster->hp <= 0 || !sc_unit_has_tech(caster, tech) ||
         sc_disabled(caster) || (caster->sc.flags & (SC_HALLUCINATION | SC_LOADED | SC_BURROWED)) ||
-        !near(caster, at, reach(spell(SC_TECH_PSIONIC_STORM)) + FIXED_ONE / 2)) {
+        (caster->sc.order.target && !target_ok(caster, tech, target)) ||
+        !near(caster, at, reach(spell(tech)) + FIXED_ONE / 2 + (target ? P_MobjRadius(target) : 0))) {
         sc_interrupt(caster);
         return;
     }
-    cast_now(caster, SC_TECH_PSIONIC_STORM, NULL, at);
+    cast_now(caster, tech, target, at);
 }
-
 
 bool sc_cast(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
     const sc_spell_t *s = spell(tech);
@@ -827,7 +840,7 @@ static bool irradiate_in_range(const mobj_t *a, const mobj_t *b) {
     int bl = bp.x + bb.x, bt = bp.y + bb.y, br = bl + bb.w, bd = bt + bb.h;
     int x = al > br ? al - br : bl > ar ? bl - ar : 0;
     int y = at > bd ? at - bd : bt > ad ? bt - ad : 0;
-    return sc_xy_length(x, y) <= 32;
+    return sc_distance_xy(x, y) <= 32;
 }
 static void irradiate(mobj_t *host) {
     int k = SC_IRRADIATE_BEATS - host->sc.timers[SC_TIMER_IRRADIATE]--;
@@ -876,7 +889,7 @@ void sc_spell_ticker(mobj_t *mo, int frames) {
     if (mo->remove || mo->hp <= 0) return;
     if (frames > 0) {
         sc_acid_tick(mo, frames);
-        static const int countdown[] = {SC_TIMER_MATRIX, SC_TIMER_ENSNARE, SC_TIMER_LOCKDOWN, SC_TIMER_STORM,
+        static const int countdown[] = {SC_TIMER_MATRIX, SC_TIMER_ENSNARE, SC_TIMER_LOCKDOWN,
                                         SC_TIMER_STIM, SC_TIMER_STASIS};
         for (unsigned i = 0; i < sizeof(countdown) / sizeof(*countdown); i++)
             if (t[countdown[i]] > 0 && (t[countdown[i]] -= frames) <= 0) {
@@ -884,6 +897,7 @@ void sc_spell_ticker(mobj_t *mo, int frames) {
                 if (countdown[i] == SC_TIMER_MATRIX) mo->sc.matrix = 0;
             }
         if ((leveltime * 24 / RTS_TICRATE) % SC_BEAT == 0) {
+            t[SC_TIMER_STORM] = 0;
             if (t[SC_TIMER_IRRADIATE] > 0) irradiate(mo);
             if (t[SC_TIMER_PLAGUE] > 0) {
                 t[SC_TIMER_PLAGUE]--;
@@ -893,17 +907,22 @@ void sc_spell_ticker(mobj_t *mo, int frames) {
             }
             if (mo->remove || mo->hp <= 0) return;
         }
-        if (t[SC_TIMER_LIFE] > 0 && (t[SC_TIMER_LIFE] -= frames) <= 0) {
-            t[SC_TIMER_LIFE] = 0;
-            /* Areas and hallucinations vanish; broodlings die. A Recall
-             * field takes its units as it closes. */
-            if ((mo->traits & MF_NOBLOCKMAP) && mo->sc.order.tech == SC_TECH_RECALL) recall(mo);
-            if ((mo->traits & MF_NOBLOCKMAP) || (mo->sc.flags & SC_HALLUCINATION)) P_RemoveMobj(mo);
-            else P_DamageMobj(mo, NULL, mo->hp);
-            return;
+        if (t[SC_TIMER_LIFE] > 0) {
+            t[SC_TIMER_LIFE] -= frames;
+            if (mo->type_id == MT_MAP_REVEALER && mo->sc.order.tech == SC_TECH_PSIONIC_STORM &&
+                t[SC_TIMER_LIFE] <= SC_STORM_LIFE &&
+                t[SC_TIMER_LIFE] >= 0 && t[SC_TIMER_LIFE] % SC_STORM_STRIKE == 0)
+                storm_strike(mo);
+            if (t[SC_TIMER_LIFE] <= 0) {
+                t[SC_TIMER_LIFE] = 0;
+                /* Areas and hallucinations vanish; broodlings die. A Recall
+                 * field takes its units as it closes. */
+                if ((mo->traits & MF_NOBLOCKMAP) && mo->sc.order.tech == SC_TECH_RECALL) recall(mo);
+                if ((mo->traits & MF_NOBLOCKMAP) || (mo->sc.flags & SC_HALLUCINATION)) P_RemoveMobj(mo);
+                else P_DamageMobj(mo, NULL, mo->hp);
+                return;
+            }
         }
-        if (mo->sc.order.tech == SC_TECH_PSIONIC_STORM && (mo->traits & MF_NOBLOCKMAP) &&
-            t[SC_TIMER_LIFE] % SC_STORM_STRIKE == 0) storm_strike(mo);
     }
     sc_order_t *o = &mo->sc.order;
     if (o->kind == SC_ORDER_CAST && !step_cast(mo, frames)) {

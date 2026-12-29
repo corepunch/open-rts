@@ -33,20 +33,37 @@ static void run_shots(void) {
     uint32_t ids[16]; int n = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap && n < 16; th = th->next)
         if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_SC_PROJECTILE) ids[n++] = ((mobj_t *)th)->id;
-    for (int i = 0; i < n; ++i) { mobj_t *s = P_MobjById(ids[i]); if (s && !s->remove) gameinfo->mobj_ticker(s); }
+    for (int i = 0; i < n; ++i) {
+        mobj_t *s = P_MobjById(ids[i]);
+        if (s && !s->remove && P_TickMobjState(s)) gameinfo->mobj_ticker(s);
+    }
 }
 static int shots(void) {
     int n = 0;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
-        if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_SC_PROJECTILE && !((mobj_t *)th)->remove) ++n;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *m = (mobj_t *)th;
+        if (th->function == P_MobjThinker && m->type_id == MT_SC_PROJECTILE && !m->remove && m->sc.projectile.weapon >= 0) ++n;
+    }
     return n;
+}
+static int fire_overlays(mobj_t **first) {
+    int count = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *m = (mobj_t *)th;
+        if (th->function != P_MobjThinker || m->remove || m->type_id != MT_SC_PROJECTILE ||
+            m->sc.projectile.weapon != -1 || m->core.state_id <= 0 ||
+            states[m->core.state_id].sprite != states[sc_fire_overlay_state].sprite) continue;
+        if (!count && first) *first = m;
+        ++count;
+    }
+    return count;
 }
 static mobj_t *bat, *a, *b, *c, *d, *e, *own, *ally;
 /* A Firebat at (160,160) facing east, enemy marines on its row 32 pixels apart (a, b, c, d), one
  * beside the first bullet's path (e), a marine of its own player and one of an allied player. */
-static void setup(void) {
+static void setup_type(int type) {
     clear_level();
-    bat = spawn(MT_FIREBAT, 160, 160, 0, ALLEGIANCE_PLAYER);
+    bat = spawn(type, 160, 160, 0, ALLEGIANCE_PLAYER);
     a = spawn(MT_MARINE, 192, 160, 1, ALLEGIANCE_ENEMY); b = spawn(MT_MARINE, 224, 160, 1, ALLEGIANCE_ENEMY);
     c = spawn(MT_MARINE, 256, 160, 1, ALLEGIANCE_ENEMY); d = spawn(MT_MARINE, 288, 160, 1, ALLEGIANCE_ENEMY);
     e = spawn(MT_MARINE, 200, 190, 1, ALLEGIANCE_ENEMY);
@@ -54,11 +71,12 @@ static void setup(void) {
     bat->core.angle = 0;
     ((sc_mission_t *)level.mission)->rng = 2;
 }
+static void setup(void) { setup_type(MT_FIREBAT); }
 static int start;
 static bool fire(void) {
     bat->attack.target = a;
     start = leveltime;
-    if (!sc_projectile_fire(bat, &P_ActorType(MT_FIREBAT)->attack, a)) return false;
+    if (!sc_projectile_fire(bat, &bat->info->attack, a)) return false;
     run_shots();
     return true;
 }
@@ -163,19 +181,68 @@ static int totals(void) {
     return 0;
 }
 
+static int cue_count, cue_row, cue_tick;
+static const mobj_t *cue_source;
+static void record(const mobj_t *actor, int row) {
+    ++cue_count;
+    cue_source = actor;
+    cue_row = row;
+    cue_tick = leveltime;
+}
+static int overlay(int type) {
+    setup_type(type);
+    CHECK(bat);
+    cue_count = 0;
+    sc_script_play = record;
+    bat->core.angle = ANG90;
+    CHECK(sc_fire_overlay_state > 0);
+    int sprite = states[sc_fire_overlay_state].sprite;
+    CHECK(sprite >= SC_TYPES && sprite < SC_SPRITES && sprnames[sprite] && !strcmp(sprnames[sprite], "sc-img-421"));
+    CHECK(fire() && fire_overlays(NULL) == 0);
+    until(tick_of_frame(start, 1) - 1);
+    CHECK(fire_overlays(NULL) == 0 && !cue_count);
+    until(tick_of_frame(start, 1));
+    CHECK(cue_count == 1 && cue_source == bat && cue_row == 314 && cue_tick == leveltime);
+    CHECK(((sc_mission_t *)level.mission)->rng == UINT32_C(45390955));
+    mobj_t *effect = NULL;
+    CHECK(fire_overlays(&effect) == 1 && effect && effect->id > bat->id);
+    CHECK(fixed3_xy(effect->core.position).x == fixed3_xy(bat->core.position).x &&
+          fixed3_xy(effect->core.position).y == fixed3_xy(bat->core.position).y && effect->core.angle == bat->core.angle);
+    int hidden = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *m = (mobj_t *)th;
+        if (th->function == P_MobjThinker && !m->remove && m->type_id == MT_SC_PROJECTILE && m->sc.projectile.pending) {
+            CHECK(!(m->traits & MF_RENDERABLE));
+            ++hidden;
+        }
+    }
+    CHECK(hidden == 3);
+    until(tick_of_frame(start, 4));
+    CHECK(fire_overlays(NULL) == 1 && cue_count == 1);
+    int duration = 0, state = sc_fire_overlay_state;
+    for (int n = 0; state > 0 && state < SC_STATES && n < 128; ++n) {
+        duration += states[state].tics;
+        state = states[state].nextstate;
+    }
+    CHECK(duration > 0 && state == S_NULL);
+    until(tick_of_frame(start, 1) + duration + 1);
+    CHECK(fire_overlays(NULL) == 0);
+    return 0;
+}
+
 static int cancelled(void) {
     /* The target is gone before the first frame: attack_with finds no order target, no bullet is made. */
     setup();
     CHECK(fire());
     P_RemoveMobj(a);
     until(tick_of_frame(start, 12));
-    CHECK(lost(b) == 0 && lost(e) == 0 && shots() == 0);
+    CHECK(lost(b) == 0 && lost(e) == 0 && shots() == 0 && fire_overlays(NULL) == 0);
     /* The attacker dies before its script makes any: nothing. */
     setup();
     CHECK(fire());
     bat->hp = 0;
     until(tick_of_frame(start, 12));
-    CHECK(lost(a) == 0 && lost(b) == 0 && shots() == 0);
+    CHECK(lost(a) == 0 && lost(b) == 0 && shots() == 0 && fire_overlays(NULL) == 0);
     /* It dies after the first: that flame (made on frame 1) still strikes, the others never exist. */
     setup();
     CHECK(fire());
@@ -234,7 +301,8 @@ int main(void) {
     CHECK(sc_iscript_load(root));
     CHECK(sc_weapons[25].behavior == 5 && sc_weapon_script[25] > 0);
     CHECK(script_volley(MT_FIREBAT, 2) && script_volley(MT_FIREBAT, 5) && script_volley(10 + 1, 2) && script_volley(211 + 1, 2) && script_volley(213 + 1, 2));
-    if (totals() || cancelled() || saved()) return 1;
+    if (overlay(MT_FIREBAT) || overlay(10 + 1) || overlay(211 + 1) || overlay(213 + 1) ||
+        totals() || cancelled() || saved()) return 1;
     puts("PASS: Firebat flames from the attack script");
     return 0;
 }

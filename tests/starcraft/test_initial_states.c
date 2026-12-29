@@ -279,11 +279,12 @@ int main(void) {
           placed_ling && (placed_ling->sc.flags & SC_BURROWED) &&
           placed_ling->sc.order.kind == SC_ORDER_UNBURROW && placed_ling->sc.script.active &&
           G_Consistency() == unburrow_hash);
-    int unburrow_ticks = 0;
-    for (; unburrow_ticks < 120 &&
-         (trigger_defiler->sc.order.kind == SC_ORDER_UNBURROW || placed_ling->sc.order.kind == SC_ORDER_UNBURROW);
-         ++unburrow_ticks) P_Ticker();
-    CHECK(unburrow_ticks == 1);
+    /* With one waitrand draw per cursor, the saved Defiler signals on
+     * native frame 23. The Zergling has one more pose before frame 24. */
+    P_Ticker();
+    CHECK(trigger_defiler->sc.order.kind == SC_ORDER_NONE &&
+          placed_ling->sc.order.kind == SC_ORDER_UNBURROW && placed_ling->sc.script.active);
+    P_Ticker();
     uint32_t defiler_ready = trigger_defiler->info->traits & (MF_MOBILE | MF_ATTACK);
     CHECK(!(defiler_ready & MF_ATTACK) && trigger_defiler->sc.order.kind == SC_ORDER_NONE &&
           !(trigger_defiler->sc.flags & SC_BURROWED) &&
@@ -301,7 +302,7 @@ int main(void) {
     CHECK(trigger_defiler->sc.order.kind == SC_ORDER_BURROW);
     int defiler_burrow_ticks = 0;
     for (; defiler_burrow_ticks < 120 && trigger_defiler->sc.order.kind == SC_ORDER_BURROW; ++defiler_burrow_ticks) P_Ticker();
-    CHECK(defiler_burrow_ticks == 6);
+    CHECK(defiler_burrow_ticks == 7); /* Five native frames from 24 to 29. */
     CHECK(trigger_defiler->sc.order.kind == SC_ORDER_NONE &&
           (trigger_defiler->sc.flags & SC_BURROWED) &&
           !(trigger_defiler->traits & (MF_MOBILE | MF_ATTACK)) && (trigger_defiler->traits & MF_CLOAKED));
@@ -314,7 +315,7 @@ int main(void) {
     CHECK(placed_ling->sc.order.kind == SC_ORDER_BURROW);
     int ling_burrow_ticks = 0;
     for (; ling_burrow_ticks < 60 && placed_ling->sc.order.kind == SC_ORDER_BURROW; ++ling_burrow_ticks) P_Ticker();
-    CHECK(ling_burrow_ticks == 7);
+    CHECK(ling_burrow_ticks == 6); /* Five native frames from 29 to 34. */
     CHECK(defiler_energy_after_unburrow == defiler_energy && wraith_energy - 25 == 24 &&
           ghost_energy_after_paid_cloak == 25);
     CHECK(placed_ling->sc.order.kind == SC_ORDER_NONE &&

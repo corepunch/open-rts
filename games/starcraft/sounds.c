@@ -159,7 +159,10 @@ static int unmuted_variant(int id) {
     return group(ids, count);
 }
 
-typedef struct { blob_t units, flingy, sprites, images, weapons, script, dat, tbl; } sc_tables_t;
+typedef struct {
+    blob_t units, flingy, sprites, images, weapons, script, dat, tbl;
+    uint8_t *seen;
+} sc_tables_t;
 
 /* The iscript id of the image a flingy.dat row draws, or -1. */
 static long flingy_script(const sc_tables_t *t, unsigned flingy) {
@@ -192,9 +195,9 @@ static void mark_rows(void *ctx, unsigned pc, unsigned op, const uint8_t *arg, u
         }
 }
 static void mark_script(const sc_tables_t *t, long script, int anim) {
-    uint8_t *seen = script < 0 ? NULL : calloc(t->script.size, 1);
-    if (seen) sc_iscript_walk(&t->script, sc_iscript_animation(&t->script, (unsigned)script, anim), seen, mark_rows, NULL);
-    free(seen);
+    if (script < 0) return;
+    unsigned pc = sc_iscript_animation(&t->script, (unsigned)script, anim);
+    sc_iscript_walk(&t->script, pc, t->seen, mark_rows, NULL);
 }
 
 /* PyMS UnitsDAT column offsets; Brood War's file adds max ground and air
@@ -227,7 +230,11 @@ static void map_units(const sc_tables_t *t) {
                 for (unsigned id = first; id <= last; ++id) used[id] = true;
             }
         }
-        s->death = (uint16_t)script_sound(t, scripts[i], 1);
+        s->death = (uint16_t)script_sound(t, scripts[i], SC_ANIM_DEATH);
+        mark_script(t, scripts[i], SC_ANIM_CAST);
+        /* Death sounds run on the compiled Death state's frame entry so
+         * delayed and repeated cues keep their native wait timing. */
+        mark_script(t, scripts[i], SC_ANIM_DEATH);
         /* Lift-off, landing, burrow and unburrow sound while their scripts run (p_iscript.c). */
         static const int timed[] = {17, 18, 25, 26}; /* Landing, LiftOff, Burrow, UnBurrow */
         for (unsigned k = 0; k < sizeof(timed) / sizeof(*timed); ++k) mark_script(t, scripts[i], timed[k]);
@@ -244,17 +251,24 @@ static void map_units(const sc_tables_t *t) {
         if (sc_hangar_type((uint16_t)(i + 1))) continue;
         int sub = sc_units[i].subunit;
         for (int air = 0; air < 2; ++air) {
+            mark_script(t, scripts[i], 2 + air);
             int sfx = script_sound(t, scripts[i], 2 + air);
-            if (!sfx && sub >= 0 && sub < SC_TYPES) sfx = script_sound(t, scripts[sub], 2 + air);
+            if (sub >= 0 && sub < SC_TYPES) {
+                mark_script(t, scripts[sub], 2 + air);
+                if (!sfx) sfx = script_sound(t, scripts[sub], 2 + air);
+            }
             s->attack[air] = (uint16_t)sfx;
         }
     }
+    mark_script(t, sc_yamato_cast_child_script, SC_ANIM_INIT);
+    mark_script(t, sc_fire_overlay_script, SC_ANIM_INIT);
     /* A weapon whose unit's attack is silent sounds from its bullet's Init. */
     unsigned nw = (unsigned)(t->weapons.size / 42);
     for (unsigned w = 0; w < nw && w < SC_WEAPONS; ++w)
     {
         long bullet = flingy_script(t, read_u32_le(t->weapons.bytes + 2 * nw + 4 * w));
         weapon_sfx[w] = (uint16_t)script_sound(t, bullet, 0);
+        mark_script(t, bullet, SC_ANIM_INIT);
         mark_script(t, bullet, SC_ANIM_DEATH);
         /* Intermediate hits run SpecialState1 before the final Death animation. */
         if (sc_weapons[w].behavior == SC_BEHAVIOR_BOUNCE)
@@ -284,6 +298,17 @@ static void play_script_sound(const mobj_t *actor, int row) {
     S_StartSound(actor, row);
 }
 void (*sc_script_play)(const mobj_t *actor, int row) = play_script_sound;
+
+/* OpenBW's bullet_hit plays Parasite and Irradiate directly. The other
+ * three rows come from the impact images or field created on that frame. */
+static const uint16_t impact_sound[SC_TECHS] = {
+    [SC_TECH_EMP] = 7, [SC_TECH_IRRADIATE] = 351, [SC_TECH_PARASITE] = 921,
+    [SC_TECH_DARK_SWARM] = 922, [SC_TECH_ENSNARE] = 924
+};
+void sc_spell_impact_sound(const mobj_t *actor, int tech) {
+    if (actor && (unsigned)tech < SC_TECHS && impact_sound[tech])
+        sc_script_play(actor, impact_sound[tech]);
+}
 
 static bool load(const char *root, int id, const char *name) {
     char path[256];
@@ -329,7 +354,13 @@ static bool sc_sound_init(const char *root) {
                          .speech = unit_speech[id]};
         if (S_AddSfx(&sfx) != id) goto done;
     }
+    /* Each reachable sound operand only needs marking once across the bank. */
+    t.seen = calloc(t.script.size, 1);
+    if (!t.seen) goto done;
     map_units(&t);
+    for (int tech = 0; tech < SC_TECHS; ++tech)
+        if (impact_sound[tech]) used[impact_sound[tech]] = true;
+    free(t.seen);
     for (int id = 1; id < rows; ++id) {
         const char *name = used[id] ? sc_tbl_string(&t.tbl, read_u32_le(t.dat.bytes + id * 4)) : NULL;
         if (name) load(root, id, name);
@@ -446,7 +477,11 @@ static int sc_actor_sound(const mobj_t *actor, soundevent_t event) {
         }
         break;
     }
-    case SE_DEATH: id = s->death; break;
+    /* A dying actor's compiled Death state owns every cue, starting at frame
+     * zero. Keep the table response for direct actor-sound callers. */
+    case SE_DEATH:
+        id = actor->hp > 0 || !sc_unit_death_has_script_cue(actor->type_id) ? s->death : 0;
+        break;
     case SE_RESEARCH_COMPLETE: {
         if (race == RACE_NONE) break;
         const production_t *p = actor->production;

@@ -32,6 +32,8 @@ enum { WARP_ANCHOR_IMAGE = 211, WARP_TEXTURE_SCRIPT = 193, WARP_FLASH_DRAW = 17,
        UNITS_CONSTRUCTION_COLUMN = 1332, /* PyMS UnitsDAT: after 228 + 2 * 228 + 2 * 228 + 2 * 96 bytes */
        PROBE_LIMIT = 400 };
 
+int sc_yamato_cast_child_script = -1;
+int sc_fire_overlay_image = -1, sc_fire_overlay_script = -1;
 static int hand_over[SC_TYPES];
 static struct { uint8_t first_stage; int8_t x, y; } warp[SC_TYPES];
 
@@ -41,12 +43,11 @@ typedef struct { int calls, sig_call, image; ivec2_t offset; unsigned mask; bool
 static uint32_t probe_random(void *ctx, int source) { (void)source; ((probe_t *)ctx)->random = true; return 0; }
 static void probe_op(void *ctx, int op, const int *arg, int n) {
     probe_t *p = ctx;
-    (void)n;
     if (op == 36 && p->sig_call < 0 && (arg[0] & p->mask)) p->sig_call = p->calls; /* sigorder */
-    else if (op == 8 && p->image < 0) {
+    else if ((op == 8 || op == 10) && p->image < 0) { /* imgol, imgolorig */
         p->image = arg[0];
-        p->offset = (ivec2_t){arg[1], arg[2]};
-    } /* imgol */
+        if (n >= 3) p->offset = (ivec2_t){arg[1], arg[2]};
+    }
 }
 
 /* The call on which the animation first signals one of the mask bits (call 0 is
@@ -57,7 +58,10 @@ static int probe(const blob_t *bin, unsigned script, int anim, unsigned mask, in
     const sc_script_host_t host = {probe_random, probe_op, NULL, NULL, &p};
     sc_script_t c;
     sc_script_start(bin, &c, script, anim, &host);
-    for (p.calls = 1; p.calls < PROBE_LIMIT && c.active; ++p.calls) sc_script_frame(bin, &c, &host);
+    for (p.calls = 1; p.calls < PROBE_LIMIT && c.active; ++p.calls) {
+        if (!mask && image && p.image >= 0) break;
+        sc_script_frame(bin, &c, &host);
+    }
     if (image) *image = p.image;
     if (offset) *offset = p.offset;
     return p.random ? -1 : p.sig_call;
@@ -82,6 +86,9 @@ void sc_handover_load(const char *root, const blob_t *bin) {
     blob_t units = {0}, flingy = {0}, sprites = {0}, images = {0};
     memset(hand_over, 0, sizeof(hand_over));
     memset(warp, 0, sizeof(warp));
+    memset(sc_unit_script, -1, sizeof(sc_unit_script));
+    memset(sc_weapon_script, -1, sizeof(sc_weapon_script));
+    sc_yamato_cast_child_script = sc_fire_overlay_image = sc_fire_overlay_script = -1;
     if (!bin || !sc_read(root, "arr/units.dat", &units) || !sc_read(root, "arr/flingy.dat", &flingy) ||
         !sc_read(root, "arr/sprites.dat", &sprites) || !sc_read(root, "arr/images.dat", &images)) goto done;
     unsigned ni = (unsigned)(images.size / 38);
@@ -117,6 +124,21 @@ void sc_handover_load(const char *root, const blob_t *bin) {
             warp[t].x = (int8_t)offset.x;
             warp[t].y = (int8_t)offset.y;
         }
+    }
+    /* Yamato's charge and the Flame Thrower's sound live on child images.
+     * Their timing and random draws also matter without a renderer. */
+    int charge;
+    probe(bin, sc_unit_script[MT_BATTLECRUISER - 1], SC_ANIM_CAST, 0, &charge, NULL);
+    if ((unsigned)charge < ni) sc_yamato_cast_child_script = (int)IMAGE_SCRIPT(charge);
+    probe(bin, sc_unit_script[MT_FIREBAT - 1], SC_ANIM_GROUND_ATTACK, 0, &sc_fire_overlay_image, NULL);
+    if ((unsigned)sc_fire_overlay_image < ni) sc_fire_overlay_script = (int)IMAGE_SCRIPT(sc_fire_overlay_image);
+    for (int w = 0; w < SC_WEAPONS; ++w) {
+        unsigned f = (unsigned)sc_weapons[w].flingy;
+        if (f >= flingy.size / 15) continue;
+        unsigned sprite = read_u16_le(flingy.bytes + f * 2);
+        if (sprite >= sprites.size / 2) continue;
+        unsigned image = read_u16_le(sprites.bytes + sprite * 2);
+        if (image < ni) sc_weapon_script[w] = (int)IMAGE_SCRIPT(image);
     }
     #undef IMAGE_SCRIPT
     #undef IMAGE_FULL

@@ -33,13 +33,11 @@ const sc_weapon_t *sc_weapon(int id) {
  * ground hits 2 for these; the classic DAT has no such column, and
  * weapons.dat's damage factor already gives the Goliath and Scout 2 air hits. */
 static const mobjtype_id_t strikes_twice[] = {MT_FIREBAT, MT_ZEALOT, 10 + 1 /* Gui Montag */, 77 + 1 /* Fenix */};
-
-/* The 24 Hz frames this engine tic spans (0 or 1 at 30 tics a second). */
-static int tic_frames(void) { return leveltime * 24 / RTS_TICRATE - (leveltime - 1) * 24 / RTS_TICRATE; }
+static const struct { uint8_t frame, shift; } volley[]={{1,24},{3,52},{4,80}};
 
 /* Resolve fields after all units have moved, before the usual sight update. */
 void G_ClockEnd(int64_t before, int64_t clock) {
-    if (tic_frames()) sc_cloak_fields();
+    if (sc_tic_frames()) sc_cloak_fields();
     if (clock != before && (clock & 3) == 0) P_UpdateSight();
 }
 static int frames_ms(int frames) { return (frames * 1000 + 23) / 24; }
@@ -377,6 +375,16 @@ static fixed2_t immediate_position(const mobj_t *source,const mobj_t *target) {
     return (fixed2_t){SC_PIXELS(to.x),SC_PIXELS(to.y)};
 }
 
+static bool projectile_visible_at_fire(const mobj_t *source,const mobj_t *target,int weapon) {
+    int range=sc_projectile_hidden_range(weapon);
+    if(range<0)return true;
+    fixed2_t impact=immediate_position(source,target);
+    fixed2_t delta=fixed2_sub(impact,fixed3_xy(source->core.position));
+    /* OpenBW measures in 1/256 pixels, then truncates the length. */
+    int scale=SC_PIXELS(1)/256;
+    return sc_distance_xy(SDL_abs(delta.x)/scale,SDL_abs(delta.y)/scale)/256>range;
+}
+
 /* OpenBW weapon_can_target_unit for a unit the bullet's splash reaches:
  * weapons.dat target flags (air 1, ground 2, mechanical 4, organic 8, not a
  * building 0x10, not robotic 0x20, organic or mechanical 0x80). */
@@ -406,8 +414,11 @@ static void finish_pending_hit(mobj_t *shot) {
     const sc_weapon_t *w=sc_weapon(p->weapon);
     mobj_t *source=shot->target,*target=shot->attack.target;
     if(shot->remove||!p->pending)return;
+    int visual=sc_projectile_death_state(p->weapon);
     p->pending=false;
-    if(w&&w->explosion==1) {
+    int tech=sc_weapon_spell(w);
+    if(tech)sc_spell_impact(shot,tech);
+    else if(w&&w->explosion==1) {
         if(!p->missed&&target)shot_hit(shot,w,target,1);
     } else if(w) {
         fixed2_t at=fixed3_xy(shot->core.position);
@@ -421,7 +432,10 @@ static void finish_pending_hit(mobj_t *shot) {
             if(divisor)shot_hit(shot,w,victim,divisor);
         }
     }
-    P_SetMobjState(shot,S_NULL);
+    p->weapon=-1;
+    /* The compiled Death picture started with the native Death cursor. Keep
+     * its current frame: restarting here would erase the windup before hit. */
+    if(visual<=0)P_SetMobjState(shot,S_NULL);
 }
 
 void sc_projectile_script_hit(mobj_t *shot) {
@@ -434,9 +448,20 @@ static void finish_unsignaled_hit(mobj_t *shot) {
     if(!shot->sc.script.active)finish_pending_hit(shot);
 }
 
+/* During the windup each compiled pose corresponds to one wait of the
+ * running Death script. Let that cursor advance both the pose and the hit.
+ * The ordinary state clock takes over for the remaining poses after impact. */
+static void pending_pose(mobj_t *shot,int state) {
+    if(P_SetMobjState(shot,state)&&shot->sc.projectile.pending)shot->core.tics=-1;
+}
+
 static void start_pending_death(mobj_t *shot) {
-    sc_script_begin(shot,sc_weapon_script[shot->sc.projectile.weapon],SC_ANIM_DEATH);
+    /* Frame-zero damage can retire the weapon before script_begin returns. */
+    int weapon=shot->sc.projectile.weapon;
+    int visual=sc_projectile_death_state(weapon);
+    sc_script_begin(shot,sc_weapon_script[weapon],SC_ANIM_DEATH);
     finish_unsignaled_hit(shot);
+    if(visual>0&&!shot->remove)pending_pose(shot,visual);
 }
 
 /* OpenBW fire_weapon for a bullet that appears on its attacker (types 5 and
@@ -466,6 +491,11 @@ static mobj_t *make_source_bullet(mobj_t *source,mobj_t *shot,mobj_t *target,fix
     shot->target=bullet_owner(source);shot->attack.target=target;
     shot->sc.flags=source->sc.flags&SC_HALLUCINATION;
     p->delay=0;
+    /* The three shifted shots share one flame image on the attacker. */
+    if(p->shift==volley[0].shift) {
+        sc_script_first_frame(source,sc_fire_overlay_script,SC_ANIM_INIT);
+        sc_spawn_oriented_visual(source->core.position,sc_fire_overlay_state,source->core.angle);
+    }
     start_pending_death(shot);
     return shot;
 }
@@ -480,7 +510,7 @@ static mobj_t *make_source_bullet(mobj_t *source,mobj_t *shot,mobj_t *target,fix
  * animation, and create_bullet refuses a unit that cannot attack). */
 static void pending_tick(mobj_t *shot,int frames) {
     sc_projectile_t *p=&shot->sc.projectile;
-    if(shot->missile.age++==0)return;
+    if(!shot->missile.age){shot->missile.age=1;return;}
     if(p->delay>0) {
         if((p->delay=(uint8_t)(p->delay>frames?p->delay-frames:0))>0)return;
         mobj_t *source=shot->target,*target=source?source->attack.target:NULL;
@@ -490,8 +520,11 @@ static void pending_tick(mobj_t *shot,int frames) {
         make_source_bullet(source,shot,target,source_position(source,w,p->shift));
         return;
     }
+    if(!frames)return;
+    bool advance=shot->sc.script.wait==0&&shot->core.state_id>0&&sc_projectile_death_state(p->weapon)>0;
     sc_script_tick(shot,frames);
     finish_unsignaled_hit(shot);
+    if(advance&&!shot->remove)pending_pose(shot,states[shot->core.state_id].nextstate);
 }
 
 static void immediate_fire(mobj_t *source,const weapondef_t *def,mobj_t *target) {
@@ -504,6 +537,8 @@ static void immediate_fire(mobj_t *source,const weapondef_t *def,mobj_t *target)
         }
         mobj_t *shot=P_SpawnMobj(fixed3_from_fixed2(at,source->core.position.z),MT_SC_PROJECTILE);
         if(!shot)continue;
+        if(sc_projectile_death_state(def->native_id)&&projectile_visible_at_fire(source,target,def->native_id))
+            shot->traits|=MF_RENDERABLE;
         shot->owner=source->owner;shot->team=source->team;shot->allegiance=source->allegiance;
         shot->target=source;shot->attack.target=target;shot->core.angle=source->core.angle;
         shot->sc.flags=source->sc.flags&SC_HALLUCINATION;
@@ -517,8 +552,6 @@ static void immediate_fire(mobj_t *source,const weapondef_t *def,mobj_t *target)
  * and GndAttkRpt of the Firebat and Gui Montag, and the wall Flame Traps'
  * attack, all play attkshiftproj 24, wait 2, attkshiftproj 52, wait 1,
  * attkshiftproj 80 after one frame (test_flames reads this from iscript.bin). */
-static const struct { uint8_t frame, shift; } volley[]={{1,24},{3,52},{4,80}};
-
 /* Weapons of those units: Flame Thrower, its hero and wall trap rows. */
 static bool volley_weapon(int id) { return id==25||id==26||id==98; }
 
@@ -534,6 +567,65 @@ mobj_t *sc_source_bullet(mobj_t *source,int weapon,mobj_t *target,int delay,int 
     shot->target=source;
     if(delay>0)return shot;
     return make_source_bullet(source,shot,target,source_position(source,w,shift));
+}
+
+static mobj_t *launch_bullet(mobj_t *source,int weapon,mobj_t *target,fixed2_t goal) {
+    const sc_weapon_t *w=sc_weapon(weapon);
+    fixed2_t at=source_position(source,w,0);
+    mobj_t *shot=P_SpawnMobj(fixed3_from_fixed2(at,source->core.position.z),MT_SC_PROJECTILE);
+    if(!shot)return NULL;
+    shot->owner=source->owner; shot->team=source->team; shot->allegiance=source->allegiance;
+    shot->target=source; shot->attack.target=target; shot->core.angle=source->core.angle;
+    sc_mission_t *mission=level.mission;
+    if(w->spin) {
+        bool clockwise=mission&&mission->previous_bullet_source==source->id?
+            !mission->previous_bullet_clockwise:(sc_random()&1)!=0;
+        if(mission){mission->previous_bullet_source=source->id;mission->previous_bullet_clockwise=clockwise;}
+        angle_t offset=(angle_t)((uint32_t)w->spin<<24);
+        shot->core.angle+=clockwise?offset:0u-offset;
+    }
+    shot->sc.flags=source->sc.flags&SC_HALLUCINATION;
+    shot->movement.goal=goal;
+    bool missed=target&&weapon_misses(source,target);
+    if(missed) {
+        fixed2_t heading;angle_to_screen_vector_fixed(source->core.angle,&heading.x,&heading.y);
+        shot->movement.goal=fixed2_sub(goal,fixed2_scale(heading,SC_PIXELS(30)));
+    }
+    shot->sc.projectile=(sc_projectile_t){.weapon=weapon,.turn=w->turn,
+        .death_state=sc_projectile_death_state(weapon),
+        .trail_state=sc_projectile_trail_state(weapon),.missed=missed,
+        .trail_repeat=sc_projectile_trail_repeats(weapon)};
+    if(sc_projectile_states[weapon]) {
+        if(!target||projectile_visible_at_fire(source,target,weapon))shot->traits|=MF_RENDERABLE;
+        P_SetMobjState(shot,sc_projectile_states[weapon]);
+    }
+    return shot;
+}
+
+/* castspell runs during the unit update. OpenBW processes the new missile
+ * in that same frame. Point-targeted spells never roll a unit miss. */
+void sc_fire_spell(mobj_t *source,int weapon,mobj_t *target,fixed2_t goal) {
+    const sc_weapon_t *w=sc_weapon(weapon);
+    if(!w)return;
+    if(w->behavior==0||w->behavior==1) {
+        mobj_t *shot=launch_bullet(source,weapon,target,goal);
+        if(!shot)return;
+        shot->missile.age=1;
+        int row=sc_weapon_sound(weapon);
+        if(row>0)sc_script_play(shot,row);
+        return;
+    }
+    fixed2_t at=w->behavior==SC_BEHAVIOR_APPEAR_SOURCE?fixed3_xy(source->core.position):
+        target?immediate_position(source,target):goal;
+    bool missed=target&&weapon_misses(source,target);
+    mobj_t *shot=P_SpawnMobj(fixed3_from_fixed2(at,source->core.position.z),MT_SC_PROJECTILE);
+    if(!shot)return;
+    shot->owner=source->owner;shot->team=source->team;shot->allegiance=source->allegiance;
+    shot->target=source;shot->attack.target=target;
+    shot->movement.goal=goal;
+    shot->sc.projectile=(sc_projectile_t){.weapon=weapon,.pending=true,.missed=missed};
+    if(sc_projectile_death_state(weapon))shot->traits|=MF_RENDERABLE;
+    start_pending_death(shot);
 }
 
 bool sc_projectile_fire(mobj_t *source,const weapondef_t *def,mobj_t *target) {
@@ -558,35 +650,8 @@ bool sc_projectile_fire(mobj_t *source,const weapondef_t *def,mobj_t *target) {
        w->flingy>0&&w->damage>0)
         return sc_source_bullet(source,def->native_id,target,0,0)!=NULL;
     if(!sc_projectile_weapon(def->native_id))return false;
-    fixed2_t heading; angle_to_screen_vector_fixed(source->core.angle,&heading.x,&heading.y);
-    fixed2_t at=fixed2_add(fixed3_xy(source->core.position),fixed2_scale(heading,SC_PIXELS(w->forward)));
-    at=fixed2_add(at,(fixed2_t){0,-SC_PIXELS(w->upward)});
-    for(int i=0;i<w->factor;i++) {
-    mobj_t *shot=P_SpawnMobj(fixed3_from_fixed2(at,source->core.position.z),MT_SC_PROJECTILE);
-    if(!shot)break;
-    shot->owner=source->owner; shot->team=source->team; shot->allegiance=source->allegiance;
-    shot->target=source; shot->attack.target=target; shot->core.angle=source->core.angle;
-    sc_mission_t *mission=level.mission;
-    if(w->spin) {
-        bool clockwise=mission&&mission->previous_bullet_source==source->id?
-            !mission->previous_bullet_clockwise:(sc_random()&1)!=0;
-        if(mission){mission->previous_bullet_source=source->id;mission->previous_bullet_clockwise=clockwise;}
-        angle_t offset=(angle_t)((uint32_t)w->spin<<24);
-        shot->core.angle+=clockwise?offset:0u-offset;
-    }
-    shot->sc.flags=source->sc.flags&SC_HALLUCINATION;
-    shot->movement.goal=fixed3_xy(target->core.position);
-    bool missed=weapon_misses(source,target);
-    if(missed)shot->movement.goal=fixed2_sub(shot->movement.goal,fixed2_scale(heading,SC_PIXELS(30)));
-    shot->sc.projectile=(sc_projectile_t){.weapon=def->native_id,.turn=w->turn,
-        .death_state=sc_projectile_death_state(def->native_id),
-        .trail_state=sc_projectile_trail_state(def->native_id),.missed=missed,
-        .trail_repeat=sc_projectile_trail_repeats(def->native_id)};
-    if(sc_projectile_states[def->native_id]) {
-        shot->traits|=MF_RENDERABLE;
-        P_SetMobjState(shot,sc_projectile_states[def->native_id]);
-    }
-    }
+    for(int i=0;i<w->factor;i++)
+        if(!launch_bullet(source,def->native_id,target,fixed3_xy(target->core.position)))break;
     return true;
 }
 
@@ -624,6 +689,11 @@ static void projectile_impact(mobj_t *shot) {
     mobj_t *target=shot->attack.target,*source=shot->target;
     const sc_weapon_t *w=sc_weapon(shot->sc.projectile.weapon);
     if(!w){P_RemoveMobj(shot);return;}
+    if(sc_weapon_spell(w)) {
+        shot->sc.projectile.pending=true;
+        start_pending_death(shot);
+        return;
+    }
     mobj_t *next=NULL;
     if(w->behavior==SC_BEHAVIOR_BOUNCE&&shot->missile.phase<2&&source&&!source->remove&&source->hp>0) {
         next=bounce_target(shot,source,target);
@@ -650,21 +720,11 @@ static void projectile_impact(mobj_t *shot) {
     else if(can_hit&&source)P_ProvokeMobj(target,source);
     if(next) {
         sc_script_begin(shot,sc_weapon_script[shot->sc.projectile.weapon],SC_ANIM_SPECIAL1);
-        /* GlaveWurmSpecialState1 spawns image 512 (SporeHit) at every
-         * intermediate hit. The compiled Death chain shares that image's
-         * Init state, so reuse it without adding projectile save state. */
-        int hit_state=shot->sc.projectile.death_state;
-        for(int n=0;hit_state>0&&hit_state<SC_STATES&&n<256;n++) {
-            int sprite=states[hit_state].sprite;
-            if(sprite>=SC_TYPES&&sprite<SC_SPRITES&&sprnames[sprite]&&
-               !strcmp(sprnames[sprite],"sc-img-512")) {
-                sc_spawn_visual(shot->core.position,hit_state);
-                break;
-            }
-            int following=states[hit_state].nextstate;
-            if(following==hit_state)break;
-            hit_state=following;
-        }
+        /* GlaveWurmSpecialState1 spawns the Death imgol child at each
+         * intermediate impact; the compiled state is shared with its final
+         * Death path but remains a separate visual actor. */
+        int hit_state=sc_projectile_hit_state(shot->sc.projectile.weapon);
+        if(hit_state>0)sc_spawn_visual(shot->core.position,hit_state);
         shot->sc.projectile.previous=target?target->id:0;
         shot->attack.target=next;
         if(!shot->sc.projectile.missed)shot->movement.goal=fixed3_xy(next->core.position);
@@ -679,11 +739,16 @@ static fixed2_t projectile_map_bounds(fixed2_t point) {
 }
 
 void sc_spawn_visual(fixed3_t position,int state) {
+    sc_spawn_oriented_visual(position,state,0);
+}
+
+void sc_spawn_oriented_visual(fixed3_t position,int state,angle_t angle) {
     if(state<=0)return;
     mobj_t *effect=P_SpawnMobj(position,MT_SC_PROJECTILE);
     if(!effect)return;
     effect->traits|=MF_RENDERABLE;
     effect->sc.projectile.weapon=-1;
+    effect->core.angle=angle;
     P_SetMobjState(effect,state);
 }
 
@@ -691,8 +756,11 @@ static void step_projectile_flight(mobj_t *shot,int frames) {
     sc_projectile_t *p=&shot->sc.projectile;
     const sc_weapon_t *w=sc_weapon(p->weapon);
     if(!w){P_RemoveMobj(shot);return;}
+    /* A newly linked bullet is visited in its creation tic even when that
+     * tic has no native 24 Hz frame. Consume Init once before movement. */
+    if(!shot->missile.age){shot->missile.age=1;return;}
     while(frames-->0&&!shot->remove) {
-        if(++shot->missile.age<=1)continue; /* IScript Init waits one frame before sigorder. */
+        ++shot->missile.age;
         if(shot->missile.wait){projectile_impact(shot);return;}
         if(p->trail_state>0&&(p->trail_repeat||!p->trail_emitted)) {
             sc_spawn_visual(shot->core.position,p->trail_state);
@@ -789,7 +857,7 @@ static void recharge(mobj_t *battery, int frames) {
  * then, once for each 24 Hz frame, shields regenerate and casters regain
  * energy, except while a cloak they switched on drains it. */
 static void sc_mobj_ticker(mobj_t *mo) {
-    int frames = tic_frames();
+    int frames = sc_tic_frames();
     if (mo->type_id == MT_SC_PROJECTILE) { sc_projectile_tick(mo, frames); return; }
     if (sc_door_type(mo->type_id - 1)) { sc_door_tick(mo, frames); return; }
     sc_script_tick(mo, frames);
@@ -893,7 +961,7 @@ static bool attack_blocked(const mobj_t *attacker, const mobj_t *target) {
     /* States run before the ticker counts this tic's frame down, and
      * OpenBW counts a frame down before orders run, so a timer on its last
      * frame no longer blocks. */
-    int frames = tic_frames();
+    int frames = sc_tic_frames();
     uint16_t child = sc_hangar_type(attacker->type_id);
     if ((child == MT_SCARAB || child == MT_INTERCEPTOR) && attacker->sc.timers[SC_TIMER_MAIN_ORDER] > frames) return true;
     return attacker->sc.timers[(target->traits & MF_FLY) ? SC_TIMER_AIR_COOLDOWN : SC_TIMER_GROUND_COOLDOWN] > frames;
