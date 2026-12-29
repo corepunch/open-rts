@@ -24,14 +24,33 @@ validation of proprietary archive contents. A ZIP can still contain malformed
 native files or omit later missions/art/audio. The native loaders remain
 responsible for interpreting their formats.
 
-Android CI builds/lints/tests all seven games for ARM64 and x86-64, checks APK
-signatures, 16 KiB ZIP alignment and every packaged ELF LOAD segment, licenses
-and required libraries. The new emulator job uses API 35/x86-64 debug APKs. Its
-asset-free probe enters through SDL's real Java/JNI SDL_main path, creates the
-engine SDL renderer, verifies synthesized touch mouse events, Home/resume and
-a second launch after native shutdown. Probe entry points are absent from
-release Java code. Logs are retained as workflow artifacts. Consult the actual
-workflow conclusion before claiming the emulator checks have passed.
+The [Android workflow](../.github/workflows/android.yml) compares a PR head
+with its merge base or a push with its previous commit. It builds, lints
+and tests the affected games for ARM64 and x86-64. The same selection
+drives debug emulator checks. Changes in `games/<game>` or `tests/<game>`
+select that flavor. The bundled Smacker library selects StarCraft. Shared
+engine, renderer, platform, build or unrecognized paths select all seven
+games. The selector checks both sides of renames. Releases and missing
+diffs use all seven. Documentation alone skips APKs. The host graphics
+regression always runs. Run [the selector tests](../.github/scripts/test-android-matrix.sh)
+locally with `.github/scripts/test-android-matrix.sh`.
+
+CI checks APK signatures, 16 KiB ZIP alignment, packaged ELF LOAD segments,
+licenses and required libraries. The [asset-free probe](../.github/scripts/android-smoke.sh)
+uses the debug activity on API 35/x86-64. It waits for boot and unlock,
+the first rendered frame and a focused game window. After touch and Home,
+both the SDL background event and Android's stopped activity must be
+observable before resume. The same PID must regain focus and emit a new
+foreground event. Enter acknowledges that sequence. The probe presents
+another frame and shuts down. A second launch must render in a fresh
+process and exit successfully.
+
+Lifecycle changes run ten consecutive StarCraft cycles in one emulator job.
+Each cycle includes both launches. A failed milestone stops the job without
+a retry. With a debug APK installed, use
+`.github/scripts/android-smoke.sh org.openrts.starcraft 10`. The workflow
+retains `android-smoke.log` for diagnosis. Check the actual job conclusion
+before reporting success.
 
 ## Lifecycle and input
 

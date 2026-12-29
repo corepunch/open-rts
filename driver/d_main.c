@@ -203,23 +203,35 @@ int main(int argc, char **argv) {
         renderer_t probe;
         if (!renderer_create(&probe, sdl_renderer_backend(), "SDL probe", 640, 480, false, false))
             return 1;
-        SDL_Log("OPEN_RTS_SMOKE_READY");
-        uint64_t until = I_GetTicks64() + 15000;
-        while (I_GetTicks64() < until) {
+        /* The host acknowledges the observed milestones with Enter. A slow
+         * emulator cannot report success by running out the clock. */
+        const uint64_t until = I_GetTicks64() + 90000;
+        bool ready = false, finish = false, quit = false;
+        while (!finish && !quit && I_GetTicks64() < until) {
             SDL_Event event;
             while (I_PollEvent(&event)) {
                 I_GraphicsEvent(&event);
-                if (event.type == SDL_QUIT) until = 0;
+                if (event.type == SDL_QUIT) quit = true;
+                if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_RETURN) finish = true;
                 if (event.type == SDL_MOUSEBUTTONDOWN && event.button.which == SDL_TOUCH_MOUSEID)
                     SDL_Log("OPEN_RTS_SMOKE_TOUCH");
                 if (event.type == SDL_APP_DIDENTERBACKGROUND) SDL_Log("OPEN_RTS_SMOKE_BACKGROUND");
                 if (event.type == SDL_APP_DIDENTERFOREGROUND) SDL_Log("OPEN_RTS_SMOKE_FOREGROUND");
             }
+            if (quit) break;
             renderer_begin_frame(&probe, (SDL_Color){11, 14, 16, 255});
             renderer_end_frame(&probe);
+            if (!ready) {
+                SDL_Log("OPEN_RTS_SMOKE_READY");
+                ready = true;
+            }
             I_Delay(16);
         }
         renderer_destroy(&probe);
+        if (!finish || quit) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "OPEN_RTS_SMOKE_FAILED");
+            return 1;
+        }
         SDL_Log("OPEN_RTS_SMOKE_OK");
         return 0;
     }
