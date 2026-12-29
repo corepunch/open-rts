@@ -8044,3 +8044,95 @@ r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 3 @ 0x14be5' \
    -c 'pd 55 @ 0x24c14' -c 'pd 26 @ 0x86ca4' -c q data/Z/ZED.EXE
 SDL_VIDEODRIVER=dummy build/bin/tests/z/test_projectile_slots
 ```
+
+## LEVEL01 house inhabitants and native movement
+
+**Confirmed on 2026-12-29.** This supersedes the earlier missing-actor
+notes for the five house families. In the [DOSBox-X setup](#level20-debugger-comparison-of-command-5-and-apc-gates),
+select LEVEL01 at `160:265739` with `SMV 2F3D63 01`. Use the same
+executable and relocations. The following are **hex** debugger addresses.
+Read the word at `168:2F3CDF` and dump the array with
+`MEMDUMPBIN 168:381BA8 1900 OCC.BIN` at each stop.
+
+| Breakpoint in CS 160 | Purpose | Seed | Occupants |
+|---|---|---|---:|
+| 222846 | Before calling 87410 | 4628 | 0 |
+| 296475 | Start of the placed-object pass | 4D3C | 0 |
+| 22284B | Return from that pass | FCE4 | 60 |
+| 2240A4 | First ambient update after LEVEL01 loads | E752 | 60 |
+
+The first 20 attempts at `0x8741f` call a separate routine at `0x8969c`.
+They left the 100 slots empty. The constructor gate at `0x103f17` is set
+to 1 by `0x472fc` and read as 1 on this run. The world-indexed copy at
+`0x45a62` selects four words from `0x14c1dd`. In order from Desert to
+Jungle the rows are (2,3,11,2), (15,16,42,15), (32,32,33,41),
+(8,9,10,37), (18,19,20,52). The [attempt mask](#house-occupant-attempts-at-world-start)
+operates per house. The 15 LEVEL01 houses provided four occupants each
+in this run. The first four have pixel origin (688,208), sprite bases
+2181, 2181, 3451 and 3451, and delays 40, 38, 40 and 32. No owner/team is
+assigned by this constructor. The port gives the actors neutral ownership.
+
+**Controlled comparison.** Stop at `160:2240A9` after the first call. For
+each further step reset the display pointer to its pre-call value with
+`SMV 2F4010 38 4A 2F 00`, then `SR EIP 2240A4` and `RUN`. This advances
+only `0x88c17`, keeping the unit bins, terrain and all other callers of
+the random stream fixed. The [fixture](../tests/z/test_ambient.c) supplies
+the observed two entry seeds, checks all 60 slots at creation and 11
+subsequent updates and compares the ending seed. Engine world creation
+normally uses its deterministic start seed. Single-player menus can
+advance the retail seed before the first breakpoint.
+
+| Native step | Hidden by delay | Returning | Looking | Seed | Field checksum |
+|---:|---:|---:|---:|---|---|
+| 0 | 60 | 0 | 0 | E752 | DEBE09CF |
+| 42 | 0 | 0 | 0 | E752 | 483CF18C |
+| 48 | 0 | 2 | 1 | 1793 | 05272573 |
+| 60 | 7 | 9 | 12 | 14A9 | D47D6AAA |
+| 74 | 16 | 8 | 11 | 3B3D | DEB18A7E |
+| 160 | 25 | 0 | 7 | 9C71 | EF882459 |
+
+Starting at zero, multiply the unsigned 32-bit accumulator by 33 and add
+each value in slot order. Use the one-based index, x, y, home x, home y,
+delay, descriptor number from the base at +1C, heading (+2D >> 5),
+pose ((word +16 minus base) divided by byte +21), frame +2E, timer +2F,
+distance +39, grace +10 and pause +3A. Finally add one flags value after
+the same multiplication. Its bits 0, 1 and 2 correspond to +35 bit 0,
++36 bit 6 and +36 bit 5. All 60 slots stayed allocated. Offsets are hex.
+
+**Update order and corrections.** `0x88c43` decrements a nonzero delay
+and skips drawing even on the last decrement. `0x89280` submits the
+current frame before motion. The first record shows sprite 2197 at
+step 41, moves south by two pixels on step 42 and is back home with
+delay 203 on step 74. Movement here is `0x89102`, using the octant pairs
+at `0x14c1a0` and optional double stride. Distance counts down from 16.
+The look path at `0x88f63` consumes a 2–4 roll before installing a literal
+distance of six. At `0x8926d` an odd look frame skips both the increment
+and the 16-step timer reload. Advancing it again produced a different
+checksum on step 74. The ninth rejected heading at `0x88dae` is the
+last terrain probe. The tenth counter increment removes the record
+before probing. A passable candidate must also stay strictly within 80
+pixels of its home in each axis.
+
+When distance resets, `0x89655` checks the nine bins at `0x1047b8` after
+any grace period. A unit sends the actor home along the dominant axis
+or an exact diagonal. Landing on a linked house triggers a 160–287 step
+delay with the low four bits as grace. The +36 flag 20 hex is a flattened
+pose. The contact path at `0x89643` stores 127 and the immediate timer
+check decrements it to 126. Further passes keep the flattened sprite and
+skip movement. The fixture checks the inclusive vehicle corner, the pose
+and replay across a save, then the 100-actor cap on LEVEL18.
+
+**Representation and limits.** Layout 37 saves each occupant as a
+normal thinker. Its small state shares the mutually exclusive debris
+storage. Only a temporary slot index and linked origins are assembled
+for the ordered pass. This comparison uses stationary units, the
+engine's grouped-unit order and the original Desert assets. Other worlds,
+moving traffic, action 12 hex, non-house callers including Gophers Gaff,
+and the exact single-player random history remain separate comparisons.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 24 @ 0x87410' \
+   -c 'pd 42 @ 0x88c43' -c 'pd 34 @ 0x88dae' -c 'pd 20 @ 0x8924b' \
+   -c 'pd 26 @ 0x89655' -c q data/Z/ZED.EXE
+SDL_VIDEODRIVER=dummy build/bin/tests/z/test_ambient
+```

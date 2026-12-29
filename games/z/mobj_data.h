@@ -4,6 +4,7 @@
 enum { Z_CREW_MAX = 21 }; /* ROBOTS.DAT group has 21 member slots. */
 enum { Z_BULLET_SLOTS = 200 }; /* ZED.EXE 0x5b021. */
 enum { Z_OBJECT_SLOTS = 200 }; /* 0x4a5d7, placed objects and effects. */
+enum { Z_AMBIENT_SLOTS = 100 }; /* 0x889fc, independent of placed objects. */
 enum { Z_FLIGHT_SLOTS = 50 }; /* 0x592a8, shared by arcs, rockets, water and flames. */
 enum { Z_GUN_STOCK = 4 }; /* Native building +0x4b..+0x4e. */
 typedef struct { int hp; uint16_t robot; uint8_t type, grenades, home, flame_phase, zero; bool manufactured; } zcrew_t;
@@ -36,6 +37,11 @@ typedef struct {
     uint32_t native_step;
     uint8_t lifetime, sprite, frame_count;
 } zfire_t;
+typedef struct {
+    int16_t x, y, home_x, home_y;
+    uint16_t delay;
+    uint8_t species, facing, pose, frame, timer, distance, grace, pause, flags;
+} zinhabitant_t;
 
 /* A robot sent to drive an empty vehicle or gun names it in `board`; a
  * manned one keeps its driver's weapon type + 1 in `driver`. Robots of a
@@ -48,7 +54,11 @@ typedef struct {
     uint32_t board; \
     uint32_t rating; /* Native building +0x0c production technology. */ \
     int32_t rebuild_stock; uint16_t rebuild_setting; /* BUILD +0x45 / +0x49. */ \
-    struct { ivec2_t origin, position, velocity; int height, rise, ticks; uint8_t kind, samples; } debris; \
+    union { \
+        struct { ivec2_t origin, position, velocity; int height, rise, ticks; uint8_t kind, samples; } debris; \
+        zinhabitant_t inhabitant; \
+    }; \
+    uint8_t ambient_slot; /* One-based, zero for all other thinkers. */ \
     struct { ivec2_t start, direction; int remaining, major, minor, error, height, speed, range, sprite; bool vertical; uint8_t bullet_slot; } water; \
     uint8_t flight_slot; /* One-based, released on impact. */ \
     zgrenade_t grenade; \
@@ -90,11 +100,19 @@ typedef struct {
     HASH((mo)->z.board); HASH((mo)->z.rating); HASH((mo)->z.driver); HASH((mo)->z.squad); HASH((mo)->z.squad_slot); HASH((mo)->z.formation); HASH((mo)->z.formation_direction); HASH((mo)->z.formation_active); HASH((mo)->z.formation_rejoin); HASH((mo)->z.flag_runner); HASH((mo)->z.grenades); HASH((mo)->z.flame_phase); \
     HASH((mo)->z.just_left_cannon); \
     HASH((mo)->z.rebuild_stock); HASH((mo)->z.rebuild_setting); \
-    HASH((mo)->z.debris.origin.x); HASH((mo)->z.debris.origin.y); \
-    HASH((mo)->z.debris.position.x); HASH((mo)->z.debris.position.y); \
-    HASH((mo)->z.debris.velocity.x); HASH((mo)->z.debris.velocity.y); \
-    HASH((mo)->z.debris.height); HASH((mo)->z.debris.rise); HASH((mo)->z.debris.ticks); \
-    HASH((mo)->z.debris.kind); HASH((mo)->z.debris.samples); \
+    HASH((mo)->z.ambient_slot); \
+    if ((mo)->z.ambient_slot) { \
+        const zinhabitant_t *za = &(mo)->z.inhabitant; \
+        HASH(za->x); HASH(za->y); HASH(za->home_x); HASH(za->home_y); HASH(za->delay); \
+        HASH(za->species); HASH(za->facing); HASH(za->pose); HASH(za->frame); HASH(za->timer); \
+        HASH(za->distance); HASH(za->grace); HASH(za->pause); HASH(za->flags); \
+    } else { \
+        HASH((mo)->z.debris.origin.x); HASH((mo)->z.debris.origin.y); \
+        HASH((mo)->z.debris.position.x); HASH((mo)->z.debris.position.y); \
+        HASH((mo)->z.debris.velocity.x); HASH((mo)->z.debris.velocity.y); \
+        HASH((mo)->z.debris.height); HASH((mo)->z.debris.rise); HASH((mo)->z.debris.ticks); \
+        HASH((mo)->z.debris.kind); HASH((mo)->z.debris.samples); \
+    } \
     HASH((mo)->z.water.bullet_slot); HASH((mo)->z.flight_slot); \
     HASH((mo)->z.water.start.x); HASH((mo)->z.water.start.y); \
     HASH((mo)->z.water.direction.x); HASH((mo)->z.water.direction.y); HASH((mo)->z.water.remaining); \

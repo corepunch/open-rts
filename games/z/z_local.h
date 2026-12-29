@@ -337,6 +337,18 @@ void Z_StampObjectTerrain(mobj_t *object, int type, ivec2_t origin);
 void Z_RestoreObjectTerrain(mobj_t *object, ivec2_t origin);
 void Z_StampFlagTerrain(ivec2_t cell);
 void Z_StampHouseTerrain(void);
+bool Z_HouseOrigin(const mobj_t *house, ivec2_t *origin);
+
+/* One borrowed view for a native pass. Actor state lives on the thinkers. */
+typedef struct {
+    mobj_t *slots[Z_AMBIENT_SLOTS];
+    ivec2_t houses[50];
+    int end, house_count;
+} zambientview_t;
+int Z_PopulateHouses(void);
+bool Z_ValidInhabitant(const mobj_t *actor);
+void Z_IndexAmbient(zambientview_t *view, mobj_t *actor);
+void Z_AmbientStep(const zambientview_t *view);
 bool Z_FlagAvailable(const zmap_t *map, const zterritory_t *territory);
 int Z_LoadCliffs(void);
 void Z_CliffDamage(mobj_t *cliff);

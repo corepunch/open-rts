@@ -1,8 +1,8 @@
 #include "z_local.h"
 #include "info.h"
 
-/* Layout 36 records the Fire Truck's nozzle and pending water pairs. */
-uint32_t G_SaveLayout(void) { return 36; }
+/* Layout 37 records house inhabitants and their native slot order. */
+uint32_t G_SaveLayout(void) { return 37; }
 
 /* 0x63900..0x63917 installs the boarding robot's range on an APC. */
 fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {
