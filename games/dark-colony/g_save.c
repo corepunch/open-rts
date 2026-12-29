@@ -57,6 +57,9 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     if ((unsigned)route->current > (unsigned)route->count || (unsigned)route->count > NAV_MAX_WAYPOINTS || (unit->type_id == MT_VENT && unit->special.dock_ticks > DC_ATTACH_TICKS)) {
         return false;
     }
+    int state = unit->core.state_id;
+    if (state >= S_SHIP_LAUNCH && state <= S_SHIP_BUILD_OUT &&
+        (unit->type_id != MT_DROPSHIP || !(unit->traits & MF_ORDEREDSTATE))) return false;
     if (unit->type_id == MT_DROPSHIP) {
         const dc_drop_t *drop = &unit->drop;
         if (unit->traits & MF_ORDEREDSTATE) {
@@ -76,6 +79,8 @@ bool G_SavedObjectValid(const mobj_t *unit) {
             ((unit->core.state_id == wait && unit->core.state_frame == 0) ||
              (unit->core.state_id == active && (unsigned)unit->core.state_frame < DC_FIELD_TURNS));
     }
+    if ((unit->traits & MF_ORDEREDSTATE) || state == S_NAPALM || state == S_DISEASE ||
+        state == S_FIELD_WAIT_NAPALM || state == S_FIELD_WAIT_DISEASE || state == S_FIELD_EXPIRE) return false;
     if (unit->heal_source && unit->heal_source != DC_TYPE_MEDI_CRAFT && unit->heal_source != DC_TYPE_ZISP) {
         return false;
     }
@@ -171,7 +176,8 @@ static bool read_save(const char *path, blob_t *file, save_t *save) {
         if (record.production && (unsigned)record.queue.queue_count > RTS_MAX_PRODUCTION_QUEUE) {
             goto fail;
         }
-        if (!object->id || !type_info(object->type_id) || !G_SavedObjectValid(object) || object->info || object->target ||
+        if (!object->id || object->id > save->next_id || object->remove != record.removed ||
+            !type_info(object->type_id) || !G_SavedObjectValid(object) || object->info || object->target ||
             object->attack.target || object->harvest.base || object->production ||
             object->thinker.next || object->thinker.prev || object->thinker.function ||
             (object->owner >= DC_PLAYER_COUNT && (object->owner != DC_TEAM_WILDLIFE || object->team != DC_TEAM_WILDLIFE || object->type_id < MT_SALY || object->type_id > MT_SNAK)) || object->team >= DC_SCN_MAX_TEAMS || object->core.state_id < 0 ||

@@ -104,7 +104,9 @@ int DR_Falloff(int area, int distance) {
 uint32_t G_SaveLayout(void) { return 1; }
 
 bool G_SavedObjectValid(const mobj_t *object) {
-    if (object->type_id != MT_DR_LINGER) return object->dr_blast.remaining == 0;
+    if (object->type_id != MT_DR_LINGER)
+        return object->dr_blast.remaining == 0 && object->core.state_id != S_DR_LINGER_WAIT &&
+               object->core.state_id != S_DR_LINGER_HIT;
     if (object->remove)
         return object->core.state_id == S_NULL && object->dr_blast.remaining == 0;
     const dr_weapon_t *w = weapon_by_native(object->dr_blast.weapon);
