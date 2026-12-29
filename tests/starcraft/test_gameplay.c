@@ -556,6 +556,23 @@ static int dialogs(void) {
     return 0;
 }
 
+static int load_campaign_target(const char *relative, const char *chapter) {
+    char absolute[512];
+    int n = snprintf(absolute, sizeof(absolute), "%s/%s", root, relative);
+    CHECK(n > 0 && (size_t)n < sizeof(absolute));
+    menumap = NULL;
+    P_FreeLevel(&level);
+    P_InitThinkers();
+    CHECK(G_DoLoadLevel(absolute, &level));
+    CHECK(strstr(level.map_path, chapter) && P_LoadThings(level.map_path) > 0);
+    sc_mission_t *m = level.mission;
+    CHECK(m && m->trig_count > 0 && !m->result && !m->next_scenario[0] && m->elapsed_ms == 0);
+    for (int p = 0; p < 8; ++p) CHECK(!m->player_result[p]);
+    for (int i = 0; i < m->trig_count * 8; ++i)
+        CHECK(!m->rt[i].cursor && !m->rt[i].wait_ms && !m->rt[i].running);
+    return 0;
+}
+
 static int campaign_flow(void) {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     CHECK(S_Init(root));
@@ -574,11 +591,15 @@ static int campaign_flow(void) {
     CHECK(strstr(text(65525), "Marines") == NULL && text(65525)[0]); /* Terran 02's objectives */
     CHECK(!press(13) && menumap && strstr(menumap, "terran02"));
     CHECK(!sc_brief_voice_playing());
-    menumap = NULL;
+    CHECK(!load_campaign_target(menumap, "/terran02/"));
+
+    /* Return to the source before checking the retry route. */
+    CHECK(!load_campaign_target("install/campaign/terran/terran01/staredit/scenario.chk", "/terran01/"));
     /* A loss briefs the same mission again. */
     sc_show_result(2);
     CHECK(!press(65534) && !press(7) && menuactive && M_MenuFind(currentmenu, 65526));
     CHECK(!press(13) && menumap && strstr(menumap, "terran01"));
+    CHECK(!load_campaign_target(menumap, "/terran01/"));
     unload();
     S_Shutdown();
     return 0;
