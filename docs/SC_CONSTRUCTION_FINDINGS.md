@@ -135,6 +135,37 @@ worker animations, exact SCV movement and placement timing still need
 comparison. The order and sprite-pass timing comes from `update_unit`,
 `iscript_execute_sprite` and `sprite_run_anim` in the pinned OpenBW.
 
+### Pylon Warp In overlay
+
+**Confirmed from installed files.** Pylon's unit row 156 resolves through
+units.dat, flingy.dat and sprites.dat to body image 189 (script 181). Its
+WarpIn entry at iscript.bin byte 13299 is `imgol 190 0 0; goto ...`. Image
+190 is `protoss/pylon.grp`, draw function 17, not turning, with script 192.
+That GRP has one 64 by 64 frame and shares the body GRP pointer. Its image
+offset is (0,0), so the renderer reuses the cached body sheet. The loader
+derives the first stage from the two script signals independently of GRP
+availability. The existing hand-over counter starts at data1 48 and reaches
+63. On all 16 tested Protoss building types the flash first appears at
+stored construction stage 23 and remains through stage 70. This gives T+22
+through the frame before T+70 completion.
+
+**Compositor evidence.** OpenBW's pinned
+[`ui/ui.h` draw function switch, lines 965–973](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L965-L973)
+selects `tileset_img.light_pcx.at(0).data` and advances by
+`256 * (modifier_data1 - 1)`. It maps each nontransparent source pixel to the
+destination pixel's value through that selected row; the source color is
+ignored. In the installed tileset assets, `light.pcx` is a 256 by 63 indexed
+sheet, so modifier values 48–63 select rows 47–62. The renderer reuses
+`V_DrawSilhouetteColormap` with those rows and caches only the 16 required
+rows (4096 bytes). The focused test compares framebuffer output against an
+independent silhouette draw using the installed `light.pcx` row at start,
+midpoint and final stage, and checks that cancellation and completion remove
+the effect.
+
+This establishes the OpenBW behavior and the port's matching implementation.
+The retail executable's draw-function-17 compositor has not been independently
+traced, so retail equivalence remains unverified.
+
 The command card status panel shows the site's queue and progress bar and
 offers cancellation for the site. Incomplete sites are excluded from
 `G_ModelHasActorType`, so building prerequisites only become available once
@@ -263,6 +294,6 @@ same frame as the parent image.
 160-by-192 shared shadow sheet, then compares `sc_draw_shadow` pixel-for-pixel
 with an independent `V_DrawSilhouetteColormap` draw of the active frame using
 the installed Badlands row 18. It confirms the Pool's construction sprite
-stays in the 103–105 range through its first two phases, the Extractor uses
+stays in the 103–105 range through all three phases, the Extractor uses
 image 102, and the Pool leaves its construction sprite on cancellation and
 completion. Live retail frame comparison remains open.

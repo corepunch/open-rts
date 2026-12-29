@@ -4776,9 +4776,9 @@ The installed images.dat and iscript.bin give these decimal byte offsets.
 Image 102 shows frames 1–3 with two-frame waits before jumping to its
 first loop. AlmostBuilt shows frames 28–30 and signals bit 4. The
 [construction fixtures](SC_CONSTRUCTION_FINDINGS.md#zerg-final-construction-phase)
-check the main construction image. The separate image 106 underlay
-requested by images 103–105, other overlay transitions and a live retail
-frame comparison remain open in #99.
+check the main construction image. The [Zerg construction underlay](SC_CONSTRUCTION_FINDINGS.md#zerg-construction-underlay)
+fixture now verifies image 106 against the indexed framebuffer. Other
+overlay transitions and a live retail frame comparison remain open in #99.
 
 ```sh
 r2 -q -c 'pd 85 @ 0x436b3d' -c 'pd 32 @ 0x41dd5b' -c 'pd 13 @ 0x4090c0' \

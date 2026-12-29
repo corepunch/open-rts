@@ -92,9 +92,13 @@ void sc_draw_shadow(const unitoverlaycontext_t *ctx) {
     if (!shadows_loaded || sprite >= SC_SPRITES || !sc_unit(mo) ||
         (mo->sc.flags & (SC_BURROWED | SC_LOADED))) return;
     const shadow_t *shadow = shadows + sprite;
-    const spritesheet_t *sheet = shadow->sheet;
-    if (!sheet) return;
-    int frame = mo->core.frame;
+    sc_draw_silhouette(ctx, shadow->sheet, mo->core.frame, shadow->offset, darken);
+}
+
+void sc_draw_silhouette(const unitoverlaycontext_t *ctx, const spritesheet_t *sheet,
+                        int frame, ivec2_t offset, const uint8_t *map) {
+    if (!sheet || !sheet->spritedef.spriteframes || sheet->spritedef.numframes <= 0) return;
+    const mobj_t *mo = ctx->unit;
     if (frame < 0 || frame >= sheet->spritedef.numframes) frame = 0;
     const spriteframe_t *pose = &sheet->spritedef.spriteframes[frame];
     if (!pose->rotations) return;
@@ -107,8 +111,8 @@ void sc_draw_shadow(const unitoverlaycontext_t *ctx) {
     if (flip) pivot.x = cell->rect.w - pivot.x;
     ivec2_t anchor = {(int)lroundf(ctx->anchor.x),
         (int)lroundf(ctx->anchor.y + fixed_to_float(mo->core.position.z) * ctx->app->cell.h)};
-    ivec2_t at = ivec2_sub(ivec2_add(anchor, shadow->offset), pivot);
+    ivec2_t at = ivec2_sub(ivec2_add(anchor, offset), pivot);
     V_DrawSilhouetteColormap(at, sheet->images[part->cell].indices,
                              (isize2_t){cell->rect.w, cell->rect.h}, cell->rect.w,
-                             darken, flip ? V_FLIP_X : 0);
+                             map, flip ? V_FLIP_X : 0);
 }
