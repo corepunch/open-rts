@@ -488,12 +488,12 @@ void           A_W2_Cast(mobj_t *unit) {
                 dest = (ivec2_t){cell.x + (int)(W2_SyncRand() % 5) - 2, cell.y + (int)(W2_SyncRand() % 5) - 2};
             } while (!L_Contains(&level, dest.x, dest.y));
             fixed3_t end = fixed3_from_fixed2(fixed2_cell_center(dest), 0);
-            for (int shard = 0; shard < 11; ++shard) {
+            for (int shard = 0; shard < W2_FIELD_SHARDS; ++shard) {
                 fixed3_t start  = spell == W2_SPELL_BLIZZARD ? fixed3_add_planar(end, fixed3_planar_delta((fixed2_t){-4 * FIXED_ONE, -4 * FIXED_ONE})) : end;
                 mobj_t *effect = spell_effect(unit, spell == W2_SPELL_BLIZZARD ? W2_FX_BLIZZARD : W2_FX_DECAY, start, 0, 0);
                 if (effect) {
                     effect->w2.fx.end    = end;
-                    w2_delay_effect(effect, shard * (spell == W2_SPELL_BLIZZARD ? 16 : 8));
+                    w2_delay_effect(effect, shard * (spell == W2_SPELL_BLIZZARD ? W2_BLIZZARD_SHARD_DELAY : W2_DECAY_SHARD_DELAY));
                 }
             }
         }

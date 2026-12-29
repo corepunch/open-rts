@@ -238,6 +238,55 @@ int        main(void) {
         }
     }
 
+    /* The delayed shard and the bounce resume with the same visual rows,
+     * damage order and RNG after both original participants disappear. */
+    fixed3_t start = fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0);
+    mobj_t *caster = P_SpawnMobj(start, MT_MAGE);
+    mobj_t *victim = P_SpawnMobj(start, MT_GRUNT);
+    mobj_t *bounce = w2_spawn_effect(caster, W2_FX_FIREBALL, start);
+    mobj_t *decay = w2_spawn_effect(caster, W2_FX_DECAY, start);
+    CHECK(caster && victim && bounce && decay);
+    bounce->w2.fx.end.x += FIXED_ONE / 2;
+    bounce->w2.fx.subject = victim->id;
+    decay->w2.cast.spell = W2_SPELL_DECAY;
+    w2_delay_effect(decay, 3);
+    mobj_t obsolete = *decay;
+    obsolete.core.state_id = W2_EFFECT_STATE;
+    CHECK(!G_SavedObjectValid(&obsolete));
+    CHECK(P_TickMobjState(bounce) && bounce->core.state_id == W2_FX_BOUNCE(W2_FX_FIREBALL));
+    CHECK(decay->core.state_id == W2_FX_WAIT(W2_FX_DECAY) && !(decay->traits & MF_RENDERABLE));
+    P_RemoveMobj(caster);
+    P_RemoveMobj(victim);
+    CHECK(!decay->target && !bounce->target && !P_MobjById(bounce->w2.fx.subject));
+    uint32_t bounce_id = bounce->id, decay_id = decay->id;
+    CHECK(G_SaveGame(path, "Bounce and launch", &app, &ai, &hud));
+    struct {
+        uint32_t hash;
+        int bounce_frame, decay_frame;
+    } effects[20];
+    for (int run = 0; run < 2; ++run) {
+        if (run) {
+            CHECK(G_LoadGame(path, &app, &ai, &hud));
+            bounce = by_id(bounce_id);
+            decay = by_id(decay_id);
+            CHECK(bounce && decay && !bounce->target && !decay->target);
+        }
+        for (size_t t = 0; t < sizeof(effects) / sizeof(*effects); ++t) {
+            P_TickMobjState(bounce);
+            P_TickMobjState(decay);
+            uint32_t hash = G_Consistency();
+            if (run) {
+                CHECK(hash == effects[t].hash);
+                CHECK(bounce->core.frame == effects[t].bounce_frame && decay->core.frame == effects[t].decay_frame);
+            } else {
+                effects[t].hash = hash;
+                effects[t].bounce_frame = bounce->core.frame;
+                effects[t].decay_frame = decay->core.frame;
+            }
+        }
+        CHECK(bounce->remove && decay->remove);
+    }
+
     /* follow and defend use the saved actor reference in separate
      * orders. Restore the leader by ID after clearing the escort. */
     mobj_t *escort = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(14.5, 14.5), 0), MT_FOOTMAN);

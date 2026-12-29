@@ -176,6 +176,12 @@ int  W2_AiScript(const level_t *map, int owner);
 bool W2_EnemyByLand(const level_t *map, int owner);
 bool w2_ai_dispatch(level_t *map, int owner, mobj_t *const *wave, int count, mobj_t *goal);
 void w2_ai_tactics(level_t *map, int owner, mobj_t *const *units, int count);
+enum {
+    W2_FIELD_SHARDS = 11,
+    W2_BLIZZARD_SHARD_DELAY = 16,
+    W2_DECAY_SHARD_DELAY = 8,
+};
+
 typedef enum {
     W2_FX_ANIMATION,
     W2_FX_FLIGHT,
