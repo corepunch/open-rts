@@ -1,5 +1,66 @@
 # StarCraft projectile IScript visuals
 
+## Headless comparison with OpenBW
+
+For [#101](https://github.com/corepunch/open-rts/issues/101) the reference
+was [OpenBW at 4b046d5f](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h).
+These measurements used the installed classic files and an open-source
+simulation. There was no Windows executable or screen capture.
+
+The temporary harness loaded the Challenger scenario with initial
+processing off. Its input adapter widened the classic DAT columns to the
+expansion row counts, translated missing-weapon and missing-tech values,
+and supplied the classic IScript directory at the offset expected by the
+reader. The script programs and OpenBW simulation code were unchanged.
+Only the five installed tilesets were loaded. The sound hook recorded
+row, frame and position without a device.
+
+For isolated shots, place the attacker at (736, 800), face east, set the
+order target, seed the LCG with 42 and call `fire_weapon` at frame 0.
+Advance [bullets and effects](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L12980-L13011)
+once per frame. Read integer X relative to the attacker's center. The
+Guardian and Vulture targets were 128 pixels away. The Mutalisk targets
+were at 64, 96 and 128 pixels. The three Y offsets stayed zero.
+
+| Attacker and target | X from launch through final hit | Hit frames |
+|---|---|---|
+| Guardian against Zealot | 0, 2, 7, 15, 26, 39, 54, 72, 93, 117, 128 | 10 |
+| Vulture against Marine | 20, 22, 27, 35, 46, 59, 74, 92, 113, 128 | 9 |
+| Mutalisk against three Marines | 5, 7, 12, 20, 31, 44, 59, 64, 84, 96, 122, 128 | 7, 9, 11 |
+
+Image 441 appeared once at the grenade muzzle. Each Glaive movement
+step left image 513 at the previous position. Bounces added image 512
+at the hit point. The missile remained visible through the last wait.
+The [impact comparison](#impact-timing-from-installed-images) covers
+the lifetime of images that survive the missile.
+
+### Range branches and random waits
+
+The classic weapon audit walked Init, Death, Ground Attack Init and
+SpecialState1/2 for each mapped nonzero script, then the Init programs
+of images and sprites they create. Across 279 mapped entries and 17
+distinct child images, none contained `waitrand`, `randcondjmp` or
+`turnrand`. The only conditional was `trgtrangecondjmp` in the ten
+weapon rows sharing laser script 243. Random sound selection still
+consumes its own draw. These counts concern the installed data.
+
+OpenBW's [target range test](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L15064-L15074)
+measures to the clipped impact point. With a Marine 44 pixels east
+of a Wraith that point was 40 pixels away. The laser skipped
+`tmprmgraphicend` and image 535 stayed hidden through its last wait.
+At 45 pixels the point was 41 pixels away and 535 was visible. Both
+cases played row 74 on launch, then row 77 and image 447 on frame 1.
+The Marine went from 40 to 32 HP in both runs.
+
+### Lift, landing and burrow
+
+For isolated building and unit animations, run `sprite_run_anim` at
+frame 0 and advance `iscript_execute_sprite` on each subsequent frame.
+The Command Center played 471 at lift frame 0 and signalled 16 at 15.
+Landing played 472 at 18 and signalled 16 at 38. A Zergling signalled
+4 at burrow frame 5 and unburrow frame 8 with seed 42. Neither animation
+played a sound. Unburrow drew once from source 3 on entry.
+
 ## Evidence
 
 The pinned local Stargus IScript listing (`reference/stargus/doc/iscript.txt`)
@@ -23,6 +84,12 @@ asset script are references, not independent traces of `STARCRAFT.EXE`.
 
 `games/starcraft/w_assets.c` now compiles missile Death animations and their
 `imgol`/sprite overlays alongside the existing projectile image animation.
+It also recognizes the Init prefix `tmprmgraphicstart`,
+`trgtrangecondjmp`, `tmprmgraphicend` and caches the encoded threshold by
+weapon/flingy. At launch the moving laser compares that threshold with the
+integer OpenBW distance from its source to the target's clipped impact point;
+the shot keeps its actor and state while `MF_RENDERABLE` is cleared inside
+the threshold. The 40/41 pixel edge cases above cover both sides.
 It also compiles the first native ground-attack `sprol` sprite into an effect
 state. Sprite creation commands are counted while the script path is compiled:
 single-command trails such as the grenade's smoke spawn once, while the Glaive
@@ -31,9 +98,15 @@ weapons sharing a flingy reuse the same visual states.
 
 The game spawns trail images as ordinary nonblocking projectile actors
 whose IScript states expire through `S_NULL`. On impact the actor enters
-the [compiled hit image](#impact-timing-from-installed-images) when
-the Death script emits one immediately. The selected death and trail
+its Death state and can display a
+[child hit image](#impact-timing-from-installed-images) alongside it. The selected death and trail
 state IDs and trail flags are saved and included in consistency checks.
+
+Appear-at-target bullets start their compiled Death visuals on Death entry,
+while the separate native cursor advances to `domissiledmg`. The Tentacle's
+image 506 therefore shows its windup poses before frame 5 deals damage. The
+visual state continues after the hit instead of restarting at pose 0; a save
+at pose 2 restores both the cursor and image pose.
 
 Intermediate Glaive Wurm hits now spawn the compiled Init state for image 512
 (`SporeHit`) when a following bounce target is acquired. This is sourced from
@@ -186,12 +259,10 @@ unit's or bullet's image script and runs its first frame at once, as
 `iscript_run_anim` does; `sc_mobj_ticker` then advances it by the engine's
 24 Hz frame cadence. Started by: a bullet entering its Death
 (`projectile_impact`), a bounce (`SpecialState1`), Burrow, UnBurrow, Lift Off
-and Landing (`p_spell.c`, `p_order.c`), and Siege Tank / Duke siege and
-unsiege (below). The game host plays sounds and stops
-the cursor at `sigorder`: the animation has then signalled its order done and
-what follows is the idle loop, which this runtime does not play (so scripts'
-idle `waitrand`/`randcondjmp` do not draw here, unlike OpenBW; that makes the
-RNG sequence differ from retail after these animations).
+and Landing (`p_spell.c`, `p_order.c`), [spell casts](SC_AUDIO_FINDINGS.md#spell-cast-events-2026-12-29)
+and Siege Tank or Duke transformations. The host stops the event cursor
+at `sigorder` and leaves [idle poses and waits](#idle-and-walking-after-sigorder)
+under the compiled state clock.
 
 Verified timings from the real script (`test_iscript`): Lift Off plays row 471
 on its first frame, Landing row 472 on frame 18 (frame 15 to 25 for the other
@@ -202,9 +273,13 @@ inventory](SC_AUDIO_FINDINGS.md#projectile-sound-inventory-and-bounce-playback)
 records the two previously unloaded bounce samples and the bank test.
 
 Frame to tick mapping is the engine's existing one: script frame `k` after a
-start runs on the `k`-th tick whose 24 Hz frame counter advances. The compiled
-visual states still round each wait separately, so a sound can differ from the
-matching picture by up to one 30 Hz tick.
+start runs on the `k`-th tick whose 24 Hz frame counter advances. Compiled
+`waitrand a b` states keep the original byte bounds and use the same source-3
+draw rule as the interpreter: `a + (draw & 255) % (b - a + 1)` frames. For
+Lift Off, Landing, Burrow and UnBurrow, the active order animation owns that
+draw and the compiled visual wait mirrors the interpreter's chosen duration;
+this prevents two animation clocks from consuming two rolls. Fixed
+attack and effect waits carry fractional ticks across adjacent poses.
 
 ### Siege and unsiege sounds
 
@@ -271,8 +346,9 @@ allegiance, the hallucination flag and the miss roll are taken at the firing
 tick (OpenBW `initialize_bullet`, which rolls once per bullet); its source and
 target are the mobj's own `target` and `attack.target`. `domissiledmg`
 (`host_op` in `p_iscript.c`, opcode 27 or `dogrddamage` 68) calls
-`sc_projectile_script_hit`, which deals the damage and removes the mobj; no
-new pool. Script frame k runs on the k-th tick whose 24 Hz counter advances
+`sc_projectile_script_hit`, which deals the damage once. The image can
+outlive the hit until its last wait expires. Script frame k runs on the
+k-th tick whose 24 Hz counter advances
 after the firing tick (the shot's own tick in the firing tick does not advance
 the script), so frame 0 damage is still on the firing tick.
 
@@ -291,25 +367,98 @@ frame 0 of Init or of Death (Tentacle: Init, the rest: Death), the firing frame.
 
 If `iscript.bin` is not loaded or the weapon has no script, the hit is dealt at
 the firing tick as before. A saved pending shot is validated against its weapon
-row (`G_SavedObjectValid`). Save layout 22 (the `pending` flag).
+row (`G_SavedObjectValid`).
 
-Behavior 5 Flame Thrower is done (next section). Not done: Suicide, Scarab, Spider Mine, Nuclear
-Strike, Warp Blades (all behavior 5 or 6) also delay `domissiledmg` by 5 frames after the same
-flingy-172 Init, but the engine does not create those bullets: Firebat flames
-are dealt by the shared attack path around the target, and the others are units
-or orders with their own code. Delaying them needs the OpenBW bullet geometry
-(appear at the source, `forward_offset`, splash around that point) first; no
-trace here establishes that the engine's target-centred flames equal it.
+Source-centered shots share the same pending-hit path. The unit handlers
+use it for suicide attacks, Spider Mines and Scarabs. Nuclear Strike
+keeps its own area damage handler.
 
 ## Flame Thrower (behavior 5, `test_flames`)
 
-The Firebat, Gui Montag and the wall Flame Traps run `attkshiftproj 24`, `wait 2`, `attkshiftproj 52`, `wait 1`, `attkshiftproj 80` after one frame in GndAttkInit and GndAttkRpt (asserted from `iscript.bin` by `test_flames`). `attkshiftproj` is OpenBW `attack_with_forward_offset`: it makes the bullet only if the attacker still has an order target. So an attack makes three bullets on script frames 1, 3 and 4, 24, 52 and 80 px ahead of the attacker along its heading, and each strikes on frame 5 of its Death script (frames 6, 8 and 9 after the attack tick), centred where it appeared, with weapons.dat's 15/20/25 px rings (enemy splash, ground only). `sc_projectile_fire` spawns the three pending shots with `sc_projectile_t.delay` (frames before the attacker's script makes it) and `shift`; at that frame the attacker must be alive, enabled and have a living target, otherwise nothing is made. Without `iscript.bin` all three are made at once. The Firebat's old `hits = 2` stand-in is no longer used for these (it stays as the unit's display value).
+In isolated OpenBW attack runs, Firebat, Gui Montag and both wall Flame
+Traps created image 421 on frame 1. The Firebat and hero use `imgol` in
+script 69. The wall traps use `imgul` in scripts 350 and 351. Image 421
+starts script 312 with `playsndbtwn 314 315`. The two installed rows
+are `TFBFir00.WAV` and `TFBFir01.WAV`. The first shifted shot starts
+this image at the attacker and consumes one source-5 draw for the whole
+volley. [The flame tests](../tests/starcraft/test_flames.c) check all
+four attackers, the heading, draw count, cue, lifetime and cancellation.
 
-The splash now follows OpenBW for the existing behavior 2 splash weapons too: the enemy splash spares units of the bullet's own player rather than allies, the weapon's target flags decide who can be hit, and a burrowed unit takes only the inner ring. Wall Flame Trap heading comes from `setfldirect` in OpenBW; this engine does not run that opcode, so traps flame along the engine's facing (unverified). Save layout is now 26 (`delay`, `shift`).
+The damage carriers use sprite 370 and image 503 (`circle14.grp`).
+Its [visibility flag](SC_FORMATS.md#spritesdat) is zero. In
+[OpenBW](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L15323-L15326) the sprite had
+`flag_hidden` and a zero visibility mask. None of the 14 mapped hidden
+damage or spell rows used another sprite. Script 292 plays frame 0,
+waits five frames, runs `domissiledmg` and ends one frame later without
+a child image. The port skips the marker graphics and runs this script
+even in headless play.
 
-## Unit idle and walk loops: still stopped at sigorder
+| Attack frame | Forward shift in pixels | Damage frame |
+|---:|---:|---:|
+| 1 | 24 | 6 |
+| 3 | 52 | 8 |
+| 4 | 80 | 9 |
 
-Second batch: continuing the cursor past `sigorder` was not done, because the draw sequence cannot be shown to match OpenBW's. In `update_units` OpenBW runs, per frame, the dead units, the movement of every visible unit, then for each visible unit in list order its values, main order, secondary order, subunit and, last, `iscript_execute_sprite` over every image of its sprite (main image, shadow, overlays and glow images each with their own script and their own `waitrand` or `randcondjmp`), and only afterwards the hidden units, bullets and thingies; every `lcg_rand` of those orders and scripts draws from the one stream. Matching it needs three things this engine lacks: the unit list order (it depends on units moving between OpenBW's visible and hidden lists, not on creation order alone); the scripts of every image of every sprite, where only the main image's script is known here (shadow and overlay images are not run), so the number of draws per frame would differ; and the same order of the other `lcg_rand` consumers (unit orders, acquisition, AI) around the scripts, where `sc_mobj_ticker` runs the script first and its own orders after. `sc_random` already serves launch rolls and triggers in an order of its own, so a partially matching stream would be worse than the documented limit; unit scripts stop at `sigorder` as before. A trace of per-frame `lcg_rand` source and count from OpenBW over a recorded game, set against the engine's `sc_random` calls on the same orders, would be the evidence to settle it.
+Each `attkshiftproj` needs a live, enabled attacker and a living order
+target. The three bullets use the attacker's heading at their creation
+and the 15/20/25-pixel splash rings from weapons.dat. The shooter's own
+player is immune to enemy splash. The weapon's target flags and the
+inner ring for burrowed units also apply to behavior 2. A wall trap uses
+the port's current facing for its shots. The separate `setfldirect`
+picture does not turn its actor.
+
+## Idle and walking after sigorder
+
+The [loop tests](../tests/starcraft/test_script_loops.c) walk 357 installed
+unit Init and Walking entries. Of these, 352 have no `sigorder`, 85 can
+draw from the LCG, 256 create an image or sprite and 98 have neither
+operation on the main image. A Marine creates image 240 on its first
+Init frame. That child has no random draws. Archon image 136 starts
+at offset 10088 with `waitrand 1..5` and consumes one source-3 draw.
+
+For the isolated OpenBW run, place the unit at (736, 800) with a Marine
+target at (832, 800) and seed 42. Record frame 0 after
+`create_completed_unit` and call `iscript_execute_sprite` 260 times.
+The port starts at the entry opcode, one update earlier. No main image
+draws again between its signal and the next wait.
+
+| Unit ID | Unit | Offset / signal mask | Next wait | OpenBW frame | Port frame |
+|---:|---|---|---:|---:|---:|
+| 25 | Edmund Duke | 29652 / 1 | 125 | 63 | 64 |
+| 30 | Siege Tank | 29652 / 1 | 125 | 63 | 64 |
+| 33 | Scanner Sweep | 29321 / 4 | 125 | 155 | 156 |
+| 68 | Archon | 9821 / 4 | 2 | 17 | 18 |
+| 76 | Tassadar/Zeratul | 9821 / 4 | 2 | 17 | 18 |
+
+### Full order updates
+
+A second run set `setup_info.create_no_units`, spawned each unit by
+itself and recorded the change in `random_counts` after each
+`next_frame`. Frame 0 includes the first update. With no unit there
+were no draws over 261 frames. The seed was reset to 42 after setup.
+
+* Duke and the tank drew source 29 on frame 0, signalled on frame 62
+  and drew nothing else. Scanner Sweep signalled on 154 without a draw.
+* Both Archons drew source 3 for image 136 on frame 16, when the signal
+  arrived. [Guard](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L4231-L4234)
+  then drew source 29 on frame 17.
+* A Marine ordered to (1312, 800) drew nothing through frame 170.
+  Returning to idle drew source 3 on 171. Guard drew 29 on 178. On 233
+  the idle script drew source 7 twice, then source 6 on 235 and source 3
+  on 237. With no move order the same sequence began on 74, 76 and 78.
+* A Marine ordered to attack a Battlecruiser 78 pixels east drew source
+  12 for its cooldown on frames 0, 11 and 24. Frame 0 also included
+  a Guard draw and frame 2 a source-1 projectile roll.
+
+[OpenBW stops on ComputerAI](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L8079-L8081).
+The [AI replay check](../tests/starcraft/test_triggers.c) therefore
+verifies the port's own shared LCG ordering. It cannot establish
+the original game's AI draw order.
+
+The port already advances compiled idle and walking poses and random
+waits. Its event cursor stops at `sigorder`. Starting a second cursor
+there could draw the wait twice or reorder the overlay and Guard draws.
+The additional loop stays disabled until the two clocks can be reconciled.
 
 ## Glaive Wurm bounce target
 
@@ -341,37 +490,60 @@ sound 9 and deals damage without a hit image. For row 46, image 509,
 the opcode sequence at 3962 decimal was `domissiledmg`, `playsnd 72`,
 `imgol 510`, `wait 1`, `end`. Row 19 belongs to the laser program.
 
-The original compiled chain retained the missile alone for that wait.
-The effect now starts on the impact tick using the same actor. The
-Death cursor continues to handle sound separately. Compilation carries
+OpenBW's `bullet_kill` runs Death on the bullet's sprite. `imgol` creates a
+child image above the missile and starts that image's Init cursor immediately;
+it does not replace the main image. Each image advances its own script. The
+missile's Death script waits one native frame and ends its main image, while
+the hit image runs its twelve-pose Init and keeps the dying bullet sprite
+alive until that child image ends. This establishes that the missile and hit
+image overlap during the final wait and that the child outlives the missile
+pose. The runtime keeps the base Death state on the shot and spawns one
+ordinary visual mobj for the child image on the impact tick, preserving its
+native image offset and draw order. The hit actor has no damage action; the
+Death cursor remains the sole damage and sound owner. Compilation carries
 fractional ticks between fixed effect waits, so twelve one-frame poses
 at 24 Hz span fifteen engine ticks at 30 Hz. The
 [projectile regression](../tests/starcraft/test_projectiles.c) checks
-each starting image, the Guardian's damage tick, the twelve poses,
-a save at pose 3 and removal at the end. The grenade also displays
-image 440 on impact.
+each starting image, the Guardian's single damage tick, simultaneous missile
+and child image at impact, the missile's one-frame lifetime, the twelve child
+poses, a save/hash replay at pose 3 and child removal at the end. The grenade
+also displays image 440 on impact. The stationary Gauss test follows main
+image 527 through its full lifetime and save/restore.
+
+Pinned OpenBW `4b046d5f` headless captures with local classic data provide
+independent lifetime checks: Guardian to Zealot impacts at frame 10 with main
+image 509 and child 510; 509 ends one frame later and 510 twelve frames after
+impact. Vulture to Marine impacts at frame 9 with main 532 and child 440; the
+parent ends one frame later and 440 eighteen frames after impact. A Mutalisk's
+three Glaive hits show images 511 at frames 7, 9 and 11. Gauss to Marine
+impacts at frame 1 and image 527 is the main bullet image through frame 15;
+there is no child image. The Gauss regression checks that actor's 19-engine-
+tic lifetime (15 native frames at 24 Hz, rounded at 30 Hz), one damage event,
+save and restore, and final removal. These are source-backed runtime captures,
+not retail playback.
 
 ## Limits
 
-The visual compiler follows the first path of a script. The runtime
-cursor follows branches and random waits for sound. Installation doors
-also use it for live frame selection. Projectile hit images reuse the
-missile actor, so any concurrent drawing of the underlying missile
-during the last wait still needs a retail capture. Trail emission uses
-projectile frame cadence. The Glaive Wurm has a checked intermediate
-hit image. Other bounce visuals and full retail playback remain open.
-
+The [branch audit](#range-branches-and-random-waits) covers the installed
+projectile scripts. The compiler uses a single image path for effects
+outside that set. A general branch-dependent child image renderer would
+require another mechanism. The measurements here cover open-source
+execution with the classic data. The [loop comparison](#full-order-updates)
+explains the remaining differences in random draws.
 
 ## Verification
 
 ```sh
-make build/bin/tests/starcraft/test_iscript build/bin/tests/starcraft/test_iscript_inventory build/bin/tests/starcraft/test_delayed_damage
-env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_iscript
-env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_delayed_damage
-env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_iscript_inventory --table
-env SDL_VIDEODRIVER=dummy TEST_JOBS=4 TEST_BUDGET=60 make -o starcraft-maps test-starcraft
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+make -j4 test-starcraft test-cinematic
+build/bin/tests/starcraft/test_iscript --audio-inventory
+build/bin/tests/starcraft/test_iscript_inventory --table
+build/bin/starcraft --check
 ```
 
-StarCraft save layout is now 26 (18: the script cursor is part of the mobj; 22: the pending-hit flag; 26: flame delay and shift).
+The StarCraft suite includes the IScript, loop, projectile, delayed
+damage, flame, spell, trigger, save and sound checks. The cinematic
+fixture records and verifies 18,000 ticks and rejects a truncated demo.
 
-Not done in this batch: Suicide (Scourge, Infested Terran: OpenBW kills the Scourge at its `attackwith 2` and the Infested Terran blasts at its own position from `SpecialState1`; the engine blasts around the target), Spider Mine (castspell in SpecialState1, bullet at the mine, mine killed next order frame), Scarab (bullet at the Scarab via `useweapon 82` when within `inner_splash/2` = 10 px, spawn 25 px along the Reaver heading, only one Scarab outside at a time, a Scarab whose target dies flies on to its last move target and explodes there), Warp Blades (single-target hit 5 frames after `attackwith`). All traced above, none implemented.
+StarCraft save layout 39 replaces 38. The compiled state IDs and
+Storm lifetime semantics changed. The loader rejects earlier saves.

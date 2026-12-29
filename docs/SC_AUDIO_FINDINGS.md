@@ -85,40 +85,66 @@ Mine's burrow, 91 or 92 a Glave Wurm's bounce, 93 its final impact, and 72, 79, 
 these scripts are loaded with the bank (`mark_rows` in `sounds.c`). A script
 sound honors Mute Unit Speech per chosen row (choose, then suppress) and the
 fog rule of `S_ActorSound`, and goes through `sc_script_play` so tests can
-observe it. Death still uses the first sound at the death event.
+observe it. Unit deaths use the [compiled cue list](#unit-attack-and-death-sound-timing-2026-12-28).
 
-## Psionic Storm cast event (2026-12-29)
+## Spell cast events (2026-12-29)
 
-**Installed data.** The units.dat, flingy.dat, sprites.dat and images.dat
-rows lead to two CastSpell entries in scripts/iscript.bin. The order
-starts animation 7 and runs frame 0 immediately. High Templar and
-Tassadar (engine types 68 and 80) use script 158 at 0x2caf. Its
-`castspell` opcode 0x27 runs on frame 4. Infested Kerrigan (type 52)
-uses script 20 at 0x455b and reaches it on frame 7. Weapon 84 follows
-flingy 157 to sprite 339, image 525 and script 236. Its Init starts
-with sound row 620 on frame 0.
+The [headless OpenBW comparison](SC_PROJECTILE_VISUALS.md#headless-comparison-with-openbw)
+used the twelve weapon-backed spell orders in the installed data. Frame 0
+starts CastSpell (animation 7). The caster faces east with a target or
+ordered point 96 pixels away. Consume uses a friendly Zergling and the
+port places it 32 pixels away to meet the range check. The release column
+marks [`castspell` (0x27)](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L14949-L14955).
+The effect column marks [`bullet_hit`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L14131-L14186)
+or Storm's first damage. All frames are at 24 Hz.
 
-**Engine.** The level loader and renderer resolve the same unit scripts.
-The existing cursor advances at 24 Hz. A pending order pays once on
-entry, starts its cooldown and emits the Storm and its sound at the
-field location on 0x27. The first run with Tassadar acquired an enemy
-and played attack sound 101 before the spell. A pending cast now blocks
-normal targeting through release. [IScript checks](../tests/starcraft/test_iscript.c)
-verify all three casters, the 75-energy cost, no early hit or sound,
-interruption, restart, failed legality checks and a frame-2 save with
-the same release and hash after reload. [Unloading](../tests/starcraft/test_transport.c)
-holds the order without paying until the passenger cooldown ends. The
-four script frames start then.
+| Spell | Release | Effect | Sound rows and frames |
+|---|---:|---:|---|
+| Lockdown | 1 | 12 | 240 and 80 at 1, 9 at 12 |
+| Stasis Field | 1 | 6 | 548 at 1 |
+| Yamato Gun | 44 | 46 | 178 at 0, 179 at 44 |
+| EMP | 3 | 14 | 7 at 14 |
+| Irradiate | 3 | 8 | 351 at 8 |
+| Parasite | 3 | 11 | 921 at 11 |
+| Spawn Broodlings | 3 | 11 | No spell cue |
+| Ensnare | 3 | 11 | 924 at 11 |
+| Dark Swarm | 4 | 9 | 922 at 9 |
+| Plague | 4 | 12 | 816 at 4 |
+| Consume | 4 | 36 | 813 at 4 |
+| Psionic Storm | 4 or 7 | 11 or 14 | 620 at release |
 
-**Limits.** The dispatch follows pinned OpenBW `order_Spell` and
-`opc_castspell`. The assets establish the release opcode and sound.
-Exact damage onset and the order relative to other units still need a
-live comparison. Other spell paths retain their existing timing.
+The Battlecruiser's child image 543 runs the charge on Init script 314.
+The Ghost's cast and missile each supply a distinct launch cue. Plague
+and Consume play their sounds when Death starts. Their damage opcodes
+follow 8 and 32 frames later. The pending projectile retains its own
+target and point so the caster can take another order.
+
+High Templar and Tassadar use script 158 at `0x2caf` and release Storm
+on frame 4. Infested Kerrigan uses script 20 at `0x455b` and releases it
+on frame 7. Weapon 84 reaches image 525 and script 236 via flingy 157
+and sprite 339. Init plays row 620 at the caster before the area moves
+to the ordered point. Its four-frame Init precedes the
+[60-frame lifetime](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L14331-L14338).
+The first hit follows the cue by seven frames. The eight-frame status
+update clears each victim's hit guard, so one pulse can be skipped.
+
+In a full `next_frame` run, the order and first sprite update both ran
+on frame 0. The High Templar cue consequently fell on frame 3. A
+Battlecruiser lost 16 HP on frames 10, 17, 24, 31, 45, 52, 59 and 66,
+taking it from 500 to 372 HP. The [unit tests](../tests/starcraft/test_units.c)
+also check overlapping fields and the final pulse.
+
+The [IScript tests](../tests/starcraft/test_iscript.c) check the release
+and effect separately, including interruption, legality, removed targets,
+a saved Storm windup and an EMP saved before impact. Reload produces the
+same cues and simulation hashes. [Unloading](../tests/starcraft/test_transport.c)
+holds the order until the passenger cooldown ends.
 
 ## Unit attack and death sound timing (2026-12-28)
 
-An unconditional fixed `playsnd` before the first wait now plays on entry
-to the attack animation when its first state has no strike or random wait.
+An unconditional fixed `playsnd` before the first wait plays on entry
+to the attack animation, including when that state also strikes or waits
+for a random duration.
 The asset compiler records the ground and air rows separately. Playback
 uses the script sound path, including its fog and speech checks. The
 ordinary strike event suppresses that row during the attack chain. Direct
@@ -129,6 +155,29 @@ frame and uses `attackwith` at frame 1. Mutalisk ground and air attacks do
 the same with row 113. `test_iscript` compares these script events with
 the game, checks that the strike does not repeat the sound and reloads a
 Drone between the two frames.
+
+The compiler stores sound offsets for each attack or Death wait in a
+shared list. The state action plays the ordinary cues in script order,
+selects random rows at that frame and rolls the wait once. When a compiled
+Death owns the cue, `SE_DEATH` skips the duplicate on the dying actor.
+Direct lookups and deaths without a compiled cue keep the bank fallback.
+`test_iscript` checks a Marine's single cue on the kill tick and a Scourge's
+row 778 on an air target only.
+
+The installed data had no delayed Death cues. A temporary compiler probe
+fed two ordinary cues into one frame, a wait, a third cue, another wait
+and a fourth cue followed immediately by `end`. The three state entries
+emitted two, one and one cues in order. Separate probes played a no-wait
+Death cue on entry and five ordinary cues before a single wait.
+
+The optional inventory's reachable-opcode audit found 37 unit attack or Death
+sequences containing both conditional control flow and sound opcodes. Running
+each with the condition outcomes forced false and true, and `randcondjmp`
+source 7 forced to 0 and 255, changed no sound rows or frames. This
+compares script paths independently of target geometry. Of 52 units
+with different ground and air entry offsets, two had audible scripts.
+The Goliath and Alan Schezar turret images (unit IDs 4 and 18) both
+played row 70 on the ground path and stayed silent on the air path.
 
 The optional inventory counts mapped unit-animation pairs in the supplied
 `iscript.bin`. It runs frames 0 through 255 with random draws fixed to zero,
@@ -170,11 +219,8 @@ The four ground sequences with multiple sounds are Ultralisk and
 Torrasque (script 29) and Zealot and Fenix (script 163). The inventory
 counts repeated sounds in the same frame separately. None of the unit
 or projectile paths sampled above played two sounds on the same frame.
-The compiled path can retain one ordinary cue and one melee cue per wait.
 The [melee dispatch](SC_EXE_FINDINGS.md#melee-hits-within-one-attack)
-applies a hit before each of the Zealot and Fenix impact sounds. Separate
-air animations, conditional branches and live retail playback still need
-comparison.
+applies a hit before each of the Zealot and Fenix impact sounds.
 
 Reproduce the inventory and the attack checks with the installed data.
 
@@ -195,9 +241,9 @@ bound and branch choices above.
 
 | Projectile animation | Mapped | Audible | Delayed | Multiple sounds |
 |---|---:|---:|---:|---:|
-| Init | 37 | 33 | 0 | 0 |
-| Ground Attack Init (flight) | 37 | 0 | 0 | 0 |
-| Death | 37 | 16 | 0 | 0 |
+| Init | 43 | 35 | 0 | 0 |
+| Ground Attack Init (flight) | 43 | 0 | 0 | 0 |
+| Death | 43 | 17 | 0 | 0 |
 | SpecialState1 (bounce) | 2 | 2 | 0 | 0 |
 
 All sampled flight paths were silent. Weapon rows 48 and 49 both
@@ -209,13 +255,15 @@ Only 93 had a sample. The loader walked Death and skipped SpecialState1.
 
 The bank now walks SpecialState1 for bounce weapons. The same run
 loaded `Bullet\ZQuHit00.wav`, `Bullet\ZQuHit01.wav` and
-`Bullet\ZQuHit02.wav` in row order. The bank grew from 806 to 808
-samples with 110 groups in both runs. [Sound bank checks](../tests/starcraft/test_sounds.c)
+`Bullet\ZQuHit02.wav` in row order. Including spell impacts and the
+[flame overlay](SC_PROJECTILE_VISUALS.md#flame-thrower-behavior-5-test_flames),
+the current bank loads 819 samples and 110 groups. [Sound bank checks](../tests/starcraft/test_sounds.c)
 verify data and filenames. [Interpreter checks](../tests/starcraft/test_iscript.c)
 exercise both choices and compare bounce and final hit ticks.
-`make test-starcraft` passed all 39 tests with dummy video, dummy audio
+`make test-starcraft` passed all 44 tests with dummy video, dummy audio
 and loopback access. `build/bin/starcraft --check` passed Terran01.
-Retail playback and trajectories still need independent comparison.
+The [OpenBW comparison](SC_PROJECTILE_VISUALS.md#headless-comparison-with-openbw)
+records the projectile paths, cue frames and image lifetimes.
 
 ## Channel priority and never_preempt
 
@@ -261,6 +309,19 @@ Retail playback and trajectories still need independent comparison.
   24 blocked row 4. The capture mixer holds playback still during these
   assertions. The ordinary driver still exercises trigger mute and unmute.
 
+### OpenBW channel comparison
+
+The [pinned channel picker](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/ui/ui.h#L612-L632)
+ran with eight logical slots and a controlled mixer busy flag for each
+slot. Eight priority-1 starts took slots 7 through 0. Another priority-1
+start failed. A priority-2 start selected slot 0, or slot 1 when slot 0
+was protected. Giving slot 4 priority 0 made it the victim. Protecting
+every slot rejected priority 3. When playback ended in slots 1 and 5,
+the next start took slot 5. This agrees with the installed bank and the
+[shared channel tests](../tests/shared/test_sound.c). The
+[StarCraft tests](../tests/starcraft/test_sounds.c) separately check the
+trigger WAV and the local speech mute while the pool is in use.
+
 ## Installed race music filenames
 
 Confirmed in the local retail installation under
@@ -278,11 +339,8 @@ To reproduce, list that directory and run `test_sounds` with
 Several broader audio omissions remain documented in
 `docs/SC_EXE_FINDINGS.md` and require additional source work:
 
-- Spells, conditional attack sounds and multiple ordinary sounds between
-  consecutive waits still need broader script integration.
-  Death uses the first sound at the death event.
-- Arbitrary scripts' idle loops are not played, so their random draws are not
-  made (retail draws them).
+- The [idle and walking audit](SC_PROJECTILE_VISUALS.md#idle-and-walking-after-sigorder)
+  records which random draws depend on overlays outside the unit's own script.
 - Sfxdata minimum-volume behavior, positional falloff, music sequence fidelity,
   and exact retail option semantics remain outside this investigation.
 

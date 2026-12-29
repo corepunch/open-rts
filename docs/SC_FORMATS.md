@@ -895,11 +895,18 @@ Confirmed size 2,760 bytes, N=184. Reference-defined columns:
 
 ### sprites.dat
 
-Confirmed classic size: 2,081 bytes. The image column contains 386 u16 indices
-at offsets 0..771. The remaining columns were not needed or decoded. The
-expanded-table formula `130 + (size-520)/7` gives 353 for this file and fails
-for door references near the end of the classic image array. Keep the verified
-classic case separate; do not silently apply the expanded schema to it.
+The 2,081-byte classic table has 386 rows. Its image column occupies
+bytes 0 through 771 as little-endian 16-bit indices. The health bar
+column covers sprites 207 through 385, followed by one unknown byte
+per sprite. The visibility column starts at byte 1337. It contains a
+zero for sprite 370, which [OpenBW hides on creation](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L15323-L15326).
+The [projectile comparison](SC_PROJECTILE_VISUALS.md#flame-thrower-behavior-5-test_flames)
+checks its hidden damage carriers.
+
+The [expanded layout](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/data_loading.h#L1658-L1682)
+starts its three short columns at sprite 130. Its row formula
+`130 + (size - 520) / 7` yields 353 on the classic data, missing
+door references near the end of the image column.
 
 ### images.dat
 
