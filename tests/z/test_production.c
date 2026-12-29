@@ -616,15 +616,22 @@ static int test_fort_makes_grunts(void) {
     if (!model) return fail("load level 1");
     zmap_t *map = level.native_data;
     uint16_t startup_seed = 0x3039;
-    int initialized = 0;
+    int initialized = 0, houses = 0, inhabitants = 0;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *mo = (const mobj_t *)th;
-        if (th->function != P_MobjThinker || Z_UnitType(mo) < 0 || mo->z.object) continue;
+        if (th->function != P_MobjThinker) continue;
+        houses += mo->type_id == MT_DESERT_HOUSE;
+        inhabitants += mo->type_id == MT_INHABITANT;
+        if (Z_UnitType(mo) < 0 || mo->z.object) continue;
         if (mo->z.flame_phase != (Z_NextRandom(&startup_seed) & 15))
             return fail("starting units receive independently seeded phases");
         ++initialized;
     }
-    if (!initialized || startup_seed != map->combat_seed) return fail("starting phases advance the combat seed");
+    /* LEVEL01 fits every inhabitant. Two optional draws per house and
+     * one delay/species pair per resident follow the starting phases. */
+    if (initialized != 20 || houses != 15 || inhabitants != 61) return fail("LEVEL01 initial population");
+    for (int i = 0; i < 2 * (houses + inhabitants); ++i) Z_NextRandom(&startup_seed);
+    if (startup_seed != map->combat_seed) return fail("initial phases and houses advance the combat seed");
     disarm();
     P_AiSetFeatures(rts_game_model_ai(model), 0);
     mobj_t *fort = nth(MT_FORT, 0, 0);
