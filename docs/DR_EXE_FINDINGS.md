@@ -639,13 +639,21 @@ The test reads the damage amount, so it admits positive damage even when
 the victim's **remaining** strength is zero. This check occurs after
 friendly and neutral victims have already taken damage.
 
+The neighboring-victim loop also calculates damage via `0x449cf0`
+(`0x44a66b`). For nonzero damage, `0x44a6b2..0x44a6c3` writes strength
+through the same setter. The flag test at `0x44a6d0` and relationship
+tests at `0x44a6f4`, `0x44a710` and `0x44a726` come afterwards.
+Positive damage jumps past all three team checks at `0x44a6e1` to the
+response at `0x44a734`. The two paths differ in their responses to
+zero damage. This finding covers the splash damage filter only.
+
 The [damage regression](../tests/dark-reign/test_damage.c) checks an
 enemy, a friendly and a neutral unit within one blast, plus two outside.
 The Martyr also dies in its own SuicideNuke blast without an explicit
 self-kill in `0x44aa00`.
 
 ```sh
-r2 -q -c 'pd 75 @ 0x44a1b3' -c 'pd 18 @ 0x4c5dc0' -c q data/REIGN/dkreign.exe
+r2 -q -c 'pd 75 @ 0x44a1b3' -c 'pd 18 @ 0x4c5dc0' -c 'pd 72 @ 0x44a66b' -c q data/REIGN/dkreign.exe
 SDL_VIDEODRIVER=dummy build/bin/tests/dark-reign/test_damage
 ```
 
