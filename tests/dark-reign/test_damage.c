@@ -241,10 +241,37 @@ static int saturation(int total, int hp_trace[LINGER_TICKS]) {
     return 0;
 }
 
+static int simultaneous_repeats(void) {
+    RtsGameModel *model = fresh();
+    CHECK(model);
+    mobj_t *first = spawn(MT_IMP_SCARAB, 0, FIXED2_LIT(10, 40));
+    mobj_t *second = spawn(MT_IMP_SCARAB, 2, FIXED2_LIT(15, 40));
+    mobj_t *raider = spawn(MT_FG_RAIDER, 1, FIXED2_LIT(40, 40));
+    CHECK(first && second && raider);
+    raider->traits &= ~(MF_ATTACK | MF_MOBILE);
+    CHECK(DR_Attack(first, &first->info->attack, raider));
+    CHECK(DR_Attack(second, &second->info->attack, raider));
+    CHECK(active_effects() == 2 && raider->hp > 3);
+    raider->hp = 3;
+    uint32_t raider_id = raider->id;
+    first->hp = 0;
+    P_RemoveMobj(second);
+    int kills0 = G_SideStats(0)->kills, kills2 = G_SideStats(2)->kills;
+    for (int tic = 0; tic < 9; ++tic) P_Ticker();
+    CHECK(raider->hp == 3);
+    P_Ticker();
+    CHECK(P_MobjById(raider_id) == NULL);
+    CHECK(G_SideStats(0)->kills == kills0 && G_SideStats(2)->kills == kills2 + 1);
+    rts_game_model_destroy(model);
+    puts("PASS: simultaneous repeats preserve impact order and credit the removed shooter");
+    return 0;
+}
+
 static int lingering(void) {
     int trace64[LINGER_TICKS], trace65[LINGER_TICKS];
     CHECK(saturation(64, trace64) == 0 && saturation(65, trace65) == 0);
     CHECK(memcmp(trace64, trace65, sizeof(trace64)) == 0);
+    CHECK(simultaneous_repeats() == 0);
     RtsGameModel *model = fresh();
     CHECK(model);
     /* Chaff lingers among flyers and never touches the ground. */
