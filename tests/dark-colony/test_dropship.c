@@ -171,6 +171,9 @@ static int saved_flight(void) {
             mobj_t *ship = (mobj_t *)p;
             if (p->function != P_MobjThinker || ship->id != flight_id) continue;
             if (!descent && ship->core.state_id == S_SHIP_DESCENT) {
+                mobj_t broken = *ship;
+                broken.traits &= ~MF_ORDEREDSTATE;
+                RTS_CHECK(!G_SavedObjectValid(&broken), "dropship save", "reject a flight without its turn order");
                 RTS_CHECK(checkpoint(), "dropship save", "descent round trip");
                 descent = true;
                 break;

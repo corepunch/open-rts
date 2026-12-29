@@ -209,6 +209,9 @@ static int saturation(int total, int hp_trace[LINGER_TICKS]) {
     CHECK(G_SaveGameBlob(&save, &size, "Lingering damage", &app, ai, &hud));
     mobj_t *last = (mobj_t *)thinkercap.prev;
     CHECK(last->type_id == MT_DR_LINGER && last->core.tics == 1);
+    mobj_t broken = *raider;
+    broken.core.state_id = S_DR_LINGER_WAIT;
+    CHECK(!G_SavedObjectValid(&broken));
     last->core.tics = 0;
     CHECK(G_SaveGameBlob(&bad, &bad_size, "Malformed blast", &app, ai, &hud));
     CHECK(!G_LoadGameBlob(bad, bad_size, &app, ai, &hud));

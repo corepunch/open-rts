@@ -566,7 +566,9 @@ void A_RfStrikeImpact(mobj_t *strike) {
 }
 
 bool G_SavedObjectValid(const mobj_t *object) {
-    if (object->type_id != MT_RF_STRIKE) return !(object->traits & MF_LATESTATE);
+    if (object->type_id != MT_RF_STRIKE)
+        return !(object->traits & MF_LATESTATE) && object->core.state_id != S_RF_STRIKE_WARN &&
+               object->core.state_id != S_RF_STRIKE_IMPACT;
     if (object->hp != 0 || object->owner >= MAXPLAYERS || object->team >= MAXPLAYERS ||
         object->traits != (MF_RENDERABLE | MF_NOBLOCKMAP | MF_LATESTATE) ||
         object->allegiance != ALLEGIANCE_NEUTRAL || object->rf_victim) return false;

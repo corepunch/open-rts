@@ -45,7 +45,8 @@ static void update_checksum(test_save_header_t *header) {
         save_test_checksum((uint8_t *)header+sizeof(*header),header->body_size);
 }
 
-enum { BAD_QUEUE_DEPTH, BAD_TIME_LEFT, BAD_TIME_TOTAL, BAD_CELL, BAD_PRODUCT };
+enum { BAD_QUEUE_DEPTH, BAD_TIME_LEFT, BAD_TIME_TOTAL, BAD_CELL, BAD_PRODUCT,
+       BAD_ID_COUNTER, BAD_REMOVAL, BAD_DISPATCH };
 
 static bool reject_malformed_construction(const void *data,size_t length,uint32_t site_id,int defect,
                                            app_t *app,AiContext *ai,hudtext_t *hud) {
@@ -77,6 +78,9 @@ static bool reject_malformed_construction(const void *data,size_t length,uint32_
         case BAD_TIME_TOTAL: site.queue.time_ms=INT_MAX; break;
         case BAD_CELL: site.queue.cell.x=header->width; break;
         case BAD_PRODUCT: site.queue.product_type=INT_MAX; break;
+        case BAD_ID_COUNTER: header->next_id=site.object.id-1; break;
+        case BAD_REMOVAL: site.removed=!site.object.remove; break;
+        case BAD_DISPATCH: site.object.traits|=MF_LATESTATE; break;
     }
     memcpy(copy+offset+(size_t)site_index*sizeof(site),&site,sizeof(site));
     update_checksum(header);
@@ -355,7 +359,7 @@ int main(void) {
     update_checksum(header);
     CHECK(!G_LoadGameBlob(saved,length,&app,&ai,&hud) && G_Consistency()==queued_hash);
     *header=current;
-    for(int defect=BAD_QUEUE_DEPTH;defect<=BAD_PRODUCT;defect++) {
+    for(int defect=BAD_QUEUE_DEPTH;defect<=BAD_DISPATCH;defect++) {
         uint32_t before=G_Consistency();
         CHECK(reject_malformed_construction(saved,length,foundation_id,defect,&app,&ai,&hud));
         CHECK(G_Consistency()==before);

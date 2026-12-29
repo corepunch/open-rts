@@ -496,6 +496,9 @@ static int test_pending_strike(void) {
 
     mobj_t *strike = pending_strike(1), *other = pending_strike(3);
     CHECK(strike && other && !G_UnitHoldsSide(strike));
+    mobj_t broken = *victim;
+    broken.core.state_id = S_RF_STRIKE_WARN;
+    CHECK(!G_SavedObjectValid(&broken));
     uint32_t ids[] = {victim->id, edge->id, outside->id, friendly->id, neutral->id, shielded->id, boarded->id};
     uint32_t strike_id = strike->id, other_id = other->id;
     int before = victim->hp;

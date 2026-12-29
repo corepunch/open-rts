@@ -169,9 +169,12 @@ static bool parse_save(const blob_t *file, save_t *save) {
         savedmobj_t record;
         memcpy(&record, records + (size_t)i * sizeof(record), sizeof(record));
         const mobj_t *object = &record.object;
+        const mobjtype_t *type = type_info(object->type_id);
         if (record.production && !valid_saved_production(&record.queue,
             save->width, save->height)) goto fail;
-        if (!object->id || !type_info(object->type_id) || object->info || object->target ||
+        if (!object->id || object->id > save->next_id || object->remove != record.removed ||
+            !type || ((object->traits ^ type->traits) & (MF_LATESTATE | MF_STATEONLY)) ||
+            object->info || object->target ||
             object->attack.target || object->harvest.base || object->production ||
             object->thinker.next || object->thinker.prev || object->thinker.function ||
             object->owner >= 16 || object->team >= 16 || object->core.state_id < 0 ||
