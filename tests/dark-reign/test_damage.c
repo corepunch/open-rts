@@ -258,11 +258,53 @@ static int amper(void) {
     mobj_t *guard = spawn(MT_IMP_GUARDIAN, 0, FIXED2_LIT(22, 20));
     mobj_t *tank = spawn(MT_IMP_TACHYON_TANK, 0, FIXED2_LIT(20, 22));
     mobj_t *foe = spawn(MT_FG_RAIDER, 1, FIXED2_LIT(18, 20));
-    CHECK(amper && guard && tank && foe && (amper->traits & MF_HEAL));
+    mobj_t *threshold_raider = spawn(MT_FG_RAIDER, 0, FIXED2_LIT(21, 20));
+    mobj_t *manual_raider = spawn(MT_FG_RAIDER, 0, FIXED2_LIT(21, 21));
+    mobj_t *neutral = spawn(MT_FG_RAIDER, 2, FIXED2_LIT(20, 21));
+    CHECK(amper && guard && tank && foe && threshold_raider && manual_raider && neutral && (amper->traits & MF_HEAL));
+    if (level.sight.cells) {
+        for (size_t i = 0; i < (size_t)level.width * level.height; ++i)
+            level.sight.cells[i] = SIGHT_EXPLORED | level.sight.allies[amper->team];
+    }
+    tank->hp = tank->max_hp / 4; /* Below the floor but ineligible as a machine. */
+    neutral->allegiance = ALLEGIANCE_NEUTRAL;
+    foe->hp = foe->max_hp / 4;
+    neutral->hp = neutral->max_hp / 4;
+    /* CanBoost auto-acquisition uses current strength < floor(max / 3).
+     * The Raider has max 100: 33 is the boundary, 32 is below it. */
+    CHECK(threshold_raider->max_hp == 100);
+    threshold_raider->hp = threshold_raider->max_hp / 3;
+    CHECK(P_CanTarget(amper, threshold_raider)); /* Explicit target eligibility is broader. */
+    CHECK(P_AttackTarget(amper) == NULL); /* Sole ally at floor(max / 3) is skipped. */
+    --threshold_raider->hp;
+    CHECK(P_AttackTarget(amper) == threshold_raider); /* 32 HP is below floor(100 / 3) = 33. */
+    CHECK(P_Attack(amper)); /* Live automatic attack applies the Amper effect. */
+    CHECK(threshold_raider->hp == threshold_raider->max_hp && threshold_raider->dr.boost == 1);
+    CHECK(!P_CanTarget(amper, foe) && !P_CanTarget(amper, neutral));
+    CHECK(!gameinfo->can_auto_target(amper, foe) && !gameinfo->can_auto_target(amper, neutral));
+    /* An explicit target bypasses the automatic-only threshold. */
+    manual_raider->hp = manual_raider->max_hp / 3;
+    amper->attack.target = manual_raider;
+    CHECK(P_AttackTarget(amper) == manual_raider && P_CanTarget(amper, manual_raider));
+    amper->attack.cooldown_left_ms = 0;
+    CHECK(P_Attack(amper)); /* Explicit target at the boundary still receives a direct boost. */
+    CHECK(manual_raider->hp == manual_raider->max_hp && manual_raider->dr.boost == 1);
+    CHECK(!P_CanTarget(amper, manual_raider)); /* Already boosted: no second boost. */
+    amper->attack.target = NULL;
+    manual_raider->hp = 32; /* Even when wounded below the floor, a boosted ally is excluded. */
+    CHECK(P_AttackTarget(amper) == NULL);
+    /* A valid candidate distinguishes a disabled weapon from no target. */
+    guard->hp = guard->max_hp / 4;
+    CHECK(P_AttackTarget(amper) == guard);
+    mobjtype_t ordinary_zero_damage = *amper->info;
+    ordinary_zero_damage.attack.effect_only = false;
+    const mobjtype_t *amper_type = amper->info;
+    amper->info = &ordinary_zero_damage;
+    CHECK(P_AttackTarget(amper) == NULL); /* Ordinary zero-damage weapons remain unarmed. */
+    amper->info = amper_type;
+
+    /* Wounded allied humans qualify for direct boost; enemy and neutral do not. */
     guard->hp = guard->max_hp / 2;
-    tank->hp = tank->max_hp / 2;
-    foe->hp = foe->max_hp / 2;
-    /* Only wounded allied humans qualify. */
     CHECK(P_CanTarget(amper, guard) && !P_CanTarget(amper, tank) && !P_CanTarget(amper, foe));
     CHECK(DR_Attack(amper, &amper->info->attack, guard));
     CHECK(guard->hp == guard->max_hp && guard->dr.boost == 1);

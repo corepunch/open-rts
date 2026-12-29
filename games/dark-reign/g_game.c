@@ -476,7 +476,7 @@ static const mobjtype_t DARK_REIGN_ACTOR_TYPES[] = {
         .max_hp = 66,
         /* AmperAmp: range 5, 10 cycles, H1 0; the boost is SetBooster. */
         .attack = { .range = FIXED_FROM_INT(5), .damage = 0, .cooldown_ms = 333,
-                    .targets = MOBJ_TARGET_GROUND },
+                    .targets = MOBJ_TARGET_GROUND, .effect_only = true },
     },
     {   /* GroundToAirLaser: range 8, 667ms cd, 48 dmg — anti-air */
         .id = MT_IMP_MAD,
@@ -1176,6 +1176,7 @@ void G_InitGame(void) {
     dr_runtime_info.attack = DR_Attack;
     dr_runtime_info.mobj_ticker = DR_MobjTicker;
     dr_runtime_info.can_target = DR_CanTarget;
+    dr_runtime_info.can_auto_target = DR_CanAutoTarget;
     gameinfo = &dr_runtime_info;
     initialized = true;
 }
