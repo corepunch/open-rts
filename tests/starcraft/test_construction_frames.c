@@ -34,32 +34,106 @@ static unsigned current_image(const mobj_t *unit) {
 
 static int shadow_pixels_match(mobj_t *unit,const spritesheet_t *underlay) {
     enum { VIEW=512 };
-    static uint8_t actual[VIEW*VIEW],expected[VIEW*VIEW],background[VIEW*VIEW];
+    static uint8_t actual[VIEW*VIEW],expected[VIEW*VIEW];
     app_t app={.win={VIEW,VIEW},.cell={32,32}};
     unitoverlaycontext_t context={.app=&app,.unit=unit,.cache=&cache,.game_info=gameinfo,
         .anchor={256,256}};
     spritesheet_t shade={0};
     char path[2048];
-    sc_asset_path(path,sizeof(path),"data/STARCRAFT","tileset/badlands/dark.pcx");
+    sc_asset_path(path,sizeof(path),"data/STARCRAFT",M_va("tileset/%s/dark.pcx",level.tileset_name));
     CHECK(W_LoadIndexedSheet(path,&shade));
     CHECK(shade.frame_size.w==256&&shade.frame_size.h==32&&shade.images&&shade.images[0].indices);
     uint8_t *darken=shade.images[0].indices+18*256;
+    int background=-1;
+    for(int i=0;i<256;i++)if(darken[i]!=i){background=i;break;}
+    CHECK(background>=0);
     V_AllocScreen(VIEW,VIEW);
-    V_BeginFrame(0xff00ff00);
-    CHECK(I_ReadScreen(background));
+    V_BeginFrame(0);
+    V_FillRect((irect_t){0,0,VIEW,VIEW},(uint8_t)background);
     sc_draw_shadow(&context);
     CHECK(I_ReadScreen(actual));
     int frame=unit->core.frame;
     CHECK(frame>=0&&frame<underlay->numimages);
     const spritecell_t *cell=&underlay->cells[frame];
-    ivec2_t at={256-cell->ground_point.x,256-cell->ground_point.y};
-    V_BeginFrame(0xff00ff00);
+    ivec2_t at={256-cell->ground_point.x,256-cell->ground_point.y+
+        (int)lroundf(fixed_to_float(unit->core.position.z)*app.cell.h)};
+    V_BeginFrame(0);
+    V_FillRect((irect_t){0,0,VIEW,VIEW},(uint8_t)background);
     V_DrawSilhouetteColormap(at,underlay->images[frame].indices,
         (isize2_t){cell->rect.w,cell->rect.h},cell->rect.w,darken,0);
     CHECK(I_ReadScreen(expected));
     CHECK(!memcmp(actual,expected,sizeof(actual)));
     bool changed=false;
-    for(size_t i=0;i<sizeof(actual);i++) if(actual[i]!=background[i]) { changed=true; break; }
+    for(size_t i=0;i<sizeof(actual);i++)if(actual[i]!=(uint8_t)background){changed=true;break;}
+    CHECK(changed);
+    V_FreeScreen();
+    R_FreeSprite(&shade);
+    return 0;
+}
+
+static int extractor_underlay_pixels_match(mobj_t *site,bool present) {
+    enum { VIEW=512 };
+    static uint8_t actual[VIEW*VIEW],expected[VIEW*VIEW];
+    app_t app={.win={VIEW,VIEW},.cell={32,32}};
+    unitoverlaycontext_t context={.app=&app,.unit=site,.cache=&cache,.game_info=gameinfo,
+        .anchor={256,256}};
+    const cachedsprite_t *entry=&cache.entries[MT_VESPENE_GEYSER-1];
+    const spritesheet_t *body=entry->alias?entry->alias:&entry->sprite;
+    const spritesheet_t *shadow=R_CacheLookup(&cache,"sc-shadow-346");
+    CHECK(shadow&&body->spritedef.numframes>1);
+    int frame=states[mobjinfo[MT_VESPENE_GEYSER].spawnstate].frame;
+    CHECK(frame==1);
+    spritesheet_t shade={0};
+    char path[2048];
+    sc_asset_path(path,sizeof(path),"data/STARCRAFT",M_va("tileset/%s/dark.pcx",level.tileset_name));
+    CHECK(W_LoadIndexedSheet(path,&shade));
+    CHECK(shade.frame_size.w==256&&shade.frame_size.h==32&&shade.images&&shade.images[0].indices);
+    uint8_t *darken=shade.images[0].indices+18*256;
+    int background=-1;
+    for(int i=0;i<256;i++)if(darken[i]!=i){background=i;break;}
+    CHECK(background>=0);
+    V_AllocScreen(VIEW,VIEW);
+    V_BeginFrame(0);
+    V_FillRect((irect_t){0,0,VIEW,VIEW},(uint8_t)background);
+    sc_draw_extractor_underlay(&context);
+    CHECK(I_ReadScreen(actual));
+    if(!present) {
+        for(size_t i=0;i<sizeof(actual);i++)CHECK(actual[i]==(uint8_t)background);
+        V_FreeScreen();
+        R_FreeSprite(&shade);
+        return 0;
+    }
+
+    const spriteframe_t *pose=&shadow->spritedef.spriteframes[frame<shadow->spritedef.numframes?frame:0];
+    int dir=angle_to_direction(site->core.angle,pose->rotations,ANG90,false);
+    const spritelayer_t *part=pose->directions[dir].layers;
+    CHECK(part&&part->cell<shadow->numimages);
+    const spritecell_t *cell=&shadow->cells[part->cell];
+    bool flip=(part->flags&RTS_FRAME_FLIP_X)!=0;
+    ivec2_t pivot=cell->ground_point;
+    if(flip)pivot.x=cell->rect.w-pivot.x;
+    ivec2_t at={256-pivot.x,256-pivot.y+
+        (int)lroundf(fixed_to_float(site->core.position.z)*app.cell.h)};
+    V_BeginFrame(0);
+    V_FillRect((irect_t){0,0,VIEW,VIEW},(uint8_t)background);
+    V_DrawSilhouetteColormap(at,shadow->images[part->cell].indices,
+        (isize2_t){cell->rect.w,cell->rect.h},cell->rect.w,
+        darken,flip?V_FLIP_X:0);
+    pose=&body->spritedef.spriteframes[frame];
+    dir=angle_to_direction(site->core.angle,pose->rotations,ANG90,false);
+    part=pose->directions[dir].layers;
+    CHECK(part&&part->cell<body->numimages);
+    cell=&body->cells[part->cell];
+    flip=(part->flags&RTS_FRAME_FLIP_X)!=0;
+    pivot=cell->ground_point;
+    if(flip)pivot.x=cell->rect.w-pivot.x;
+    at=(ivec2_t){256-pivot.x,256-pivot.y+
+        (int)lroundf(fixed_to_float(site->core.position.z)*app.cell.h)};
+    V_DrawSpriteCell(at,body,part->cell,NULL,flip?V_FLIP_X:0);
+    CHECK(I_ReadScreen(expected));
+    CHECK(!memcmp(actual,expected,sizeof(actual)));
+    bool changed=false;
+    for(size_t i=0;i<sizeof(actual);i++)if(actual[i]!=(uint8_t)background){changed=true;break;}
     CHECK(changed);
     V_FreeScreen();
     R_FreeSprite(&shade);
@@ -364,7 +438,7 @@ static int warp_pixels(mobj_t *site, int expected_modifier, bool present) {
         CHECK(body->numimages>0);
         const spritecell_t *cell=&body->cells[0];
         char path[2048]; spritesheet_t light={0};
-        sc_asset_path(path,sizeof(path),"data/STARCRAFT","tileset/badlands/light.pcx");
+        sc_asset_path(path,sizeof(path),"data/STARCRAFT",M_va("tileset/%s/light.pcx",level.tileset_name));
         CHECK(W_LoadIndexedSheet(path,&light));
         CHECK(light.frame_size.w==256&&light.frame_size.h>=63&&light.images&&light.images[0].indices);
         V_BeginFrame(0xff00ff00);
@@ -493,7 +567,7 @@ static int extractor_build(bool cancel) {
     level.resource_vents[0]=(resourcevent_t){.cell=geyser_cell,.footprint=geyser_type->footprint,
         .attachment=fixed2_cell_center((ivec2_t){geyser_cell.x+geyser_type->footprint.w/2,
                                                   geyser_cell.y+geyser_type->footprint.h/2}),
-        .resource_type=1,.amount=80,.rate=8,.source_id=geyser->id,.active=true};
+        .resource_type=1,.amount=80,.rate=8,.source_id=geyser->id,.active=false};
     mobj_t *drone=spawn(MT_DRONE,FIXED2_LIT(15.5,34.5),0);
     const StaticProductDefinition *product=G_ModelProductByUIId(NULL,MT_EXTRACTOR);
     CHECK(drone&&product);
@@ -501,7 +575,14 @@ static int extractor_build(bool cancel) {
     CHECK(G_PlaceProduct(drone,product,cell));
     mobj_t *site=reach_site(MT_EXTRACTOR,drone);
     CHECK(site==drone&&site->production->placed);
+    uint32_t geyser_id=geyser->id;
+    CHECK(site->sc.parent==geyser_id&&P_MobjIsHidden(geyser)&&
+          level.resource_vents[0].source_id==geyser_id&&!level.resource_vents[0].active);
     CHECK(current_image(site)==102);
+    const blob_t *script=sc_iscript_bin();
+    unsigned init=sc_iscript_animation(script,202,0);
+    CHECK(init&&script->bytes[init]==1&&read_u16_le(script->bytes+init+1)==0);
+    CHECK(sc_extractor_underlay_visible(site)&&!extractor_underlay_pixels_match(site,true));
     int steps=600-site->sc.construction.frames;
     CHECK(steps<=1&&raw(site)==(int64_t)site->max_hp*256/10+(int64_t)steps*
           (((int64_t)site->max_hp*256*9/10+599)/600));
@@ -511,8 +592,23 @@ static int extractor_build(bool cancel) {
     CHECK(states[almost].sprite>=SC_TYPES&&!strcmp(sprnames[states[almost].sprite],"sc-img-102"));
     CHECK(site->core.state_id==art[0]&&states[art[0]].frame==1);
     CHECK(states[art[1]].frame==22&&states[almost].frame==28);
+    if(!cancel) {
+        CHECK(until_frames(site,550));
+        uint32_t site_id=site->id;
+        app_t app={0}; AiContext ai={0}; hudtext_t hud={0};
+        void *save=NULL;size_t length=0;
+        CHECK(G_SaveGameBlob(&save,&length,"extractor",&app,&ai,&hud));
+        CHECK(G_LoadGameBlob(save,length,&app,&ai,&hud));
+        free(save);
+        site=P_MobjById(site_id);geyser=P_MobjById(geyser_id);
+        CHECK(site&&geyser&&site->sc.parent==geyser_id&&P_MobjIsHidden(geyser)&&
+              level.resource_vents[0].source_id==geyser_id&&!level.resource_vents[0].active);
+        CHECK(sc_extractor_underlay_visible(site)&&!extractor_underlay_pixels_match(site,true));
+    }
     CHECK(until_frames(site,448)&&site->core.state_id!=art[1]);
+    CHECK(sc_extractor_underlay_visible(site)&&!extractor_underlay_pixels_match(site,true));
     CHECK(until_frames(site,447)&&site->core.state_id==art[1]);
+    CHECK(!sc_extractor_underlay_visible(site)&&!extractor_underlay_pixels_match(site,false));
     if(!cancel) {
         CHECK(until_frames(site,297)&&site->core.state_id==art[2]);
         CHECK(until_frames(site,0));
@@ -524,6 +620,8 @@ static int extractor_build(bool cancel) {
         for(int i=0;i<12&&site->production;i++)tick();
         CHECK(frames_between(start,leveltime)==8&&!site->production);
         CHECK(site->core.state_id==mobjinfo[MT_EXTRACTOR].spawnstate);
+        CHECK(!site->sc.parent&&P_MobjById(geyser_id)==NULL&&
+              level.resource_vents[0].source_id==site->id&&level.resource_vents[0].active);
         return 0;
     }
     int before=level.player_resources[0][0];
@@ -532,6 +630,38 @@ static int extractor_build(bool cancel) {
     CHECK(level.player_resources[0][0]==before+37&&product->cost==50&&drone->type_id==MT_DRONE&&
           drone->hp==drone->max_hp&&drone->sc.wound==0&&
           drone->core.state_id==mobjinfo[MT_DRONE].spawnstate);
+    geyser=P_MobjById(geyser_id);
+    CHECK(geyser&&!P_MobjIsHidden(geyser)&&level.resource_vents[0].source_id==geyser_id&&
+          !level.resource_vents[0].active);
+    return 0;
+}
+
+static int extractor_death_restores_source(void) {
+    reset();
+    free(level.resource_vents);
+    level.resource_vents=calloc(1,sizeof(*level.resource_vents));
+    CHECK(level.resource_vents);
+    level.resource_vent_count=1;
+    spawn(MT_HATCHERY,FIXED2_LIT(10.5,34.5),0);
+    ivec2_t cell={20,34};
+    fixed2_t at=P_BuildingPosition(MT_EXTRACTOR,cell);
+    mobj_t *geyser=spawn(MT_VESPENE_GEYSER,at,11);
+    const mobjtype_t *geyser_type=P_ActorType(MT_VESPENE_GEYSER);
+    CHECK(geyser&&geyser_type);
+    ivec2_t geyser_cell=fixed2_cell(at);
+    level.resource_vents[0]=(resourcevent_t){.cell=geyser_cell,.footprint=geyser_type->footprint,
+        .attachment=fixed2_cell_center((ivec2_t){geyser_cell.x+geyser_type->footprint.w/2,
+                                                  geyser_cell.y+geyser_type->footprint.h/2}),
+        .resource_type=1,.amount=80,.rate=8,.source_id=geyser->id,.active=false};
+    uint32_t geyser_id=geyser->id;
+    mobj_t *drone=spawn(MT_DRONE,FIXED2_LIT(15.5,34.5),0);
+    const StaticProductDefinition *product=G_ModelProductByUIId(NULL,MT_EXTRACTOR);
+    CHECK(drone&&product&&G_PlaceProduct(drone,product,cell));
+    mobj_t *site=reach_site(MT_EXTRACTOR,drone);
+    CHECK(site==drone&&site->sc.parent==geyser_id&&P_MobjIsHidden(geyser));
+    P_DamageMobj(site,NULL,site->hp);
+    CHECK(site->hp<=0&&P_MobjById(geyser_id)==geyser&&!P_MobjIsHidden(geyser));
+    CHECK(level.resource_vents[0].source_id==geyser_id&&!level.resource_vents[0].active);
     return 0;
 }
 
@@ -540,10 +670,13 @@ int main(void) {
     level.width=level.height=48;
     level.blocked=calloc(48*48,1);
     level.cell_solid=calloc(48*48,1);
-    level.map_path[0]='x';level.map_path[1]=0;
-    snprintf(level.tileset_name,sizeof(level.tileset_name),"badlands");
+    snprintf(level.map_path,sizeof(level.map_path),
+        "data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk");
+    level.tileset=1; /* Exercise playframtile's nonzero ERA offset. */
+    snprintf(level.tileset_name,sizeof(level.tileset_name),"platform");
     static sc_mission_t mission;mission.rng=1;level.mission=&mission;
     CHECK(level.blocked&&level.cell_solid);
+    CHECK(P_InitSight());
     CHECK(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_TIMER)==0);
     CHECK(R_InitSprites("data/STARCRAFT",&level,NULL,0,&cache));
     CHECK(sc_iscript_load("data/STARCRAFT")&&sc_hand_over(MT_PYLON)>0);
@@ -552,7 +685,8 @@ int main(void) {
     RTS_RUN(terran_interrupted_and_resumed());RTS_RUN(terran_cancel_refund());
     RTS_RUN(hand_over_table());RTS_RUN(protoss_steps_and_release());RTS_RUN(protoss_cancel());RTS_RUN(protoss_hand_over());
     V_AllocScreen(512,512); RTS_RUN(pylon_warp_overlay()); V_FreeScreen();
-    RTS_RUN(zerg_steps_and_cancel());RTS_RUN(extractor_build(true));RTS_RUN(extractor_build(false));RTS_RUN(unmodelled());
+    RTS_RUN(zerg_steps_and_cancel());RTS_RUN(extractor_build(true));RTS_RUN(extractor_build(false));
+    RTS_RUN(extractor_death_restores_source());RTS_RUN(unmodelled());
     R_FreeSpriteCache(&cache);SDL_Quit();
     P_FreeLevel(&level);
     puts("PASS: StarCraft construction HP and shields follow OpenBW per-frame steps");

@@ -17,6 +17,25 @@ static bool spark_loaded, glow_loaded;
 static uint8_t warp_light[16 * 256];
 static bool warp_light_loaded;
 
+bool sc_extractor_underlay_visible(const mobj_t *unit) {
+    if(!unit||unit->type_id!=MT_EXTRACTOR||!unit->production||
+       !unit->production->placed||!unit->sc.parent)return false;
+    int transition=sc_zerg_construction_first_transition(sc_unit(unit)->build_time);
+    return unit->sc.construction.frames>=transition;
+}
+
+void sc_draw_extractor_underlay(const unitoverlaycontext_t *ctx) {
+    const mobj_t *unit=ctx?ctx->unit:NULL;
+    if(!sc_extractor_underlay_visible(unit)||!ctx->app||!ctx->cache||
+       MT_VESPENE_GEYSER<=0||MT_VESPENE_GEYSER>ctx->cache->count)return;
+    const cachedsprite_t *entry=&ctx->cache->entries[MT_VESPENE_GEYSER-1];
+    const spritesheet_t *sheet=entry->alias?entry->alias:&entry->sprite;
+    int frame=states[mobjinfo[MT_VESPENE_GEYSER].spawnstate].frame;
+    if(!sheet->spritedef.spriteframes||frame<0||frame>=sheet->spritedef.numframes)return;
+    sc_draw_shadow_sprite(ctx,MT_VESPENE_GEYSER-1,frame);
+    sc_draw_image_layer(ctx,sheet,frame,(ivec2_t){0,0},NULL);
+}
+
 bool sc_load_warp_light(const char *root, const level_t *map) {
     warp_light_loaded = false;
     if (!map) return true;
@@ -45,7 +64,7 @@ static void draw_warp_overlay(const unitoverlaycontext_t *ctx) {
     if (!ctx->cache || sprite_id < 0 || sprite_id >= ctx->cache->count) return;
     const cachedsprite_t *entry = &ctx->cache->entries[sprite_id];
     const spritesheet_t *sheet = entry->alias ? entry->alias : &entry->sprite;
-    sc_draw_silhouette(ctx, sheet, 0, offset, warp_light + (modifier - 48) * 256);
+    sc_draw_image_layer(ctx, sheet, 0, offset, warp_light + (modifier - 48) * 256);
 }
 
 /* images.dat names both the cutter sparks and SCVWalking's imgol 249.

@@ -160,7 +160,7 @@ static bool accepts_retry_or_release_state(const void *data,size_t length,uint32
 int main(void) {
     G_InitGame();
     P_InitThinkers();
-    CHECK(G_SaveLayout() == 37);
+    CHECK(G_SaveLayout() == 38);
     sc_set_map_mode(SC_MAP_CAMPAIGN);
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk", &level));
     CHECK(G_LoadLevelData(g_game_default_root,&level));
@@ -285,8 +285,16 @@ int main(void) {
         .product_class=RTS_PRODUCT_BUILDING,.product_type=MT_BARRACKS,.queue_count=1,
         .time_ms=barracks_time,.time_left_ms=barracks_time-barracks_time/4,
         .placed=true,.cell={20,20}};
+    int construction_frames=barracks_time*3/4*24/1000;
+    int elapsed_frames=sc_units[MT_BARRACKS-1].build_time-construction_frames;
+    int64_t maximum=(int64_t)foundation->max_hp*256;
+    int64_t rate=(maximum-maximum/10+sc_units[MT_BARRACKS-1].build_time-1)/
+                 sc_units[MT_BARRACKS-1].build_time;
+    int64_t raw_hp=maximum/10+rate*elapsed_frames;
+    foundation->hp=(int)((raw_hp+255)/256);
+    foundation->sc.wound=(uint8_t)((int64_t)foundation->hp*256-raw_hp);
     foundation->sc.construction=(sc_construction_t){.worker_hp=builder->hp,
-        .frames=barracks_time*3/4*24/1000,.stage=1};
+        .frames=construction_frames,.stage=1};
     uint32_t foundation_id=foundation->id, foundation_builder_id=builder->id;
     mobj_t *pending_builder=P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(30.5,20.5),0),MT_SCV);
     CHECK(pending_builder);
@@ -389,7 +397,8 @@ int main(void) {
           foundation->target->sc.queue.target==foundation_id&&foundation->production&&
           foundation->production->time_left_ms==barracks_time-barracks_time/4&&
           foundation->production->cell.x==20&&
-          foundation->sc.construction.worker_hp==foundation->target->hp);
+          foundation->sc.construction.worker_hp==foundation->target->hp&&
+          foundation->sc.construction.stage==1);
     pending_builder=P_MobjById(pending_builder_id);
     CHECK(pending_builder&&pending_builder->type_id==MT_SCV&&pending_builder->production&&
           pending_builder->production->placed&&!pending_builder->target&&
@@ -419,10 +428,12 @@ int main(void) {
           saved_neutral->sc.sprite_owner == 1);
     CHECK(!(level.sight.allies[0] & (UINT32_C(0x40000000) >> 2)));
     CHECK(G_Consistency()==queued_hash);
-    /* Construction counts 24 Hz frames: five tics advance four of them. */
+    /* A 25%-built Barracks is above the 20% threshold: stage 1 is saved as
+     * the pending SpecialState1 action. The first of four native frames runs
+     * it (stage 2); the remaining frames stay below the 40% threshold. */
     for(int i=0;i<5;i++) { leveltime++;G_ProductionTicker(RTS_TICK_MS); }
     CHECK(foundation->production&&foundation->sc.construction.frames==
-          barracks_time*3/4*24/1000-4&&foundation->sc.construction.stage==1&&
+          construction_frames-4&&foundation->sc.construction.stage==2&&
           foundation->production->time_left_ms==
           (foundation->sc.construction.frames*1000+23)/24);
     CHECK(m->str == strings && m->switches[12] == 1 && m->deaths[1][0] == UINT32_C(0x80000000));
