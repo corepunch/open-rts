@@ -3823,12 +3823,14 @@ int main(void) {
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/terran/terran03/staredit/scenario.chk", &level));
     CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
     sc_mission_t *campaign = level.mission;
+    CHECK(!campaign->native_ai_flags[4] && !campaign->native_ai_flags[5]);
     ticks(2, &hud);
     CHECK(campaign->ai_script[4].id == UINT32_C(0x33726554) && campaign->ai_script[4].location == 6);
     CHECK(campaign->ai_thread_count == 1 && campaign->ai_thread[0].owner == 4);
     CHECK(campaign->ai_thread[0].location == 6 && campaign->ai_phase == 18);
     CHECK(campaign->ai_thread[0].pc == 4 && campaign->ai_thread[0].wait_frames == 1);
-    CHECK(campaign->ai_fallback_count == 1 && campaign->ai_fallback[0] == campaign->ai_script[4].id);
+    CHECK(campaign->native_ai_flags[4] == 0x20 && !campaign->native_ai_flags[5]);
+    CHECK(campaign->ai_fallback_count == 0);
     size_t checkpoint_size = G_SaveExtraSize();
     void *checkpoint = malloc(checkpoint_size);
     CHECK(checkpoint);
@@ -3836,7 +3838,9 @@ int main(void) {
     ticks(58, &hud);
     uint32_t replay_hash = G_ConsistencyExtra(0);
     CHECK(campaign->ai_thread[0].pc == 82 && campaign->ai_thread[0].wait_frames == 707 && !campaign->ai_phase);
+    CHECK(campaign->ai_fallback_count == 1 && campaign->ai_fallback[0] == campaign->ai_script[4].id);
     CHECK(G_LoadExtra(checkpoint, checkpoint_size));
+    CHECK(campaign->native_ai_flags[4] == 0x20 && !campaign->native_ai_flags[5]);
     free(checkpoint);
     ticks(58, &hud);
     CHECK(G_ConsistencyExtra(0) == replay_hash && campaign->ai_fallback_count == 1);

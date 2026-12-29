@@ -117,6 +117,7 @@ static const uint8_t *script_bytes(uint32_t id, uint32_t *size, uint32_t *base) 
 static bool run_one(sc_mission_t *m, const sc_ai_thread_t *s, unsigned op, unsigned arg) {
     int owner = s->owner;
     switch (op) {
+    case 0x38: m->native_ai_flags[owner] |= SC_NATIVE_AI_CAMPAIGN_STARTED; break;
     case 0x1f:
         if (arg != 1) return false; /* Suic binds AI regions. */
         sc_ai_suicide_rush(m, owner);

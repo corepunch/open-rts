@@ -4259,6 +4259,40 @@ SDL_VIDEODRIVER=dummy make test-starcraft
 build/bin/tests/starcraft/test_aiscript_inventory --table
 ```
 
+## Native `start_campaign` AI flag (2026-12-29)
+
+Ter3 begins with a previously unsupported command on Terran03. Owner 4 runs
+Ter3 at location 6 in
+`data/STARCRAFT/install/campaign/terran/terran03/staredit/scenario.chk`.
+The installed `aiscript.bin` entry is offset 6698 (`0x1a2a`), PC 0. Its bytes
+begin `38 02 01 00 03`, which decode as `start_campaign`, `wait 1`, then
+`start_town`. Opcode `0x38` has no operands. The opcode table at `0x48af5c`
+dispatches entry `+0xe0` to `0x48abc4`. The handler reads the thread owner at
+`+0x10`, calls `0x479930`, then returns to the interpreter. That helper
+computes `0x63db80 + owner * 0x4d4` and ORs the first byte with `0x20`.
+`0x479950` reads the same byte and masks `0x20`. Thread allocation at
+`0x489f20` stores the owner, PC and rectangle and links the thread. It does
+not call either flag helper. The flag transition belongs to the opcode.
+
+The engine stores this observed byte separately as `native_ai_flags[8]` and
+implements the confirmed `0x20` transition at `0x38`. This byte is not
+equated with `ai_on`, which controls planner eligibility for some
+non-Computer owners. One native consumer appears in the Suic-related routine
+`0x4a6e00`. At `0x4a702c` it tests a unit flag `+0xdc & 0x20`, then at
+`0x4a7037` calls `0x479950` and skips that unit's AI-region update when the
+owner bit is clear. The matching unit-region consumer is not represented in
+the engine and remains open. `start_town` dispatches through
+`0x47ab60`/`0x47ad00` and has its own owner-state checks.
+
+`tests/starcraft/test_triggers.c::campaign_start_flag` uses the installed
+Ter3 bank, an independent second-owner flag, the PC 4 / wait 1 checkpoint,
+save/hash replay, a second thread start, a fresh mission reset, and rejection
+of an unknown flag bit. `tests/starcraft/test_mission.c` checks the real
+Terran03 CHK and replay. `tests/starcraft/test_save.c` checks layout 37,
+persistence, hashing and malformed-state rejection. Reproduce with the
+focused StarCraft trigger, mission and save test binaries after integration
+builds.
+
 ## Sound channel allocation
 
 The installed `data/STARCRAFT/install/files/starcraft.exe` has SHA-256

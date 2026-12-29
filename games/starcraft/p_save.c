@@ -55,6 +55,7 @@ bool G_LoadExtra(const void *data, size_t size) {
     if (!sc_aiscript_valid(&saved)) return false;
     for (int i = 0; i < 8; ++i) {
         if (!raw_bool(&saved.ai_on[i])) return false;
+        if (saved.native_ai_flags[i] & (uint8_t)~SC_NATIVE_AI_CAMPAIGN_STARTED) return false;
         if (saved.custom_slots_set &&
             (saved.custom_slot_kind[i] > SC_SLOT_CLOSED || saved.custom_slot_race[i] > 2)) return false;
         if (saved.player_result[i] > 3 || (saved.neutral_relations[i] & ~UINT32_C(0x7f800000))) return false;
