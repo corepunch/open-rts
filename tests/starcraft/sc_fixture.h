@@ -1,7 +1,15 @@
 #ifndef __SC_FIXTURE__
 #define __SC_FIXTURE__
 
-/* Small shared setup helpers for deterministic StarCraft simulation tests. */
+/* Compile gameplay and effect states from the original tables and GRP
+ * headers. Only tests that inspect actual pixels need a sprite cache. */
+static inline bool sc_fixture_load_states(const char *root) {
+    if (!sc_compile_states(root, &level, NULL)) return false;
+    mobjlist_t actors = P_ListMobjs();
+    sc_bind_initial_states(actors.items, actors.count);
+    P_FreeMobjList(&actors);
+    return true;
+}
 static inline void sc_fixture_reset_level(uint32_t seed) {
     P_FreeThinkers();
     P_InitThinkers();

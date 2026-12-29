@@ -9,9 +9,6 @@
 
 static const char *map = "data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk";
 static const char *root = "data/STARCRAFT";
-static tileset_t tiles;
-static spritesheet_t fallback;
-static spritecache_t cache;
 
 static mobj_t *spawn(int type, int x, int y, int owner, int allegiance) {
     fixed2_t at = {x * SC_PIXELS(1), y * SC_PIXELS(1)};
@@ -213,11 +210,15 @@ static int overlay(int type) {
     CHECK(fire_overlays(NULL) == 1 && cue_count == 1);
     int duration = 0, state = sc_fire_overlay_state;
     for (int n = 0; state > 0 && state < SC_STATES && n < 128; ++n) {
+        CHECK(states[state].native_wait && states[state].tics > 0);
         duration += states[state].tics;
         state = states[state].nextstate;
     }
     CHECK(duration > 0 && state == S_NULL);
-    until(tick_of_frame(start, 1) + duration + 1);
+    int overlay_end = tick_of_frame(start, 1 + duration);
+    until(overlay_end - 1);
+    CHECK(fire_overlays(NULL) == 1);
+    until(overlay_end);
     CHECK(fire_overlays(NULL) == 0);
     return 0;
 }
@@ -282,15 +283,10 @@ static int saved(void) {
 }
 
 int main(void) {
-    CHECK(SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO) == 0);
+    CHECK(SDL_Init(SDL_INIT_TIMER) == 0);
     G_InitGame(); P_InitThinkers();
     CHECK(G_DoLoadLevel(map, &level) && P_InitSight());
-    CHECK(W_LoadAssets(root, &level, "sc-000", &tiles, &fallback));
-    CHECK(P_LoadThings(level.map_path) > 0);
-    mobjlist_t units = P_ListMobjs();
-    CHECK(R_InitSprites(root, &level, units.items, units.count, &cache));
-    P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
-    CHECK(sc_iscript_load(root));
+    CHECK(sc_fixture_load_states(root));
     CHECK(sc_weapons[25].behavior == 5 && sc_weapon_script[25] > 0);
     CHECK(script_volley(MT_FIREBAT, 2) && script_volley(MT_FIREBAT, 5) && script_volley(10 + 1, 2) && script_volley(211 + 1, 2) && script_volley(213 + 1, 2));
     if (overlay(MT_FIREBAT) || overlay(10 + 1) || overlay(211 + 1) || overlay(213 + 1) ||

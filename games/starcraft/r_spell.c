@@ -82,7 +82,7 @@ static void draw_one_overlay(const unitoverlaycontext_t *ctx, int t) {
     const spell_overlay_t *ov = &overlays[t];
     if (!ov->loaded || ov->sheet.numimages <= 0) return;
     const mobj_t *unit = ctx->unit;
-    int image_index = (leveltime * 24 / RTS_TICRATE) % ov->sheet.numimages;
+    int image_index = SC_FRAME_AT(leveltime) % ov->sheet.numimages;
     const spritecell_t *cell = &ov->sheet.cells[image_index];
     int ax = (int)lroundf(ctx->anchor.x) + unit->core.render_offset.x;
     int ay = (int)lroundf(ctx->anchor.y) + L_ScreenDY(unit->core.render_offset.y);

@@ -288,8 +288,8 @@ static void rephase(void) {
 }
 
 void sc_larva_ticker(void) {
-    int frames = leveltime * 24 / RTS_TICRATE - (leveltime - 1) * 24 / RTS_TICRATE;
-    int base = (leveltime - 1) * 24 / RTS_TICRATE;
+    int frames = sc_tic_frames();
+    int base = SC_FRAME_AT(leveltime - 1);
     for (int f = 0; f < frames; f++) {
         int nf = base + f + 1;
         if (nf >= 10 && !((nf - 10) % 150)) rephase();

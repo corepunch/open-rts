@@ -470,7 +470,7 @@ bool G_ModelPlaceConstruction(RtsGameModel *m,mobj_t *builder,
  * mirror first). */
 static int64_t raw_hp(const mobj_t *unit) { return (int64_t)unit->hp*256-unit->sc.wound; }
 static void sc_advance_terran_foundation_order(mobj_t *site) {
-    int frames=leveltime*24/RTS_TICRATE-(leveltime-1)*24/RTS_TICRATE;
+    int frames=sc_tic_frames();
     if(frames<=0)return;
     sc_construction_t *construction=&site->sc.construction;
     int order=construction->stage;
@@ -721,7 +721,7 @@ void G_ModelUpdateConstruction(RtsGameModel *m,mobj_t *site,const StaticProductD
     production_t *queue=site?site->production:NULL;
     const sc_unit_t *type=sc_unit(site);
     if(!queue||!type||queue->time_ms<=0||!p)return;
-    int frames=leveltime*24/RTS_TICRATE-(leveltime-1)*24/RTS_TICRATE;
+    int frames=sc_tic_frames();
     sc_construction_t *state=&site->sc.construction;
     int total_frames=construction_frames(type->build_time);
     int remaining=state->frames,stage=state->stage;

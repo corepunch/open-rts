@@ -131,6 +131,14 @@ static bool dispatch_script_op(sc_script_t *cursor, const sc_script_host_t *h, i
         cursor->pc == before.pc && cursor->ret == before.ret && cursor->wait == before.wait;
 }
 
+/* The wait opcode yields even for a duration of zero. Both execution
+ * paths consume exactly one low-byte roll on entry to waitrand. */
+static int random_wait(int lo, int hi, uint32_t draw) {
+    int span = hi - lo + 1;
+    int frames = lo + (span > 0 ? (int)((draw & 255) % (unsigned)span) : 0);
+    return frames > 0 ? frames : 1;
+}
+
 bool sc_script_frame(const blob_t *bin, sc_script_t *c, const sc_script_host_t *h) {
     if (!c->active) return false;
     if (c->wait) { --c->wait; return true; }
@@ -150,9 +158,7 @@ bool sc_script_frame(const blob_t *bin, sc_script_t *c, const sc_script_host_t *
             c->pc = (uint16_t)pc;
             return true;
         case 6: { /* waitrand: a + (rand & 0xff) % (b - a + 1) frames */
-            unsigned r = h->random(h->ctx, 3) & 0xff;
-            int span = a[1] - a[0] + 1, wait = a[0] + (span > 0 ? (int)(r % (unsigned)span) : 0) - 1;
-            c->wait = (uint16_t)(wait > 0 ? wait : 0);
+            c->wait = (uint16_t)(random_wait(a[0], a[1], h->random(h->ctx, 3)) - 1);
             c->pc = (uint16_t)pc;
             return true;
         }
@@ -263,18 +269,15 @@ static const state_t *wait_state(const mobj_t *unit) {
  * The cursor owns the random wait for that pose, including the first roll. */
 static bool cursor_wait(const mobj_t *unit, const state_t *st) {
     int order = unit->sc.order.kind;
+    if (unit->type_id == MT_SC_PROJECTILE)
+        return st->group == SC_GROUP_DEATH && unit->sc.projectile.pending;
     return (st->group == SC_GROUP_HOLD && (order == SC_ORDER_BURROW || order == SC_ORDER_UNBURROW)) ||
            (st->group == SC_GROUP_WORK && (order == SC_ORDER_LIFT || order == SC_ORDER_LAND));
 }
-static int script_wait_tics(unsigned frames) {
-    return (int)((frames * RTS_TICRATE + 12) / 24);
-}
 void A_WaitRand(mobj_t *unit) {
     const state_t *st = wait_state(unit);
-    if (!st || !st->wait_max || st->wait_max < st->wait_min || cursor_wait(unit, st)) return;
-    unsigned draw = sc_random() & 0xff;
-    unsigned frames = st->wait_min + draw % (st->wait_max - st->wait_min + 1);
-    unit->core.tics = script_wait_tics(frames);
+    if (!st || cursor_wait(unit, st)) return;
+    unit->core.tics = random_wait(st->wait_min, st->wait_max, sc_random());
 }
 /* The group's own action, so a random wait still looks and acts like the wait
  * it replaces. w_assets.c names this only where that action exists. */
@@ -344,18 +347,24 @@ static void host_op(void *ctx, int op, const int *arg, int n) {
 }
 static const sc_script_host_t mobj_host_template = {host_random, host_op, host_cond, host_sound, NULL};
 
+/* The cursor counts down for both the event and the picture. Disable the
+ * ordinary countdown while it owns a transition or a pending impact. */
+static void hold_cursor_pose(mobj_t *mo) {
+    const state_t *st = wait_state(mo);
+    if (mo->sc.script.active && st && cursor_wait(mo, st)) mo->core.tics = -1;
+}
+
+void sc_script_pose(mobj_t *mo, int state) {
+    if (P_SetMobjState(mo, state)) hold_cursor_pose(mo);
+}
+
 void sc_script_begin(mobj_t *mo, int script, int anim) {
     const blob_t *bin = sc_iscript_bin();
     sc_script_host_t host = mobj_host_template;
     host.ctx = mo;
     mo->sc.script = (sc_script_t){0};
     if (bin && script >= 0) sc_script_start(bin, &mo->sc.script, (unsigned)script, anim, &host);
-    /* P_SetMobjState may have entered a compiled wait just before this call.
-     * The cursor has already consumed that wait's sole draw; mirror its exact
-     * frame count in engine tics so the two animation clocks stay aligned. */
-    const state_t *st = wait_state(mo);
-    if (mo->sc.script.active && st && st->wait_max && cursor_wait(mo, st))
-        mo->core.tics = script_wait_tics((unsigned)mo->sc.script.wait + 1);
+    if (!mo->remove) hold_cursor_pose(mo);
 }
 
 /* The Siege Tank turret and flame overlay play their sounds before the
@@ -388,5 +397,15 @@ void sc_script_tick(mobj_t *mo, int frames) {
     if (!mo->sc.script.active || !bin) return;
     sc_script_host_t host = mobj_host_template;
     host.ctx = mo;
-    while (frames-- > 0 && sc_script_frame(bin, &mo->sc.script, &host)) {}
+    while (frames-- > 0 && mo->sc.script.active) {
+        const state_t *pose = !mo->sc.script.wait && mo->core.tics < 0 ? wait_state(mo) : NULL;
+        if (pose && !cursor_wait(mo, pose)) pose = NULL;
+        int anim = mo->sc.script.anim;
+        bool running = sc_script_frame(bin, &mo->sc.script, &host);
+        /* Dispatch may remove the actor or replace its script or state.
+         * A finished windup enters the next pose on this same frame. */
+        if (mo->remove || (mo->sc.script.active && mo->sc.script.anim != anim)) return;
+        if (pose && pose == wait_state(mo)) sc_script_pose(mo, pose->nextstate);
+        if (!running || mo->remove) return;
+    }
 }

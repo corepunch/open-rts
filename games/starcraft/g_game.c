@@ -138,7 +138,11 @@ int P_LoadThings(const char *path) {
 bool R_InitSprites(const char *root,const level_t *map,mobj_t *const *mobjs,int count,spritecache_t *cache) {
     /* The first load includes every DAT type; production borrows that cache. */
     if(cache->count>=SC_TYPES)return true;
-    if(!sc_load_graphics(root,map,cache)) return false;
+    if(!sc_compile_states(root,map,cache)) return false;
+    sc_bind_initial_states(mobjs,count);
+    return true;
+}
+void sc_bind_initial_states(mobj_t *const *mobjs,int count) {
     sc_refresh_actors(); /* Turret poses come from the loaded animations. */
     for(int i=0;i<count;i++) {
         mobj_t *mo=mobjs[i];
@@ -150,7 +154,6 @@ bool R_InitSprites(const char *root,const level_t *map,mobj_t *const *mobjs,int 
         }
         P_SetMobjState(mo,state);
     }
-    return true;
 }
 void G_MissionTicker(level_t *map,mobj_t *const *mobjs,int *count,hudtext_t *hud,int dt_ms) {
     (void)mobjs;(void)count;

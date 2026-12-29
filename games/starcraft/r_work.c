@@ -108,7 +108,7 @@ static void draw_spark(const unitoverlaycontext_t *ctx) {
         /* The strike lands a frame into the swing. */
         int age = (leveltime + (int)unit->id) % SC_WORK_PERIOD - 1;
         if (age < 0) return;
-        frame = age * 24 / RTS_TICRATE;
+        frame = SC_FRAME_AT(age);
         target = level.resource_vents[unit->harvest.target].attachment;
     } else {
         /* SCVAlmostBuilt fires the cutter on playfram 0x22. */

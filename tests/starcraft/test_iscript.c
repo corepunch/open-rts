@@ -457,6 +457,14 @@ static int opening_sounds(void) {
             unit = P_MobjById(id);
             CHECK(unit && sound_count == 1);
         }
+        int hit = tick_of_frame(now, 1);
+        while (leveltime < hit - 1) {
+            step(unit);
+            if (unit->attack.cooldown_left_ms)
+                fprintf(stderr, "early attack type=%d tick=%d expected=%d cooldown=%d\n",
+                        unit->type_id, leveltime, hit, unit->attack.cooldown_left_ms);
+            CHECK(!unit->attack.cooldown_left_ms && sound_count == 1);
+        }
         step(unit);
         CHECK(unit->attack.cooldown_left_ms > 0 && sound_count == 1);
         CHECK(gameinfo->sound->actor_sound(unit, SE_ATTACK) == 0);
@@ -532,8 +540,8 @@ static int delayed_attack_sound(void) {
     int expected = 891 + (int)(((next >> 16) & 0x7fff) % 3);
     CHECK(P_SetMobjState(ultra, mobjinfo[MT_ULTRALISK].missilestate));
     CHECK(sound_count == 0 && target->hp == hp);
-    step(ultra);
-    CHECK(sound_count == 1 && sounds[0].row == expected && sounds[0].tick == start + 1);
+    while (leveltime < tick_of_frame(start, 1)) step(ultra);
+    CHECK(sound_count == 1 && sounds[0].row == expected && sounds[0].tick == tick_of_frame(start, 1));
     CHECK(((sc_mission_t *)level.mission)->rng == next && target->hp == hp);
     /* Resume between windup and contact without replaying the first cue. */
     app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
@@ -545,11 +553,11 @@ static int delayed_attack_sound(void) {
     ultra = P_MobjById(id);
     target = P_MobjById(victim);
     CHECK(ultra && target && ultra->attack.target == target && G_Consistency() == hash);
-    /* At 30 Hz, the cumulative 1 + 2 + 2 script frames reach tick 6. */
-    for (int i = 0; i < 4; ++i) step(ultra);
+    /* The cumulative 1 + 2 + 2 waits reach native frame five. */
+    while (leveltime < tick_of_frame(start, 5) - 1) step(ultra);
     CHECK(target->hp == hp && sound_count == 1);
     step(ultra);
-    CHECK(target->hp < hp && sound_count == 2 && sounds[1].tick == start + 6);
+    CHECK(target->hp < hp && sound_count == 2 && sounds[1].tick == tick_of_frame(start, 5));
     CHECK(sounds[1].row == 894 || sounds[1].row == 895);
     CHECK(gameinfo->sound->actor_sound(ultra, SE_ATTACK) == 0);
 
@@ -558,40 +566,44 @@ static int delayed_attack_sound(void) {
     CHECK(sc_script_start(sc_iscript_bin(), &cursor, sc_unit_script[MT_ZEALOT - 1], 2, &host));
     for (frame_now = 1; frame_now <= 6; ++frame_now) sc_script_frame(sc_iscript_bin(), &cursor, &host);
     CHECK(has(1, 's', 662) && has(4, 's', 664) && has(6, 's', 664));
-    clear_level();
-    mobj_t *zealot = spawn(MT_ZEALOT, FIXED2_LIT(5, 5), 0);
-    target = spawn(MT_MARINE, FIXED2_LIT(6, 5), 1);
-    CHECK(zealot && target);
-    zealot->attack.target = target;
-    sound_count = 0;
-    start = leveltime;
-    CHECK(P_SetMobjState(zealot, mobjinfo[MT_ZEALOT].missilestate));
-    hp = target->hp;
-    for (int i = 0; i < 4; ++i) step(zealot);
-    CHECK(target->hp == hp && sound_count == 1);
-    step(zealot);
-    CHECK(target->hp == hp - 8 && sound_count == 2);
-    int cooldown = zealot->attack.cooldown_left_ms;
-    CHECK(cooldown > 0);
-    id = zealot->id; victim = target->id; hash = G_Consistency();
-    save = NULL;
-    CHECK(G_SaveGameBlob(&save, &length, "between blades", &app, &ai, &hud));
-    CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
-    free(save);
-    zealot = P_MobjById(id);
-    target = P_MobjById(victim);
-    CHECK(zealot && target && zealot->attack.target == target && G_Consistency() == hash);
-    step(zealot);
-    step(zealot);
-    CHECK(target->hp == hp - 8 && sound_count == 2);
-    uint32_t seed = ((sc_mission_t *)level.mission)->rng;
-    step(zealot);
-    CHECK(target->hp == hp - 16 && zealot->attack.cooldown_left_ms == cooldown);
-    /* Only the second sound rolls again. A new cooldown would draw twice. */
-    CHECK(((sc_mission_t *)level.mission)->rng == seed * UINT32_C(22695477) + 1);
-    CHECK(sound_count == 3 && sounds[0].tick == start + 1 && (sounds[0].row == 662 || sounds[0].row == 663));
-    CHECK(sounds[1].tick == start + 5 && sounds[1].row == 664);
-    CHECK(sounds[2].tick == start + 8 && sounds[2].row == 664);
+    /* Each start phase must agree with the interpreted script, including
+     * reload after the first blade and the second blade's single RNG draw. */
+    for (int phase = 0; phase < 5; ++phase) {
+        clear_level();
+        leveltime = phase;
+        mobj_t *zealot = spawn(MT_ZEALOT, FIXED2_LIT(5, 5), 0);
+        target = spawn(MT_MARINE, FIXED2_LIT(6, 5), 1);
+        CHECK(zealot && target);
+        zealot->attack.target = target;
+        sound_count = 0;
+        start = leveltime;
+        CHECK(P_SetMobjState(zealot, mobjinfo[MT_ZEALOT].missilestate));
+        hp = target->hp;
+        while (leveltime < tick_of_frame(start, 4) - 1) step(zealot);
+        CHECK(target->hp == hp && sound_count == 1);
+        step(zealot);
+        CHECK(target->hp == hp - 8 && sound_count == 2);
+        int cooldown = zealot->attack.cooldown_left_ms;
+        CHECK(cooldown > 0);
+        id = zealot->id; victim = target->id; hash = G_Consistency();
+        save = NULL;
+        CHECK(G_SaveGameBlob(&save, &length, "between blades", &app, &ai, &hud));
+        CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+        free(save);
+        zealot = P_MobjById(id);
+        target = P_MobjById(victim);
+        CHECK(zealot && target && zealot->attack.target == target && G_Consistency() == hash);
+        while (leveltime < tick_of_frame(start, 6) - 1) step(zealot);
+        CHECK(target->hp == hp - 8 && sound_count == 2);
+        uint32_t seed = ((sc_mission_t *)level.mission)->rng;
+        step(zealot);
+        CHECK(target->hp == hp - 16 && zealot->attack.cooldown_left_ms == cooldown);
+        /* Only the second sound rolls again. A new cooldown would draw twice. */
+        CHECK(((sc_mission_t *)level.mission)->rng == seed * UINT32_C(22695477) + 1);
+        CHECK(sound_count == 3 && sounds[0].tick == tick_of_frame(start, 1) && (sounds[0].row == 662 || sounds[0].row == 663));
+        CHECK(sounds[1].tick == tick_of_frame(start, 4) && sounds[1].row == 664);
+        CHECK(sounds[2].tick == tick_of_frame(start, 6) && sounds[2].row == 664);
+    }
 
     /* Fenix shares script 163. A lethal first blade leaves no target for
      * the second, even when another enemy is within weapon range. */
@@ -756,7 +768,7 @@ static int real_scripts(void) {
     CHECK(((sc_mission_t *)level.mission)->rng == UINT32_C(22695478) && scourge_unit->core.tics == 1);
     ((sc_mission_t *)level.mission)->rng = 3;
     CHECK(P_SetMobjState(scourge_unit, scourge_state));
-    CHECK(((sc_mission_t *)level.mission)->rng == UINT32_C(68086432) && scourge_unit->core.tics == 6);
+    CHECK(((sc_mission_t *)level.mission)->rng == UINT32_C(68086432) && scourge_unit->core.tics == 5);
     app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
     void *scourge_save = NULL;
     size_t scourge_size = 0;
@@ -766,7 +778,7 @@ static int real_scripts(void) {
     free(scourge_save);
     scourge_unit = P_MobjById(scourge_id);
     CHECK(scourge_unit && scourge_unit->core.state_id == scourge_state &&
-          scourge_unit->core.tics == 6 && ((sc_mission_t *)level.mission)->rng == UINT32_C(68086432) &&
+          scourge_unit->core.tics == 5 && ((sc_mission_t *)level.mission)->rng == UINT32_C(68086432) &&
           G_Consistency() == scourge_hash);
 
     /* Seed 42's first LCG state and frame-8 UnBurrow signal match the pinned
@@ -779,7 +791,7 @@ static int real_scripts(void) {
     int unburrow_start = leveltime;
     sc_unburrow(zergling);
     const uint32_t unburrow_rng = UINT32_C(953210035);
-    CHECK(zergling->sc.script.active && zergling->sc.script.wait == 3 && zergling->core.tics == 5 &&
+    CHECK(zergling->sc.script.active && zergling->sc.script.wait == 3 && zergling->core.tics == -1 &&
           ((sc_mission_t *)level.mission)->rng == unburrow_rng);
     int signal_tick = tick_of_frame(unburrow_start, 8);
     uint32_t zergling_id = zergling->id;
@@ -1399,9 +1411,8 @@ static int compiled_fields(void) {
         if (states[s].flip) ++flips;
     }
     CHECK(rolls > 0 && dirs > 0 && flips > 0);
-    /* ScourgeInit's `waitrand 1 5` (iscript.txt:31): one and five script
-     * frames at 24 Hz are 1 and 6 engine ticks, and an idle wait keeps the
-     * group's own action so the unit still looks for a target. */
+    /* ScourgeInit's `waitrand 1 5` (iscript.txt:31) counts native frames.
+     * An idle wait keeps the group's own action to look for a target. */
     const state_t *scourge = &states[1 + (MT_SCOURGE - 1) * 2];
     CHECK(scourge->tics == 1 && scourge->wait_min == 1 && scourge->wait_max == 5);
     CHECK(scourge->group == SC_GROUP_IDLE && scourge->action == A_WaitRandAction);
@@ -1417,9 +1428,8 @@ static int compiled_fields(void) {
 }
 
 int main(int argc, char **argv) {
-    CHECK(SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO) == 0);
+    CHECK(SDL_Init(SDL_INIT_TIMER) == 0);
     if (synthetic()) return 1;
-    static spritecache_t cache; static tileset_t tiles; static spritesheet_t fallback;
     G_InitGame(); P_InitThinkers();
     CHECK(G_DoLoadLevel(map, &level) && P_InitSight());
     /* A headless game needs the same charge, overlay and bullet scripts
@@ -1432,12 +1442,8 @@ int main(int argc, char **argv) {
         puts("PASS: headless spell scripts, impacts and save continuation");
         return 0;
     }
-    CHECK(W_LoadAssets(root, &level, "sc-000", &tiles, &fallback));
-    CHECK(P_LoadThings(level.map_path) > 0);
-    mobjlist_t units = P_ListMobjs();
-    CHECK(R_InitSprites(root, &level, units.items, units.count, &cache));
+    CHECK(sc_fixture_load_states(root));
     if (compiled_fields()) return 1;
-    P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
     if (argc == 2 && !strcmp(argv[1], "--audio-inventory")) return audio_inventory();
     if (opening_sounds() || delayed_attack_sound() || real_scripts() || storm_castscripts() || spell_cast_events() ||
         missile_sounds() || worker_swings() || morph_save() || saves() || signal_saves()) return 1;

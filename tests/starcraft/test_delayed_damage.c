@@ -13,9 +13,6 @@
 
 static const char *map = "data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk";
 static const char *root = "data/STARCRAFT";
-static tileset_t tiles;
-static spritesheet_t fallback;
-static spritecache_t cache;
 
 static mobj_t *spawn(int type, fixed2_t at, int owner) {
     return sc_fixture_spawn_player(type, at, owner, true);
@@ -66,10 +63,10 @@ static void same_tick(mobj_t *shot) { if (shot && !shot->remove) gameinfo->mobj_
 static void tick(mobj_t *shot) { sc_fixture_tick_mobj(shot); }
 
 /* The tick offset (from the firing tick) at which the target's vitals first drop, or -1. */
-static int fire_start;
-static int damage_tick(int w) {
-    CHECK(setup(w));
-    int start = fire_start = leveltime, before = vitals(victim);
+static int damage_tick(int w, int start) {
+    if (!setup(w)) return -2;
+    leveltime = start;
+    int before = vitals(victim);
     mobj_t *shot = fire();
     if (!shot && sc_weapons[w].behavior != 2) return -2;
     if (w == 45) CHECK(shot && !(shot->traits & MF_RENDERABLE) && !sc_projectile_death_state(w));
@@ -94,10 +91,10 @@ static int frames(void) {
     for (unsigned i = 0; i < sizeof(expect) / sizeof(*expect); ++i) {
         int w = expect[i].weapon;
         CHECK(sc_weapons[w].behavior == 2 && sc_weapon_script[w] > 0);
-        int hit = damage_tick(w);
-        CHECK(hit >= 0);
-        CHECK(hit == (expect[i].frame ? tick_of_frame(fire_start, expect[i].frame) - fire_start : 0));
-        if (expect[i].frame) CHECK(hit > 0);
+        for (int start = 0; start < 5; ++start) {
+            int hit = damage_tick(w, start);
+            CHECK(hit == tick_of_frame(start, expect[i].frame) - start);
+        }
     }
     return 0;
 }
@@ -371,15 +368,10 @@ static int saved_pending(void) {
 }
 
 int main(void) {
-    CHECK(SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO) == 0);
+    CHECK(SDL_Init(SDL_INIT_TIMER) == 0);
     G_InitGame(); P_InitThinkers();
     CHECK(G_DoLoadLevel(map, &level) && P_InitSight());
-    CHECK(W_LoadAssets(root, &level, "sc-000", &tiles, &fallback));
-    CHECK(P_LoadThings(level.map_path) > 0);
-    mobjlist_t units = P_ListMobjs();
-    CHECK(R_InitSprites(root, &level, units.items, units.count, &cache));
-    P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
-    CHECK(sc_iscript_load(root));
+    CHECK(sc_fixture_load_states(root));
     if (frames() || single_target() || attacker_gone() || splash_centre() || upgrade_at_hit() ||
         source_weapons() || saved_pending()) return 1;
     puts("PASS: delayed weapon damage from the Death script");

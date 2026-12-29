@@ -49,7 +49,7 @@ enum {
 #define SC_PIXELS(px) ((fixed_t)((px) * (FIXED_ONE / 32)))
 /* The 24 Hz frames this engine tic spans (0 or 1 at 30 tics a second). */
 static inline int sc_tic_frames(void) {
-    return leveltime * 24 / RTS_TICRATE - (leveltime - 1) * 24 / RTS_TICRATE;
+    return SC_TIC_FRAMES;
 }
 /* Whether a mobj is a units.dat type, and its row. */
 static inline const sc_unit_t *sc_unit(const mobj_t *mo) {
@@ -225,7 +225,9 @@ void sc_briefing_advance(unsigned ms);
 bool sc_briefing_slot(int slot, bool *talking);
 /* units.dat portrait index to its idle (fid) or talking (tlk) movie. */
 bool sc_portrait_movie(const char *root, int id, bool talking, char *path, size_t size);
-bool sc_load_graphics(const char *root, const level_t *map, spritecache_t *cache);
+/* A null cache compiles the same simulation states from GRP headers alone. */
+bool sc_compile_states(const char *root, const level_t *map, spritecache_t *cache);
+void sc_bind_initial_states(mobj_t *const *mobjs, int count);
 /* The script a worker plays while it mines (iscript AlmostBuilt). */
 void sc_set_harvest_state(int type, int state);
 bool sc_load_tiles(const char *root, const level_t *map, tileset_t *out);
@@ -587,6 +589,7 @@ enum { SC_ANIM_INIT = 0, SC_ANIM_DEATH = 1, SC_ANIM_GROUND_ATTACK = 2, SC_ANIM_C
        SC_ANIM_SPECIAL1 = 13, SC_ANIM_SPECIAL2 = 14, SC_ANIM_LANDING = 17, SC_ANIM_LIFT_OFF = 18,
        SC_ANIM_BURROW = 25, SC_ANIM_UNBURROW = 26 };
 void sc_script_begin(mobj_t *mo, int script, int anim);
+void sc_script_pose(mobj_t *mo, int state);
 void sc_script_tick(mobj_t *mo, int frames);
 void sc_script_play_sound_at(mobj_t *mo, unsigned pc);
 void sc_script_first_frame(mobj_t *mo, int script, int anim);
