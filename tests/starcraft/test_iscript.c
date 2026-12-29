@@ -5,6 +5,7 @@
  * --audio-inventory opts into a bounded mapped-animation sound inventory. */
 #include "t_local.h"
 #include "sc_local.h"
+#include "sc_fixture.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -408,25 +409,12 @@ static void record(const mobj_t *actor, int row) {
     if (sound_count < 32) sounds[sound_count++] = (heard_t){leveltime, row};
 }
 static mobj_t *spawn(int type, fixed2_t at, int owner) {
-    mobj_t *u = P_SpawnMobj(fixed3_from_fixed2(at, 0), (uint16_t)type);
-    if (u) { u->owner = u->team = (uint8_t)owner; u->allegiance = owner ? ALLEGIANCE_ENEMY : ALLEGIANCE_PLAYER; }
-    return u;
+    return sc_fixture_spawn_player(type, at, owner, false);
 }
-static void step(mobj_t *mo) { ++leveltime; P_TickMobjState(mo); if (!mo->remove) gameinfo->mobj_ticker(mo); }
-static void step_world(void) { ++leveltime; P_RunThinkers(); }
-/* The engine tick on which script frame k runs, for a script started during
- * tick start: each tick advances the 24 Hz script by 0 or 1 frames. */
-static int tick_of_frame(int start, int k) {
-    int tick = start;
-    for (int seen = 0; seen < k;) { ++tick; seen += tick * 24 / RTS_TICRATE - (tick - 1) * 24 / RTS_TICRATE; }
-    return tick;
-}
-static void clear_level(void) {
-    P_FreeThinkers(); P_InitThinkers();
-    memset(level.cell_solid, 0, (size_t)level.width * level.height);
-    memset(level.blocked, 0, (size_t)level.width * level.height);
-    ((sc_mission_t *)level.mission)->rng = 2;
-}
+static void step(mobj_t *mo) { sc_fixture_tick_mobj(mo); }
+static void step_world(void) { sc_fixture_step_world(); }
+static int tick_of_frame(int start, int k) { return sc_fixture_native_frame(start, k); }
+static void clear_level(void) { sc_fixture_reset_level(2); }
 
 /* The Drone and Mutalisk play a fixed sound, wait one frame and only then
  * attack. Standalone attack events still need a sound outside that chain. */
@@ -464,10 +452,10 @@ static int opening_sounds(void) {
             void *save = NULL; size_t length = 0;
             uint32_t id = unit->id, hash = G_Consistency();
             CHECK(G_SaveGameBlob(&save, &length, "windup", &app, &ai, &hud));
-            CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+            CHECK(sc_fixture_checkpoint_load(save, length, &app, &ai, &hud, hash, &id, 1));
             free(save);
             unit = P_MobjById(id);
-            CHECK(unit && G_Consistency() == hash && sound_count == 1);
+            CHECK(unit && sound_count == 1);
         }
         step(unit);
         CHECK(unit->attack.cooldown_left_ms > 0 && sound_count == 1);
@@ -1439,6 +1427,11 @@ int main(int argc, char **argv) {
     CHECK(sc_iscript_load(root));
     CHECK(sc_yamato_cast_child_script == 314 && sc_fire_overlay_script == 312 &&
           sc_weapon_script[32] == 240 && sc_weapon_script[60] == 296);
+    if (argc == 2 && !strcmp(argv[1], "--headless-spells")) {
+        if (storm_castscripts() || spell_cast_events()) return 1;
+        puts("PASS: headless spell scripts, impacts and save continuation");
+        return 0;
+    }
     CHECK(W_LoadAssets(root, &level, "sc-000", &tiles, &fallback));
     CHECK(P_LoadThings(level.map_path) > 0);
     mobjlist_t units = P_ListMobjs();

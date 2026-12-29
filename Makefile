@@ -631,6 +631,7 @@ help:
 	@echo "  test-info-gen        Verify generated info.c and info.h files are current"
 	@echo "  kknd-check           Headless smoke check for KKnD"
 	@echo "  test-starcraft       Native asset, menu, HUD, portrait and movement checks"
+	@echo "  test-sc-spells       Headless spell timing without sprite sheets"
 	@echo "  starcraft            Original StarCraft menu and first Terran map"
 	@echo "  starcraft-unpack     Extract local ISO and all installer/game MPQ entries"
 	@echo "  starcraft-maps       Extract installed SCM/SCX maps for multiplayer"
@@ -716,6 +717,10 @@ $(BIN_DIR)/tests/starcraft/%: $(BUILD_DIR)/starcraft/tests/%.o $(SC_TEST_LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $< $(SC_TEST_LINK) -o $@ $(SDL_LIBS) -lm
 -include $(wildcard $(BUILD_DIR)/starcraft/tests/*.d)
+.PHONY: test-sc-spells
+test-sc-spells: $(BIN_DIR)/tests/starcraft/test_iscript
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy $< --headless-spells
+
 .PHONY: test-starcraft
 test-starcraft: $(TEST_RUNNER) $(filter-out %/test_ai,$(SC_TEST_BINS)) starcraft-maps
 	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(filter-out %/test_ai,$(SC_TEST_BINS))
