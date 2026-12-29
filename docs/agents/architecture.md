@@ -37,15 +37,11 @@ Key patterns to follow from that lineage:
 
 ### Game-specific logic
 
-Prefer keeping each game's rules in `games/<game>/`. Use existing game
-hooks, state actions, and data tables to keep shared engine code independent
-of individual games. Minimize branches such as `#ifdef RTS_MODULE_DARK_COLONY`
-and `#ifdef RTS_MODULE_WARCRAFT_2` in shared code.
-
-When a rule cannot be isolated in the game's directory, or doing so would
-make development substantially more difficult, keep the conditional in
-the shared code as small as practical. Leave the rest of the rule in the
-game's directory.
+Keep each game's rules in `games/<game>/`. Prefer existing actions, immutable
+tables and game hooks. Keep actor and thinker dispatch independent of game
+identity. `make check-ifdefs` detects both `RTS_MODULE_*` and `RTS_GAME_*`
+in shared directives. Retire the corresponding allowance in
+[the checker](../../tools/check_no_game_ifdefs.c) when removing a legacy use.
 
 ### Menus and HUD (data-driven tables)
 
@@ -110,15 +106,13 @@ storage, spawning, thinker ticking, or deferred removal model.
 | `state_t.action` — func ptr on the *state*, not the entity | `state_t.action` — same |
 | `P_SetMobjState` chains zero-tic states immediately | `P_SetMobjState` does the same |
 | `mobjinfo_t` with `spawnstate/seestate/missilestate/deathstate` | `mobjinfo_t` with identical fields |
-| `mobj->tics` counts down per tick; on 0 → `nextstate` | `unit->tics` — same |
-| Single `P_MobjThinker` drives all objects | `P_RunThinkers()` dispatches `P_MobjThinker` |
+| Positive `mobj->tics` counts down to the next state | `unit->core.tics` counts down to the next frame or state |
+| Single `P_MobjThinker` drives all objects | The world pass visits the ring and dispatches `P_MobjThinker` |
 | Action functions fire **on state entry** (e.g. `A_Chase`, `A_PosAttack`) | `state_t.action` fires on entry in `P_SetMobjState` |
 | Doubly-linked `thinker_t` ring (polymorphic: doors, lights, mobjs) | Global `thinkercap` ring with individually allocated objects and deferred removal |
 
-The attack cooldown (`attack_cooldown_left_ms`) is the one remaining non-tic timer. It serves as
-the rate-of-fire gate between attack cycles. In pure Doom style this would be encoded as a
-recovery-state chain with specific tics. Until that refactor is done, `attack_cooldown_left_ms`
-is decremented in ms and is set from `ActorType.attack_cooldown_ms`.
+The shared rate-of-fire gate is `unit->attack.cooldown_left_ms`. Its duration
+comes from the weapon reload time or the game's cooldown rule.
 
 Attack *animation* locking is done via the state group: a unit in a `group == 3` state (attack
 group) will not interrupt its animation to walk or start a new attack. No separate
@@ -143,10 +137,26 @@ fields, and `state_userdata` are not part of the runtime contract. Basic
 sprite/frame selection is the current presentation target; do not reintroduce
 parallel directional or overlay metadata without verified game evidence.
 
-World state actions use the Doom/Hexen-style `void action(mobj_t *actor)`
-signature and shared level globals. Do not introduce a context struct, getter,
-stack, or per-action save/restore. Spawning initializes an unlinked object's
-state without invoking its action, as in Doom.
+World actions use `void action(mobj_t *actor)` and the active level globals.
+Spawn initializes an unlinked object's first pose and wait without invoking
+the action. Entering a frame subsequently invokes its action once, including
+the first frame of a loop. Use `P_StateTics` for uneven waits. Respect a
+nested redirect or removal before following a zero-tic transition. Keep
+continuous motion separate from entry events. Rendering reads poses without
+advancing simulation. End transient actors through `S_NULL`.
+
+Use the ordinary thinker by default. `MF_STATEONLY` skips unit movement.
+`MF_LATESTATE` advances once after contacts and pre-production AI.
+`MF_ORDEREDSTATE` reserves advancement for an evidenced native turn or
+slot phase. Call `P_TickMobjState` from that phase only. Capture the reason
+and test the order against a competing event on the same tic. See the
+[world phase sequence](../../ARCHITECTURE.md#simulation-objects).
+
+Keep stable IDs across saves and in commands. Slot indexes and lists borrow
+references until the next rebuild. `P_RemoveMobj` clears links immediately
+and the ordinary pass reclaims storage. Restore saved frames, waits and
+references without running entry actions. Test a checkpoint immediately
+before a hit and reject incompatible records before replacing the live level.
 
 Hexen's psprite actions are a separate family: weapon actions receive
 `player_t *` and `pspdef_t *` because they operate on the player's view weapon,

@@ -126,22 +126,18 @@ one row is a *run* of consecutive sprite frames, as Quake II's `mmove_t`: it
 names a sprite, the first frame, the number of frames, their duration in
 simulation tics (one value, or a `TICS(...)` list where native timing is
 uneven), an optional action callback, the next state, and a gameplay group.
-The action executes on entering every frame of the run; the next state follows
-the last frame. Doom's one-frame state is a run of one. `mobjcore_t.state_frame`
-is the actor's position in the run, and `P_SetMobjStateFrame` enters a run at a
-given frame. Zero-tic frames chain immediately; nonzero frames remain active
-until their tic count expires. Read durations through `P_StateTics`, never
-`state->tics` directly. Directional frame arrays, overlay metadata, and
-opaque per-state userdata are not part of the current runtime model; direction
-selection and render flags are applied at the presentation boundary.
+A one-frame state is a run of one. `mobjcore_t.state_frame` selects a
+frame in the run. Spawn installs the initial pose and wait without calling
+the action. `P_SetMobjStateFrame` enters a frame explicitly. It applies the
+pose and wait, calls `void action(mobj_t *actor)` once and follows a zero
+wait immediately. A nested change of frame, state or removal takes precedence.
+`P_TickMobjState` decrements positive waits and leaves negative waits held.
+The last frame leads to `nextstate`. Use `P_StateTics` for the table duration.
+A game may adjust this wait on entry, for example when a spell changes speed.
 
-World actions use the Hexen-style `void action(mobj_t *actor)` contract. During
-`P_SetMobjState`, the dispatcher temporarily exposes the active
-`statecontext_t`; an action can call `P_GetStateContext()` when it needs the
-active level, effect pool, or game tables. The action signature remains about
-the object receiving the state. Hexen's weapon psprite actions are a separate
-family because they operate on `player_t` and `pspdef_t`; that family is not
-used for ordinary world actors or Dark Colony dropships.
+Actions read the active `level` and game tables directly. Continuous movement
+can run between frame entries. Drawing reads the resulting frame and facing.
+Only the simulation advances the state, consumes RNG or applies a hit.
 
 This means “walking”, “attacking”, “dying”, “deploying”, and “building” are
 usually state chains rather than ad hoc renderer conditions. The model can detect
@@ -329,9 +325,9 @@ SDL event -> G_Responder -> gameplay command/order -> simulation tick
 test/API  -> RtsGameCommand ----------------------^
 ```
 
-Commands identify actors by stable ID where possible. Index fields are retained
-as compatibility fallbacks, but indexes can change after death/removal or
-production because the unit array uses swap-compaction.
+Commands identify actors by stable ID. A compatibility index is meaningful
+only in the current view of the thinker ring. Rebuilding the view can change
+indices while surviving actors keep their addresses.
 
 Input does not directly mutate rendering fields or fabricate completion events.
 The command changes simulation intent; the next tick updates movement, state,
@@ -341,21 +337,18 @@ combat, mission logic, and production, which then produces snapshots and events.
 
 Mission code is owned by the game directory. `G_DoLoadLevel()` parses the
 relevant scenario/script format and attaches the result to `level_t`.
-`G_MissionTicker()` advances scripted spawns/objectives using the active level,
-actor array, effect array, actor count, HUD, and elapsed time. `P_FreeLevel()`
-releases the level-owned mission. Mission code creates, removes, moves, or
-animates objects using the same runtime representation as ordinary gameplay.
+`G_MissionTicker()` receives the level, a borrowed list of actor pointers,
+the count, HUD and elapsed time. Mission actions can spawn and retire ordinary
+world actors. `P_FreeLevel()` releases the mission and the level's actors.
 
 The driver and `RtsGameModel` do not own a second mission pointer. This mirrors
 Doom's level-global state model: the active level is the ownership boundary for
 map data and the script state that governs that map.
 
-Dark Colony dropships are stored as `mobj_t` entries inside the mission's bounded
-dropship array. Their runtime fields live on the object itself: position and
-flight endpoints, payload, phase timing, and effect slots. Dropship state actions
-use the normal mobj action ABI and obtain the active mission through
-`P_GetStateContext()` and `level_t`; no dedicated dropship back-pointer or
-required parallel Dropship wrapper is used.
+Dark Colony keeps flight endpoints, cargo, release progress and field
+occupancy on mobjs in the same ring as units. City slots supply the native
+visit order. See [dropship phases and the FIN clock](docs/DC_DROPSHIP_ANIMATION.md)
+for early flights, late support and the independent display-facing samples.
 
 The shared model ticks the mission between core simulation phases and then
 reconciles stable IDs and transition state for event emission. This allows a
@@ -390,11 +383,42 @@ events for tests or another frontend.
 - attack target, cooldown, animation/death state, and effect metadata;
 - production actor/product, queue, timers, and release state.
 
-Actors use `gameinfo_t`, `mobjinfo_t`, and `state_t` tables. `P_SetMobjState`
-enters a state's first frame, applies its visuals, runs its action callback, and
-follows zero-tic frames and next states immediately. `P_Ticker` is the central actor update. Dead actors are
-removed using swap-compaction, so callers must use stable actor IDs rather than
-array positions across ticks.
+`P_SpawnMobj` links one actor with `P_MobjThinker` into `thinkercap`.
+`S_NULL` and explicit removal clear the thinker function. `P_RemoveMobj`
+also clears borrowed target and base references. The ordinary pass unlinks and
+frees a retired actor when it encounters that link. A removal ahead of the
+cursor can therefore be reclaimed in the same pass. A removal behind the
+cursor waits until the next pass. Spatial indexes, native slot views and
+snapshots never free an actor.
+
+`G_SimulationTick` uses the following order for a running game.
+
+1. `P_BeginWorldTic` advances navigation and lighting, begins due native turns,
+   visits ordinary thinkers, synchronizes deposits, separates units, finishes
+   native work, advances due missile steps and increments `leveltime`.
+2. The AI runs here for games that decide before production. `P_FinishWorldTic`
+   processes contacts, then late states. A Rustfront Strike cast by this AI
+   counts the decision tic. Maintenance precedes mines and card draws precede
+   impacts. A Dark Reign blast repeats after the ordinary actors have moved.
+3. Mission and outcome checks precede production. Games with
+   `after_production` run their AI last. `P_Ticker` runs the two world phases
+   together for callers without an intervening AI decision.
+
+`MF_STATEONLY` runs the state machine without unit steering, as used for
+Warcraft II effects. `MF_LATESTATE` defers that tick to the late pass.
+`MF_ORDEREDSTATE` leaves advancement to a game phase with a verified native
+order. A borrowed link starts the late pass at the first deferred actor or
+at new arrivals. It needs no allocation or separate actor list. The Rustfront
+contact passes stop at the captured tail. See also [StarCraft event ownership](docs/SC_EVENT_OWNERSHIP.md)
+and [Z native slot order](docs/Z_EVENT_OWNERSHIP.md).
+
+Save the state, frame, wait, game payload, removal status and stable IDs.
+Restore pointers after validating records and rebuilding the ring. Restoring
+a frame must never replay its entry action. The shared reader rejects duplicate
+IDs, IDs above the saved counter and contradictory removal markers. Dark Colony
+uses save version 15. The former Dark Reign and Rustfront effect pools have
+no translation to the new actor records. Warcraft II's expanded state table
+changes the demo signature, as recorded in [the replay findings](docs/WAR2_EXE_FINDINGS.md).
 
 Movement uses map-cell coordinates and pathfinding from `play/p_map.c`. Commands
 set goals; ticking advances actors along paths. The model reports `UNIT_ARRIVED`
@@ -1015,22 +1039,38 @@ for LAN preservation play among friends and unsuitable for ranked or public
 matches. An authoritative server (as Freeciv has) would be a different
 architecture.
 
-## Shared code names no game
+## Game rules in shared code
 
-Shared directories (`driver render hud interface play game sound include`)
-never test which game is being built. Behaviour a game picks lives in
-`g_ruleset.policy` (a `rulepolicy_t` of input, sight, turning, selection, F10 and
-stance enums) or `gameinfo_t` (detail thresholds are plain fields). Behaviour a game
-adds is a weak hook declared in `include/engine.h` with its default in
-`game/g_hooks.c`; the game defines it under `games/<id>/`. Compile-time shape
-(level fields, queue length, `RTS_MODULE_*` capability macros for code that
-touches game-only `mobj_t` fields, `RTS_LEVEL_COLUMN_MAJOR` for 7th Legion's cell
-layout) comes from `games/<id>/game_config.h`, as `MOBJ_GAME_FIELDS` comes from
-`mobj_data.h`. Sight, harvesting and queue rules that used to be `RTS_MODULE_*`
-branches are hooks too (`G_SightRadius`, `G_DetectorSight`, `G_SightUpdated`,
-`G_ViewerSees`, `G_GameHarvestAt`, `G_QueueLocksProduct`). `play/p_mobj.c` and
-`play/p_build.c` still carry `RTS_MODULE_*` branches. `make check-ifdefs`, part of
-`make test` and CI, fails on `RTS_GAME_<ID>` in shared code.
+`play/p_mobj.c` and `play/p_tick.c` dispatch through data, state actions and
+optional game rules. Dark Colony, StarCraft and Warcraft II install actor
+rules from their own `p_actor.c`. A target may be retained while movement is
+forbidden. The acquisition gate runs before scanning candidates. Native
+spatial indexes borrow links via `thinkerindex_t`. Game-specific record fields
+come from `game_config.h` and `mobj_data.h`.
+
+`make check-ifdefs` checks preprocessing directives for both `RTS_MODULE_*`
+and `RTS_GAME_*`, including future game names. The [checker](tools/check_no_game_ifdefs.c)
+lists the remaining exceptions by path, symbol and occurrence count. Both a new
+occurrence and an unused allowance fail the check. Neither actor dispatch file
+has an exception. Game directories and build flags remain outside this check.
+
+### Resource measurements
+
+Compared with `db40b28e` on arm64, the rules table grows from 448 to 760 bytes
+per `gameinfo_t`. All nine `state_t` sizes are unchanged. Only two actor layouts
+grow. Dark Colony adds eight bytes (1,040 to 1,048) for patient and flight state.
+Dark Reign adds eight (968 to 976) and removes 1,536 bytes from each level.
+Rustfront removes 128 bytes of static storage. Each active repeat or Strike
+uses one actor allocation at creation. Frame entry and late dispatch allocate
+nothing. A late pass visits the suffix of the ring starting at its first
+pending actor. Rustfront also visits the live actor set twice for contact order.
+
+In the Dark Reign saturation fixture, 64 and 65 lingering blasts peak at 65
+and 66 live actors. Saves occupy 116,832 and 117,952 bytes. The 65th blast
+now repeats on turn ten like the 64th. Spawn order replaces freed pool slot
+order. A blast consumes an actor ID, so later ID-dependent rolls can change.
+Rustfront accepts nine concurrent Strikes. Its two-pending-Strike fixture
+saves 82,568 bytes.
 
 ## Testing and build structure
 

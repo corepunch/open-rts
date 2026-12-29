@@ -529,10 +529,14 @@ dc-spr-extract: $(DC_SPR_EXTRACT_TARGET)
 
 dc-fin-extract: $(DC_FIN_EXTRACT_TARGET)
 
-# Shared code must not name a game; see tools/check_no_game_ifdefs.sh.
+# Reject new game-identity branches in shared code.
 .PHONY: check-ifdefs
-check-ifdefs:
-	@tools/check_no_game_ifdefs.sh
+check-ifdefs: $(BUILD_DIR)/check_no_game_ifdefs
+	@$< $$(find driver render hud interface play game sound include -type f \( -name '*.c' -o -name '*.h' -o -name '*.inc' \))
+
+$(BUILD_DIR)/check_no_game_ifdefs: tools/check_no_game_ifdefs.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $< -o $@
 
 # The C catalog includes private decoders; exclude their separate objects.
 LOADER_CATALOG_SOURCES := $(sort $(shell find tests -maxdepth 1 -name 'loader_catalog.c'))
