@@ -100,10 +100,22 @@ at `0x59e73`, and reset to 2 at `0x59e78`. Its active runtime values therefore
 do not reach bit `0x80`. The `+9` byte for slot 49 is not written by the
 observed initializer/update path. Whether its backing memory is always zero
 or can retain stale data is unknown. For slots 0–47, `+0x0f` is the high byte
-of the initial segment-count word written by `0x5a30d`. The possible natural
-range of that word over all maps, speeds, and projectiles has not been
-established. A high bit means an initialized word of at least `0x8000`, but
-the debugger substitutions below do not show that normal play creates one.
+of the segment-count word written by `0x5a30d`. That store is reached by the
+arc launch path after `0x5a39e` has set the flight's major-axis distance at
+`+4`. The count is that distance divided by the first byte of one of five
+arc sample tables. Each table starts with 16, so the initialized count is at
+most the major-axis distance divided by 16. `0x84660` admits endpoints from
+48 pixels before the map origin through 32 pixels past its far edge. The
+largest 128-cell map is 2048 pixels wide or high, bounding the major-axis
+distance by 2128 and the initialized count by 133 (`0x0085`). Therefore the
+high byte is zero for naturally initialized arc records. The flight-slot
+clear at `0x592c9` writes only `+0`, so `+0x0e` survives release and later
+reuse by another projectile type. After an arc has occupied a slot, its
+stale `+0x0e` remains in the same 0..133 range. Initial memory contents before
+any arc has used a slot were not measured. For slot 0–47 aliases backed by
+an initialized or previously used arc record, the ordinary threshold is 20
+pixels. A 16-pixel threshold requires a high alias byte and is not produced
+by the traced arc initializer.
 
 **Controlled movement results.** Each case used the same selected unit at
 `361aa8`, unit coordinates `(0x0130,0x0650)`, projectile current coordinates
@@ -126,6 +138,79 @@ aliases affect movement response. They do not show that ordinary slot reuse
 produces `0x80` in those bytes. In particular, slots 48 and 49 are the two
 cross-table edge cases and should not be modeled as fields in another flight
 record.
+
+### In-flight response call and represented state
+
+The flight pass at `0x592df` updates records in ascending slot order. Its
+per-record handler first updates the bin from current coordinates, then
+dispatches by trajectory byte `+0x15`. In the flame branch at `0x595d5`,
+`0x59c2b` advances the major-axis step, updates the shared current-coordinate
+globals, checks the terrain height and writes the resulting coordinates back
+to the flight record. Only on the carry-clear continuation does the caller
+at `0x595e0` call `0x59894`. Thus candidate bin lookup uses the stored aim at
+`+0x22/+0x24`, while the squared-distance gate uses the post-step current
+position at `+0/+2`. A terrain-blocked step exits before the unit scan.
+
+The candidate lists are the nine lists copied by `0x7911a`, in that table's
+order, with up to 32 entries per list. The executable walks the returned
+indices in order and does not rank or sort them. `games/z/p_knock.c` already
+builds the same 128-pixel bins in thinker order with a 32-entry cap and walks
+nine explicit offsets. `games/z/p_apc.c` also builds thinker-ordered bins,
+though it uses direction-sector offsets. There is no shared nine-bin builder
+or order helper today.
+
+The native response filter excludes a matching team low-two-bit value,
+class byte `+0x79 == 2`, unit byte `+0x62` bit `0x40`, team/class byte `+0x31`
+bit `0x40`, and action byte `+0x35` values 2, 7 and `0x12`. Class 2 is the
+four fixed guns, initialized by `0x63afb..0x63b2f`. Class 1 is mobile
+non-robot vehicles, and robot classes include 0, 3, `0x0f` and `0x10`.
+Current `Z_UnitType` plus `Z_IsClassOneUnit` and `Z_IsRobot` can therefore
+exclude the four guns while keeping the observed vehicle and robot classes.
+Action 2 is the native move handler at `0x7a9e4`, so `P_HasMoveOrder` is the
+closest current C predicate. Action 7 dispatches the separate standing scan
+handler at `0x77e15`. No direct C mapping was found for action 7 or `0x12`.
+The native knockdown actions 0x17 and 0x2e already map to the per-unit
+`KNOCK` and `RISE` states in `Z_Knocked`, but those are not this filter's
+excluded values.
+
+Candidate byte `+2` is accuracy, not the physical collision radius. Robot
+construction at `0x5109c..0x510d1` clears the selected unit record and copies
+accuracy from the ROBOTS.DAT record's `+0x1d` into unit `+2`. Damage scales
+that byte at `0x86df0..0x86df7`, and repair-bay entry can restore it from
+body accuracy. Open RTS uses `Z_UnitAccuracy` for robot records and
+`z.body_accuracy` for tracked vehicle bodies. The scan's derived distance
+threshold is still a radius in pixels, but it is a function of this accuracy
+byte and the aliased flight byte.
+
+The native byte `+0x89` is consumed by the unit movement-speed calculation
+at `0x79882`, where it is added to the terrain/body level before the result
+is clamped to 0..12 and passed to the movement pattern at `0x7bf10`. The
+response helper `0x7ba32` sets it to 2 before `0x7ba9a` starts movement.
+Other helpers set it to 4, conditionally clear it, or use other values for
+object and flag interactions. Current `terrain_speed` does not carry this
+native additive field. The operation's immediate meaning is a two-level
+movement-speed increase. How long this assignment persists after the
+response is not established by the available writes and consumers.
+
+The response latch at unit `+0x62` bit `0x40` is checked before the distance
+work and set before movement begins. A search of the relocated disassembly
+finds only two clears of that bit, at `0x58027` during a movement reroute and
+at `0x57cbc` on the completed vehicle-boarding approach. No decrementing
+timer or ordinary damage clear was found. The damage path at `0x86cda` clears
+bit `0x04`, a separate flag. The current C representation has no per-unit
+response latch. `G_ClockEnd` calls `Z_RunProjectiles` directly, and
+`Z_RunProjectiles` runs the fire and bullet passes before flights. Existing
+flame tests cover travel and ground-fire impact, but none asserts an
+in-flight unit response, its candidate order, or latch reset.
+
+The current `flame_step` combines leaving the map, hitting high terrain and
+`remaining == 0` into one pre-impact branch. A response call must stay after
+the post-step terrain check and run before the zero-remaining impact, since
+the native caller scans after a successful flame update. The candidate
+threshold is inclusive because `0x59999..0x5999b` skips only when the
+threshold square is less than squared distance. With the alias high bit
+clear it computes `((accuracy >> 2) + accuracy) >> 2`, saturating the
+intermediate at 127. With the bit set it computes `accuracy >> 2`.
 
 ### Reproduction
 
