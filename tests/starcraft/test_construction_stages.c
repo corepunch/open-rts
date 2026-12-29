@@ -9,6 +9,7 @@
 static const char *root="data/STARCRAFT";
 static const char *map_path="data/STARCRAFT/install/campaign/terran/tutorial/staredit/scenario.chk";
 static spritecache_t cache;
+static app_t draw_app;
 typedef struct { mobjlist_t objects; AiContext ai; hudtext_t hud; } simulation_t;
 
 static void tick(simulation_t *sim) {
@@ -38,6 +39,44 @@ static bool find_cell(mobj_t *worker,ivec2_t *out) {
     return false;
 }
 
+static const drawcommand_t *unit_command(const drawcommand_t *commands,int count,
+                                         const mobj_t *unit) {
+    for(int i=0;i<count;i++)if(commands[i].ref.unit==unit)return &commands[i];
+    return NULL;
+}
+
+static int assert_worker_sort_elevation(mobj_t *worker,mobj_t *site) {
+    mobj_t *objects[]={worker,site};
+    drawcommand_t commands[2];
+    fixed3_t worker_position=worker->core.position,site_position=site->core.position;
+    P_UpdateSight();
+    int count=R_UnitDrawCommands(&draw_app,&level,objects,2,commands);
+    const drawcommand_t *worker_cmd=unit_command(commands,count,worker);
+    const drawcommand_t *site_cmd=unit_command(commands,count,site);
+    bool valid=worker_cmd&&site_cmd&&worker_cmd->sort_z>site_cmd->sort_z&&
+        worker_cmd->sort_z==worker_position.z+FIXED_ONE&&
+        site_cmd->sort_z==site_position.z&&
+        worker_cmd->sort_y==L_ScreenYF(&level,fixed_to_float(worker_position.y))&&
+        worker->core.position.x==worker_position.x&&worker->core.position.y==worker_position.y&&
+        worker->core.position.z==worker_position.z&&site->core.position.x==site_position.x&&
+        site->core.position.y==site_position.y&&site->core.position.z==site_position.z;
+    return valid?0:rts_fail("StarCraft construction stages","working SCV sorts above its foundation without shifting position");
+}
+
+static int assert_worker_ground_sort(mobj_t *worker) {
+    mobj_t *objects[]={worker};
+    drawcommand_t commands[1];
+    fixed3_t position=worker->core.position;
+    P_UpdateSight();
+    int count=R_UnitDrawCommands(&draw_app,&level,objects,1,commands);
+    const drawcommand_t *command=unit_command(commands,count,worker);
+    bool valid=command&&command->sort_z==position.z&&
+        command->sort_y==L_ScreenYF(&level,fixed_to_float(position.y))&&
+        worker->core.position.x==position.x&&worker->core.position.y==position.y&&
+        worker->core.position.z==position.z;
+    return valid?0:rts_fail("StarCraft construction stages","detached SCV sort key resets without shifting position");
+}
+
 static int construction_stages(void) {
     G_InitGame();P_InitThinkers();consoleplayer=0;
     CHECK(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_TIMER)==0);
@@ -55,6 +94,12 @@ static int construction_stages(void) {
     mobj_t *worker=worker_for();
     const StaticProductDefinition *product=G_ModelProductByUIId(NULL,MT_SUPPLY_DEPOT);
     CHECK(worker&&product);
+    P_UpdateSight();
+    mobj_t *initial[]={worker};
+    drawcommand_t initial_commands[1];
+    int initial_count=R_UnitDrawCommands(&draw_app,&level,initial,1,initial_commands);
+    const drawcommand_t *initial_worker=unit_command(initial_commands,initial_count,worker);
+    CHECK(initial_worker&&initial_worker->sort_z==worker->core.position.z);
     ivec2_t cell;
     CHECK(find_cell(worker,&cell));
     CHECK(G_PlaceProduct(worker,product,cell));
@@ -70,6 +115,10 @@ static int construction_stages(void) {
         }
     }
     CHECK(site&&site->target==worker&&worker->target==site);
+    for(int i=0;i<4&&!sc_scv_working(worker,site);i++)tick(&sim);
+    CHECK(worker->sc.work.phase>=SC_WORK_FIND_POINT&&worker->sc.work.phase<=SC_WORK_DRILL&&
+          worker->sc.work.site==site->id);
+    CHECK(assert_worker_sort_elevation(worker,site)==0);
     const int *art=sc_construction_site_states[MT_SUPPLY_DEPOT-1];
     CHECK(art[0]>0&&art[1]>0&&art[2]>0&&art[3]>0);
     CHECK(states[art[0]].frame==0&&states[art[1]].frame==1&&
@@ -133,6 +182,7 @@ static int construction_stages(void) {
         .position=fixed3_from_fixed2(goal_at,0)};
     G_RunTiccmd(worker->owner,&move);
     CHECK(!site->target&&!worker->target&&worker->sc.queue.active==TC_MOVE);
+    CHECK(assert_worker_ground_sort(worker)==0);
     P_Ticker();G_ProductionTicker(RTS_TICK_MS);
     CHECK(site->sc.construction.stage==6&&site->core.state_id==art[3]&&
           site->production->time_left_ms==paused_left);

@@ -319,42 +319,76 @@ static int harvest_stops_foundation(void) {
 static int refinery_gas_handoff(void) {
     P_FreeThinkers();P_InitThinkers();
     memset(level.cell_solid,0,(size_t)level.width*level.height);
+    memset(level.blocked,0,(size_t)level.width*level.height);
     free(level.resource_vents);
     level.resource_vents=calloc(1,sizeof(*level.resource_vents));
     level.resource_vent_count=1;
+    CHECK(level.resource_vents);
+    level.player_resources[0][0]=500;
     level.player_resources[0][1]=0;
     CHECK(spawn(MT_COMMAND_CENTER,FIXED2_LIT(5.5,5.5),0));
     ivec2_t cell={20,16};
     fixed2_t at=P_BuildingPosition(MT_REFINERY,cell);
     mobj_t *geyser=spawn(MT_VESPENE_GEYSER,at,11);
-    mobj_t *refinery=spawn(MT_REFINERY,at,0);
-    mobj_t *scv=spawn(MT_SCV,fixed2_add(at,FIXED2_LIT(4,0)),0);
-    CHECK(geyser&&refinery&&scv&&refinery->production==NULL);
-    ivec2_t geyser_cell=fixed2_cell(at);
-    const mobjtype_t *geyser_type=P_ActorType(MT_VESPENE_GEYSER);
-    CHECK(geyser_type);
-    level.resource_vents[0]=(resourcevent_t){.cell=geyser_cell,
-        .footprint=geyser_type->footprint,
-        .attachment=fixed2_cell_center((ivec2_t){geyser_cell.x+geyser_type->footprint.w/2,
-                                                  geyser_cell.y+geyser_type->footprint.h/2}),
-        .resource_type=1,.amount=80,.rate=8,.source_id=geyser->id,.active=true};
-    refinery->production=calloc(1,sizeof(*refinery->production));
-    CHECK(refinery->production);
-    *refinery->production=(production_t){.actor_id=MT_REFINERY,
-        .product_class=RTS_PRODUCT_BUILDING,.product_type=MT_REFINERY,
-        .queue_count=1,.time_ms=1000,.time_left_ms=1000,.placed=true};
-    refinery->target=scv;scv->target=refinery;
-    scv->sc.queue=(sc_order_queue_t){.active=TC_CONSTRUCT,.owner=0,.target=refinery->id};
-    sc_start(refinery);
-    bool handled=false;
+    mobj_t *scv=spawn(MT_SCV,fixed2_add(at,FIXED2_LIT(5,0)),0);
     const StaticProductDefinition *product=G_ModelProductByUIId(NULL,MT_REFINERY);
-    CHECK(product&&G_ModelCompleteConstruction(NULL,refinery,product,&handled)&&handled);
-    CHECK(level.resource_vents[0].source_id==refinery->id&&scv->target==NULL&&
-          refinery->target==NULL&&scv->harvest.target==0&&
-          scv->harvest.phase!=HARVEST_PHASE_NONE&&scv->sc.queue.active==TC_HARVEST);
-    P_FreeMobjProduction(refinery);
-    for(int i=0;i<3000&&level.player_resources[0][1]==0;i++)tick();
-    CHECK(level.player_resources[0][1]>0);
+    CHECK(geyser&&scv&&product);
+    CHECK(P_ActorType(MT_VESPENE_GEYSER));
+    irect_t geyser_bounds=P_MobjCells(geyser);
+    level.resource_vents[0]=(resourcevent_t){.cell={geyser_bounds.x,geyser_bounds.y},
+        .footprint={geyser_bounds.w,geyser_bounds.h},
+        .attachment=fixed3_xy(geyser->core.position),
+        .resource_type=1,.amount=80,.rate=8,.source_id=geyser->id,.active=false};
+    ticcmd_t build={.order=TC_CONSTRUCT,.product=product->ui_id,.count=1,
+        .units={scv->id},.position=fixed3_from_fixed2(fixed2_cell_center(cell),0)};
+    G_RunTiccmd(0,&build);
+    CHECK(scv->production&&scv->sc.queue.active==TC_CONSTRUCT&&
+          level.player_resources[0][0]==500&&level.player_resources[0][1]==0);
+    bool saw_move=false,saw_work=false,saw_inside_work=false;
+    mobj_t *site=NULL;
+    for(int i=0;i<2000&&!site;i++) {
+        fixed2_t before=fixed3_xy(scv->core.position);
+        tick();
+        fixed2_t after=fixed3_xy(scv->core.position);
+        saw_move|=before.x!=after.x||before.y!=after.y;
+        saw_work|=scv->sc.work.phase>=SC_WORK_FACE_SITE&&scv->sc.work.phase<=SC_WORK_DRILL;
+        if(scv->target&&scv->target->type_id==MT_REFINERY&&scv->target->production&&
+           scv->target->production->placed)site=scv->target;
+    }
+    CHECK(site);
+    CHECK(site->target==scv&&scv->target==site);
+    uint32_t site_id=site->id;
+    for(int i=0;i<2000&&site->production;i++) {
+        fixed2_t before=fixed3_xy(scv->core.position);
+        tick();
+        fixed2_t after=fixed3_xy(scv->core.position);
+        saw_move|=before.x!=after.x||before.y!=after.y;
+        bool working=scv->sc.work.phase>=SC_WORK_FACE_SITE&&scv->sc.work.phase<=SC_WORK_DRILL;
+        saw_work|=working;
+        irect_t a=P_MobjCells(site),b=P_MobjCells(scv);
+        saw_inside_work|=working&&a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+    }
+    mobj_t *refinery=P_MobjById(site_id);
+    CHECK(refinery&&refinery->type_id==MT_REFINERY&&refinery->owner==0&&
+          !refinery->production&&saw_move&&saw_work&&saw_inside_work);
+    CHECK(level.player_resources[0][0]==500-product->cost&&level.player_resources[0][1]==0);
+    CHECK(level.resource_vents[0].source_id==refinery->id&&level.resource_vents[0].active&&
+          scv->harvest.target==0&&scv->harvest.phase!=HARVEST_PHASE_NONE&&
+          scv->sc.queue.active==TC_HARVEST&&scv->target==NULL&&refinery->target==NULL);
+    irect_t footprint=P_MobjCells(refinery);
+    bool exited=false;
+    for(int i=0;i<800;i++) {
+        ivec2_t worker_cell=fixed2_cell(fixed3_xy(scv->core.position));
+        exited=worker_cell.x<footprint.x||worker_cell.y<footprint.y||
+            worker_cell.x>=footprint.x+footprint.w||worker_cell.y>=footprint.y+footprint.h;
+        if(exited&&scv->harvest.phase==HARVEST_PHASE_MINING)break;
+        tick();
+    }
+    CHECK(exited&&scv->harvest.phase==HARVEST_PHASE_MINING&&
+          P_CheckPosition(&level,scv,fixed3_xy(scv->core.position)));
+    for(int i=0;i<1600&&level.player_resources[0][1]==0;i++)tick();
+    CHECK(level.player_resources[0][1]>0&&level.resource_vents[0].amount<80&&
+          level.resource_vents[0].source_id==refinery->id&&refinery->owner==0);
     return 0;
 }
 

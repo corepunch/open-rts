@@ -230,6 +230,12 @@ static void clear_addon_place(level_t *map, mobj_t *const *units, int count, con
         ivec2_t cell = fixed2_cell(where(v));
         if (!alive(v) || v->owner != u->owner || building(v) || (v->traits & MF_FLY) || P_HasMoveOrder(v) ||
             v->harvest.phase != HARVEST_PHASE_NONE || !irect_contains(place, cell)) continue;
+        /* A construction worker inside this pad is standing on the normal
+         * path between its assigned site and the cut point. Leave that order
+         * alone; only an unattached idle unit should step aside. */
+        if (v->type_id == MT_SCV &&
+            ((v->target && v->target->target == v && sc_foundation(v->target)) ||
+             (v->sc.work.phase == SC_WORK_EXIT && (v->sc.work.flags & SC_WORK_EXITING) && v->sc.work.site))) continue;
         P_MoveUnitTo(map, v, fixed2_cell_center((ivec2_t){cell.x, place.y + place.h + 1}));
     }
 }

@@ -28,13 +28,15 @@ static int64_t cell_distance_squared(fixed2_t position, ivec2_t cell) {
 }
 
 static bool map_circle_walkable(const level_t *map, int cls, fixed2_t at, fixed_t radius,
-                                const fixed2_t *from, const mobj_t *unit) {
+                                const fixed2_t *from, const mobj_t *unit,
+                                const mobj_t *work_site) {
 #ifdef RTS_MODULE_STARCRAFT
     /* Map-only queries use the planner's blocked cells. Actual units use
      * their own boxes without the extra half-cell of grid rounding. */
     if (map == &level && unit && !sc_door_clear(unit, at, from != NULL)) return false;
 #else
     (void)unit;
+    (void)work_site;
 #endif
     if (!map) return true;
     if (radius < FIXED_LIT(0.01)) radius = FIXED_LIT(0.01);
@@ -51,6 +53,9 @@ static bool map_circle_walkable(const level_t *map, int cls, fixed2_t at, fixed_
     for (int y = min_y; y <= max_y; ++y) {
         for (int x = min_x; x <= max_x; ++x) {
             if (L_MoveSpeed(map, cls, x, y) > 0) continue;
+#ifdef RTS_MODULE_STARCRAFT
+            if (work_site && sc_scv_work_cell_allowed(unit, work_site, x, y)) continue;
+#endif
 #ifdef RTS_MODULE_STARCRAFT
             if (map == &level && unit && L_Contains(map, x, y) && map->cell_solid &&
                 map->cell_solid[L_Index(map, x, y)] == SC_SOLID_DOOR &&
@@ -73,18 +78,21 @@ static bool map_circle_walkable(const level_t *map, int cls, fixed2_t at, fixed_
 
 bool P_MapCircleWalkable(const level_t *map, int move_class, fixed2_t at, fixed_t radius,
                          const fixed2_t *from) {
-    return map_circle_walkable(map, move_class, at, radius, from, NULL);
+    return map_circle_walkable(map, move_class, at, radius, from, NULL, NULL);
 }
 
 bool P_CheckPosition(const level_t *map, const mobj_t *unit, fixed2_t at) {
-    return map_circle_walkable(map, P_MobjMoveClass(unit), at, P_MobjRadius(unit), NULL, unit);
+    return map_circle_walkable(map, P_MobjMoveClass(unit), at, P_MobjRadius(unit), NULL, unit, NULL);
 }
 
-bool P_TryMove(mobj_t *unit, fixed3_t position) {
+static bool try_move(mobj_t *unit, fixed3_t position, const mobj_t *work_site) {
     fixed2_t from = fixed3_xy(unit->core.position);
     fixed2_t to = fixed3_xy(position);
+#ifdef RTS_MODULE_STARCRAFT
+    if (!work_site) work_site = sc_scv_work_exit_site(unit);
+#endif
     if (!(unit->traits & MF_FLY) &&
-        !map_circle_walkable(&level, P_MobjMoveClass(unit), to, P_MobjRadius(unit), &from, unit)) return false;
+        !map_circle_walkable(&level, P_MobjMoveClass(unit), to, P_MobjRadius(unit), &from, unit, work_site)) return false;
     if (!(unit->traits & MF_FLY)) {
 #ifdef RTS_MODULE_WARCRAFT_2
         w2_scan_t scan;
@@ -107,6 +115,18 @@ bool P_TryMove(mobj_t *unit, fixed3_t position) {
     unit->core.position = position;
     return true;
 }
+
+bool P_TryMove(mobj_t *unit, fixed3_t position) { return try_move(unit, position, NULL); }
+
+#ifdef RTS_MODULE_STARCRAFT
+bool P_CheckPositionSCVWork(const mobj_t *worker, fixed2_t at, const mobj_t *site) {
+    return worker && site && map_circle_walkable(&level, P_MobjMoveClass(worker), at,
+        P_MobjRadius(worker), NULL, worker, site);
+}
+bool P_TryMoveSCVWork(mobj_t *worker, fixed3_t at, const mobj_t *site) {
+    return worker && site && try_move(worker, at, site);
+}
+#endif
 
 static bool position_overlaps_reserved_goal(mobj_t *const *units, int unit_count, int self_index,
                                             fixed2_t at, fixed_t radius, uint32_t order_id) {
@@ -170,7 +190,7 @@ static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *un
     if (!out) {
         return false;
     }
-    if (!idle && map_circle_walkable(map, cls, wanted, unit_radius, NULL, NULL) && !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
+    if (!idle && map_circle_walkable(map, cls, wanted, unit_radius, NULL, NULL, NULL) && !position_overlaps_reserved_goal(units, unit_count, self_index, wanted, unit_radius, order_id)) {
         *out = wanted;
         return true;
     }
@@ -181,7 +201,7 @@ static bool find_nearest_position(const level_t *map, int cls, mobj_t *const *un
     for (int dy = -search_radius; dy <= search_radius; ++dy) {
         for (int dx = -search_radius; dx <= search_radius; ++dx) {
             fixed2_t at = P_NavNodePoint(map, cls, (ivec2_t){ node.x + dx, node.y + dy });
-            if (!map_circle_walkable(map, cls, at, unit_radius, NULL, NULL)) {
+            if (!map_circle_walkable(map, cls, at, unit_radius, NULL, NULL, NULL)) {
                 continue;
             }
             if (idle && idle[L_Index(map, fixed_floor_int(at.x), fixed_floor_int(at.y))]) {

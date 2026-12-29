@@ -134,8 +134,14 @@ void G_UnitKilled(mobj_t *victim,mobj_t *killer) {
                 builder->target=NULL;
                 builder->sc.queue=(sc_order_queue_t){0};
             }
+            sc_builder_site_killed(victim);
             victim->target=NULL;
         }
+        if(victim->type_id==MT_SCV&&victim->target&&victim->target->target==victim&&
+           sc_foundation(victim->target)&&
+           (victim->sc.work.site==victim->target->id||
+            (victim->sc.queue.active==TC_CONSTRUCT&&victim->sc.queue.target==victim->target->id)))
+            sc_builder_site_killed(victim->target);
         if(victim->sc.queue.active==TC_CONSTRUCT&&victim->sc.queue.target) {
             mobj_t *site=P_MobjById(victim->sc.queue.target);
             if(site&&site->target==victim)site->target=NULL;

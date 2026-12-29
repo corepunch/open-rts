@@ -10,7 +10,7 @@ typedef enum {
     MT_VULTURE = 3,
     MT_GOLIATH = 4,
     MT_SIEGE_TANK = 6,
-    MT_SCV = 8,
+    MT_SCV = SC_SCV_TYPE,
     MT_WRAITH = 9,
     MT_SCIENCE_VESSEL = 10,
     MT_DROPSHIP = 12,

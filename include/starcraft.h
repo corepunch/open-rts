@@ -56,7 +56,15 @@ int sc_suicide_range(const mobj_t *attacker);
 /* Box-to-box distance in pixels, OpenBW's units_distance. */
 int sc_unit_distance(const mobj_t *a, const mobj_t *b);
 /* Door cells guide the planner. Ground movement tests the actual pixel boxes. */
-enum { SC_SOLID_DOOR = 4 };
+enum { SC_SOLID_BUILDING = 2, SC_SOLID_DOOR = 4 };
+/* A linked SCV may traverse the exact foundation it is working on. This
+ * movement API retains terrain and door collision and is only for that order. */
+bool P_CheckPositionSCVWork(const mobj_t *worker, fixed2_t at, const mobj_t *site);
+bool P_TryMoveSCVWork(mobj_t *worker, fixed3_t at, const mobj_t *site);
+bool sc_scv_work_cell_allowed(const mobj_t *worker, const mobj_t *site, int x, int y);
+bool sc_scv_working(const mobj_t *worker, const mobj_t *site);
+const mobj_t *sc_scv_work_exit_site(const mobj_t *worker);
+bool sc_scv_work_exit_position(const mobj_t *worker, fixed2_t *position);
 static inline bool sc_door_type(unsigned row) { return row >= 205 && row <= 208; }
 void sc_mark_door(const mobj_t *door);
 bool sc_door_clear(const mobj_t *unit, fixed2_t at, bool moving);
