@@ -7997,3 +7997,50 @@ uses LEVEL01 with matching input coordinates and occupancy. It checks
 the measured seeds, sprites, origins and next free slots directly.
 This comparison isolates the constructor. Display admission, movement,
 damage and later animation updates need their own comparisons.
+
+## Fire Truck spray and native pass order
+
+**Confirmed on 2026-12-29.** In the [LEVEL20 executable](#laser-tracer-comparison-in-level20),
+the unit pass at `0x14be5` calls `0x603cc`. The effects call at `0x14e66`
+enters `0x4a642`, walks 200 slots and reaches the per-effect gate at
+`0x4a677`. **Correction** to the earlier Pyro notes above, `0x4a617` is
+the table clear. The live walk starts at `0x4a64b`. This places a flame
+hit after the unit actions for that step. The ambient pass at `0x150a4`
+calls `0x88c17`. The bullet and flight calls follow at `0x15387` and
+`0x154a0`.
+
+The [controlled Fire Truck run](#fire-truck-flame-reaction-in-level20)
+gives the eight start and aim pairs. In the engine a westward cannon shot
+establishes nozzle 6 from the aim at `0x58b6c`. With a west-facing hull
+at (304,1616) a flame pulse on step 2 left 200 HP but previously produced
+zero water shots through step 4. The [projectile regression](../tests/z/test_projectile_slots.c)
+now observes four shots through step 4 and all eight through step 7.
+All starts and aims match the controlled run. Reloading after two pairs
+reaches the same consistency hash. Tests also cover a fresh nozzle, one
+free flight slot, a second flame hit, ordinary damage, movement and service.
+
+**Representation.** The next nozzle is the low three bits of the previous
+octant plus one. The fresh-body fill of FF at `0x5a8d4` and the normal
+cannon's aim both feed that same increment. The four remaining pairs
+encode the active bit at +87 and signed countdown at +8E. Ordinary
+damage cancels it at `0x86cbd`. The reaction uses the installed water
+speed (weapon 14, +23 hex), the regular water launcher and the shared
+50-slot limit. Layout 36 saves both bytes and rejects older Z saves.
+The ordered pass borrows thinker pointers for one tic. It advances
+each fire before that step's projectiles, so an impact cannot cause
+earlier actions in the same tic to see a future hit.
+
+**Limits.** No installed mission produced a natural Fire Truck in the
+earlier inventory. For the engine's existing vehicle entry path the
+nozzle follows its west-facing boarding pose at `0x7b221`. Whether an
+original mission could ever take that path with this vehicle type
+remains unverified. The stationary test uses move and service orders
+to defer the spray. Native tracking between ordinary shots, recycled
+body bytes and other movement actions remain open.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 3 @ 0x14be5' \
+   -c 'pd 3 @ 0x14e66' -c 'pd 28 @ 0x4a617' -c 'pd 3 @ 0x150a4' \
+   -c 'pd 55 @ 0x24c14' -c 'pd 26 @ 0x86ca4' -c q data/Z/ZED.EXE
+SDL_VIDEODRIVER=dummy build/bin/tests/z/test_projectile_slots
+```

@@ -321,7 +321,7 @@ static void place_top_left(mobj_t *unit, ivec2_t top_left) {
 static void burn(mobj_t *fire) {
     fire->z.fire.frame = 3;
     fire->z.fire.native_step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
-    A_ZGroundFire(fire);
+    Z_AdvanceGroundFire(fire, fire->z.fire.native_step + 2);
 }
 
 /* Ground fire (the flame pass 0x86934 -> 0x86995, damage sites 0x86a3e for

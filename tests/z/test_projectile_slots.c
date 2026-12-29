@@ -175,6 +175,9 @@ static int test_ground_fire_slots(void) {
         uint8_t sprite, next_free;
     } results[] = {{0xfa2f, 0, 0}, {0xf103, 71, 0}, {0xfa2f, 72, Z_OBJECT_SLOTS}};
     mobj_t *fire = NULL;
+    /* A two-pixel shot moves one pixel on step 4201 and hits on 4202,
+     * after the fire pass. A recycled slot still starts on frame zero. */
+    leveltime = 60 * RTS_TICRATE;
     map->combat_seed = 0x1234;
     for (size_t pass = 0; pass < sizeof(results) / sizeof(*results); ++pass) {
         if (pass == 1) P_RemoveMobj(release);
@@ -194,6 +197,8 @@ static int test_ground_fire_slots(void) {
             if (fire) return fail("full effect table refuses ground fire");
         } else if (!fire || fire->z.object_slot != first || fire->z.fire.sprite != results[pass].sprite)
             return fail("recycle first effect slot for fire");
+        else if (fire->z.fire.native_step != 4202 || fire->z.fire.frame != 0)
+            return fail("new fire ages only after its late impact step");
     }
     mobj_t *pair[] = {pyro, fire};
     if (!G_SavedObjectsValid(pair, 2)) return fail("valid flame effect slot");
@@ -205,6 +210,107 @@ static int test_ground_fire_slots(void) {
     fire->z.object_slot = Z_OBJECT_SLOTS + 1;
     if (G_SavedObjectsValid(pair, 2)) return fail("out-of-range ground fire slot in save");
     fire->z.object_slot = (uint8_t)first;
+    rts_game_model_destroy(m);
+    return 0;
+}
+
+static int test_truck_spray(void) {
+    RtsGameModel *m = load();
+    if (!m) return fail("load Fire Truck reaction");
+    zmap_t *map = level.native_data;
+    mobj_t *truck = unit(MT_UNIT_FIRE_TRUCK), *west = unit(MT_UNIT_GRUNT);
+    fixed2_t at;
+    if (!truck || !west || !Z_UnitCentre(map, Z_UnitType(truck), (ivec2_t){304,1616}, &at))
+        return fail("place Fire Truck at LEVEL20 probe origin");
+    truck->core.position = fixed3_from_fixed2(at, 0);
+    truck->core.angle = P_PointToAngle(-FIXED_ONE, 0);
+    west->core.position = fixed3_from_fixed2((fixed2_t){at.x - 6 * FIXED_ONE, at.y}, 0);
+    Z_SetTeam(west, 1);
+    if (!Z_Attack(truck, &truck->info->attack, west) || !slot(1)) return fail("aim the nozzle west");
+    P_RemoveMobj(slot(1));
+    for (int y = 98; y <= 103; ++y)
+        for (int x = 17; x <= 22; ++x) map->terrain[y * Z_MAP_STRIDE + x] = 0;
+    ivec2_t p = Z_AITopLeft(truck);
+    mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(p),
+        FIXED_ONE / Z_TILE), 0), MT_GROUND_FIRE);
+    if (!fire) return fail("place fire under truck");
+    fire->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    fire->z.fire = (zfire_t){.damage = 20, .sprite = 71, .lifetime = 6, .frame = 3, .frame_count = 4};
+    fire->team = 1;
+    int hp = truck->hp;
+    if (!tick(m) || truck->hp != hp || count_flights()) return fail("flame arms the next vehicle update");
+    if (!tick(m)) return fail("advance truck spray");
+    if (count_flights() != 4 || truck->z.spray != 2 || truck->z.next_nozzle != 1)
+        return fail("first two native updates launch two water pairs");
+    uint32_t partial = G_Consistency();
+    truck->z.spray = 5;
+    if (G_SavedObjectValid(truck) || G_Consistency() == partial) return fail("invalid spray count");
+    truck->z.spray = 2;
+    truck->z.next_nozzle = 8;
+    if (G_SavedObjectValid(truck) || G_Consistency() == partial) return fail("invalid nozzle bearing");
+    truck->z.next_nozzle = 1;
+    app_t app = {0}; hudtext_t hud = {0}; void *blob = NULL; size_t bytes = 0;
+    if (!G_SaveGameBlob(&blob, &bytes, "Rotating spray", &app, rts_game_model_ai(m), &hud) ||
+        !tick(m)) return fail("save and advance half-complete spray");
+    uint32_t hash = G_Consistency();
+    if (!G_LoadGameBlob(blob, bytes, &app, rts_game_model_ai(m), &hud)) return fail("restore truck spray");
+    free(blob);
+    if (!tick(m) || G_Consistency() != hash) return fail("spray diverged on reload");
+
+    /* DOSBox-X LEVEL20 supplied a west-facing hull and nozzle at (304,1616). */
+    static const ivec2_t starts[] = {{300,1605},{307,1601},{317,1604},{322,1609}};
+    static const ivec2_t aims[] = {{290,1595},{307,1591},{327,1594},{332,1609}};
+    int n = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *shot = (mobj_t *)th;
+        if (th->function != P_MobjThinker || shot->type_id != MT_WATER) continue;
+        if (n >= 8 || !ivec2_equal(shot->z.water.start, starts[n / 2]) ||
+            !fixed2_equal(shot->movement.goal, fixed2_scale(fixed2_from_cell(aims[n / 2]), FIXED_ONE / Z_TILE)) ||
+            shot->attack.target || shot->missile.damage != 10)
+            return fail("spray origin, aim or projectile metadata");
+        ++n;
+    }
+    if (n != 8) return fail("four paired sprays then stop");
+    rts_game_model_destroy(m);
+    return 0;
+}
+
+static int test_truck_interruptions(void) {
+    RtsGameModel *m = load();
+    if (!m) return fail("load interrupted spray");
+    mobj_t *truck = unit(MT_UNIT_FIRE_TRUCK), *pyro = unit(MT_UNIT_PYRO);
+    if (!truck || !pyro) return fail("place fresh truck");
+    ivec2_t origin = Z_AITopLeft(truck);
+    mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(origin),
+        FIXED_ONE / Z_TILE), 0), MT_GROUND_FIRE);
+    if (!fire) return fail("place second fire");
+    fire->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    fire->z.fire = (zfire_t){.damage = 20, .sprite = 71, .lifetime = 127, .frame = 3, .frame_count = 4};
+    fire->team = truck->team;
+    Z_AdvanceGroundFire(fire, 2);
+    if (truck->z.spray) return fail("friendly flame cannot start the spray");
+    fire->team = 1;
+    Z_AdvanceGroundFire(fire, 10);
+    if (truck->z.spray != 4 || truck->z.next_nozzle) return fail("fresh body starts with northward spray");
+    if (!P_MoveUnitTo(&level, truck, fixed2_cell_center((ivec2_t){42, 40})))
+        return fail("issue truck move order");
+    Z_RunProjectiles();
+    if (truck->z.spray != 4 || count_flights()) return fail("movement defers spray");
+    P_ClearMove(truck);
+    truck->z.service = 1;
+    Z_RunProjectiles();
+    if (truck->z.spray != 4 || count_flights()) return fail("service defers spray");
+    truck->z.service = 0;
+    for (int n = 1; n < Z_FLIGHT_SLOTS; ++n)
+        if (!launch(pyro, (ivec2_t){400,400}, 100, 0) || !slot(n)) return fail("leave one flight slot free");
+    Z_RunProjectiles();
+    mobj_t *last = slot(Z_FLIGHT_SLOTS);
+    if (!last || last->type_id != MT_WATER || last->z.water.direction.x || last->z.water.direction.y != -1 ||
+        truck->z.spray != 2 || truck->z.next_nozzle != 2) return fail("partial pair with one free flight slot");
+    Z_AdvanceGroundFire(fire, 18);
+    if (truck->z.spray != 4 || truck->z.next_nozzle != 2) return fail("flame refresh retains the nozzle");
+    Z_NativeDamage(truck, NULL, 1);
+    if (truck->z.spray || truck->hp != truck->max_hp - 1) return fail("ordinary damage stops the spray");
     rts_game_model_destroy(m);
     return 0;
 }
@@ -237,7 +343,7 @@ static int test_same_step_order(void) {
 
 int main(void) {
     if (test_capacity_reuse_validation() || test_save_resume() || test_same_step_order() ||
-        test_ground_fire_slots()) return 1;
+        test_ground_fire_slots() || test_truck_spray() || test_truck_interruptions()) return 1;
     puts("PASS: Z projectile slots allocate, validate, save, resume and order impacts");
     return 0;
 }

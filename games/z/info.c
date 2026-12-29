@@ -109,7 +109,7 @@ const state_t states[NUMSTATES] = {
     [S_PYRO_FLAME] = { SPR_PYRO, Z_ROBOT_PYRO + 2, 1, 1, A_PyroFlame, S_PYRO_RECOVER, 3, NULL },
     [S_PYRO_RECOVER] = { SPR_PYRO, Z_ROBOT_PYRO, 1, 1, A_PyroRecover, S_PYRO_STND, 3, NULL },
     [S_PYRO_PROJECTILE] = { SPR_RSC, 0, 1, 1, NULL, S_PYRO_PROJECTILE, 0, NULL },
-    [S_GROUND_FIRE] = { SPR_RSC, 0, 1, 1, A_ZGroundFire, S_GROUND_FIRE, 0, NULL },
+    [S_GROUND_FIRE] = { SPR_RSC, 0, 1, 1, NULL, S_GROUND_FIRE, 0, NULL },
 };
 
 const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {

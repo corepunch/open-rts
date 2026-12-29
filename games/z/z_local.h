@@ -252,7 +252,7 @@ void Z_BulletStep(mobj_t *bullet);
 enum { Z_LASER_FRAME = 1364 };
 bool Z_DrawLaser(const level_t *map, const mobj_t *effect, const spritecache_t *cache, ivec2_t center);
 void Z_GrenadeStep(mobj_t *grenade);
-void A_ZGroundFire(mobj_t *fire);
+void Z_AdvanceGroundFire(mobj_t *fire, uint32_t native_end);
 void A_ZBlastHit(mobj_t *missile);
 /* p_knock.c: vehicles knock down or run over opposing robots (0x58679);
  * a knocked robot lies while a vehicle is near, then gets up (0x61f43). */

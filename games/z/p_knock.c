@@ -162,7 +162,7 @@ void Z_KnockdownTicker(void) {
     int steps = Z_NativeSteps(leveltime, Z_NATIVE_HZ);
     for (int k = 1; k <= steps; ++k) {
         /* 0x19e72 toggles 0x10e91b each update; it is clear on even steps,
-         * as A_ZGroundFire counts them. */
+         * as Z_AdvanceGroundFire counts them. */
         bool even = !((first + k) & 1);
         build_pass(&pass);
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {

@@ -794,7 +794,7 @@ static int test_pyro_cadence(void) {
 static int test_pyro_flame_lifecycle(void) {
     RtsGameModel *model = load();
     if (!model) return fail("load for Pyro flame lifecycle");
-    if (G_SaveLayout() != 35 || S_WATER != S_PYRO_RECOVER + 1 ||
+    if (G_SaveLayout() != 36 || S_WATER != S_PYRO_RECOVER + 1 ||
         S_PYRO_PROJECTILE != S_BULLET + 1 || S_GROUND_FIRE + 1 != NUMSTATES)
         return fail("Pyro states preserve prior IDs and version the Z save layout");
     fixed2_t at = fixed2_cell_center((ivec2_t){20, 20});
@@ -869,6 +869,7 @@ static int test_pyro_fire_geometry_and_byte_lifetime(void) {
     mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(
         fixed2_scale(fixed2_from_cell(origin), FIXED_ONE / Z_TILE), 0), MT_GROUND_FIRE);
     if (!fire) return fail("spawn Pyro area geometry fixture");
+    fire->z.object_slot = (uint8_t)Z_FreeObjectSlot();
     fire->team = 0;
     fire->z.fire.damage = 20;
     fire->z.fire.lifetime = 127;
@@ -889,7 +890,9 @@ static int test_pyro_fire_geometry_and_byte_lifetime(void) {
         if (fixtures[i].suppress_mobile) targets[i]->traits &= ~MF_MOBILE;
         if (fixtures[i].null_info) targets[i]->info = NULL;
     }
-    if (!tick(model, 1)) return fail("tick Pyro area geometry");
+    /* A full ticker separates these deliberately overlapping targets
+     * before effects run. Test the native pass at the exact coordinates. */
+    Z_RunProjectiles();
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
         int expected_hp = fixtures[i].inside && fixtures[i].type != MT_UNIT_FIRE_TRUCK ? 80 : 100;
         if (targets[i]->hp != expected_hp) {
@@ -1012,9 +1015,9 @@ static int test_pyro_building_bridge_damage_scale(void) {
     bridge->z.bridge = 1;
     bridge->hp = bridge->max_hp = 600;
 
-    A_ZGroundFire(fires[0]);
-    A_ZGroundFire(fires[1]);
-    A_ZGroundFire(fires[2]);
+    Z_AdvanceGroundFire(fires[0], fires[0]->z.fire.native_step + 2);
+    Z_AdvanceGroundFire(fires[1], fires[1]->z.fire.native_step + 2);
+    Z_AdvanceGroundFire(fires[2], fires[2]->z.fire.native_step + 2);
     if (targets[0]->hp != 480 || targets[1]->hp != 496 || building->hp != 496 ||
         targets[2]->hp != 496 || bridge->hp != 600)
         return fail("BUILD and intact bridge scale flame damage to 24 percent; BUILD also takes damage");
@@ -1033,7 +1036,7 @@ static int test_pyro_building_bridge_damage_scale(void) {
     fort_fire->z.fire.frame = 3;
     fort_fire->z.fire.native_step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
     place_top_left(fort_target, ivec2_add(fort_point, (ivec2_t){8,8}));
-    A_ZGroundFire(fort_fire);
+    Z_AdvanceGroundFire(fort_fire, fort_fire->z.fire.native_step + 2);
     if (fort_target->hp != 480)
         return fail("fire inside a Fort does not trigger BUILD scaling");
 
@@ -1062,7 +1065,7 @@ static int test_pyro_building_bridge_damage_scale(void) {
         if (!fire || !target) return fail("spawn Repair Facility fire-boundary target");
         place_top_left(target, ivec2_add(fire_point, (ivec2_t){8,8}));
         repair->hp = 500;
-        A_ZGroundFire(fire);
+        Z_AdvanceGroundFire(fire, fire->z.fire.native_step + 2);
         if (target->hp != repair_points[i].expected_hp ||
             repair->hp != (repair_points[i].y <= 64 ? 496 : 500))
             return fail("Pyro Repair Facility bounds include the lower half through 64 pixels");
@@ -1072,7 +1075,7 @@ static int test_pyro_building_bridge_damage_scale(void) {
     targets[2]->hp = 500;
     fires[2]->z.fire.frame = 3;
     fires[2]->z.fire.native_step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
-    A_ZGroundFire(fires[2]);
+    Z_AdvanceGroundFire(fires[2], fires[2]->z.fire.native_step + 2);
     if (targets[2]->hp != 480 || bridge->hp != 0)
         return fail("the same bridge rectangle stops scaling after its record is destroyed");
     puts("PASS: Pyro flame damage uses native BUILD and bridge scaling");
