@@ -582,7 +582,18 @@ static int campaign_flow(void) {
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk", &level));
     CHECK(P_LoadThings(level.map_path) > 0);
     CHECK(G_InitHUD(&app, root));
-    sc_show_result(1);
+    /* Terran01 trigger 1 checks ten Marines, a Barracks and Raynor in
+     * player 1's command. Five Marines already belong to that player. */
+    mobj_t *raynor = find(2, 19 + 1);
+    CHECK(raynor && consoleplayer == 1 && raynor->sc.order.kind == SC_ORDER_RESCUE);
+    CHECK(spawn(MT_BARRACKS, FIXED2_LIT(29, 49), 1));
+    for (int i = 0; i < 4; ++i) CHECK(spawn(MT_MARINE, fixed2_from_cell((ivec2_t){29+i, 52}), 1));
+    tick(2);
+    CHECK(!sc_mission_result() && raynor->owner == 2);
+    CHECK(sc_spawn_actor(MT_MARINE - 1, (ivec2_t){1046, 1031}, 1));
+    for (int n = 0; n < 16 && !sc_mission_result(); ++n) tick(1);
+    CHECK(raynor->owner == 1 && raynor->sc.order.kind == SC_ORDER_NONE);
+    CHECK(sc_mission_result() == 1 && menuactive);
     CHECK(!press(65534) && !strcmp(text(2), "Victory!"));
     CHECK(!press(7) && menuactive && M_MenuFind(currentmenu, 65526) && M_MenuFind(currentmenu, 13));
     /* Terran 02's action 9 is a standalone WAV after the third transmission. */
@@ -596,7 +607,13 @@ static int campaign_flow(void) {
     /* Return to the source before checking the retry route. */
     CHECK(!load_campaign_target("install/campaign/terran/terran01/staredit/scenario.chk", "/terran01/"));
     /* A loss briefs the same mission again. */
-    sc_show_result(2);
+    /* Trigger 0 takes the defeat route when player 1 loses every unit. */
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *mo = (mobj_t *)th;
+        if (th->function == P_MobjThinker && mo->owner == 1) P_RemoveMobj(mo);
+    }
+    tick(1);
+    CHECK(sc_mission_result() == 2 && menuactive);
     CHECK(!press(65534) && !press(7) && menuactive && M_MenuFind(currentmenu, 65526));
     CHECK(!press(13) && menumap && strstr(menumap, "terran01"));
     CHECK(!load_campaign_target(menumap, "/terran01/"));
