@@ -345,11 +345,21 @@ typedef struct {
     mobj_t *slots[Z_AMBIENT_SLOTS];
     ivec2_t houses[50];
     int end, house_count;
+    bool has_bursts;
+    mobj_t **particles; /* Borrowed, function-local view during burst advance. */
+    int particle_end;
+    uint8_t particle_used[Z_PARTICLE_SLOTS / 8];
+    bool particle_used_ready;
 } zambientview_t;
 int Z_PopulateAmbient(void);
 bool Z_ValidInhabitant(const mobj_t *actor);
 void Z_IndexAmbient(zambientview_t *view, mobj_t *actor);
 void Z_AmbientStep(zambientview_t *view);
+void Z_StartAmbientBurst(zambientview_t *view, ivec2_t origin, int sprite);
+void Z_AdvanceAmbientBursts(zambientview_t *view);
+bool Z_ValidAmbientBurst(const mobj_t *actor);
+bool Z_HitAmbient(zambientview_t *view, ivec2_t centre, bool bullet);
+void Z_AmbientLanding(zambientview_t *view, ivec2_t at);
 bool Z_FlagAvailable(const zmap_t *map, const zterritory_t *territory);
 int Z_LoadCliffs(void);
 void Z_CliffDamage(mobj_t *cliff);

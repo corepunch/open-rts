@@ -44,6 +44,8 @@ void Z_NativeDamage(mobj_t *target, mobj_t *source, int damage) {
 bool G_SavedObjectValid(const mobj_t *object) {
     if (object->type_id == MT_INHABITANT) {
         if (!Z_ValidInhabitant(object)) return false;
+    } else if (object->type_id == MT_INHABITANT_BURST) {
+        if (!Z_ValidAmbientBurst(object)) return false;
     } else if (object->z.ambient_slot) return false;
     if (object->z.next_nozzle > 7 || object->z.spray > 4 ||
         ((object->z.next_nozzle || object->z.spray) && object->type_id != MT_UNIT_FIRE_TRUCK)) return false;

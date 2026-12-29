@@ -8203,3 +8203,53 @@ make -o Makefile -sj3 build/bin/tests/z/test_ambient build/bin/tests/z/test_knoc
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/tests/z/test_ambient
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/tests/z/test_knockdown
 ```
+
+## Inhabitant hit scans and burst landing
+
+The scan at `0x88a7f` uses inclusive 24-pixel bounds and visits every eligible
+record in ascending slot order. After a hit, `0x88ae5..0x88aed` replaces AX/BX
+with the hit record's coordinates, so the next bound is centered on that hit.
+The bullet caller at `0x5aa39` instead scans once at the previous bullet
+position minus `(1,1)`, with inclusive 16-pixel bounds, before range, terrain,
+or unit collision. It consumes the bullet on the first eligible record.
+
+Eligibility uses an occupied record, low byte of `+0x27` equal to zero,
+`+0x36 & 0x30` clear, class `+0x3d` other than 6, and hit category `+0x20`
+nonzero. Bullets also reject category `0xff`. The installed house descriptors
+have categories 0, 6, or 8; none has `0xff`. Descriptors 41 and 42 have zero
+category, while 36 and 44 have class 6. The scan does not compare teams.
+`0x8790a` destroys a matched record and attempts one particle allocation.
+
+Implemented calls preserve the native ordering. Ground fire damages its
+building, scans ambient records, then checks units. `A_ZBlastHit` scans around
+impact minus `(18,14)` before its unit pass. `A_ZBoxBlast` scans around origin
+minus `(22,6)` before its box. The scheduled projectile runner shares one
+borrowed ambient view for fire and bullets, and advances burst actors after
+ambient inhabitants and before bullets. Direct wrappers collect a view once
+per operation.
+
+At burst landing `0x86963` sets strength 10 and the special area flag, calls
+`0x8476c`, scans around `(x-10,y-5)` with the rolling 24-pixel rule, then calls
+`0x64309` with an inclusive unit box from `(x-10,y-5)` through `(x+54,y+41)`.
+The latter selects active unit records (`+0x31 & 4`) by the class-dependent
+`+8` or `+16` anchor. The landing caller has no team filter. Its class-1 path
+damages directly, while the other class path skips action `+0x35 == 0x12`.
+The local landing path requires a live, non-neutral unit and uses
+`Z_NativeDamage`, retaining area-before-unit order. Open-rts does not preserve
+the retail action byte as a direct field, so the action-0x12 exclusion remains
+unresolved; no equivalent is inferred from animation states. The exact broader
+particle and terrain side effects of `0x8476c` remain only partially
+represented. Neutral crewless vehicles and structures are outside the current
+landing unit pass.
+
+Focused regression `ambient_hit_scan` covers bullet radius 16 and its excluded
+17-pixel neighbor, area radius 24, delay 256 eligibility, nonzero delay,
+flattened records and zero-category records. It also checks that a competing
+unit remains undamaged when a bullet consumes an ambient record first, and
+that the landing unit box hits an ordinary unit and Fire Truck but skips a
+neutral truck. The supplied disassembly has no
+house descriptor with category `0xff`, so that bullet-only exclusion remains
+documented rather than represented by a fabricated actor. Reproduce the native
+calls with `r2 -q -e scr.color=0 -e bin.cache=true -e bin.relocs.apply=true
+-c aaa -c 'pd 24 @ 0x5aa39' -c 'pd 22 @ 0x88a7f' -c 'pd 18 @ 0x86963'
+-c 'pd 28 @ 0x64309' data/Z/ZED.EXE`.

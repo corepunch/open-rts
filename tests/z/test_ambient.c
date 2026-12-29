@@ -42,6 +42,157 @@ static int species_count(const zambientview_t *view, int species_id) {
     return count;
 }
 
+static mobj_t *hit_actor(int slot, int kind, int x, int y, int delay, int flags) {
+    mobj_t *actor = P_SpawnMobj(test_position(x, y), MT_INHABITANT);
+    if (!actor) return NULL;
+    actor->z.ambient_slot = (uint8_t)slot;
+    actor->z.inhabitant = (zinhabitant_t){.x=x, .y=y, .home_x=x, .home_y=y,
+        .delay=(uint16_t)delay, .species=(uint8_t)kind, .timer=1, .flags=(uint8_t)flags};
+    actor->core.frame = 2181;
+    Z_SetTeam(actor, Z_NEUTRAL);
+    return actor;
+}
+
+static int ambient_hit_scan(void) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function == P_MobjThinker && Z_UnitType((mobj_t *)th) >= 0) P_RemoveMobj((mobj_t *)th);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_INHABITANT) P_RemoveMobj((mobj_t *)th);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function == P_MobjThinker && ((mobj_t *)th)->type_id == MT_INHABITANT_BURST) P_RemoveMobj((mobj_t *)th);
+    zambientview_t view = {0};
+    mobj_t *actor = hit_actor(1, 2, 500, 500, 256, 0);
+    CHECK(actor);
+    view.slots[0] = actor; view.end = 1;
+    CHECK(Z_HitAmbient(&view, (ivec2_t){484,500}, true));
+    CHECK(actor->remove && !view.slots[0]);
+    int bursts = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function == P_MobjThinker && !((mobj_t *)th)->remove && ((mobj_t *)th)->type_id == MT_INHABITANT_BURST) ++bursts;
+    CHECK(bursts == 1);
+    actor = hit_actor(1, 2, 500, 500, 0, 0);
+    CHECK(actor);
+    view = (zambientview_t){.slots={actor}, .end=1};
+    CHECK(!Z_HitAmbient(&view, (ivec2_t){483,500}, true)); /* 17 px */
+    CHECK(!Z_HitAmbient(&view, (ivec2_t){476,500}, true)); /* 24 px is outside bullets */
+    CHECK(!actor->remove);
+    actor->z.inhabitant.flags = 4;
+    CHECK(!Z_HitAmbient(&view, (ivec2_t){500,500}, false));
+    actor->z.inhabitant.flags = 0;
+    actor->z.inhabitant.species = 41;
+    CHECK(!Z_HitAmbient(&view, (ivec2_t){500,500}, false)); /* hit category zero */
+    actor->z.inhabitant.species = 2;
+    actor->z.inhabitant.delay = 1;
+    CHECK(!Z_HitAmbient(&view, (ivec2_t){500,500}, false));
+    actor->z.inhabitant.delay = 256;
+    CHECK(Z_HitAmbient(&view, (ivec2_t){476,500}, false)); /* area edge, low delay byte only */
+    actor = hit_actor(1, 13, 500, 500, 0, 0); /* native class 6 hole */
+    CHECK(actor);
+    view = (zambientview_t){.slots={actor}, .end=1};
+    CHECK(!Z_HitAmbient(&view, (ivec2_t){500,500}, false) && !actor->remove);
+    P_RemoveMobj(actor);
+    mobj_t *ordered[4];
+    view = (zambientview_t){0};
+    for (int i = 0; i < 4; ++i) {
+        ordered[i] = hit_actor(i + 1, 2, 792 + i * 24, 768, 0, 0);
+        CHECK(ordered[i]); view.slots[i] = ordered[i]; view.end = i + 1;
+    }
+    CHECK(Z_HitAmbient(&view, (ivec2_t){768,768}, false));
+    for (int i = 0; i < 4; ++i) CHECK(ordered[i]->remove);
+    view = (zambientview_t){0};
+    for (int i = 0; i < 4; ++i) {
+        ordered[i] = hit_actor(i + 1, 2, 864 - i * 24, 768, 0, 0);
+        CHECK(ordered[i]); view.slots[i] = ordered[i]; view.end = i + 1;
+    }
+    CHECK(Z_HitAmbient(&view, (ivec2_t){768,768}, false));
+    for (int i = 0; i < 3; ++i) CHECK(!ordered[i]->remove);
+    CHECK(ordered[3]->remove);
+    for (int i = 0; i < 3; ++i) P_RemoveMobj(ordered[i]);
+    actor = hit_actor(1, 2, 500, 500, 0, 0);
+    CHECK(actor);
+    mobj_t *unit = P_SpawnMobj(test_position(500,500), MT_UNIT_GRUNT);
+    CHECK(unit);
+    Z_SetTeam(unit, 1);
+    unit->hp = unit->max_hp = 100;
+    mobj_t *shooter = P_SpawnMobj(test_position(480,480), MT_UNIT_GRUNT);
+    CHECK(shooter);
+    Z_SetTeam(shooter, 0);
+    mobj_t *bullet = P_SpawnMobj(test_position(501,501), MT_BULLET);
+    CHECK(bullet);
+    bullet->z.water.speed = bullet->z.water.major = bullet->z.water.remaining = 1;
+    bullet->z.water.range = 64;
+    bullet->z.water.start = (ivec2_t){501,501};
+    bullet->z.water.direction = (ivec2_t){1,0};
+    bullet->z.water.bullet_slot = 1;
+    bullet->team = 0;
+    bullet->target = shooter;
+    bullet->missile.damage = 10;
+    Z_BulletStep(bullet);
+    CHECK(bullet->remove && actor->remove && Z_NativeHp(unit) == 100);
+    bullet = P_SpawnMobj(test_position(501,501), MT_BULLET);
+    CHECK(bullet);
+    bullet->z.water.speed = bullet->z.water.major = bullet->z.water.remaining = 1;
+    bullet->z.water.range = 64;
+    bullet->z.water.start = (ivec2_t){501,501};
+    bullet->z.water.direction = (ivec2_t){1,0};
+    bullet->z.water.bullet_slot = 1;
+    bullet->team = 0;
+    bullet->target = shooter;
+    bullet->missile.damage = 10;
+    Z_BulletStep(bullet);
+    CHECK(bullet->remove && Z_NativeHp(unit) < 100);
+    actor = hit_actor(1, 2, 500, 500, 0, 0);
+    CHECK(actor);
+    unit->core.position = test_position(520,520);
+    unit->movement.goal = fixed3_xy(unit->core.position);
+    mobj_t *truck = P_SpawnMobj(test_position(520,520), MT_UNIT_FIRE_TRUCK);
+    mobj_t *neutral = P_SpawnMobj(test_position(520,520), MT_UNIT_FIRE_TRUCK);
+    CHECK(truck && neutral);
+    Z_SetTeam(truck, 0); Z_SetTeam(neutral, Z_NEUTRAL);
+    truck->hp = truck->max_hp = 100;
+    neutral->hp = neutral->max_hp = 100;
+    Z_AmbientLanding(&(zambientview_t){.slots={actor}, .end=1}, (ivec2_t){500,500});
+    CHECK(actor->remove && Z_NativeHp(unit) < 100 && Z_NativeHp(truck) < 100);
+    CHECK(Z_NativeHp(neutral) == 100);
+    actor = hit_actor(1, 2, 500, 500, 0, 0);
+    CHECK(actor);
+    mobj_t *shell = P_SpawnMobj(test_position(518,514), MT_SHELL);
+    CHECK(shell);
+    shell->movement.goal = fixed3_xy(shell->core.position);
+    A_ZBlastHit(shell);
+    CHECK(actor->remove);
+    actor = hit_actor(1, 2, 500, 500, 0, 0);
+    CHECK(actor);
+    mobj_t *box = P_SpawnMobj(test_position(522,506), MT_BOX_BLAST);
+    CHECK(box);
+    A_ZBoxBlast(box);
+    CHECK(actor->remove);
+    actor = hit_actor(1, 2, 600, 600, 0, 0);
+    mobj_t *fire = P_SpawnMobj(test_position(600,600), MT_GROUND_FIRE);
+    CHECK(actor && fire);
+    fire->z.object_slot = 1;
+    fire->z.fire.sprite = 71;
+    fire->z.fire.frame_count = 4;
+    fire->z.fire.frame = 3;
+    fire->z.fire.damage = 1;
+    fire->z.fire.lifetime = 127;
+    fire->z.fire.native_step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
+    Z_RunProjectiles();
+    CHECK(actor->remove);
+    actor = hit_actor(1, 2, 650, 650, 0, 0);
+    bullet = P_SpawnMobj(test_position(651,651), MT_BULLET);
+    CHECK(actor && bullet);
+    bullet->z.water.speed = bullet->z.water.major = bullet->z.water.remaining = 1;
+    bullet->z.water.range = 64;
+    bullet->z.water.start = (ivec2_t){651,651};
+    bullet->z.water.direction = (ivec2_t){1,0};
+    bullet->z.water.bullet_slot = 1;
+    bullet->team = 0;
+    Z_RunProjectiles();
+    CHECK(actor->remove && bullet->remove);
+    return 0;
+}
+
 static int gaff_inputs(const zmap_t *map, int expected, int expected_open) {
     char path[1024]; blob_t blob = {0};
     CHECK(snprintf(path, sizeof(path), "%s/%s", map->dir, map->objects) > 0);
@@ -410,6 +561,7 @@ int main(void) {
     CHECK(full.house_count == 27 && full.end == Z_AMBIENT_SLOTS);
     for (int i = 0; i < full.end; ++i)
         CHECK(full.slots[i] && full.slots[i]->z.ambient_slot == i + 1 && G_SavedObjectValid(full.slots[i]));
+    CHECK(!ambient_hit_scan());
     rts_game_model_destroy(m);
     puts("PASS: Z house inhabitants, native steps and save replay");
     return 0;

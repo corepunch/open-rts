@@ -848,6 +848,7 @@ bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
     bool used[Z_BULLET_SLOTS] = {false}, flights[Z_FLIGHT_SLOTS] = {false};
     bool effects[Z_OBJECT_SLOTS] = {false};
     bool occupied[Z_AMBIENT_SLOTS] = {false};
+    uint8_t particles[Z_PARTICLE_SLOTS / 8] = {0};
     for (int i = 0; i < count; ++i) {
         const mobj_t *mo = objects[i];
         if (!mo->thinker.function) continue;
@@ -861,16 +862,25 @@ bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
             if (effect > Z_OBJECT_SLOTS || effects[effect - 1]) return false;
             effects[effect - 1] = true;
         } else if (mo->type_id == MT_GROUND_FIRE) return false;
+        if (mo->type_id == MT_BUILDING_DEBRIS || mo->type_id == MT_INHABITANT_BURST) {
+            int particle = mo->z.debris.slot;
+            if (particle < 1 || particle > Z_PARTICLE_SLOTS) return false;
+            unsigned index = (unsigned)particle - 1;
+            uint8_t mask = (uint8_t)(1u << (index & 7));
+            if (particles[index >> 3] & mask) return false;
+            particles[index >> 3] |= mask;
+        }
         int slot = mo->z.flight_slot;
         if (in_flight(mo)) {
             if (slot < 1 || slot > Z_FLIGHT_SLOTS || flights[slot - 1]) return false;
             flights[slot - 1] = true;
         } else if (slot) return false;
-        if (mo->type_id != MT_BULLET) continue;
-        int n = mo->z.water.bullet_slot;
-        if (n < 1 || n > Z_BULLET_SLOTS || used[n - 1]) return false;
-        if (mo->z.water.sprite && mo->z.water.sprite != Z_LASER_FRAME) return false;
-        used[n - 1] = true;
+        if (mo->type_id == MT_BULLET) {
+            int n = mo->z.water.bullet_slot;
+            if (n < 1 || n > Z_BULLET_SLOTS || used[n - 1]) return false;
+            if (mo->z.water.sprite && mo->z.water.sprite != Z_LASER_FRAME) return false;
+            used[n - 1] = true;
+        }
     }
     return true;
 }
@@ -1117,15 +1127,50 @@ static void blast_building(ivec2_t point, mobj_t *source, int damage) {
     mobj_t *building_hit = Z_PointBuilding(point, false);
     if (building_hit) P_DamageMobj(building_hit, source, damage);
 }
+static void blast_object(ivec2_t impact, int damage);
+static void advance_ground_fire(mobj_t *fire, uint32_t native_end, zambientview_t *ambient);
 
-void A_ZBoxBlast(mobj_t *effect) {
+void Z_AmbientLanding(zambientview_t *ambient, ivec2_t at) {
+    if (!ambient) return;
+    blast_object(at, 10);
+    blast_building(ivec2_add(at, (ivec2_t){4,-8}), NULL, 10);
+    Z_HitAmbient(ambient, ivec2_add(at, (ivec2_t){-10,-5}), false);
+    ivec2_t min = ivec2_add(at, (ivec2_t){-10,-5});
+    ivec2_t max = ivec2_add(at, (ivec2_t){54,41});
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *victim = (mobj_t *)th;
+        if (th->function != P_MobjThinker || !live(victim) || victim->team >= Z_NEUTRAL || Z_UnitType(victim) < 0) continue;
+        ivec2_t anchor = Z_BlastAnchor(victim);
+        if (anchor.x < min.x || anchor.x > max.x || anchor.y < min.y || anchor.y > max.y) continue;
+        Z_NativeDamage(victim, NULL, 10);
+    }
+}
+
+static zambientview_t collect_ambient(void) {
+    zambientview_t view = {0};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        if (mo->type_id == MT_INHABITANT || mo->z.object_slot)
+            Z_IndexAmbient(&view, mo);
+    }
+    return view;
+}
+
+static void box_blast(mobj_t *effect, zambientview_t *ambient) {
     ivec2_t origin = fixed2_cell(fixed2_scale(fixed3_xy(effect->core.position), FIXED_FROM_INT(Z_TILE)));
+    Z_HitAmbient(ambient, ivec2_add(origin, (ivec2_t){-22, -6}), false);
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *victim = (mobj_t *)th;
         if (th->function != P_MobjThinker || !live(victim) || victim->team >= Z_NEUTRAL || Z_UnitType(victim) < 0) continue;
         ivec2_t d = ivec2_sub(Z_BlastAnchor(victim), origin);
         if (d.x >= -22 && d.x <= 22 && d.y >= -6 && d.y <= 26) Z_NativeDamage(victim, NULL, 127);
     }
+}
+
+void A_ZBoxBlast(mobj_t *effect) {
+    zambientview_t ambient = collect_ambient();
+    box_blast(effect, &ambient);
 }
 
 static int blast_object_flags(const mobj_t *mo) {
@@ -1294,7 +1339,7 @@ static bool bullet_hit(mobj_t *bullet, ivec2_t at) {
     return false;
 }
 
-void Z_BulletStep(mobj_t *bullet) {
+static void bullet_step(mobj_t *bullet, zambientview_t *ambient) {
     const zmap_t *map = level.native_data;
     if (bullet->z.water.speed <= 0 || bullet->z.water.speed > 255 || bullet->z.water.major <= 0 ||
         bullet->z.water.major > 65535 || bullet->z.water.minor < 0 || bullet->z.water.minor > bullet->z.water.major ||
@@ -1306,6 +1351,7 @@ void Z_BulletStep(mobj_t *bullet) {
         bullet->z.water.direction.x < -1 || bullet->z.water.direction.x > 1 ||
         bullet->z.water.direction.y < -1 || bullet->z.water.direction.y > 1) { P_RemoveMobj(bullet); return; }
     ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(bullet->core.position), FIXED_FROM_INT(Z_TILE)));
+    if (Z_HitAmbient(ambient, ivec2_sub(at, (ivec2_t){1,1}), true)) { P_RemoveMobj(bullet); return; }
     int limit = bullet->z.water.speed;
     bool finished = false;
     for (int pass = 0; pass < 2; ++pass) {
@@ -1333,6 +1379,11 @@ void Z_BulletStep(mobj_t *bullet) {
         }
         bullet->z.water.remaining = 16;
     }
+}
+
+void Z_BulletStep(mobj_t *bullet) {
+    zambientview_t ambient = collect_ambient();
+    bullet_step(bullet, &ambient);
 }
 
 /* 0x5a4c8 and 0x59b63: advance each native update with an accelerating
@@ -1410,7 +1461,7 @@ const mobj_t *Z_PointBridge(ivec2_t point) {
     return NULL;
 }
 
-static void damage_ground_fire(const mobj_t *fire) {
+static void damage_ground_fire(const mobj_t *fire, zambientview_t *ambient) {
     ivec2_t origin = fixed2_cell(fixed2_scale(fixed3_xy(fire->core.position), FIXED_FROM_INT(Z_TILE)));
     ivec2_t max = ivec2_add(origin, (ivec2_t){24,24});
     int damage = fire->z.fire.damage;
@@ -1421,6 +1472,7 @@ static void damage_ground_fire(const mobj_t *fire) {
         if (!damage) damage = 1;
         if (building) P_DamageMobj(building, fire->target, damage);
     }
+    Z_HitAmbient(ambient, origin, false);
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *victim = (mobj_t *)th;
         if (th->function != P_MobjThinker || !live(victim) || victim == fire ||
@@ -1562,6 +1614,7 @@ void Z_RunProjectiles(void) {
             fires[n - 1] = mo;
             if (n > fire_end) fire_end = n;
         } else if (mo->type_id == MT_UNIT_FIRE_TRUCK) trucks = true;
+        else if (mo->type_id == MT_INHABITANT_BURST) ambient.has_bursts = true;
         else if (mo->type_id == MT_INHABITANT || mo->z.object_slot) Z_IndexAmbient(&ambient, mo);
         else if (mo->z.flight_slot && mo->z.flight_slot <= Z_FLIGHT_SLOTS && in_flight(mo)) {
             int n = mo->z.flight_slot;
@@ -1574,10 +1627,11 @@ void Z_RunProjectiles(void) {
         ++step;
         if (trucks) spray_step(slots, &end);
         for (int i = 0; i < fire_end; ++i)
-            if (fires[i] && !fires[i]->remove) Z_AdvanceGroundFire(fires[i], step);
+            if (fires[i] && !fires[i]->remove) advance_ground_fire(fires[i], step, &ambient);
         if (ambient.end) Z_AmbientStep(&ambient);
+        if (ambient.has_bursts) Z_AdvanceAmbientBursts(&ambient);
         for (int i = 0; i < bullet_end; ++i)
-            if (bullets[i] && !bullets[i]->remove) Z_BulletStep(bullets[i]);
+            if (bullets[i] && !bullets[i]->remove) bullet_step(bullets[i], &ambient);
         for (int i = 0; i < end; ++i) {
             mobj_t *mo = slots[i];
             if (!mo || mo->remove) continue;
@@ -1598,7 +1652,7 @@ void Z_RunProjectiles(void) {
     }
 }
 
-void Z_AdvanceGroundFire(mobj_t *fire, uint32_t native_end) {
+static void advance_ground_fire(mobj_t *fire, uint32_t native_end, zambientview_t *ambient) {
     static const int sprites[] = {5836, 557, 469, 5840, 5844, 5848, 5854};
     int sprite_index = fire->z.fire.sprite - 71;
     if (sprite_index < 0 || sprite_index >= (int)(sizeof(sprites) / sizeof(*sprites)) ||
@@ -1613,7 +1667,7 @@ void Z_AdvanceGroundFire(mobj_t *fire, uint32_t native_end) {
         if (native_step & 1) continue;
         if (++fire->z.fire.frame < fire->z.fire.frame_count) continue;
         fire->z.fire.frame = 0;
-        damage_ground_fire(fire);
+        damage_ground_fire(fire, ambient);
         if (fire->z.fire.lifetime == 127) continue;
         fire->z.fire.lifetime = (uint8_t)(fire->z.fire.lifetime - 8);
         if (fire->z.fire.lifetime & 0x80) {
@@ -1622,6 +1676,11 @@ void Z_AdvanceGroundFire(mobj_t *fire, uint32_t native_end) {
         }
     }
     fire->core.frame = sprites[sprite_index] + fire->z.fire.frame;
+}
+
+void Z_AdvanceGroundFire(mobj_t *fire, uint32_t native_end) {
+    zambientview_t ambient = collect_ambient();
+    advance_ground_fire(fire, native_end, &ambient);
 }
 
 static ivec2_t blast_impact(const mobj_t *missile) {
@@ -1633,9 +1692,10 @@ static ivec2_t blast_impact(const mobj_t *missile) {
     return impact;
 }
 
-static void blast_units(mobj_t *missile, ivec2_t impact) {
+static void blast_units(mobj_t *missile, ivec2_t impact, zambientview_t *ambient) {
     mobj_t *target = missile->attack.target;
     bool primary_hit = false;
+    Z_HitAmbient(ambient, ivec2_add(impact, (ivec2_t){-18, -14}), false);
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *victim = (mobj_t *)th;
         if (th->function != P_MobjThinker || !live(victim) || victim == missile->target ||
@@ -1673,7 +1733,10 @@ void A_ZBlastImpact(mobj_t *missile) {
     }
 }
 
-void A_ZBlastHit(mobj_t *missile) { blast_units(missile, blast_impact(missile)); }
+void A_ZBlastHit(mobj_t *missile) {
+    zambientview_t ambient = collect_ambient();
+    blast_units(missile, blast_impact(missile), &ambient);
+}
 
 /* ── flags ────────────────────────────────────────────────────────────── */
 

@@ -9,22 +9,22 @@ static const uint8_t species[Z_WORLDS][4] = {
 
 typedef struct {
     uint16_t walk, flat, look;
-    uint8_t frames, hit, stride;
+    uint8_t frames, hit, stride, class_id;
 } inhabitantdef_t;
 
 enum { GOPHER = 5, OPENING = 6, OPEN_HOLE = 12, CLOSING = 13, DIVING = 14 };
 static const inhabitantdef_t kinds[] = {
-    [ 2] = {2181,2245,2249,4,8,2}, [ 3] = {2213,2247,2265,4,6,2},
-    [GOPHER] = {3419,3515,3519,4,8,1}, [OPENING] = {2282,0xffff,0,5,0,0},
-    [OPEN_HOLE] = {2285,0xffff,0,1,0,0}, [CLOSING] = {2285,0xffff,0,4,0,0}, [DIVING] = {2286,0xffff,0,4,0,0},
-    [ 8] = {3660,3708,3692,4,8,2}, [ 9] = {2325,2373,2357,4,8,2},
-    [10] = {3610,3658,3642,4,8,2}, [11] = {3451,3517,   0,8,6,1},
-    [15] = {3770,3818,3802,4,8,1}, [16] = {3820,3868,3852,4,8,2},
-    [18] = {3972,4020,4004,4,8,2}, [19] = {4026,4058,4060,4,8,2},
-    [20] = {4076,4124,4108,4,8,1}, [32] = {4494,4692,4526,4,6,1},
-    [33] = {4542,4590,4574,4,8,2}, [37] = {2375,2407,   0,4,6,1},
-    [41] = {4642,4690,4674,4,0,1}, [42] = {4126,4174,4158,4,0,2},
-    [52] = {3710,3758,3742,4,8,1}
+    [ 2] = {2181,2245,2249,4,8,2,0}, [ 3] = {2213,2247,2265,4,6,2,0},
+    [GOPHER] = {3419,3515,3519,4,8,1,1}, [OPENING] = {2282,0xffff,0,5,0,0,0},
+    [OPEN_HOLE] = {2285,0xffff,0,1,0,0,6}, [CLOSING] = {2285,0xffff,0,4,0,0,6}, [DIVING] = {2286,0xffff,0,4,0,0,6},
+    [ 8] = {3660,3708,3692,4,8,2,0}, [ 9] = {2325,2373,2357,4,8,2,0},
+    [10] = {3610,3658,3642,4,8,2,0}, [11] = {3451,3517,   0,8,6,1,0},
+    [15] = {3770,3818,3802,4,8,1,0}, [16] = {3820,3868,3852,4,8,2,0},
+    [18] = {3972,4020,4004,4,8,2,2}, [19] = {4026,4058,4060,4,8,2,0},
+    [20] = {4076,4124,4108,4,8,1,0}, [32] = {4494,4692,4526,4,6,1,0},
+    [33] = {4542,4590,4574,4,8,2,0}, [37] = {2375,2407,   0,4,6,1,0},
+    [41] = {4642,4690,4674,4,0,1,0}, [42] = {4126,4174,4158,4,0,2,0},
+    [52] = {3710,3758,3742,4,8,1,0}
 };
 
 enum { RETURNING = 1, LOOKING = 2, FLATTENED = 4, REVERSE = 8, SOUTH = 4, WATER_KIND = 18 };
@@ -239,7 +239,7 @@ static void traffic(const zambientview_t *view, uint8_t counts[256], bool crushe
             const mobj_t *actor = view->slots[i];
             if (!actor || actor->remove) continue;
             const zinhabitant_t *a = &actor->z.inhabitant;
-            if (a->species == OPEN_HOLE || a->species == CLOSING || a->species == DIVING) continue;
+            if (a->species >= sizeof(kinds) / sizeof(*kinds) || kinds[a->species].class_id == 6) continue;
             if ((unsigned)(pos.x - a->x + 8) <= 24 && (unsigned)(pos.y - a->y + 8) <= 24)
                 crushed[i] = true;
         }
@@ -393,4 +393,29 @@ void Z_AmbientStep(zambientview_t *view) {
             }
         }
     }
+}
+
+bool Z_HitAmbient(zambientview_t *view, ivec2_t centre, bool bullet) {
+    if (!view) return false;
+    view->particle_used_ready = false;
+    bool hit = false;
+    int radius = bullet ? 16 : 24;
+    for (int i = 0; i < view->end; ++i) {
+        mobj_t *actor = view->slots[i];
+        if (!actor || actor->remove) continue;
+        const zinhabitant_t *a = &actor->z.inhabitant;
+        const inhabitantdef_t *kind = &kinds[a->species];
+        if ((a->delay & 0xff) || (a->flags & FLATTENED) || !kind->hit ||
+            kind->class_id == 6 || (bullet && kind->hit == 0xff)) continue;
+        if (abs(a->x - centre.x) > radius || abs(a->y - centre.y) > radius) continue;
+        ivec2_t origin = {a->x, a->y};
+        int sprite = kind->walk + a->pose * kind->frames;
+        P_RemoveMobj(actor);
+        view->slots[i] = NULL;
+        Z_StartAmbientBurst(view, origin, sprite);
+        hit = true;
+        centre = origin;
+        if (bullet) break;
+    }
+    return hit;
 }
