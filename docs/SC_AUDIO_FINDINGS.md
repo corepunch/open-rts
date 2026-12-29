@@ -195,16 +195,16 @@ first frames differ. It measures the script, independent of port playback.
 The installed `scripts/iscript.bin` for the Ultralisk (script 29, Ground
 Attack Init) places `playsndrand` rows 891–893 after `wait 1`, then
 `attackmelee` rows 894–895 after two more waits of two frames each.
-The interpreter records sounds at frames 1 and 5. At 30 Hz, rounding
-each wait separately delayed the second cue and hit until tick 7.
-Compiled attacks now carry the fractional tick across consecutive fixed
-waits, placing the cues at ticks 1 and 6. A random wait starts a new
-rounding interval. This is a compile-time conversion with no extra
-per-unit timer.
+The interpreter records sounds at frames 1 and 5. The old compiler
+rounded those waits to ticks 1 and 6 regardless of the starting phase.
+The [simulation clock](SC_TRACES.md#timing) now advances both compiled
+and interpreted waits on native frame boundaries. Starting just after
+tick 0, the cues fall on ticks 2 and 7.
 
 For the Zealot, the windup selects row 662 or 663 at frame 1, then each
-melee opcode plays row 664 at frames 4 and 6. These map to ticks 1, 5
-and 8. Previously they played at ticks 1, 4 and 6.
+melee opcode plays row 664 at frames 4 and 6. From the same start these
+map to ticks 2, 5 and 8. The test also starts on each of the other four
+phases and reloads between impacts.
 
 OpenBW `bwgame.h` at revision `4b046d5f65302b10cb0a745f0fecd37ec85b20a8`,
 lines 14707–14714 and 14883–14886, applies melee damage before selecting

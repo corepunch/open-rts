@@ -632,6 +632,7 @@ help:
 	@echo "  kknd-check           Headless smoke check for KKnD"
 	@echo "  test-starcraft       Native asset, menu, HUD, portrait and movement checks"
 	@echo "  test-sc-spells       Headless spell timing without sprite sheets"
+	@echo "  test-sc-traces       Compare headless events with OpenBW and save replay"
 	@echo "  starcraft            Original StarCraft menu and first Terran map"
 	@echo "  starcraft-unpack     Extract local ISO and all installer/game MPQ entries"
 	@echo "  starcraft-maps       Extract installed SCM/SCX maps for multiplayer"
@@ -717,6 +718,10 @@ $(BIN_DIR)/tests/starcraft/%: $(BUILD_DIR)/starcraft/tests/%.o $(SC_TEST_LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $< $(SC_TEST_LINK) -o $@ $(SDL_LIBS) -lm
 -include $(wildcard $(BUILD_DIR)/starcraft/tests/*.d)
+.PHONY: test-sc-traces
+test-sc-traces: $(TEST_RUNNER) $(BIN_DIR)/tests/starcraft/test_trace_format $(BIN_DIR)/tests/starcraft/test_trace
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy $(TEST_RUNNER) -j 2 -t $(TEST_BUDGET) $(filter-out $(TEST_RUNNER),$^)
+
 .PHONY: test-sc-spells
 test-sc-spells: $(BIN_DIR)/tests/starcraft/test_iscript
 	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy $< --headless-spells
