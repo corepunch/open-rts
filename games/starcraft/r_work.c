@@ -14,6 +14,39 @@ enum { REACH_PX = 13, LIFT_PX = 5 };
 static spritesheet_t spark;
 static spritesheet_t glow;
 static bool spark_loaded, glow_loaded;
+static uint8_t warp_light[16 * 256];
+static bool warp_light_loaded;
+
+bool sc_load_warp_light(const char *root, const level_t *map) {
+    warp_light_loaded = false;
+    if (!map) return true;
+    char path[2048];
+    sc_asset_path(path, sizeof(path), root, M_va("tileset/%s/light.pcx", map->tileset_name));
+    spritesheet_t sheet = {0};
+    if (!W_LoadIndexedSheet(path, &sheet) || sheet.frame_size.w != 256 || sheet.frame_size.h < 63 ||
+        !sheet.images || !sheet.images[0].indices) {
+        R_FreeSprite(&sheet);
+        return true; /* Optional effect art on reduced installs. */
+    }
+    memcpy(warp_light, sheet.images[0].indices + 47 * 256, sizeof(warp_light));
+    R_FreeSprite(&sheet);
+    warp_light_loaded = true;
+    return true;
+}
+
+static void draw_warp_overlay(const unitoverlaycontext_t *ctx) {
+    const mobj_t *unit = ctx->unit;
+    if (!warp_light_loaded || !unit || !unit->production || !unit->production->placed ||
+        unit->type_id < 1 || unit->type_id > SC_TYPES) return;
+    int modifier;
+    ivec2_t offset;
+    if (!sc_warp_overlay(unit->type_id, unit->sc.construction.stage, &modifier, &offset)) return;
+    int sprite_id = unit->type_id - 1;
+    if (!ctx->cache || sprite_id < 0 || sprite_id >= ctx->cache->count) return;
+    const cachedsprite_t *entry = &ctx->cache->entries[sprite_id];
+    const spritesheet_t *sheet = entry->alias ? entry->alias : &entry->sprite;
+    sc_draw_silhouette(ctx, sheet, 0, offset, warp_light + (modifier - 48) * 256);
+}
 
 /* images.dat names both the cutter sparks and SCVWalking's imgol 249.
  * The latter uses images.dat draw function 9 with the active tileset's
@@ -100,6 +133,7 @@ static void draw_glow(const unitoverlaycontext_t *ctx) {
 }
 
 void sc_draw_overlays(const unitoverlaycontext_t *ctx) {
+    draw_warp_overlay(ctx);
     draw_glow(ctx);
     sc_draw_spell_overlays(ctx);
     sc_draw_status_bars(ctx);
@@ -107,6 +141,7 @@ void sc_draw_overlays(const unitoverlaycontext_t *ctx) {
 }
 
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx) {
+    draw_warp_overlay(ctx);
     draw_glow(ctx);
     sc_draw_spell_overlays(ctx);
     draw_spark(ctx);

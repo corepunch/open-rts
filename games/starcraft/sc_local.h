@@ -168,6 +168,8 @@ bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t
 void sc_draw_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_shadow(const unitoverlaycontext_t *ctx);
+void sc_draw_silhouette(const unitoverlaycontext_t *ctx, const spritesheet_t *sheet,
+                        int frame, ivec2_t offset, const uint8_t *map);
 /* Spell/ability status overlays (Defensive Matrix, Irradiate, Ensnare, Plague,
  * Lockdown, Stasis): load once from images.dat; draw per-unit when timer > 0. */
 bool sc_load_spell_overlays(const char *root, const blob_t *images, const blob_t *names);
@@ -540,6 +542,8 @@ bool sc_iscript_load(const char *root);
 enum { SC_HAND_OVER_MAX = 255 };
 int sc_hand_over(int type_id);
 void sc_handover_load(const char *root, const blob_t *bin);
+bool sc_warp_overlay(int type_id, int stage, int *modifier, ivec2_t *offset);
+bool sc_load_warp_light(const char *root, const level_t *map);
 const blob_t *sc_iscript_bin(void);
 /* iscript ids of each unit row's and weapon's bullet image, or -1; filled by w_assets.c. */
 extern int sc_unit_script[SC_TYPES], sc_weapon_script[SC_WEAPONS];

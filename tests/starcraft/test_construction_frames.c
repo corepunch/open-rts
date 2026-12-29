@@ -327,11 +327,98 @@ static int hand_over_table(void) {
     static const int zerg[]={MT_HATCHERY,MT_NYDUS_CANAL,MT_HYDRALISK_DEN,MT_DEFILER_MOUND,MT_GREATER_SPIRE,
         MT_QUEENS_NEST,MT_EVOLUTION_CHAMBER,MT_ULTRALISK_CAVERN,MT_SPIRE,MT_SPAWNING_POOL,MT_CREEP_COLONY,
         MT_SPORE_COLONY,MT_SUNKEN_COLONY,MT_EXTRACTOR};
-    for(unsigned i=0;i<sizeof(protoss)/sizeof(*protoss);i++)CHECK(sc_hand_over(protoss[i])==70);
+    for(unsigned i=0;i<sizeof(protoss)/sizeof(*protoss);i++) {
+        int t=protoss[i],modifier=0;
+        ivec2_t offset={-1,-1};
+        CHECK(sc_hand_over(t)==70&&!sc_warp_overlay(t,22,NULL,NULL));
+        CHECK(sc_warp_overlay(t,23,&modifier,&offset)&&modifier==48&&!offset.x&&!offset.y);
+        CHECK(sc_warp_overlay(t,24,&modifier,NULL)&&modifier==48);
+        CHECK(sc_warp_overlay(t,25,&modifier,NULL)&&modifier==49);
+        CHECK(sc_warp_overlay(t,70,&modifier,NULL)&&modifier==63);
+        CHECK(!sc_warp_overlay(t,71,NULL,NULL));
+    }
     for(unsigned i=0;i<sizeof(zerg)/sizeof(*zerg);i++)CHECK(sc_hand_over(zerg[i])==7);
     /* Terran buildings and units, and the Protoss buildings whose WarpIn overlays nothing, have none. */
     CHECK(!sc_hand_over(MT_BARRACKS)&&!sc_hand_over(MT_COMMAND_CENTER)&&!sc_hand_over(MT_MARINE)&&
           !sc_hand_over(MT_SCV)&&!sc_hand_over(169)&&!sc_hand_over(174)&&!sc_hand_over(0)&&!sc_hand_over(SC_TYPES+1));
+    return 0;
+}
+
+static int warp_pixels(mobj_t *site, int expected_modifier, bool present) {
+    enum { VIEW=512 };
+    static uint8_t actual[VIEW*VIEW], expected[VIEW*VIEW], background[VIEW*VIEW];
+    app_t app={.win={VIEW,VIEW},.cell={32,32}};
+    unitoverlaycontext_t context={.app=&app,.unit=site,.cache=&cache,.game_info=gameinfo,
+        .anchor={256,256}};
+    V_BeginFrame(0xff00ff00);
+    CHECK(I_ReadScreen(background));
+    V_BeginFrame(0xff00ff00);
+    sc_draw_world_overlays(&context);
+    CHECK(I_ReadScreen(actual));
+    bool changed=false;
+    for(size_t i=0;i<sizeof(actual);i++) if(actual[i]!=background[i]) { changed=true; break; }
+    if (present) {
+        CHECK(changed);
+        const spritesheet_t *body=cache.entries[MT_PYLON-1].alias?
+            cache.entries[MT_PYLON-1].alias:&cache.entries[MT_PYLON-1].sprite;
+        CHECK(body->numimages>0);
+        const spritecell_t *cell=&body->cells[0];
+        char path[2048]; spritesheet_t light={0};
+        sc_asset_path(path,sizeof(path),"data/STARCRAFT","tileset/badlands/light.pcx");
+        CHECK(W_LoadIndexedSheet(path,&light));
+        CHECK(light.frame_size.w==256&&light.frame_size.h>=63&&light.images&&light.images[0].indices);
+        V_BeginFrame(0xff00ff00);
+        V_DrawSilhouetteColormap((ivec2_t){256-cell->ground_point.x,256-cell->ground_point.y},
+            body->images[0].indices,(isize2_t){cell->rect.w,cell->rect.h},cell->rect.w,
+            light.images[0].indices+(expected_modifier-1)*256,0);
+        CHECK(I_ReadScreen(expected));
+        CHECK(!memcmp(actual,expected,sizeof(actual)));
+        R_FreeSprite(&light);
+    } else {
+        CHECK(!changed);
+        CHECK(!memcmp(actual,background,sizeof(actual)));
+    }
+    return 0;
+}
+
+static int pylon_warp_overlay(void) {
+    reset();
+    mobj_t *probe=spawn(MT_PROBE,FIXED2_LIT(7.5,22.5),0);
+    const StaticProductDefinition *product=G_ModelProductByUIId(NULL,MT_PYLON);
+    CHECK(probe&&product&&G_PlaceProduct(probe,product,(ivec2_t){18,24}));
+    mobj_t *site=reach_site(MT_PYLON,NULL);
+    CHECK(site&&until_frames(site,0));
+    CHECK(site->sc.construction.stage==0);
+    CHECK(warp_pixels(site,0,false)==0);
+    for(int i=0;i<200&&site->sc.construction.stage<23;i++)tick();
+    CHECK(site->production&&site->sc.construction.stage==23);
+    int modifier=0;
+    CHECK(sc_warp_overlay(MT_PYLON,site->sc.construction.stage,&modifier,NULL)&&modifier==48);
+    CHECK(warp_pixels(site,48,true)==0);
+    for(int i=0;i<200&&site->sc.construction.stage<38;i++)tick();
+    CHECK(site->production&&site->sc.construction.stage==38);
+    CHECK(sc_warp_overlay(MT_PYLON,38,&modifier,NULL)&&modifier==53);
+    CHECK(warp_pixels(site,53,true)==0);
+    for(int i=0;i<200&&site->sc.construction.stage<70;i++)tick();
+    CHECK(site->production&&site->sc.construction.stage==70);
+    CHECK(sc_warp_overlay(MT_PYLON,70,&modifier,NULL)&&modifier==63);
+    CHECK(warp_pixels(site,63,true)==0);
+    /* A game tic can contribute zero 24 Hz construction frames. Stage 70 is
+     * reached before the completion update; wait for its actual frame. */
+    for(int i=0;i<20&&site->production;i++)tick();
+    CHECK(!site->production);
+    CHECK(warp_pixels(site,0,false)==0);
+
+    reset();
+    probe=spawn(MT_PROBE,FIXED2_LIT(7.5,22.5),0);
+    CHECK(probe&&G_PlaceProduct(probe,product,(ivec2_t){18,24}));
+    site=reach_site(MT_PYLON,NULL);
+    CHECK(site&&until_frames(site,0));
+    for(int i=0;i<200&&site->sc.construction.stage<23;i++)tick();
+    CHECK(site->production&&site->sc.construction.stage==23);
+    CHECK(warp_pixels(site,48,true)==0);
+    CHECK(sc_cancel_production(site,-1));
+    CHECK(warp_pixels(site,0,false)==0);
     return 0;
 }
 
@@ -464,6 +551,7 @@ int main(void) {
     RTS_RUN(terran_early_damage());RTS_RUN(terran_late_damage());
     RTS_RUN(terran_interrupted_and_resumed());RTS_RUN(terran_cancel_refund());
     RTS_RUN(hand_over_table());RTS_RUN(protoss_steps_and_release());RTS_RUN(protoss_cancel());RTS_RUN(protoss_hand_over());
+    V_AllocScreen(512,512); RTS_RUN(pylon_warp_overlay()); V_FreeScreen();
     RTS_RUN(zerg_steps_and_cancel());RTS_RUN(extractor_build(true));RTS_RUN(extractor_build(false));RTS_RUN(unmodelled());
     R_FreeSpriteCache(&cache);SDL_Quit();
     P_FreeLevel(&level);

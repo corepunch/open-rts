@@ -847,6 +847,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     ok=sc_load_worker_effects(root,&images,&names) &&
        compose_turrets(root,&units,&images,&names,image_ids,cache) &&
        sc_load_shadows(root,map,&images,&names,&script,image_ids,SC_TYPES+extra_count,cache) &&
+       sc_load_warp_light(root,map) &&
        sc_load_selection(root,&units,&flingy,&sprites,&images,&names) &&
        sc_load_spell_overlays(root,&images,&names) &&
        R_BindSprites(cache,&game_info);
