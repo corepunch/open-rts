@@ -3,13 +3,13 @@
 ## Confirmed
 
 - PyMS `CHKSectionUNIT.py` defines `CLOAK = 1 << 0` and `BURROW = 1 << 1`; its decoder reads `validAbilities` and `abilityStates` as separate 16-bit fields. `CHKSectionUPRP.py` serializes the same fields in the same 20-byte property record. The runtime applies an initial state only when the matching valid and state bits are both set. `In Transit` is bit 2 in both formats and is intentionally not interpreted here.
-- OpenBW at the repository's pinned `bwgame.h` commit sets the Burrowed and passively-cloaked status together (`set_unit_burrowed`, lines 3330–34). Its energy update drains cloak/detector energy only when the unit is not passively cloaked (lines 1117–23). Therefore a burrowed spellcaster must not lose energy to cloak upkeep.
+- Pinned OpenBW [`set_unit_burrowed`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L3540-L3548) sets Burrowed and passively-cloaked together. [`update_unit_energy`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L1183-L1204) charges cloak energy only when the unit is not passively cloaked. Therefore a burrowed spellcaster must not lose energy to cloak upkeep.
 - `w_assets.c::animation()` returns the final compiled state. For Burrow, this is the authored hold state: the chain's last state points to itself and has one tic (lines 278–80). `sc_burrow_states[][0]` remains the animation head for actual Burrow orders; initial Burrow uses the returned final state instead. `R_InitSprites()` preserves that state after loading graphics.
 - The focused test `tests/starcraft/test_initial_states.c` exercises UNIT cloak/burrow, a trigger-created UPRP-burrowed Defiler, the distinct head/final IDs for both units, passive cloak ticking, and save/restore of status flags and traits.
 
-## Residual: manual toggle without research (superseded by "Retail trace" below)
+## Manual research gate
 
-OpenBW's `can_use_tech` check for `TechTypes::Burrowing` requires Burrowing researched for ordinary units, with exceptions for heroes and Lurkers (`bwgame.h`, lines 17879–82). It also has a separate `unburrow_unit()` path used by automatic reactions, which does not repeat that research check (lines 12906–11). These facts do not establish whether a player can manually unburrow or decloak a unit whose initial state came from UNIT/UPRP while the technology is unavailable. The implementation leaves the existing manual command gate unchanged pending a direct native trace or a narrower OpenBW command-path proof.
+Pinned OpenBW's [`unit_can_use_tech`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L18645-L18706) requires Burrowing researched for ordinary units, with exceptions for heroes and Lurkers. Its separate [`unburrow_unit`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L13527-L13536) path for automatic reactions does not repeat that research check. The manual command handlers also apply the research gate to units with initial UNIT or UPRP states, as detailed below. Manual cloak separately checks and debits energy. The pinned source review and the retail command trace settle the manual behavior.
 
 ## Manual toggle gate (issue 99, item 4): earlier OpenBW-only notes (superseded below)
 
@@ -19,32 +19,25 @@ available to the player, then per tech: Burrowing needs the research unless the
 unit is a hero or a Lurker, and the unit must be one of Lurker, Drone, Infested
 Terran, Defiler, Zergling, Hydralisk or the Unclean One, Devouring One and Hunter
 Killer heroes; Cloaking Field and Personnel Cloaking need the research unless the
-unit is a hero, and the unit must be a Wraith or Ghost respectively. No check reads
-the unit's current burrowed or cloaked state, its initial CHK state or its energy:
-energy is paid by the cloak upkeep in `update_unit_energy`, which skips passively
-cloaked and burrowed units. `unburrow_unit` (automatic reaction to damage) does
-not repeat the research check.
+unit is a hero, and the unit must be a Wraith or Ghost respectively. This check
+does not read the unit's current state or initial CHK state. The manual cloak
+handler separately checks and debits energy. Cloak upkeep in
+`update_unit_energy` skips passively cloaked and burrowed units.
+`unburrow_unit` (automatic reaction to damage) does not repeat the research check.
 
-Not in the pinned files: the player command handlers that turn a Burrow, Unburrow,
-Cloak or Decloak click into an order. They (not `unit_can_use_tech`) decide whether
-an Unburrow or Decloak command for a unit that has no research is accepted, and
-whether a CHK-granted state counts as owned. `unit_can_receive_order` lets only
-`Unburrowing` through for a burrowed unit, but `unit_order_allowed` has no entry for
-it, so that function alone cannot be the gate. The local `sc_cast` requires the
-research (or hero status) for both directions of both toggles and charges cloak
-energy. Without a retail command trace or the OpenBW action source the local gate
-is kept: changing it either way would be a guess. The trace to take: issue
-Unburrow and Decloak on a trigger-created unit with no research and observe whether
-the command card offers and executes them.
+That earlier review had only the game logic files and could not inspect the
+player command handlers. The pinned `actions.h` review below resolves the
+OpenBW source question. The separate retail command trace records executable
+evidence.
 
-## Manual toggle gate, second search (batch two): OpenBW has no command layer (superseded below)
+## Earlier research on manual state changes
 
 Searched `/tmp/openbw-bwgame.h`, `openbw-game_types.h` and `openbw-data_types.h`
 for burrow, unburrow, cloak and decloak by name, by `Orders::` id and by command
 wording (`action_`, `user_action`, `issue_order`, `unit_can_receive_order`,
 `unit_order_allowed`, `set_queued_order`).
 
-What exists in the pinned source:
+What the earlier source slice contained:
 
 - Order functions `order_Burrowing`, `order_Burrowed`, `order_Unburrowing`;
   secondary orders `secondary_order_Cloak` (cloak) and `secondary_order_Decloak`
@@ -58,27 +51,22 @@ What exists in the pinned source:
   `unit_order_allowed` has no case for Burrowing, Unburrowing, Cloak or Decloak.
   `set_queued_order` raises `error("cloak fixme")` for a Cloak order, so Cloak
   never comes through that path.
-- `unit_can_use_tech` has only three callers in the pinned files (Healing,
+- `unit_can_use_tech` had only three callers in that earlier source slice (Healing,
   `order_SpiderMine`); the research test for Burrowing and the two cloaks is
   reached by nothing that turns a click into an order.
 
-What is absent: every player-command handler that creates a `Burrowing`,
-`Unburrowing`, `Cloak` or `Decloak` order (`grep Orders::Decloak` finds only the
-secondary-order dispatch). The pinned files contain no action/command layer at
-all. Whether a unit that starts cloaked or burrowed from CHK state without the
-research may decloak/unburrow and re-toggle therefore cannot be decided from this
-source, so the gate is unchanged and no gate test was added (a test could only
-pin the current local behavior, not retail).
+That earlier search omitted the player command handlers, so it could not
+resolve the manual research gate. The pinned `actions.h` review below and the
+separate retail command trace now resolve that question.
 
 Lurker: the exemption in `unit_can_use_tech` cannot be aligned because the
 Lurker is a Brood War unit this port does not have (no `MT_LURKER`); hero
 exemption already exists in `sc_unit_has_tech`.
 
-Not done, and what would settle it: the OpenBW action source (not pinned) for
-the Burrow/Unburrow/Cloak/Decloak commands, or a retail trace of Unburrow and
-Decloak on a trigger-created unit with no research. A separate, evidence-backed
-gap is that this port does not grant a unit type's techs on an ownership change
-(`give_unit_to`); that belongs with the trigger Give Units action.
+The OpenBW action source and the retail trace now cover manual toggles. A
+separate, evidence-backed gap is that this port does not grant a unit type's
+techs on an ownership change (`give_unit_to`); that belongs with the trigger
+Give Units action.
 
 ## Retail trace of the four toggle commands (batch three): settled
 
@@ -255,3 +243,80 @@ by `0xff02` after reading 0x4f5afc is unresolved. The research group runs
 first for these casters. Cheat bits 0x1000/0x800 at 0x50a100 and the names
 of timers +0x10f/+0x111 remain unverified. This executable predates Brood
 War and omits the Lurker from its whitelist.
+
+## Pinned OpenBW manual toggle source
+
+At OpenBW commit `4b046d5f65302b10cb0a745f0fecd37ec85b20a8`,
+[`actions.h`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/actions.h#L779-L810)
+contains the manual Cloak and Decloak handlers. Each selects Personnel Cloaking
+for a Ghost or Cloaking Field for a Wraith, checks ownership and calls
+`unit_can_use_tech`. Cloak also rejects insufficient energy, pays the cost and
+sets the Cloak secondary order. Decloak uses the same research gate and sets
+Decloak. Both methods leave their return value false even after issuing an
+order, so that value does not report whether a unit changed state.
+
+[`action_burrow` and `action_unburrow`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/actions.h#L902-L923)
+call the overload that receives the player owner. It rejects a different owner
+before forwarding to the general overload. The general overload in
+[`bwgame.h`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L18640-L18710)
+requires a completed, non-hallucinated and enabled unit with the technology
+available to its owner. Ordinary Wraiths need Cloaking Field research, Ghosts
+need Personnel Cloaking, and Defilers need Burrowing research. Heroes and
+Lurkers are exceptions to the research check. The handlers contain no exception
+for a CHK-granted initial state. Lurkers are Brood War units and are absent from
+this port, so that exception remains untested locally.
+
+The existing retail command trace and the pinned OpenBW source agree on the research requirement.
+`tests/starcraft/test_initial_states.c` now includes a CHK
+Wraith and the UPRP-created Defiler beside the existing Ghost and Zergling. Its
+checks cover saved initial state, denied commands without the matching research,
+researched toggles, Wraith energy debit, and Defiler readiness after both
+burrow animations. The fixture does not test the absent Lurker exception or the
+OpenBW action return value.
+
+## Burrow animation handover
+
+Pinned OpenBW [`bwgame.h` `order_Burrowing`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L6586-L6620)
+and [`order_Unburrowing`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L6665-L6714)
+wait for `order_signal & 4` before applying or clearing the burrowed state.
+The local IScript interpreter
+now keeps signal bit 4 only when the current Burrow or UnBurrow order matches
+the running animation. `burrow_step` completes from that signal and uses the
+settled-state fallback only after that animation is no longer running.
+
+The focused fixture writes a CHK to a unique file in the system temporary
+directory with `mkstemp`, then removes it at test exit. It contains a Ghost,
+Zergling and Wraith plus a trigger-created UPRP Defiler. The test loads it
+through `G_DoLoadLevel`, `P_LoadThings` and `G_MissionTicker`, with
+graphics and IScript from `data/STARCRAFT`. The Defiler is owned by player 1
+and starts with that owner's Burrowing research disabled. It stays buried on
+the denied command, then unburrows and burrows after that owner's research is
+enabled. The Wraith starts at 49 energy for the paid toggle, declines a cloak
+without Cloaking Field research, decloaks for free with it, and spends 25
+energy when cloaking again. Its measured change was 49 to 24. The Ghost paid
+cloak check explicitly starts at 50 energy and ends at 25.
+
+The Defiler and Zergling kept `SC_BURROWED` throughout their UnBurrow orders,
+including after repeated manual and trigger-style helper calls and across the
+save. That status cleared at signal handover. They each had five engine tics
+before a mid-animation save.
+The restored IScript cursor remained active and the immediate `G_Consistency`
+hash matched the pre-save hash. Both completed one engine tic after load, six
+total from their orders. Defiler burrow completed in six engine tics and
+Zergling burrow in seven. These are 30 Hz engine tics. Their IScript animations
+advance at 24 Hz. Defiler energy was 50 before and after unburrow. Cloak
+visibility still follows its existing order-start transition.
+
+Before the signal fix, the UPRP Defiler stayed in `SC_ORDER_UNBURROW` after
+240 `P_Ticker` calls. At the sampled tick its generated state was 2346 with
+`nextstate` 2347, its IScript cursor had stopped, and its traits were `0x5`
+while its native ready mask was `0x2` for mobility. `settled()` only accepts a
+self-loop, so this state could not hand the order back to `dug_out`. The order
+signal was needed to complete the transition independently of generated idle
+state links.
+
+The no-asset direct fixture also runs Zergling unburrow and burrow with no
+loaded IScript program or generated burrow states. Both settle within two
+engine tics. Existing `test_iscript` checks Spider Mine's Burrow script and
+`test_abilities` checks a live Spider Mine burrowing through its production
+path. Lurker behavior remains outside this port.

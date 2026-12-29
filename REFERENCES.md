@@ -444,6 +444,10 @@ existing Warcraft II extra-state hooks, not the retail SNX format.
   OpenBW is behavioral evidence, not a new retail EXE verification. See
   [SC_EXE_FINDINGS.md](docs/SC_EXE_FINDINGS.md#core-orders-first-implementation-2026-10-11)
   for the source fingerprint, formulas, tests and remaining approximations.
+- [OpenBW manual cloak and burrow actions](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/actions.h#L779-L810)
+  and [the burrow handlers](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/actions.h#L902-L923)
+  use the owner and research gate described in [StarCraft initial state findings](docs/SC_INITIAL_STATE_FINDINGS.md#pinned-openbw-manual-toggle-source).
+  The cited OpenBW code is behavioral source evidence, separate from the retail trace.
 - Local `reference/DOOM/p_enemy.c::A_Chase` was consulted for the existing
   state-entry/target lifecycle. StarCraft's explicit Hold, Move and Repair
   orders constrain that shared pursuit behavior rather than replacing it.
