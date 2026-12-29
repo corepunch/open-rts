@@ -1278,18 +1278,30 @@ void sc_ai_suicide_rush(sc_mission_t *m, int player) {
     }
 }
 
-/* Order 161 (0x483ec0): the first unit of a human (in-game type 2) player
- * within 64 pixels takes the rescuable unit over and gives it back the
- * default order. */
+/* Order 161 (0x483ec0) uses the trigger finder on a square centred on
+ * the rescuable unit. A grounded, complete resource depot also releases
+ * the owner's other live units (0x483f86). Hatchery upgrades keep their
+ * old type until hand-over, so sc_foundation excludes only new sites. */
 void sc_rescue_transfer(mobj_t *mo) {
     const sc_mission_t *m = mission(&level);
-    if (!m || !mo || mo->remove || mo->hp <= 0 || mo->owner >= 8) return;
+    const sc_unit_t *type = sc_unit(mo);
+    if (!m || !type || mo->remove || mo->hp <= 0 || mo->owner >= 8) return;
+    int x = mo->core.position.x / SC_PIXELS(1), y = mo->core.position.y / SC_PIXELS(1);
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *human = (mobj_t *)th;
         if (human == mo || human->remove || human->hp <= 0 || human->owner >= 8 ||
-            m->owners[human->owner] != 6 || sc_unit_distance(mo, human) > 64) continue;
-        give_one(mo, (uint8_t)human->owner);
+            m->owners[human->owner] != 6 || (human->sc.flags & SC_LOADED) ||
+            !inside(human, x - 64, y - 64, x + 64, y + 64)) continue;
+        uint8_t owner = mo->owner, rescuer = human->owner;
+        if ((type->flags & 0x1000) && !(mo->traits & MF_FLY) && !sc_foundation(mo)) {
+            for (thinker_t *it = thinkercap.next; it != &thinkercap; it = it->next) {
+                if (it->function != P_MobjThinker) continue;
+                mobj_t *unit = (mobj_t *)it;
+                if (unit->owner == owner && !unit->remove && unit->hp > 0 && sc_unit(unit))
+                    give_one(unit, rescuer);
+            }
+        } else give_one(mo, rescuer);
         return;
     }
 }

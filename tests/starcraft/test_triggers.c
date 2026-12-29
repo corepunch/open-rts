@@ -1440,6 +1440,38 @@ static int ai_effects(void) {
     CHECK(rescued->owner == 0 && rescued->sc.order.kind == SC_ORDER_NONE);
     unload();
 
+    /* 0x483ec0 uses a square in the unit finder. A marine just past
+     * the far edge misses, but a corner overlap qualifies. A depot
+     * transfers the distant actors as well as the one in range. */
+    CHECK(script_map(0x75637352u, 0));
+    mobj_t *depot = spawn_at(MT_COMMAND_CENTER, 1, 10, 10);
+    mobj_t *distant = spawn_at(MT_SCV, 1, 22, 22);
+    mobj_t *near = spawn_at(MT_MARINE, 0, 13, 13);
+    CHECK(depot && distant && near);
+    tick(2);
+    CHECK(depot->sc.order.kind == SC_ORDER_RESCUE && distant->sc.order.kind == SC_ORDER_RESCUE);
+    sc_rescue_transfer(depot);
+    CHECK(depot->owner == 1 && distant->owner == 1);
+    near->core.position.x = near->core.position.y = SC_PIXELS(320 + 64);
+    near->sc.flags |= SC_LOADED;
+    sc_rescue_transfer(depot);
+    CHECK(depot->owner == 1 && distant->owner == 1);
+    near->sc.flags &= ~SC_LOADED;
+    sc_rescue_transfer(depot);
+    CHECK(depot->owner == 0 && distant->owner == 0 &&
+          distant->sc.order.kind == SC_ORDER_NONE && depot->sc.order.kind == SC_ORDER_NONE);
+    unload();
+
+    CHECK(script_map(0x75637352u, 0));
+    depot = spawn_at(MT_COMMAND_CENTER, 1, 10, 10);
+    distant = spawn_at(MT_SCV, 1, 22, 22);
+    CHECK(depot && distant && spawn_at(MT_MARINE, 0, 11, 10));
+    depot->traits |= MF_FLY;
+    tick(2);
+    sc_rescue_transfer(depot);
+    CHECK(depot->owner == 0 && distant->owner == 1);
+    unload();
+
     /* Ally and Enmy write one direction of the table for the owner of every
      * unit standing in the thread's location rectangle. */
     CHECK(script_map(0x796c6c41u, 1)); /* Ally. */

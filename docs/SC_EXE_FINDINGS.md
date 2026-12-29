@@ -4785,3 +4785,45 @@ r2 -q -c 'pd 85 @ 0x436b3d' -c 'pd 32 @ 0x41dd5b' -c 'pd 13 @ 0x4090c0' \
    -c 'pxw 28 @ 0x437340' -c 'pd 110 @ 0x4370f0' -c 'pd 19 @ 0x415cf0' \
    -c q data/STARCRAFT/install/files/starcraft.exe
 ```
+
+## Rescue Passive units and Terran01 outcomes
+
+**Confirmed from the installed executable and CHK, 2026-12-29.**
+At unit completion, `0x4207d0` sets the completed bit. At `0x4208ac`
+it reads the controller at `0x633bc0 + 36 * owner`. Controller 3 gets
+order 161 via `0x424b50`. The branch for controller 7 gets 162.
+A preplaced unit can therefore receive 161 without an Rscu AI action.
+
+This refines the earlier description of order 161. `0x483ec0` builds a
+rectangle from the sprite's center plus and minus 64 pixels in each
+axis and calls the unit finder at `0x41c980`. It looks for a human
+controller (runtime type 2), represented here by CHK owner type 6.
+`0x484002` gives the rescuable actor to that player. For a completed,
+grounded depot (units.dat bit 0x1000), `0x483f58..0x483ffa` instead walks
+the owner's list and gives each live unit. The special completion test at
+`0x4370a0` covers upgrades of Hatchery-family depots. The engine already
+keeps the previous building type during these upgrades.
+
+The installed Terran01 UNIT records contain five Marines for player 1
+and Raynor (row 19) at (1014,1031) for Rescue Passive player 2. TRIG
+index 1 requires player 1 to command at least ten Marines, one Barracks
+and one Raynor. In [the gameplay test](../tests/starcraft/test_gameplay.c)
+add a Barracks, four Marines and then one Marine at (1046,1031). With
+the former loader Raynor stayed with owner 2 in order 0 and result 0
+after 16 tics. The same setup now starts him in the rescue order,
+transfers him to player 1 and reaches result 1. The score and briefing
+load Terran02. Removing player 1's units on a fresh Terran01 activates
+TRIG index 0 and reloads Terran01 through the defeat route.
+
+[Trigger tests](../tests/starcraft/test_triggers.c) cover a corner overlap,
+a loaded passenger, a distant unit and a lifted depot. The port uses
+thinker order for competing human rescuers. The native finder ordering,
+exact poll cadence, simultaneous transfers and complete retail mission
+playthroughs remain open. The tests arrange actors and run the installed
+triggers, without simulating the intervening economy.
+
+```sh
+r2 -q -c 'pd 24 @ 0x4208ac' -c 'pd 110 @ 0x483ec0' -c 'pd 21 @ 0x4370a0' -c q data/STARCRAFT/install/files/starcraft.exe
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/tests/starcraft/test_gameplay
+SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_triggers
+```

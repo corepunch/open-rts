@@ -643,7 +643,8 @@ bool sc_add_resource_vent(mobj_t *mo, int amount) {
 }
 
 int sc_spawn_things(void) {
-    const blob_t *file=level.mission;
+    const sc_mission_t *mission=level.mission;
+    const blob_t *file=&mission->file;
     int count=0;
     for(size_t at=0;at<file->size;) {
         const uint8_t *tag=file->bytes+at,*data=tag+8;
@@ -655,6 +656,9 @@ int sc_spawn_things(void) {
             ivec2_t pixel={read_u16_le(u+4),read_u16_le(u+6)};
             mobj_t *mo=sc_spawn_actor(type,pixel,u[16]);
             if(!mo) return count;
+            /* 0x4208ac gives completed units of a Rescue Passive
+             * controller order 161 even without an Rscu AI action. */
+            if(mo->owner<8&&mission->owners[mo->owner]==3)mo->sc.order.kind=SC_ORDER_RESCUE;
             sc_creep_initial(mo);
             if(read_u16_le(u+14)&2) sc_initial_hp(mo,u[17]);
             sc_initial_vitals(mo,read_u16_le(u+14),u[18],u[19]);
