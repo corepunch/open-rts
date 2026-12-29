@@ -472,9 +472,10 @@ friendly targets and buildings. Allow several minutes and set
 #### Reproduce orders and network problems
 
 The full suite needs the CD 2X 1.3 expansion archives and loose multiplayer
-maps. Run `make check-warcraft-2-data` to identify missing inputs. Set
-`WAR2_TEST_ROOT` to test a separate installation without changing the base
-game. See [Warcraft II test data](docs/WAR2_DATA.md#test-data-and-edition-checks).
+maps. Place the expansion's `DATA/`, loose maps and `PUDS/MULTI/` under
+`data/WAR2X/` or set `WAR2_TEST_ROOT` to its installation directory.
+Run `make check-warcraft-2-data` to verify the layout. The game still uses
+`data/WAR2`. See [Warcraft II test data](docs/WAR2_DATA.md#test-data-and-edition-checks).
 
 `make warcraft-2-checks` builds the game and writes a list of the current
 test binaries to `build/bin/tests/warcraft-2/tests.list`. Run the following

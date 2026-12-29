@@ -411,23 +411,23 @@ See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and test
 The base game above supports the playable slice. The complete regression
 suite also needs [Beyond the Dark Portal CD 2X 1.3](WAR2_PORTAL.md#identification)
 and loose multiplayer maps. The repository ignores local game data.
-Use one consistent installation for each run. To leave a classic install
-in place, select a second directory containing `DATA/` and the loose PUDs.
+Keep the classic installation in `data/WAR2`. For the test suite, extract the
+expansion's `DATA/`, loose `*.PUD` files and `PUDS/MULTI/` into `data/WAR2X/`.
+Omit any enclosing folder from the archive so the main file is
+`data/WAR2X/DATA/MAINDAT.WAR`. Executables are unnecessary.
 
 ```sh
-export WAR2_TEST_ROOT="/path/to/Warcraft II"
 make check-warcraft-2-data
 make test-warcraft-2
 ```
 
 The optional check reads map headers, archive layout and decoded entry
 sizes, then looks up the food label. It cannot establish exact file identity.
-Compare the MAINDAT fingerprint with the English or Russian references
-above. The normal suite always runs its original assertions. Setting
-`WAR2_TEST_ROOT` also applies to the Warcraft II children of `make test`
-and `make test-soak`. Other games, standalone binaries and the installed
-`data/WAR2` directory are unchanged. Without this variable the tests use
-`data/WAR2` relative to the project root.
+The normal suite always runs its original assertions. Warcraft II tests
+under `make test-warcraft-2`, `make test` and `make test-soak` prefer
+`data/WAR2X` when present. Otherwise they use `data/WAR2`. Set
+`WAR2_TEST_ROOT="/path/to/Warcraft II"` to select a different installation
+explicitly. Other games and standalone binaries keep their normal paths.
 
 ### Map dependencies
 
@@ -439,9 +439,10 @@ and `make test-soak`. Other games, standalone binaries and the installed
 | `HOURGLAS.PUD` | `match --opening` |
 
 These are expansion maps. The pinned Wargus catalog lists them separately
-under `ExpansionPuds` in `PUDS/MULTI` on disc. Make the named files available
-at the test root alongside the original loose maps including `ALAMO.PUD`
-and `CHANNEL.PUD`. Reading all entries of the 438-entry classic MAINDAT
+under `ExpansionPuds` in `PUDS/MULTI` on disc. The test runner temporarily
+links these maps alongside the original loose maps including `ALAMO.PUD`
+and `CHANNEL.PUD`. A loose map at the root takes precedence over a nested
+file with the same name. Reading all entries of the 438-entry classic MAINDAT
 with `w2_archive_extract` and `w2_pud_info_bytes` identified 60 maps.
 Entries 192–219 are campaign levels, 220–247 are skirmish scenarios and
 248–251 are demos. None supplies the four expansion scenarios.
@@ -459,6 +460,10 @@ and expected digests remain the reference.
 | `combat` | ALAMO requests default units and upgrades. Entry 472 is absent, so the loader uses the 5,694-byte entry 0. All nine upgrade pairs differ. The first digest is `8cac96f8`. | Entry 472 has 5,948 bytes. The first digest is `390d27e1`. |
 | `programs` | Entry 277 decodes to 9,237 bytes. | The AI program bank contains 22,377 bytes. |
 | `research` | The 98-entry STRDAT has 428 strings in table 4001. The requested food label index 437 is out of range. | The 127-entry STRDAT provides the archive-backed food label. |
+
+With the additional Russian installation recorded in the archive comparison,
+the same 59 Warcraft II cases passed, including all 13 above. The simulation
+code and expected results were unchanged.
 
 ## Checks
 

@@ -10,6 +10,18 @@ All 52 campaign PUDs were byte-identical across the two languages. The
 numbering below agrees with the Wargus `wartool.h` catalog linked from
 [REFERENCES.md](../REFERENCES.md).
 
+An additional Russian installation from
+`Warcraft_2_Beyond_the_Dark_Portal_RUS.rar` has MAINDAT SHA-256
+`d5ccec7baac315f404feebd9a70fe2473bc50f1e5fb01065f9cb038c5df61cd4`.
+Its directory counts match those above, with 385 entries in SFXDAT.
+Using `w2_archive_extract` and hashing the decoded bytes reproduced the
+documented lengths and SHA-256 values for [upgrades, AI programs and unit
+defaults](WAR2_EXE_FINDINGS.md#cd-2x-13-simulation-comparisons-2026-12-16)
+and [animation programs](WAR2_EXE_FINDINGS.md#cd-2x-13-clocks-actor-programs-and-missiles-2026-12-16).
+These comparisons cover entries 1, 277, 472 and 278. The four matching
+entries explain why the full archive hash can differ while the simulation
+tests still reproduce the CD results.
+
 The expansion menu requires valid PUD metadata for all 24 additional
 entries, the expansion text layout and both additional buttons in REZDAT
 scene 3043. The classic dialog continues to open the first briefing directly.

@@ -151,17 +151,23 @@ $(TEST_RUNNER): $(TEST_RUNNER_SOURCES)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $^ -o $@
 
-# Keep the retail paths used by the game and its tests. Only Warcraft II
-# children see the alternate installation, including in the combined suite.
+# Only Warcraft II test processes use the expansion when installed.
+# Present the CD's PUDS/MULTI maps alongside the loose maps without
+# changing either installation. A loose map takes priority by name.
+WAR2_TEST_ROOT ?= $(wildcard data/WAR2X)
 RUN_W2_TESTS = $(TEST_RUNNER)
 ifneq ($(strip $(WAR2_TEST_ROOT)),)
 export WAR2_TEST_ROOT
 RUN_W2_TESTS = set -eu; \
 	root=$$(cd "$$WAR2_TEST_ROOT" && pwd -P); \
 	dir=$$(mktemp -d "$(BUILD_DIR)/war2-tests.XXXXXX"); \
-	trap 'rm -f "$$dir/data/WAR2" "$$dir/build" "$$dir/reference"; rmdir "$$dir/data" "$$dir"' EXIT; \
-	mkdir "$$dir/data"; \
-	ln -s "$$root" "$$dir/data/WAR2"; \
+	trap 'find "$$dir" -type l -delete; rmdir "$$dir/data/WAR2" "$$dir/data" "$$dir"' EXIT; \
+	mkdir -p "$$dir/data/WAR2"; \
+	for src in "$$root"/DATA "$$root"/*.PUD "$$root"/PUDS/MULTI/*.PUD; do \
+		test -e "$$src" || continue; \
+		test ! -e "$$dir/data/WAR2/$${src\#\#*/}" || continue; \
+		ln -s "$$src" "$$dir/data/WAR2/"; \
+	done; \
 	ln -s "$(CURDIR)/build" "$$dir/build"; \
 	ln -s "$(CURDIR)/reference" "$$dir/reference"; \
 	$(TEST_RUNNER) -C "$(BIN_DIR)/tests/warcraft-2/" "$$dir"
