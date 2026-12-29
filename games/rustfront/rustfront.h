@@ -51,8 +51,7 @@ void RF_ClearMinedOre(level_t *map);
 bool RF_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target);
 void A_RfImpact(mobj_t *projectile);
 void RF_MobjTicker(mobj_t *mobj);
-void RF_WorldMobjMaintenance(mobj_t *mobj);
-void RF_PostWorldMobjTicker(mobj_t *mobj);
+void RF_FinishContacts(thinker_t *last);
 void RF_SmokeDamaged(mobj_t *mobj);
 void RF_Detonate(mobj_t *wrecker, mobj_t *target, int damage); /* the Wrecker */
 void RF_AegisMend(const mobj_t *aegis);
@@ -96,7 +95,6 @@ bool RF_UnitCommand(const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t
 void RF_AiUnits(int owner, mobj_t *const *units, int count);         /* g_ai.c's tactics */
 bool RF_Phased(const mobj_t *unit);
 int  RF_MineCount(int owner);
-void RF_TickRites(void);
 enum { RF_STRIKE_PULSE_FRAMES = 3, RF_STRIKE_PULSE_FRAME_TICS = 2 };
 void A_RfStrikePulse(mobj_t *strike);
 void A_RfStrikeImpact(mobj_t *strike);

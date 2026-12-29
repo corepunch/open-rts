@@ -465,7 +465,7 @@ static rf_rite_t deal(int owner, int draw) {
     return (rf_rite_t)(RF_RITE_STRIKE + h % (RF_RITE_COUNT - 1));
 }
 
-void RF_TickRites(void) {
+static void tick_rites(void) {
     for (int owner = 0; owner < MAXPLAYERS; ++owner) {
         rites_t *r = &rites[owner];
         int slot = -1;
@@ -613,7 +613,7 @@ uint32_t RF_UnitsHash(uint32_t hash) {
 }
 
 /* ── each tic ───────────────────────────────────────────────────────────── */
-void RF_WorldMobjMaintenance(mobj_t *u) {
+static void maintain_actor(mobj_t *u) {
     if (u->type_id == MT_MISSILE && (u->traits & MF_MISSILE) && leveltime % 2 == 0)
         spawn_fx(MT_FX_SMOKE, fixed3_xy(u->core.position), u->core.position.z);
     if (!unit_of_world(u)) return;
@@ -622,7 +622,7 @@ void RF_WorldMobjMaintenance(mobj_t *u) {
     if (u->type_id == MT_LC_AEGIS && leveltime % RTS_TICRATE == 0) RF_AegisMend(u);
 }
 
-void RF_PostWorldMobjTicker(mobj_t *u) {
+static void tick_actor_contacts(mobj_t *u) {
     if (!unit_of_world(u) || u->transport.boarded) return;
     bool second = leveltime % RTS_TICRATE == 0;
     tick_phase(u);
@@ -635,6 +635,12 @@ void RF_PostWorldMobjTicker(mobj_t *u) {
     case MT_CL_MINE: tick_mine(u); break;
     default: break;
     }
+}
+
+void RF_FinishContacts(thinker_t *last) {
+    P_VisitLiveActors(last, maintain_actor);
+    P_VisitLiveActors(last, tick_actor_contacts);
+    tick_rites();
 }
 
 /* An APC's passengers bail out of the wreck, hurt; with nowhere to stand, they die in it. */

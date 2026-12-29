@@ -564,6 +564,68 @@ static int test_pending_strike(void) {
     return 0;
 }
 
+static int test_ai_strike_clock(void) {
+    RtsGameModel *model = load();
+    CHECK(model);
+    ivec2_t center = open_area(22, 18, 8, 6);
+    CHECK(center.x >= 0);
+    CHECK(spawn(MT_LC_SPIRE, 1, (ivec2_t){center.x + 4, center.y + 3}));
+    run(model, (RF_RITE_DRAW_MS + RTS_TICK_MS - 1) / RTS_TICK_MS);
+    CHECK(RF_HandCard(1, 0) == RF_RITE_STRIKE);
+    fixed2_t at = fixed2_cell_center(center);
+    const fixed2_t offsets[] = {{0, 0}, FIXED2_LIT(1, 0), FIXED2_LIT(-1, 0),
+                                FIXED2_LIT(0, 1), FIXED2_LIT(0, -1)};
+    mobj_t *victim = NULL;
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
+        mobj_t *u = strike_target(0, fixed2_add(at, offsets[i]));
+        CHECK(u);
+        if (i == 0) victim = u;
+    }
+    AiContext *ai = rts_game_model_ai(model);
+    P_AiSetFeatures(ai, AI_FEATURE_DEFENSE);
+    mobj_t *strike = NULL;
+    for (int tick = 0; tick < AI_THINK_INTERVAL_TICKS && !strike; ++tick) {
+        run(model, 1);
+        strike = pending_strike(1);
+    }
+    CHECK(strike && RF_HandCard(1, 0) == RF_RITE_NONE);
+    /* The world tick that ran the AI decision counts toward the delay. */
+    CHECK(strike->core.state_frame == 0 && strike->core.tics == 1);
+    P_AiSetFeatures(ai, 0);
+    int hp = victim->hp;
+    run(model, 2 * RTS_TICRATE - 2);
+    CHECK(victim->hp == hp);
+    run(model, 1);
+    CHECK(victim->hp == hp - 150 && strike->core.state_id == S_RF_STRIKE_IMPACT);
+    rts_game_model_destroy(model);
+    puts("PASS: an AI-cast Strike counts its decision tic and impacts on tic 60");
+    return 0;
+}
+
+static int test_draw_before_strike(void) {
+    RtsGameModel *model = load();
+    CHECK(model);
+    ivec2_t field = open_area(22, 18, 8, 6);
+    CHECK(field.x >= 0);
+    CHECK(spawn(MT_LC_SPIRE, 1, (ivec2_t){field.x + 5, field.y + 3}));
+    int draw_tics = (RF_RITE_DRAW_MS + RTS_TICK_MS - 1) / RTS_TICK_MS;
+    run(model, draw_tics);
+    CHECK(RF_HandCard(1, 0) == RF_RITE_STRIKE);
+    mobj_t *spire = spawn(MT_LC_SPIRE, 0, field);
+    CHECK(spire && RF_HandCard(0, 0) == RF_RITE_NONE);
+    uint32_t spire_id = spire->id;
+    run(model, draw_tics - 2 * RTS_TICRATE);
+    spire->hp = 100;
+    CHECK(RF_PlayRite(1, 0, fixed3_xy(spire->core.position)));
+    run(model, 2 * RTS_TICRATE - 1);
+    CHECK(P_MobjById(spire_id) && RF_HandCard(0, 0) == RF_RITE_NONE);
+    run(model, 1);
+    CHECK(!P_MobjById(spire_id) && RF_HandCard(0, 0) != RF_RITE_NONE);
+    rts_game_model_destroy(model);
+    puts("PASS: a Spire deals its card before a same-tic Strike destroys it");
+    return 0;
+}
+
 static int test_strike_admission(void) {
     RtsGameModel *model = load();
     CHECK(model);
@@ -624,6 +686,8 @@ int main(void) {
     RTS_RUN(test_rites());
     RTS_RUN(test_pending_strike());
     RTS_RUN(test_strike_admission());
+    RTS_RUN(test_ai_strike_clock());
+    RTS_RUN(test_draw_before_strike());
     RTS_RUN(test_ai());
     SDL_Quit();
     return 0;
