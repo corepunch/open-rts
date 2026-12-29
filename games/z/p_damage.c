@@ -1,4 +1,5 @@
 #include "z_local.h"
+#include "info.h"
 
 /* Retail unit health (ZED.EXE). The damage routine 0x86ca4 subtracts from
  * the driven body's word at +8 or the unit's byte +0x3a, and its callers
@@ -41,6 +42,8 @@ void Z_NativeDamage(mobj_t *target, mobj_t *source, int damage) {
 
 /* A saved zero-health unit must be a live unit at the sentinel hp. */
 bool G_SavedObjectValid(const mobj_t *object) {
+    if (object->z.next_nozzle > 7 || object->z.spray > 4 ||
+        ((object->z.next_nozzle || object->z.spray) && object->type_id != MT_UNIT_FIRE_TRUCK)) return false;
     unsigned char flag;
     memcpy(&flag, &object->z.zero_hp, 1);
     if (flag > 1 || (flag && (Z_UnitType(object) < 0 || object->hp != 1))) return false;

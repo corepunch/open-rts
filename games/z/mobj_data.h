@@ -76,6 +76,7 @@ typedef struct {
     ivec2_t point; \
     uint8_t pattern_level, pattern_cursor; /* Next step at +0x20 for fixed-gun lead. */ \
     bool zero_hp; /* Native hp is exactly zero: alive, and the next hit kills. */ \
+    uint8_t next_nozzle, spray; /* Fire Truck: next octant and paired launches left. */ \
 } z;
 #define MOBJ_GAME_CHECKSUM(HASH, mo) do { \
     HASH((mo)->z.route.count); HASH((mo)->z.route.active); HASH((mo)->z.route.owner); HASH((mo)->z.route.target); \
@@ -118,6 +119,7 @@ typedef struct {
     HASH((mo)->z.service); HASH((mo)->z.service_work); HASH((mo)->z.bridge); HASH((mo)->z.service_ticks); \
     HASH((mo)->z.body_speed); HASH((mo)->z.body_base_speed); HASH((mo)->z.body_fire); HASH((mo)->z.body_accuracy); HASH((mo)->z.body_tracked); \
     HASH((mo)->z.pattern_level); HASH((mo)->z.pattern_cursor); \
+    HASH((mo)->z.next_nozzle); HASH((mo)->z.spray); \
     HASH((mo)->z.manufactured); HASH((mo)->z.zero_hp); \
     HASH((mo)->z.point_mode); HASH((mo)->z.point_phase); HASH((mo)->z.point_shots); HASH((mo)->z.point_throw); \
     HASH((mo)->z.point.x); HASH((mo)->z.point.y); \

@@ -1,8 +1,8 @@
 #include "z_local.h"
 #include "info.h"
 
-/* Layout 35 requires every live ground fire to own an effect slot. */
-uint32_t G_SaveLayout(void) { return 35; }
+/* Layout 36 records the Fire Truck's nozzle and pending water pairs. */
+uint32_t G_SaveLayout(void) { return 36; }
 
 /* 0x63900..0x63917 installs the boarding robot's range on an APC. */
 fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {
@@ -25,6 +25,8 @@ void G_ClockEnd(int64_t before, int64_t clock) {
 
 /* 0x5969a records the projectile's owner in the struck building's territory. */
 void G_UnitDamaged(mobj_t *victim, const mobj_t *source, int old_hp) {
+    /* 0x86cbd clears the flame reaction on ordinary damage. */
+    if (victim->type_id == MT_UNIT_FIRE_TRUCK) victim->z.spray = 0;
     Z_BodyDamaged(victim, old_hp);
     if (old_hp > 0 && victim->hp <= 0) {
         victim->z.zero_hp = false;

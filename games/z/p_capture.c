@@ -10,6 +10,7 @@ enum {
     REACH_FLAG_HOLD = 18,          /* 42 native ticks remain after the capture-frame decrement. */
     REACH_ENTER = 20,              /* Pixels from a vehicle at which a robot gets in (0x7af62). */
     MAX_GRENADES = 127,
+    WATER_SPEED = 8,               /* ROBOTS.DAT weapon 14 +0x23. */
     BOARD_RETRY = RTS_TICRATE / 2, /* Tics between walks towards a vehicle that has not been reached. */
 };
 
@@ -218,6 +219,7 @@ static void get_in(mobj_t *robot, mobj_t *vehicle) {
                                                       : P_PointToAngle(-FIXED_ONE, 0);
     P_SetMobjState(vehicle, mobjinfo[vehicle->type_id].spawnstate);
     vehicle->traits |= vehicle->info->traits & (MF_SELECTABLE | MF_MOBILE | MF_ATTACK | MF_TURRET);
+    if (vehicle->type_id == MT_UNIT_FIRE_TRUCK) vehicle->z.next_nozzle = 7; /* West at 0x7b221. */
     vehicle->z.detour.claimant = 0;
     Z_SetTeam(vehicle, robot->team);
     vehicle->z.driver = (uint8_t)(Z_UnitType(robot) + 1);
@@ -311,6 +313,7 @@ bool Z_EjectCrew(mobj_t *vehicle) {
                         t == MT_UNIT_GATLING - MT_UNITS ? MT_GATTLING :
                         t == MT_UNIT_HOWITZER - MT_UNITS ? MT_HOWITZER : MT_MISSILE);
     vehicle->z.object_slot = (uint8_t)Z_FreeObjectSlot();
+    vehicle->z.spray = vehicle->z.next_nozzle = 0;
     vehicle->z.object_hp = vehicle->hp / 25 ? vehicle->hp / 25 : 1;
     vehicle->traits &= ~(MF_MOBILE | MF_ATTACK);
     vehicle->attack.target = NULL;
@@ -621,12 +624,11 @@ static ivec2_t scatter_aim(const mobj_t *attacker, ivec2_t origin, ivec2_t aim, 
 
 /* Native Fire Truck muzzle: hull-facing byte pairs at 0x14b474 and
  * target-facing signed word pairs at 0x148966, added to unit top-left. */
-static ivec2_t water_origin(const mobj_t *truck, ivec2_t aim) {
+static ivec2_t water_origin(const mobj_t *truck, int facing) {
     static const ivec2_t hull[] = {{0,4},{-1,3},{-3,4},{0,1},{1,0},{4,1},{6,4},{4,4}};
     static const ivec2_t nozzle[] = {{-3,-19},{7,-16},{12,-11},{7,-5},{1,-3},{-7,-5},{-12,-9},{-10,-15}};
     ivec2_t origin = Z_AITopLeft(truck);
     int body = angle_to_direction(truck->core.angle, 8, ANG90, true);
-    int facing = water_direction(ivec2_sub(aim, ivec2_add(origin, (ivec2_t){14,12})));
     return ivec2_add(origin, ivec2_add(hull[body], nozzle[facing]));
 }
 
@@ -691,35 +693,32 @@ static bool in_flight(const mobj_t *mo) {
 
 /* 0x5a39e uses the same 50 records for all four launchers. Only the
  * one-based slot travels with a thinker. The index is a temporary view. */
-static int index_flights(mobj_t *slots[Z_FLIGHT_SLOTS]) {
-    int end = 0;
-    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-        if (th->function != P_MobjThinker) continue;
-        mobj_t *mo = (mobj_t *)th;
-        int n = mo->z.flight_slot;
-        if (n < 1 || n > Z_FLIGHT_SLOTS || !in_flight(mo)) continue;
-        slots[n - 1] = mo;
-        if (n > end) end = n;
-    }
-    return end;
-}
-
 static int free_flight_slot(void) {
-    mobj_t *slots[Z_FLIGHT_SLOTS] = {0};
-    index_flights(slots);
-    for (int i = 0; i < Z_FLIGHT_SLOTS; ++i) if (!slots[i]) return i + 1;
+    bool used[Z_FLIGHT_SLOTS] = {false};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *mo = (const mobj_t *)th;
+        if (th->function != P_MobjThinker || !mo->z.flight_slot || !in_flight(mo)) continue;
+        int n = mo->z.flight_slot;
+        if (n <= Z_FLIGHT_SLOTS) used[n - 1] = true;
+    }
+    for (int i = 0; i < Z_FLIGHT_SLOTS; ++i) if (!used[i]) return i + 1;
     return 0;
 }
 
-static void fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, bool scatter, bool water, int port, const ivec2_t *shared_aim) {
-    int slot = free_flight_slot();
-    if (!slot) return;
-    mobj_t *shell = P_SpawnMobj(attacker->core.position, water ? MT_WATER : MT_SHELL);
-    if (!shell) return;
-    shell->z.flight_slot = slot;
+static mobj_t *fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, bool scatter, bool water, int port, const ivec2_t *shared_aim) {
     ivec2_t aim = shared_aim ? *shared_aim : Z_BlastAnchor(target);
-    if (water && Z_UnitType(target) >= 0)
-        aim = ivec2_add(Z_AITopLeft(target), (ivec2_t){12, 8}); /* 0x76849/0x76aa3. */
+    if (water && target) {
+        if (Z_UnitType(target) >= 0)
+            aim = ivec2_add(Z_AITopLeft(target), (ivec2_t){12, 8}); /* 0x76849/0x76aa3. */
+        ivec2_t pivot = ivec2_add(Z_AITopLeft(attacker), (ivec2_t){14,12});
+        int facing = water_direction(ivec2_sub(aim, pivot));
+        attacker->z.next_nozzle = (uint8_t)((facing + 1) & 7);
+    }
+    int slot = free_flight_slot();
+    if (!slot) return NULL;
+    mobj_t *shell = P_SpawnMobj(attacker->core.position, water ? MT_WATER : MT_SHELL);
+    if (!shell) return NULL;
+    shell->z.flight_slot = slot;
     bool tank = attacker->type_id == MT_UNIT_LIGHT_TANK || attacker->type_id == MT_UNIT_MED_TANK ||
                 attacker->type_id == MT_UNIT_HEAVY_TANK;
     if (tank && Z_UnitType(target) >= 0) {
@@ -731,7 +730,7 @@ static void fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, 
                                       (coin(attacker, shell, 0x1ebd2) & 15) - 8});
     fixed2_t impact = fixed2_scale(fixed2_from_cell(aim), FIXED_ONE / Z_TILE);
     {
-        ivec2_t start = water ? water_origin(attacker, aim) :
+        ivec2_t start = water ? water_origin(attacker, (attacker->z.next_nozzle + 7) & 7) :
             fixed2_cell(fixed2_scale(fixed3_xy(attacker->core.position), FIXED_FROM_INT(Z_TILE)));
         if (Z_APCGroundActive(attacker)) start = Z_AITopLeft(attacker);
         if (attacker->type_id == MT_UNIT_LIGHT_TANK || attacker->type_id == MT_UNIT_MED_TANK ||
@@ -774,7 +773,7 @@ static void fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, 
         impact = fixed2_scale(fixed2_from_cell(aim), FIXED_ONE / Z_TILE);
         ivec2_t delta = ivec2_sub(aim, start);
         int dx = abs(delta.x), dy = abs(delta.y);
-        if (!dx && !dy) { P_RemoveMobj(shell); return; } /* 0x59ffb rejects equal endpoints. */
+        if (!dx && !dy) { P_RemoveMobj(shell); return NULL; } /* 0x59ffb rejects equal endpoints. */
         bool arc = !water && (attacker->type_id == MT_UNIT_LIGHT_TANK || attacker->type_id == MT_UNIT_MED_TANK ||
                               attacker->type_id == MT_UNIT_HEAVY_TANK || attacker->type_id == MT_UNIT_LIGHT_GUN ||
                               attacker->type_id == MT_UNIT_HOWITZER);
@@ -804,7 +803,7 @@ static void fire_shell(mobj_t *attacker, mobj_t *target, int speed, int damage, 
         shell->movement.goal = impact;
         shell->attack.target = target;
         shell->missile.damage = damage;
-        return;
+        return shell;
     }
 }
 
@@ -832,25 +831,16 @@ static ivec2_t lead_aim(const mobj_t *attacker, ivec2_t source, const mobj_t *ta
 }
 
 /* Build a transient view of the live thinkers, indexed by native slot. */
-static int index_bullets(mobj_t *slots[Z_BULLET_SLOTS]) {
-    int end = 0;
+/* 0x5b021 uses the lowest vacant bullet slot. */
+static int free_bullet_slot(void) {
+    bool used[Z_BULLET_SLOTS] = {false};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         const mobj_t *mo = (const mobj_t *)th;
         if (th->function != P_MobjThinker || mo->type_id != MT_BULLET) continue;
         int n = mo->z.water.bullet_slot;
-        if (n < 1 || n > Z_BULLET_SLOTS) continue;
-        slots[n - 1] = (mobj_t *)th;
-        if (n > end) end = n;
+        if (n && n <= Z_BULLET_SLOTS) used[n - 1] = true;
     }
-    return end;
-}
-
-/* The allocator at 0x5b021 reuses the lowest vacant record, even when
- * a younger bullet is already in flight. Store a one-based slot on the mobj. */
-static int free_bullet_slot(void) {
-    mobj_t *slots[Z_BULLET_SLOTS] = {0};
-    index_bullets(slots);
-    for (int i = 0; i < Z_BULLET_SLOTS; ++i) if (!slots[i]) return i + 1;
+    for (int i = 0; i < Z_BULLET_SLOTS; ++i) if (!used[i]) return i + 1;
     return 0;
 }
 
@@ -1065,7 +1055,7 @@ bool Z_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
     }
     int speed = shell_speed(t);
     bool water = !apc && t == MT_UNIT_FIRE_TRUCK - MT_UNITS;
-    if (water) speed = 8; /* ROBOTS.DAT weapon 14 +0x23. */
+    if (water) speed = WATER_SPEED;
     if (!speed || !weapon || !target) return false;
     int damage = weapon->damage, count = 1;
     if (apc) {
@@ -1428,19 +1418,21 @@ static void damage_ground_fire(const mobj_t *fire) {
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *victim = (mobj_t *)th;
         if (th->function != P_MobjThinker || !live(victim) || victim == fire ||
-            victim->team >= Z_NEUTRAL || victim->team == fire->team || Z_UnitType(victim) < 0 ||
-            victim->type_id == MT_UNIT_FIRE_TRUCK) continue;
+            victim->team >= Z_NEUTRAL || victim->team == fire->team || Z_UnitType(victim) < 0) continue;
         int type = Z_UnitType(victim);
         bool class_one = victim->info ?
             (victim->info->traits & MF_MOBILE) && !Z_IsRobot(type) : Z_IsClassOneUnit(type);
         int offset = class_one ? 16 : 8;
         ivec2_t anchor = ivec2_add(Z_AITopLeft(victim), (ivec2_t){offset,offset});
-        if (anchor.x >= origin.x && anchor.x <= max.x && anchor.y >= origin.y && anchor.y <= max.y)
-            Z_NativeDamage(victim, fire->target, damage);
+        if (anchor.x < origin.x || anchor.x > max.x || anchor.y < origin.y || anchor.y > max.y) continue;
+        /* 0x86cda skips health loss and reloads +0x8e with 2. The
+         * stationary handler launches pairs at 2, 1, 0 and -1. */
+        if (victim->type_id == MT_UNIT_FIRE_TRUCK) victim->z.spray = 4;
+        else Z_NativeDamage(victim, fire->target, damage);
     }
 }
 
-static bool spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint32_t impact_step) {
+static mobj_t *spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint32_t impact_step) {
     static const int sprites[] = {5836, 557, 469, 5840, 5844, 5848, 5854};
     static const uint8_t lifetime_by_terrain[128] = {
          6,  1,  1,  1,  1,  1,  1,  6, 50,  1,  6,  6,  1,  1,  1,  1,
@@ -1453,10 +1445,10 @@ static bool spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint32_t
          0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,236,111,
     };
     zmap_t *map = level.native_data;
-    if (!map || impact.x < 0 || impact.y < 0) return false;
+    if (!map || impact.x < 0 || impact.y < 0) return NULL;
     ivec2_t origin = ivec2_sub(impact, (ivec2_t){3,3});
     ivec2_t cell = {origin.x / Z_TILE, origin.y / Z_TILE};
-    if (!L_Contains(&level, cell.x, cell.y)) return false;
+    if (!L_Contains(&level, cell.x, cell.y)) return NULL;
     unsigned terrain = map->terrain[cell.y * Z_MAP_STRIDE + cell.x] & 0x7f;
     unsigned effect = Z_NextRandom(&map->combat_seed) & 7;
     /* 0x59637 and 0x5964a roll both offsets, then clear AX before
@@ -1464,13 +1456,13 @@ static bool spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint32_t
     Z_NextRandom(&map->combat_seed);
     Z_NextRandom(&map->combat_seed);
     int slot = Z_FreeObjectSlot();
-    if (!slot) return false;
+    if (!slot) return NULL;
     if (!effect) effect = 1;
     effect += 70;
     unsigned sprite_index = effect - 71;
     mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(
         fixed2_scale(fixed2_from_cell(origin), FIXED_ONE / Z_TILE), 0), MT_GROUND_FIRE);
-    if (!fire) return false;
+    if (!fire) return NULL;
     fire->z.object_slot = (uint8_t)slot;
     fire->team = projectile->team;
     fire->owner = projectile->owner;
@@ -1482,18 +1474,15 @@ static bool spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint32_t
     fire->z.fire.sprite = (uint8_t)effect;
     fire->z.fire.frame_count = sprite_index == 1 || sprite_index == 5 || sprite_index == 6 ? 6 : 4;
     fire->core.frame = sprites[sprite_index];
-    /* The projectile pass runs after thinkers. Catch the new effect up
-     * only through the native steps following its impact in this tic. */
-    A_ZGroundFire(fire);
-    return true;
+    return fire;
 }
 
-static void flame_step(mobj_t *flame, uint32_t native_step) {
+static mobj_t *flame_step(mobj_t *flame, uint32_t native_step) {
     zflame_t *flight = &flame->z.flame;
     const zmap_t *map = level.native_data;
     if (!map || flight->remaining <= 0 || flight->major <= 0 || flame->missile.age < 0) {
         P_RemoveMobj(flame);
-        return;
+        return NULL;
     }
     ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(flame->core.position), FIXED_FROM_INT(Z_TILE)));
     int speed = flame->missile.age < 4 ? flame->missile.age + 1 : 4;
@@ -1514,28 +1503,83 @@ static void flame_step(mobj_t *flame, uint32_t native_step) {
     bool hit_height = at.x < 0 || at.y < 0 || !L_Contains(&level, at.x / Z_TILE, at.y / Z_TILE) ||
         Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height;
     if (hit_height || !flight->remaining) {
-        spawn_ground_fire(flame, at, native_step);
+        mobj_t *fire = spawn_ground_fire(flame, at, native_step);
         P_RemoveMobj(flame);
-        return;
+        return fire;
+    }
+    return NULL;
+}
+
+/* 0x24c14 runs only in the stationary vehicle action. The next
+ * nozzle is (body[0x15] + 1) & 7, zero on a fresh 0xff-filled record. */
+static void spray_step(mobj_t **slots, int *end) {
+    static const ivec2_t offsets[] = {{0,-10},{10,-10},{10,0},{10,10},{0,10},{-10,10},{-10,0},{-10,-10}};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *truck = (mobj_t *)th;
+        if (th->function != P_MobjThinker || truck->type_id != MT_UNIT_FIRE_TRUCK ||
+            !truck->z.spray || !live(truck) || truck->team >= Z_NEUTRAL ||
+            truck->z.service || P_HasMoveOrder(truck)) continue;
+        int dir = truck->z.next_nozzle;
+        truck->z.next_nozzle = (uint8_t)((dir + 1) & 7);
+        --truck->z.spray;
+        ivec2_t aim = ivec2_add(water_origin(truck, dir), offsets[dir]);
+        for (int i = 0; i < 2; ++i) {
+            mobj_t *water = fire_shell(truck, NULL, WATER_SPEED, truck->info->attack.damage / 2,
+                                       false, true, 0, &aim);
+            if (!water) break;
+            int n = water->z.flight_slot;
+            slots[n - 1] = water;
+            if (n > *end) *end = n;
+        }
     }
 }
 
-/* Each 70 Hz update visits bullets (0x15387) before the separate
- * 50-record pass (0x154a0), both in ascending slot order. */
+/* Native order per 70 Hz step: units (0x14be5), effects (0x14e66),
+ * bullets (0x15387), then flights (0x154a0). The slot views borrow
+ * stable actors. A new fire first advances on the step after impact. */
 void Z_RunProjectiles(void) {
-    mobj_t *bullets[Z_BULLET_SLOTS] = {0}, *slots[Z_FLIGHT_SLOTS] = {0};
-    int bullet_end = index_bullets(bullets);
-    int end = index_flights(slots);
+    mobj_t *bullets[Z_BULLET_SLOTS] = {0}, *slots[Z_FLIGHT_SLOTS] = {0}, *fires[Z_OBJECT_SLOTS] = {0};
+    int bullet_end = 0, end = 0, fire_end = 0;
+    bool trucks = false;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        if (mo->type_id == MT_BULLET) {
+            int n = mo->z.water.bullet_slot;
+            if (n < 1 || n > Z_BULLET_SLOTS) continue;
+            bullets[n - 1] = mo;
+            if (n > bullet_end) bullet_end = n;
+        } else if (mo->type_id == MT_GROUND_FIRE) {
+            int n = mo->z.object_slot;
+            if (n < 1 || n > Z_OBJECT_SLOTS) continue;
+            fires[n - 1] = mo;
+            if (n > fire_end) fire_end = n;
+        } else if (mo->type_id == MT_UNIT_FIRE_TRUCK) trucks = true;
+        else if (mo->z.flight_slot && mo->z.flight_slot <= Z_FLIGHT_SLOTS && in_flight(mo)) {
+            int n = mo->z.flight_slot;
+            slots[n - 1] = mo;
+            if (n > end) end = n;
+        }
+    }
     uint32_t step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
     for (int count = Z_NativeSteps(leveltime, Z_NATIVE_HZ); count-- > 0;) {
         ++step;
+        if (trucks) spray_step(slots, &end);
+        for (int i = 0; i < fire_end; ++i)
+            if (fires[i] && !fires[i]->remove) Z_AdvanceGroundFire(fires[i], step);
         for (int i = 0; i < bullet_end; ++i)
             if (bullets[i] && !bullets[i]->remove) Z_BulletStep(bullets[i]);
         for (int i = 0; i < end; ++i) {
             mobj_t *mo = slots[i];
             if (!mo || mo->remove) continue;
-            if (mo->type_id == MT_PYRO_PROJECTILE) flame_step(mo, step);
-            else if (mo->type_id == MT_GRENADE) Z_GrenadeStep(mo);
+            if (mo->type_id == MT_PYRO_PROJECTILE) {
+                mobj_t *fire = flame_step(mo, step);
+                if (fire) {
+                    int n = fire->z.object_slot;
+                    fires[n - 1] = fire;
+                    if (n > fire_end) fire_end = n;
+                }
+            } else if (mo->type_id == MT_GRENADE) Z_GrenadeStep(mo);
             else water_step(mo);
             if (mo->remove || !in_flight(mo)) {
                 mo->z.flight_slot = 0;
@@ -1545,7 +1589,7 @@ void Z_RunProjectiles(void) {
     }
 }
 
-void A_ZGroundFire(mobj_t *fire) {
+void Z_AdvanceGroundFire(mobj_t *fire, uint32_t native_end) {
     static const int sprites[] = {5836, 557, 469, 5840, 5844, 5848, 5854};
     int sprite_index = fire->z.fire.sprite - 71;
     if (sprite_index < 0 || sprite_index >= (int)(sizeof(sprites) / sizeof(*sprites)) ||
@@ -1553,7 +1597,6 @@ void A_ZGroundFire(mobj_t *fire) {
         P_RemoveMobj(fire);
         return;
     }
-    uint32_t native_end = (uint32_t)(((int64_t)leveltime + 1) * Z_NATIVE_HZ / RTS_TICRATE);
     while (fire->z.fire.native_step < native_end) {
         uint32_t native_step = ++fire->z.fire.native_step;
         /* 0x19e72 toggles this global on each native update; 0x4a677 runs
