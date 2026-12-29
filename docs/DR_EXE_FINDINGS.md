@@ -604,7 +604,8 @@ type and class 1 respectively. Other branches inspect weapon bytes
 +0x9c..+0x9f and +0xc9. The negative-strength path at 0x44a0e5..0x44a108
 compares current strength at +0xe0 with maximum strength at type +0x19c,
 as confirmed in the [rundown trace](#rundown-strength-and-team-checks).
-The decoded weapon predicates still leave the alliance rule unresolved.
+The weapon predicates check target type, state and strength. On the ordinary
+damage path the team lookup described below follows the strength change.
 
 ```sh
 r2 -q -c 'pxw 4 @ 0x5b2244' -c 'pd 16 @ 0x47ce5e' -c 'pd 24 @ 0x44a3c4' -c 'pd 12 @ 0x44a3d6' -c 'pd 48 @ 0x449cf0' -c 'pd 12 @ 0x44a0e5' -c q data/REIGN/dkreign.exe
@@ -620,10 +621,33 @@ movement 5 and never fires on its own (c:147626); QSELFDESTRUCT (command
 0x2e, c:74020) reaches 0x4a9c90, which fires the weapon from the unit, sets
 its HP to 0 (0x44ad4a), and scales the offense by health through
 SetSelfDestruct's table (0 0 100 100 is linear). Inferred: the blast does not
-follow a moving victim; areas are world units of 24 a cell. Not decoded: the
-relationship filter on splash victims. The port lets a blast hit everything
-on its layer because a Martyr (SuicideNuke E3 180, area 100, linear, no
-self-kill in 0x44aa00) can only die in its own blast.
+follow a moving victim; areas are world units of 24 a cell.
+
+### Splash relationship check (2026-12-29)
+
+The ordinary damage path in Impact (`0x449e60`) calls `0x449cf0` at
+`0x44a1b5`. It stores damage at `[ebp-4]`, subtracts it from the victim's
+strength at +0xe0 and passes the result to `0x49b870` at `0x44a261`.
+A lethal hit also reaches the team counters at `0x4c5dc0` before the
+strength write. This call returns to the same subtraction.
+
+At `0x44a26e`, `0x4c5ad0` looks up the source team at `[esi+0x24]` and
+the victim team at `[edi+0x10]`. Matrix value 1 means [enemy](#rundown-strength-and-team-checks).
+Enemies continue to the hit response at `0x44a283` even with zero damage.
+Other teams skip it for nonpositive damage (`0x44a278..0x44a27d`).
+The test reads the damage amount, so it admits positive damage even when
+the victim's **remaining** strength is zero. This check occurs after
+friendly and neutral victims have already taken damage.
+
+The [damage regression](../tests/dark-reign/test_damage.c) checks an
+enemy, a friendly and a neutral unit within one blast, plus two outside.
+The Martyr also dies in its own SuicideNuke blast without an explicit
+self-kill in `0x44aa00`.
+
+```sh
+r2 -q -c 'pd 75 @ 0x44a1b3' -c 'pd 18 @ 0x4c5dc0' -c q data/REIGN/dkreign.exe
+SDL_VIDEODRIVER=dummy build/bin/tests/dark-reign/test_damage
+```
 
 Port: `tools/dr_damage_gen.py` generates `games/dark-reign/damage_table.h`
 from DAMAGE/UNITS/BUILD/WEAPON.TXT (turret buildings take their `ActivePart`
@@ -643,10 +667,10 @@ uses installed `dkreign.exe` SHA-256
 Constructor 0x467f20 assigns control 90 the wide SBTNS style at (504,150).
 Its callback 0x463fa0 dispatches to 0x46dac0. The button and Shift+D now
 share a selection filter and command. Rolls
-hash shared state (tic, ids, hp) instead of the native global stream. The
-relationship filter on splash victims remains undecoded. Not ported: AmperAmp
-and the Rift's vortex. Verified by `tests/dark-reign/test_damage.c` and `make
-test-info-gen`. The Shift+D input path is covered by
+hash shared state (tic, ids, hp) instead of the native global stream. Not
+ported: the Rift's vortex. The Amper boost side filter and unit counter at
++0xe4 remain undecoded. Verified by `tests/dark-reign/test_damage.c` and
+`make test-info-gen`. The Shift+D input path is covered by
 `tests/dark-reign/test_mission_hud.c`.
 
 ## Amper boost (2026-11-20)
