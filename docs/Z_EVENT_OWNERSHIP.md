@@ -48,3 +48,10 @@ byte-identical records for 104 native updates, including 30 on LEVEL01 and 74
 on LEVEL20. The probe logged phase boundaries, occupied slots, actor IDs,
 positions, state frames, targets, HP, and combat and rebuild seeds. It used
 the projectile-slot fixture and a 32-tic LEVEL20 flight probe.
+
+The projectile-slot fixture also saves a fire immediately before its final
+damage pulse and after expiry. It compares live and resumed consistency
+hashes and checks that the slot can be reused after the resumed pulse and
+after reloading the spent fire. The flight movement functions release the
+slot themselves on impact or removal. The dispatcher drops the corresponding
+borrowed pointer after the actor returns.

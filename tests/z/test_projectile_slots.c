@@ -275,6 +275,54 @@ static int test_truck_spray(void) {
     return 0;
 }
 
+static int test_fire_resume(void) {
+    RtsGameModel *m = load();
+    if (!m) return fail("load native fire save fixture");
+    mobj_t *victim = unit(MT_UNIT_GRUNT);
+    if (!victim) return fail("spawn ground fire victim");
+    ivec2_t origin = Z_AITopLeft(victim);
+    mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(origin),
+        FIXED_ONE / Z_TILE), 0), MT_GROUND_FIRE);
+    if (!fire) return fail("spawn ground fire");
+    int fire_slot = Z_FreeObjectSlot();
+    fire->z.object_slot = (uint8_t)fire_slot;
+    fire->z.fire = (zfire_t){.damage = 1, .sprite = 71, .lifetime = 0, .frame = 2,
+                           .frame_count = 4};
+    Z_SetTeam(fire, 1);
+    uint32_t fire_id = fire->id, victim_id = victim->id;
+    int before_hp = victim->hp;
+    Z_AdvanceGroundFire(fire, 3);
+    if (fire->z.fire.frame != 3 || victim->hp != before_hp) return fail("park before the fire pulse");
+
+    app_t app = {0}; hudtext_t hud = {0}; void *save = NULL; size_t len = 0;
+    uint32_t before_hash = G_Consistency();
+    if (!G_SaveGameBlob(&save, &len, "Before fire pulse", &app, rts_game_model_ai(m), &hud))
+        return fail("save ground fire before pulse");
+    Z_AdvanceGroundFire(fire, 4);
+    if (!fire->remove || victim->hp >= before_hp || Z_FreeObjectSlot() != fire_slot)
+        return fail("last pulse damages and releases the fire slot");
+    uint32_t after_hash = G_Consistency();
+    if (!G_LoadGameBlob(save, len, &app, rts_game_model_ai(m), &hud))
+        return fail("restore ground fire before pulse");
+    free(save);
+    fire = P_MobjById(fire_id);
+    if (!fire || fire->z.object_slot != fire_slot || G_Consistency() != before_hash)
+        return fail("restore fire phase and occupied slot");
+    Z_AdvanceGroundFire(fire, 4);
+    if (!fire->remove || G_Consistency() != after_hash || Z_FreeObjectSlot() != fire_slot)
+        return fail("resumed last pulse diverged");
+    save = NULL;
+    if (!G_SaveGameBlob(&save, &len, "After fire pulse", &app, rts_game_model_ai(m), &hud) ||
+        !G_LoadGameBlob(save, len, &app, rts_game_model_ai(m), &hud))
+        return fail("restore spent ground fire");
+    free(save);
+    if (P_MobjById(fire_id) || !P_MobjById(victim_id) ||
+        G_Consistency() != after_hash || Z_FreeObjectSlot() != fire_slot)
+        return fail("saved spent fire must retain its damage without reclaiming a slot");
+    rts_game_model_destroy(m);
+    return 0;
+}
+
 static int test_truck_interruptions(void) {
     RtsGameModel *m = load();
     if (!m) return fail("load interrupted spray");
@@ -342,7 +390,7 @@ static int test_same_step_order(void) {
 }
 
 int main(void) {
-    if (test_capacity_reuse_validation() || test_save_resume() || test_same_step_order() ||
+    if (test_capacity_reuse_validation() || test_save_resume() || test_fire_resume() || test_same_step_order() ||
         test_ground_fire_slots() || test_truck_spray() || test_truck_interruptions()) return 1;
     puts("PASS: Z projectile slots allocate, validate, save, resume and order impacts");
     return 0;
