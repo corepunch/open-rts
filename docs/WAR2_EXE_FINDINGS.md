@@ -2898,6 +2898,22 @@ words with `h = (h ^ word) * 16777619`, starting at 2166136261. All 24
 digests matched. Separately, 90 straight and diagonal runs through
 `P_Ticker` cover 128 pixels from the initial marker at tic zero.
 
+**Archive comparison (2026-12-29).** The classic installation at
+`data/WAR2/DATA/MAINDAT.WAR` has the archive fingerprint recorded under
+[Inputs and fingerprints](#inputs-and-fingerprints). Entry 278 decodes
+to 4,998 bytes with SHA-256
+`70b362fbba1ab6556809b3f03b36d106fd3f8e6b33e2749b2726451cc4584c33`.
+This differs from the CD 2X 1.3 bank used above. An independent C trace
+of the classic bank, using the documented roster and running the raw
+fall instructions up to the first order marker, counted 163 waits
+and 6,975 tics and produced digest `4009e1d7`. Running
+`SDL_VIDEODRIVER=dummy build/bin/tests/warcraft-2/test_animation`
+against the same classic installation produced the same digest, where
+the CD 2X 1.3 comparison expects `82d35000`. The test still passed
+42 projectile traces, 1,092 blast samples, 102 travel times and 30
+Wargus attack clocks. Reproducing the actor digests requires entry 278
+with the CD 2X 1.3 fingerprint above.
+
 | Unit | Slow | Normal | Haste |
 | --- | ---: | ---: | ---: |
 | Footman | 124 | 64 | 48 |
