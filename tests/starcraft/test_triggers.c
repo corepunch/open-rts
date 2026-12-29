@@ -496,6 +496,46 @@ static int ai_thread_state_case(const char *root) {
     return 0;
 }
 
+typedef struct { int count, source; } script_rng_t;
+static uint32_t shared_script_random(void *ctx, int source) {
+    script_rng_t *draw = ctx; ++draw->count; draw->source = source; return sc_random();
+}
+static int shared_rng_frame(mobj_t *marine, unsigned script, int *cooldown, uint32_t *hash) {
+    sc_mission_t *m = level.mission;
+    script_rng_t draw = {0}; sc_script_host_t host = {shared_script_random, NULL, NULL, NULL, &draw};
+    sc_script_t cursor; CHECK(sc_script_start(sc_iscript_bin(), &cursor, script, 0, &host));
+    CHECK(draw.count == 1 && draw.source == 3 && m->rng == 45390955u);
+    uint32_t before_skip = m->rng;
+    (void)G_WeaponCooldown(NULL, NULL, 1000);
+    CHECK(m->rng == before_skip);
+    *cooldown = G_WeaponCooldown(marine, NULL, 1000);
+    CHECK(m->rng == 4289395752u && *cooldown == 1042);
+    sc_ai_script_start(m, 1, AIS_TEST_ID, 0);
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread[0].id == AIS_TEST_ID && m->ai_thread[0].pc == 18);
+    CHECK(m->rng == 3578422345u);
+    *hash = G_ConsistencyExtra(0);
+    return 0;
+}
+static int shared_rng_replay(const char *root) {
+    unload(); CHECK(load(NULL, NULL, 0)); sc_aiscript_root(root);
+    blob_t images = {0};
+    CHECK(sc_iscript_load("data/STARCRAFT") && sc_read("data/STARCRAFT", "arr/images.dat", &images));
+    unsigned ni = (unsigned)(images.size / 38);
+    CHECK(ni > 136);
+    unsigned script = read_u32_le(images.bytes + ni * 10u + 136u * 4u);
+    W_FreeFile(&images);
+    mobj_t *marine = spawn(MT_MARINE - 1, 1); CHECK(marine);
+    sc_mission_t *m = level.mission;
+    m->rng = 2; /* rolls 180, 170, then 74: AI random_jump takes its real branch. */
+    size_t size = G_SaveExtraSize(); void *saved = malloc(size); CHECK(saved); G_SaveExtra(saved);
+    int cooldown_a, cooldown_b; uint32_t hash_a, hash_b;
+    CHECK(!shared_rng_frame(marine, script, &cooldown_a, &hash_a));
+    CHECK(G_LoadExtra(saved, size) && !shared_rng_frame(marine, script, &cooldown_b, &hash_b));
+    CHECK(cooldown_a == cooldown_b && hash_a == hash_b);
+    free(saved); unload(); return 0;
+}
+
 static int ai_children(const char *root) {
     unload();
     uint8_t loc[20] = {0};
@@ -678,7 +718,7 @@ static int ai_thread_state(void) {
     FILE *f = fopen(file, "wb");
     if (!f) goto cleanup;
     bool ok = fwrite(bytes, 1, sizeof(bytes), f) == sizeof(bytes);
-    if (fclose(f) == 0 && ok) result = ai_thread_state_case(root) || ai_children(root) || ai_notowns(root);
+    if (fclose(f) == 0 && ok) result = ai_thread_state_case(root) || shared_rng_replay(root) || ai_children(root) || ai_notowns(root);
     unload();
 cleanup:
     sc_aiscript_root(NULL);
@@ -1246,7 +1286,7 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 38);
+    CHECK(G_SaveLayout() == 39);
     unload();
     return 0;
 }
