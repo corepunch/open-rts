@@ -1104,25 +1104,3 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     [MT_CARA] = { .spawnstate = S_CARA_STAND, .seestate = S_CARA_MOVE, .deathstate = S_CARA_DIE },
     [MT_TRANSMITTER] = { .spawnstate = S_SCID_STAND },
 };
-
-extern const uint32_t dc_random_table[256];
-const gameinfo_t game_info = {
-    sprnames,
-    NUMSPRITES,
-    states,
-    NUM_DC_STATES,
-    mobjinfo,
-    NUMMOBJTYPES,
-    S_NULL,
-    RTS_STATE_COORDS_FIN_TOP_LEFT,
-    { .style = SELECTION_STYLE_SPRITE, .image = "INTRFACE/CLIENT.SPR" },
-    .draw_overlays = DC_DrawUnitOverlays,
-    .missile_hit   = DC_MissileHit,
-    .missile_steps = DC_MISSILE_STEPS,
-    .is_effect     = DC_IsEffect,
-    .can_look      = DC_CanLook,
-    .shadow_detail_min = 2, /* DC.EXE 0x432ac0 -> 0x45c7e3/0x45cc34 */
-    .blend_detail_min = 1,  /* DC.EXE 0x432ac0 -> 0x45d0c0 */
-    .random_table = dc_random_table,
-    .game_speed = 100, /* Retail Options default: 66 ms per tick, range 10..200. */
-};

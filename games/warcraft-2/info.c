@@ -2265,6 +2265,7 @@ void w2_build_info(void) {
         .can_board        = w2_can_board,
         .on_carrier_lost  = w2_on_carrier_lost,
     };
+    G_InitActorRules(&game_info);
 }
 
 int w2_pud_named(const char *name) {

@@ -1,8 +1,5 @@
 #include "engine.h"
 #include <stdlib.h>
-#ifdef RTS_MODULE_WARCRAFT_2
-#include "warcraft-2.h"
-#endif
 
 level_t level;
 thinker_t thinkercap;
@@ -20,9 +17,7 @@ void P_AddThinker(thinker_t *thinker) {
     thinker->next = &thinkercap;
     thinkercap.prev->next = thinker;
     thinkercap.prev = thinker;
-#ifdef RTS_MODULE_WARCRAFT_2
-    W2_Track(thinker);
-#endif
+    if (gameinfo && gameinfo->thinker_index) gameinfo->thinker_index->add(thinker);
 }
 
 void P_RemoveThinker(thinker_t *thinker) {
@@ -49,32 +44,46 @@ static void free_thinker(thinker_t *thinker) {
     free(thinker);
 }
 
-void P_RunThinkers(void) {
+/* Late impacts see the completed world step. Borrow the first matching
+ * link until the end of this tick. Removal is deferred until the next
+ * pass, and a world without late actors incurs no additional scan. */
+static thinker_t *run_thinkers(void) {
     if (!thinkercap.next) P_InitThinkers();
-#ifdef RTS_MODULE_WARCRAFT_2
-    W2_BeginScan();
+    thinker_t *late = &thinkercap;
+    const thinkerindex_t *index = gameinfo ? gameinfo->thinker_index : NULL;
+    if (index) index->begin();
     int slot = 0;
-#endif
     thinker_t *th = thinkercap.next;
     while (th != &thinkercap) {
         if (!th->function) {
             thinker_t *next = th->next;
-#ifdef RTS_MODULE_WARCRAFT_2
-            W2_Relink(slot++, NULL);
-#endif
+            if (index) index->relink(slot++, NULL);
             free_thinker(th);
             th = next;
         } else {
-            th->function((mobj_t *)th);
-#ifdef RTS_MODULE_WARCRAFT_2
-            W2_Relink(slot++, th);
-#endif
+            mobj_t *actor = (mobj_t *)th;
+            if (actor->traits & MF_LATESTATE) {
+                if (late == &thinkercap) late = th;
+            } else {
+                th->function(actor);
+            }
+            if (index) index->relink(slot++, th);
             th = th->next;
         }
     }
-#ifdef RTS_MODULE_WARCRAFT_2
-    W2_EndScan();
-#endif
+    if (index) index->end();
+    return late;
+}
+
+static void run_late_states(thinker_t *th) {
+    for (; th != &thinkercap; th = th->next) {
+        mobj_t *actor = (mobj_t *)th;
+        if (th->function && (actor->traits & MF_LATESTATE)) th->function(actor);
+    }
+}
+
+void P_RunThinkers(void) {
+    run_late_states(run_thinkers());
 }
 
 void P_FreeThinkers(void) {
@@ -105,7 +114,16 @@ void P_FreeMobjList(mobjlist_t *list) {
     *list = (mobjlist_t){0};
 }
 
-void P_Ticker(void) {
+void P_VisitLiveActors(thinker_t *last, actionf_p1 action) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *actor = (mobj_t *)th;
+        if (th->function && !actor->remove && actor->hp > 0 && !(actor->traits & MF_LATESTATE))
+            action(actor);
+        if (th == last) break;
+    }
+}
+
+thinker_t *P_BeginWorldTic(void) {
     P_SyncBuildingBlocking();
     P_NavRunPlans(&level);
     /* run world-turn orders before visiting individual thinkers */
@@ -128,16 +146,25 @@ void P_Ticker(void) {
     if (clock != before) {
         G_ClockBegin(clock);
     }
-    P_RunThinkers();
+    thinker_t *late = run_thinkers();
+    /* A cast issued by the AI after movement belongs to this tic even
+     * when it creates the first late actor. Remember its predecessor. */
+    thinker_t *before_late = late->prev;
     P_SyncDepositStructures(&level);
     P_SeparateUnits(&level);
-#ifdef RTS_MODULE_WARCRAFT_2
-    W2_TickOrders();
-    W2_UpdateBases();
-#endif
     G_ClockEnd(before, clock);
     if (clock != before && gameinfo && gameinfo->missile_steps) {
         P_RunMissiles(gameinfo->missile_steps);
     }
     leveltime++;
+    return before_late;
+}
+
+void P_FinishWorldTic(thinker_t *before_late) {
+    if (gameinfo && gameinfo->finish_contacts) gameinfo->finish_contacts(thinkercap.prev);
+    run_late_states(before_late->next);
+}
+
+void P_Ticker(void) {
+    P_FinishWorldTic(P_BeginWorldTic());
 }

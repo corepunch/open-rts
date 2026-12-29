@@ -7,4 +7,6 @@
 #define RTS_MAX_PRODUCTION_QUEUE 5
 #define RTS_QUEUED_ORDERS 1
 #define LEVEL_GAME_FIELDS
+/* Compiled waitrand upper bound, facing plus one and setflipstate. */
+#define STATE_GAME_FIELDS int tics_max; uint8_t dir1; bool flip;
 #endif

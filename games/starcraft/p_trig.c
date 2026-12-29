@@ -1806,8 +1806,11 @@ void sc_mission_tick(level_t *map, hudtext_t *hud, int dt_ms) {
     }
 }
 
-void sc_note_damage(mobj_t *mo) {
-    if (!mo) return;
+void G_UnitDamaged(mobj_t *mo, const mobj_t *source, int old_hp) {
+    (void)old_hp;
+    /* A lethal first hit must credit the current source in Kills triggers. */
+    mo->sc.flags |= SC_HIT;
+    mo->sc.attacker = source && source->owner < 8 ? source->owner : 255;
     if (mo->hp > 0) return;
     sc_mission_t *m = mission(&level);
     if (!m || mo->owner >= 8 || !mo->type_id || mo->type_id > SC_TYPES) return;

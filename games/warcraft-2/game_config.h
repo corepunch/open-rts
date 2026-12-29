@@ -24,6 +24,10 @@ typedef struct {
     uint8_t wait;
     uint8_t flags;
 } w2_step_t;
+/* CD programs can revisit poses and skip a one-time introduction. */
+#define STATE_GAME_FIELDS const w2_step_t *steps; int repeat;
+#define STATE_HAS_PROGRAM(state) ((state)->steps != NULL)
+#define STATE_PROGRAM_TICS(state, frame) ((state)->steps[frame].wait)
 enum { W2_STEP_WAIT = 15, W2_STEP_RELEASE = 16, W2_STEP_KEEP = 32, W2_STEP_NEUTRAL = 64 };
 
 /* Historical counters for the result scene (p_stats.c). Part of the

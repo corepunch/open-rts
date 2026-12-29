@@ -183,10 +183,12 @@ int main(void) {
     P_AiAttachGame(&ai, G_AiInterface());
     assert(ai.features && DC_LoadGame(g_savefile, &app, &ai, &hud) && !ai.features);
     before = G_Consistency();
-    set_version(g_savefile, 13);
-    assert(!DC_SaveInfo(g_savefile, &info) && !DC_LoadGame(g_savefile, &app, &ai, &hud));
-    assert(G_Consistency() == before);
-    set_version(g_savefile, 14);
+    for (uint32_t version = 13; version <= 14; ++version) {
+        set_version(g_savefile, version);
+        assert(!DC_SaveInfo(g_savefile, &info) && !DC_LoadGame(g_savefile, &app, &ai, &hud));
+        assert(G_Consistency() == before);
+    }
+    set_version(g_savefile, 15);
     assert(DC_SaveInfo(g_savefile, &info));
     FILE *file = fopen(g_savefile, "r+b");
     assert(file && !fseek(file, -1, SEEK_END));

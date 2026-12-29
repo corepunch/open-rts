@@ -67,6 +67,7 @@ void             w2_start_campaign(w2_campaign_t campaign) {
 
 /* retain the Khadgar-only objective for original recordings */
 void             G_UnitDamaged(mobj_t *victim, const mobj_t *source, int old_hp) {
+    if (victim->owner == consoleplayer && source && W2_Hostile(victim, source)) W2_LastEvent(victim);
     const w2_mission_t *mission = level.mission;
     if (victim->type_id != MT_DARK_PORTAL || !mission || mission->campaign.number != W2_LAST_LEVEL || !W2_Legacy()) {
         return;

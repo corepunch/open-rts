@@ -635,6 +635,9 @@ typedef enum {
      * (MF_DETECTOR sight) covers its cell. Set by data or at runtime. */
     MF_CLOAKED = 1u << 19,
     MF_CORPSE_SIGHT = 1u << 20, /* keep revealing terrain until the corpse leaves the world */
+    MF_STATEONLY = 1u << 21, /* state actions own all behavior, including motion */
+    MF_LATESTATE = 1u << 22, /* state-only actor dispatched after the world step */
+    MF_ORDEREDSTATE = 1u << 23, /* state dispatch follows a native ordered phase */
 } mobjflag_t;
 
 enum {
@@ -763,16 +766,8 @@ typedef struct state_s {
     int nextstate;
     int group; /* Gameplay animation group, independent of sprite presentation. */
     const int16_t *frame_tics; /* Optional per-frame durations, `count` entries. */
-#ifdef RTS_MODULE_WARCRAFT_2
-    const w2_step_t *steps;  /* CD programs can revisit a pose or move without changing it */
-    int              repeat; /* first step after a one-time introduction */
-#endif
-#ifdef RTS_MODULE_STARCRAFT
-    /* IScript's own per-state values, compiled by w_assets.c. Every other game
-     * builds without them, so its positional state tables stay eight wide. */
-    int tics_max; /* waitrand's slow end in ticks; zero means tics is exact. */
-    uint8_t dir1; /* setfldirect's facing plus one; zero follows the mobj angle. */
-    bool flip;    /* setflipstate: true pins the flip, false follows the sprite frame. */
+#ifdef STATE_GAME_FIELDS
+    STATE_GAME_FIELDS
 #endif
 } state_t;
 
@@ -784,10 +779,8 @@ static inline int P_StateFrames(const state_t *state) {
 }
 
 static inline int P_StateTics(const state_t *state, int frame) {
-#ifdef RTS_MODULE_WARCRAFT_2
-    if (state->steps) {
-        return state->steps[frame].wait;
-    }
+#ifdef STATE_PROGRAM_TICS
+    if (STATE_HAS_PROGRAM(state)) return STATE_PROGRAM_TICS(state, frame);
 #endif
     return state->frame_tics ? state->frame_tics[frame] : state->tics;
 }
@@ -862,6 +855,15 @@ typedef struct {
     f10policy_t f10;
 } rulepolicy_t;
 
+/* A borrowed spatial index follows the ring during a single thinker pass. */
+typedef struct {
+    void (*begin)(void);
+    void (*add)(thinker_t *);
+    void (*relink)(int slot, thinker_t *);
+    void (*end)(void);
+} thinkerindex_t;
+
+struct mobjcore_s;
 struct gameinfo_s {
     const char *const *sprnames;
     int sprite_count;
@@ -900,6 +902,25 @@ struct gameinfo_s {
     /* Optional: per-tic rules of a live actor before it moves (StarCraft
      * shields, energy and cloaking upkeep). */
     void (*mobj_ticker)(struct mobj_s *mobj);
+    /* Resolve contacts after movement and AI, before delayed impacts. */
+    void (*finish_contacts)(thinker_t *last);
+    const thinkerindex_t *thinker_index;
+    void (*init_actor)(mobj_t *actor);
+    bool (*begin_actor)(mobj_t *actor); /* true if this tic is consumed */
+    void (*finish_actor)(mobj_t *actor);
+    void (*frame_pose)(struct mobjcore_s *core, const state_t *state);
+    int (*frame_wait)(const mobj_t *actor, const state_t *state, int frame);
+    int (*loop_frame)(const state_t *state);
+    void (*frame_wrap)(mobj_t *actor, const state_t *state);
+    /* A walk program may emit an exact pixel displacement on frame entry. */
+    fixed_t (*walk_step)(const mobj_t *actor, bool entered, fixed_t step);
+    fixed_t (*diagonal_step)(const mobj_t *actor, fixed_t *step);
+    bool travel_on_displacement;
+    bool (*work_ticker)(mobj_t *actor);
+    bool (*can_use_vent)(const resourcevent_t *vent, const mobj_t *unit, const mobj_t *source);
+    bool (*accepts_cargo)(const mobj_t *base, const mobj_t *worker);
+    void (*record_income)(level_t *map, int owner, int amount);
+    fixed_t (*attack_range)(const mobj_t *unit);
     /* optional handling of the last hit and subsequent corpse tics.
      * return true while the game owns the death sequence. */
     bool (*corpse_ticker)(struct mobj_s *mobj, bool start);
@@ -912,6 +933,20 @@ struct gameinfo_s {
     bool (*autonomous_attack)(const struct mobj_s *attacker);
     bool (*autonomous_attack_ready)(const struct mobj_s *attacker);
     bool (*can_retaliate)(const mobj_t *unit);
+    void (*retaliate)(mobj_t *unit, mobj_t *source);
+    bool (*absorb_damage)(mobj_t *victim, mobj_t *source);
+    bool (*hostile)(const mobj_t *unit, const mobj_t *target);
+    bool (*can_damage)(const mobj_t *unit, const mobj_t *target, const weapondef_t *weapon);
+    bool (*can_engage)(const mobj_t *unit);
+    bool (*attack_goal)(const mobj_t *unit, const mobj_t *target);
+    /* A unit can keep an explicit goal even when its orders forbid movement. */
+    bool (*keep_distant_goal)(const mobj_t *unit);
+    bool (*can_pursue)(const mobj_t *unit, const mobj_t *target);
+    bool (*can_acquire)(const mobj_t *unit);
+    mobj_t *(*acquire_target)(const mobj_t *unit, bool react);
+    angle_t (*attack_angle)(const mobj_t *unit, const mobj_t *target, bool hull);
+    bool (*attack_without_pose)(const mobj_t *unit);
+    int (*weapon_damage)(const mobj_t *unit, const weapondef_t *weapon);
     bool (*can_look)(const mobj_t *unit);
     // a weapon may test a reserved square while other observers see the body
     bool (*target_visible)(const mobj_t *unit, const mobj_t *target);
@@ -954,6 +989,15 @@ struct gameinfo_s {
     void (*on_carrier_lost)(struct mobj_s *passenger, struct mobj_s *carrier);
     /* optional game-defined collision at a projectile sample */
     struct mobj_s *(*missile_hit)(const struct mobj_s *shot);
+    mobj_t *(*fire_missiles)(mobj_t *unit, mobj_t *target, uint16_t type);
+    void (*init_missile)(mobj_t *shot, const mobj_t *source);
+    void (*aim_missile)(mobj_t *shot, fixed3_t destination);
+    bool (*secondary_impact)(mobj_t *shot);
+    void (*blast)(mobj_t *shot);
+    int (*missile_impact)(mobj_t *shot, mobj_t *victim, int damage);
+    fixed_t missile_height_unit;
+    bool (*use_ability)(mobj_t *unit);
+    bool (*can_deploy)(const mobj_t *unit);
     /* nonzero runs that many projectile steps together after a world turn */
     unsigned missile_steps;
     bool (*is_effect)(const mobj_t *unit);
@@ -1138,6 +1182,9 @@ void P_FreeThinkers(void);
 void P_MobjThinker(mobj_t *mobj);
 void P_TickWaypoints(mobj_t *actor);
 bool P_CanTarget(const mobj_t *attacker, const mobj_t *victim);
+bool P_CanDamage(const mobj_t *attacker, const mobj_t *victim);
+bool P_WeaponInRange(const mobj_t *attacker, const mobj_t *target, fixed_t range);
+int P_MissileDamage(const mobj_t *missile, const mobj_t *victim);
 mobj_t *P_SpawnMobj(fixed3_t position, uint16_t type);
 mobj_t *P_SpawnMissile(mobj_t *source, mobj_t *target, uint16_t type);
 void P_ExplodeMissile(mobj_t *missile);
@@ -1993,6 +2040,11 @@ void P_DamageMobj(mobj_t *target, mobj_t *source, int damage);
 angle_t P_PointToAngle(fixed_t dx, fixed_t dy);
 void P_AngleToVec(angle_t angle, fixed_t *dx, fixed_t *dy);
 void P_Ticker(void);
+/* G_SimulationTick places the AI decision between movement and contact.
+ * The returned ring link is borrowed until P_FinishWorldTic. */
+thinker_t *P_BeginWorldTic(void);
+void P_FinishWorldTic(thinker_t *before_late);
+void P_VisitLiveActors(thinker_t *last, actionf_p1 action);
 void G_Responder(app_t *app, const level_t *map, mobj_t *const *units, int unit_count,
                  const spritesheet_t *fallback_sprite, const spritecache_t *cache,
                  const gameinfo_t *game_info, const SDL_Event *e);
@@ -2460,6 +2512,7 @@ extern const int num_actor_types;
 
 /* Convert native game metadata into the engine's canonical runtime format. */
 void     G_InitGame(void);
+void     G_InitActorRules(gameinfo_t *game);
 
 /* Load the map at path into *out.  Returns true on success. */
 bool     G_DoLoadLevel(const char *path, level_t *out);

@@ -78,11 +78,12 @@ tickresult_t G_SimulationTick(mobjlist_t *objects, AiContext *ai, hudtext_t *hud
     tickresult_t result = {0};
     bool frozen = !cinematic && G_WorldFrozen();
     bool after = ai->game->after_production;
-    if (!frozen) P_Ticker();
+    thinker_t *before_late = frozen ? NULL : P_BeginWorldTic();
     refresh_objects(objects);
+    if (!frozen && !cinematic && !after)
+        P_AiTick(ai, &level, objects->items, objects->count, gameinfo, dt_ms);
+    if (!frozen) P_FinishWorldTic(before_late);
     if (!cinematic) {
-        if (!frozen && !after)
-            P_AiTick(ai, &level, objects->items, objects->count, gameinfo, dt_ms);
         int before = objects->count;
         G_MissionTicker(&level, objects->items, &objects->count, hud, dt_ms);
         refresh_objects(objects);
