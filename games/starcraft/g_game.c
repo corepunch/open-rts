@@ -41,7 +41,6 @@ void sc_refresh_actors(void) {
              * depot. One worker works a field or a refinery at a time. */
             .harvest={.resources={{.capacity=8,.interval_ms=3125,.depot_ms=0,.exclusive=true},
                                  {.capacity=8,.interval_ms=1542,.depot_ms=0,.exclusive=true}}},
-            .damage_action=sc_note_damage,
             /* flingy.dat turn rate: 1/256 of a circle per 24 Hz frame. */
             .turn_step=mobile?(angle_t)(((uint64_t)u->turn<<24)*24/RTS_TICRATE):0,
             .footprint={(u->placement.w+31)/32,(u->placement.h+31)/32}};
@@ -78,6 +77,7 @@ void G_InitGame(void) {
     game_info.mobj_palette=sc_mobj_palette;
     game_info.harvest_deposited=sc_harvest_deposited;
     sc_init_combat();
+    G_InitActorRules(&game_info);
     sc_refresh_actors();
 }
 void sc_set_harvest_state(int type,int state) {

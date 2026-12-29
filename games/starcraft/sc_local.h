@@ -396,7 +396,6 @@ void sc_mission_tick(level_t *map, hudtext_t *hud, int dt_ms);
 bool sc_world_frozen(void);
 /* A unit that Set Doodad State has disabled (a trap that no longer fires). */
 bool sc_doodad_disabled(const mobj_t *mo);
-void sc_note_damage(mobj_t *mo);
 mobj_t *sc_spawn_actor(unsigned type, ivec2_t pixel, uint8_t owner);
 bool sc_add_resource_vent(mobj_t *source, int amount);
 uint8_t sc_allegiance_for(uint8_t owner);

@@ -1666,6 +1666,23 @@ static int order_dispatch(void) {
     return 0;
 }
 
+static int lethal_hit_credit(void) {
+    CHECK(load(trigger(), NULL, 0));
+    sc_mission_t *m = level.mission;
+    mobj_t *attacker = spawn(MT_MARINE - 1, 0);
+    mobj_t *victim = spawn(MT_MARINE - 1, 1);
+    CHECK(attacker && victim);
+    P_DamageMobj(victim, attacker, victim->hp);
+    CHECK(m->deaths[1][MT_MARINE - 1] == 1 && m->kills[0][MT_MARINE - 1] == 1);
+    victim = spawn(MT_MARINE - 1, 1);
+    CHECK(victim && victim->hp > 1);
+    P_DamageMobj(victim, attacker, 1);
+    P_DamageMobj(victim, NULL, victim->hp);
+    CHECK(m->deaths[1][MT_MARINE - 1] == 2 && m->kills[0][MT_MARINE - 1] == 1);
+    unload();
+    return 0;
+}
+
 int main(void) {
     G_InitGame();
     P_InitThinkers();
@@ -1676,7 +1693,7 @@ int main(void) {
         campaign_door("terran/terran04", 26, 206, 3104, 656) ||
         campaign_door("zerg/zerg05", 21, 205, 2208, 560) ||
         campaign_door("protoss/protoss06", 1, 207, 1696, 1072) ||
-        move_unit() || order_dispatch()) return 1;
+        move_unit() || order_dispatch() || lethal_hit_credit()) return 1;
     remove(path);
     puts("PASS: trigger coverage, leaderboards, portrait, AI scripts, AI effects, saves, move and order");
     return 0;

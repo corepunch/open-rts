@@ -592,15 +592,27 @@ static int assert_generated_mobj_table_coverage(void) {
 static int assert_dropship_state_chain(void) {
     if (mobjinfo[MT_DROPSHIP].spawnstate != S_DROP_UNLOAD1 ||
         mobjinfo[MT_DROPSHIP].seestate != S_DROP_MOVE1 ||
-        states[S_DROP_UNLOAD1].action != A_DC_Arrive ||
+        states[S_DROP_UNLOAD1].action != NULL ||
         P_StateFrames(&states[S_DROP_MOVE1]) != 10 ||
         states[S_DROP_MOVE1].nextstate != S_DROP_MOVE1 ||
         states[S_DROP_UNLOAD1].nextstate != S_DROP_UNLOAD2 ||
         P_StateFrames(&states[S_DROP_UNLOAD2]) != 9 ||
         states[S_DROP_UNLOAD2].nextstate != S_DROP_RELEASE ||
-        states[S_DROP_RELEASE].action != A_DC_Drop ||
-        states[S_DROP_RELEASE].tics != 0) {
-        return fail("Dropship uses native frame chains and a payload-release action");
+        states[S_DROP_RELEASE].action != NULL ||
+        states[S_DROP_RELEASE].tics != 0 ||
+        states[S_DROP_RELEASE].nextstate != S_DROP_MOVE1) {
+        return fail("Dropship display frames must not release cargo");
+    }
+    if (states[S_SHIP_DESCENT_WAIT].nextstate != S_SHIP_DESCENT ||
+        states[S_SHIP_DESCENT].action != A_DC_ShipDescent ||
+        states[S_SHIP_TURN].action != A_DC_ShipTurn ||
+        states[S_SHIP_MOVE].action != A_DC_ShipMove ||
+        states[S_SHIP_ALIGN].action != A_DC_ShipAlign ||
+        states[S_SHIP_RELEASE].action != A_DC_Drop ||
+        states[S_SHIP_RELEASE].tics != 1 ||
+        states[S_SHIP_RELEASE].nextstate != S_SHIP_RELEASE ||
+        states[S_SHIP_ASCEND].action != A_DC_ShipAscend) {
+        return fail("Dropship orders own motion and one cargo release per native turn");
     }
     return 0;
 }
