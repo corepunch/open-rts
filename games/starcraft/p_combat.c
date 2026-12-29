@@ -401,11 +401,11 @@ static bool splash_can_hit(const sc_weapon_t *w,const mobj_t *victim) {
  * lies within the outer radius takes the full damage inside the inner
  * radius, and, unless it is burrowed, a half inside the medium and a quarter
  * inside the outer. The shot is spent. */
-static void pending_hit(mobj_t *shot) {
+static void finish_pending_hit(mobj_t *shot) {
     sc_projectile_t *p=&shot->sc.projectile;
     const sc_weapon_t *w=sc_weapon(p->weapon);
     mobj_t *source=shot->target,*target=shot->attack.target;
-    if(!p->pending)return;
+    if(shot->remove||!p->pending)return;
     p->pending=false;
     if(w&&w->explosion==1) {
         if(!p->missed&&target)shot_hit(shot,w,target,1);
@@ -421,20 +421,22 @@ static void pending_hit(mobj_t *shot) {
             if(divisor)shot_hit(shot,w,victim,divisor);
         }
     }
-    P_RemoveMobj(shot);
+    P_SetMobjState(shot,S_NULL);
 }
 
 void sc_projectile_script_hit(mobj_t *shot) {
-    if(shot&&shot->type_id==MT_SC_PROJECTILE&&shot->sc.projectile.pending)pending_hit(shot);
+    if(shot&&shot->type_id==MT_SC_PROJECTILE)finish_pending_hit(shot);
 }
 
 /* Runs a made pending bullet's Death script. A script that ended without
  * reaching domissiledmg still deals the hit. */
-static void start_death(mobj_t *shot) {
-    int script=sc_weapon_script[shot->sc.projectile.weapon];
-    if(!sc_iscript_bin()||script<0)pending_hit(shot);
-    else sc_script_begin(shot,script,SC_ANIM_DEATH);
-    if(!shot->remove&&shot->sc.projectile.pending&&!shot->sc.script.active)pending_hit(shot);
+static void finish_unsignaled_hit(mobj_t *shot) {
+    if(!shot->sc.script.active)finish_pending_hit(shot);
+}
+
+static void start_pending_death(mobj_t *shot) {
+    sc_script_begin(shot,sc_weapon_script[shot->sc.projectile.weapon],SC_ANIM_DEATH);
+    finish_unsignaled_hit(shot);
 }
 
 /* OpenBW fire_weapon for a bullet that appears on its attacker (types 5 and
@@ -464,7 +466,7 @@ static mobj_t *make_source_bullet(mobj_t *source,mobj_t *shot,mobj_t *target,fix
     shot->target=bullet_owner(source);shot->attack.target=target;
     shot->sc.flags=source->sc.flags&SC_HALLUCINATION;
     p->delay=0;
-    start_death(shot);
+    start_pending_death(shot);
     return shot;
 }
 
@@ -489,7 +491,7 @@ static void pending_tick(mobj_t *shot,int frames) {
         return;
     }
     sc_script_tick(shot,frames);
-    if(!shot->remove&&p->pending&&!shot->sc.script.active)pending_hit(shot);
+    finish_unsignaled_hit(shot);
 }
 
 static void immediate_fire(mobj_t *source,const weapondef_t *def,mobj_t *target) {
@@ -506,7 +508,7 @@ static void immediate_fire(mobj_t *source,const weapondef_t *def,mobj_t *target)
         shot->target=source;shot->attack.target=target;shot->core.angle=source->core.angle;
         shot->sc.flags=source->sc.flags&SC_HALLUCINATION;
         shot->sc.projectile=(sc_projectile_t){.weapon=def->native_id,.missed=missed,.pending=true};
-        start_death(shot);
+        start_pending_death(shot);
     }
 }
 
@@ -685,7 +687,7 @@ void sc_spawn_visual(fixed3_t position,int state) {
     P_SetMobjState(effect,state);
 }
 
-static void projectile_tick(mobj_t *shot,int frames) {
+static void step_projectile_flight(mobj_t *shot,int frames) {
     sc_projectile_t *p=&shot->sc.projectile;
     const sc_weapon_t *w=sc_weapon(p->weapon);
     if(!w){P_RemoveMobj(shot);return;}
@@ -732,6 +734,20 @@ static void projectile_tick(mobj_t *shot,int frames) {
     }
 }
 
+/* A projectile's current phase chooses who owns its next event. Compiled
+ * pictures advance in the shared thinker before this native-clock step.
+ * A pending Death script owns the hit; a flying shot owns its own impact.
+ * Once the weapon is retired, only the visual chain and its sound script run. */
+static void sc_projectile_tick(mobj_t *shot,int frames) {
+    if(shot->sc.projectile.pending) {
+        pending_tick(shot,frames);
+        return;
+    }
+    sc_script_tick(shot,frames);
+    if(!shot->remove&&shot->sc.projectile.weapon>=0)
+        step_projectile_flight(shot,frames);
+}
+
 bool sc_can_recharge_shields(const mobj_t *unit, mobj_t *battery) {
     if (!unit || !battery || battery->type_id != MT_SHIELD_BATTERY || battery->owner != unit->owner ||
         sc_foundation(battery)) return false; /* unit_can_use_shield_battery needs a completed battery */
@@ -774,13 +790,9 @@ static void recharge(mobj_t *battery, int frames) {
  * energy, except while a cloak they switched on drains it. */
 static void sc_mobj_ticker(mobj_t *mo) {
     int frames = tic_frames();
-    if (mo->type_id == MT_SC_PROJECTILE && mo->sc.projectile.pending) { pending_tick(mo, frames); return; }
+    if (mo->type_id == MT_SC_PROJECTILE) { sc_projectile_tick(mo, frames); return; }
     if (sc_door_type(mo->type_id - 1)) { sc_door_tick(mo, frames); return; }
     sc_script_tick(mo, frames);
-    if(mo->type_id==MT_SC_PROJECTILE) {
-        if(mo->sc.projectile.weapon>=0)projectile_tick(mo,frames);
-        return;
-    }
     if (!sc_type(mo)) return;
     sc_start(mo);
     sc_spell_ticker(mo, frames);

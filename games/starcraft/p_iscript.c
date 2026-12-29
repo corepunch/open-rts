@@ -121,6 +121,16 @@ bool sc_iscript_walk(const blob_t *bin, unsigned start, uint8_t *seen, sc_iscrip
     return true;
 }
 
+/* A signal can stop this animation or install a different one. The old
+ * frame must yield before it can write its next wait into the new cursor. */
+static bool dispatch_script_op(sc_script_t *cursor, const sc_script_host_t *h, int op, const int *args, int count) {
+    if (!h->op) return true;
+    sc_script_t before = *cursor;
+    h->op(h->ctx, op, args, count);
+    return cursor->active == before.active && cursor->anim == before.anim &&
+        cursor->pc == before.pc && cursor->ret == before.ret && cursor->wait == before.wait;
+}
+
 bool sc_script_frame(const blob_t *bin, sc_script_t *c, const sc_script_host_t *h) {
     if (!c->active) return false;
     if (c->wait) { --c->wait; return true; }
@@ -148,11 +158,10 @@ bool sc_script_frame(const blob_t *bin, sc_script_t *c, const sc_script_host_t *
         }
         case 7: pc = (unsigned)a[0]; break;
         case 22:
-            if (h->op) h->op(h->ctx, op, a, n);
-            *c = (sc_script_t){0};
+            if (dispatch_script_op(c, h, op, a, n)) *c = (sc_script_t){0};
             return false;
         case 24: case 25: case 26: case 28:
-            if (op == 28 && h->op) h->op(h->ctx, op, a, n);
+            if (op == 28 && !dispatch_script_op(c, h, op, a, n)) return false;
             sound_opcode(op, raw, h);
             break;
         case 30: /* randcondjmp: jump when (rand & 0xff) <= chance */
@@ -161,13 +170,16 @@ bool sc_script_frame(const blob_t *bin, sc_script_t *c, const sc_script_host_t *
         case 34: { /* turnrand: one draw in four turns the other way */
             int other = h->random(h->ctx, 6) % 4 == 1;
             int arg[2] = {a[0], other};
-            if (h->op) h->op(h->ctx, op, arg, 2);
+            if (!dispatch_script_op(c, h, op, arg, 2)) return false;
             break;
         }
         case 53: c->ret = (uint16_t)pc; pc = (unsigned)a[0]; break;
         case 54: pc = c->ret; break;
         case 48: /* ignorerest: waits ten frames at a time while the unit has a target */
-            if (h->cond && h->cond(h->ctx, op, a)) { if (h->op) h->op(h->ctx, op, a, n); break; }
+            if (h->cond && h->cond(h->ctx, op, a)) {
+                if (!dispatch_script_op(c, h, op, a, n)) return false;
+                break;
+            }
             c->wait = 10;
             c->pc = (uint16_t)(pc - 1);
             return true;
@@ -175,8 +187,7 @@ bool sc_script_frame(const blob_t *bin, sc_script_t *c, const sc_script_host_t *
             if (h->cond && h->cond(h->ctx, op, a)) pc = (unsigned)a[n - 1];
             break;
         default:
-            if (h->op) h->op(h->ctx, op, a, n);
-            if (!c->active) return false; /* the host stopped the script */
+            if (!dispatch_script_op(c, h, op, a, n)) return false;
         }
     }
     *c = (sc_script_t){0}; /* ran off the file or never waited: a malformed program stops */
@@ -191,12 +202,18 @@ bool sc_script_start(const blob_t *bin, sc_script_t *c, unsigned script, int ani
     return sc_script_frame(bin, c, h);
 }
 
-/* A saved cursor is idle with every field zero, or a running animation with a
- * program offset; the file is not needed to say so, and a pc that is not an
- * opcode stops the script the first frame it runs (sc_script_frame). */
+/* A cursor resumes after the opcode that set its wait. When the asset is
+ * present, reject offsets that cannot even decode the next instruction. */
+static bool saved_opcode(const blob_t *bin, unsigned pc) {
+    return pc < bin->size &&
+        sc_iscript_op_length(bin->bytes[pc], bin->bytes + pc + 1, bin->size - pc - 1) >= 0;
+}
+
 bool sc_script_valid(const sc_script_t *c) {
     if (!c->active) return !c->pc && !c->ret && !c->wait && !c->anim;
-    return c->active == 1 && c->anim < 29 && c->pc;
+    if (c->active != 1 || c->anim >= 29 || !c->pc || c->wait > 254) return false;
+    const blob_t *bin = sc_iscript_bin();
+    return !bin || (saved_opcode(bin, c->pc) && (!c->ret || saved_opcode(bin, c->ret)));
 }
 
 /* The engine asks each saved mobj (game/g_save.c parse_save). */
@@ -286,21 +303,34 @@ static bool host_cond(void *ctx, int op, const int *arg) {
      * building's flight and the unit's idle path (ignorerest) are answered. */
     return op == 63 ? (mo->traits & MF_FLY) != 0 : op == 48;
 }
-/* A sigorder hands the cursor back to the idle loop. Burrow orders also retain
- * the native signal mask so their order ticker can finish at signal 4. */
+/* The cursor supplies signals; the receiving order owns completion. */
+static void script_signal(mobj_t *mo, int mask) {
+    int anim = mo->sc.script.anim;
+    sc_order_t *order = &mo->sc.order;
+    if ((mask & 1) && sc_door_type(mo->type_id - 1)) order->time = 1;
+    if ((mask & 4) &&
+        ((order->kind == SC_ORDER_BURROW && anim == SC_ANIM_BURROW) ||
+         (order->kind == SC_ORDER_UNBURROW && anim == SC_ANIM_UNBURROW)))
+        order->time |= 4;
+    mo->sc.script = (sc_script_t){0};
+}
+
 static void host_op(void *ctx, int op, const int *arg, int n) {
     mobj_t *mo = ctx;
-    if (sc_door_type(mo->type_id - 1) && n) {
-        if (op == 0) mo->core.frame = arg[0];
-        if (op == 36 && (arg[0] & 1)) mo->sc.order.time = 1;
+    switch (op) {
+    case 0: /* playfram: the door's loaded state delegates its pose to IScript */
+        if (n && sc_door_type(mo->type_id - 1)) mo->core.frame = arg[0];
+        break;
+    case 36: /* sigorder */
+        script_signal(mo, n ? arg[0] : 0);
+        break;
+    case 0x27: /* castspell */
+        sc_spell_iscript_cast(mo);
+        break;
+    case 27: case 68: /* domissiledmg, dogrddamage */
+        sc_projectile_script_hit(mo);
+        break;
     }
-    if (op == 36 && n && (arg[0] & 4) &&
-        ((mo->sc.order.kind == SC_ORDER_BURROW && mo->sc.script.anim == SC_ANIM_BURROW) ||
-         (mo->sc.order.kind == SC_ORDER_UNBURROW && mo->sc.script.anim == SC_ANIM_UNBURROW)))
-        mo->sc.order.time |= 4;
-    if (op == 36) mo->sc.script = (sc_script_t){0};
-    else if (op == 0x27) sc_spell_iscript_cast(mo);
-    else if (op == 27 || op == 68) sc_projectile_script_hit(ctx); /* domissiledmg, dogrddamage */
 }
 static const sc_script_host_t mobj_host_template = {host_random, host_op, host_cond, host_sound, NULL};
 
