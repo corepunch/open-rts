@@ -1031,6 +1031,7 @@ static int spell_cast_events(void) {
         unit->traits &= ~MF_ATTACK;
         unit->core.angle = 0;
         target->traits &= ~(MF_ATTACK | MF_MOBILE);
+        P_UpdateSight();
         unit->sc.energy = 200 << 8;
         int paid = unit->sc.energy - (sc_techs[tech].energy << 8), hp = target->hp;
         uint32_t id = target->id;
@@ -1086,6 +1087,8 @@ static int spell_cast_events(void) {
     sound_count = 0;
     int start = leveltime;
     uint32_t id = victim->id;
+    level.upgrades[SC_UPGRADES + SC_TECH_IRRADIATE][0].weapon = 1;
+    P_UpdateSight();
     CHECK(sc_cast(vessel, SC_TECH_IRRADIATE, victim, fixed3_xy(victim->core.position)));
     spell_until_frame(start, 4);
     P_RemoveMobj(victim);
@@ -1431,6 +1434,11 @@ int main(int argc, char **argv) {
     static spritecache_t cache; static tileset_t tiles; static spritesheet_t fallback;
     G_InitGame(); P_InitThinkers();
     CHECK(G_DoLoadLevel(map, &level) && P_InitSight());
+    /* A headless game needs the same charge, overlay and bullet scripts
+     * before any sprite sheets or visual states have been compiled. */
+    CHECK(sc_iscript_load(root));
+    CHECK(sc_yamato_cast_child_script == 314 && sc_fire_overlay_script == 312 &&
+          sc_weapon_script[32] == 240 && sc_weapon_script[60] == 296);
     CHECK(W_LoadAssets(root, &level, "sc-000", &tiles, &fallback));
     CHECK(P_LoadThings(level.map_path) > 0);
     mobjlist_t units = P_ListMobjs();
