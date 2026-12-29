@@ -288,7 +288,6 @@ int DR_HitDamage(const mobj_t *attacker, const weapondef_t *weapon, mobj_t *targ
 /* gameinfo_t.attack: one impact with area falloff, then any PersistentDamage. */
 bool DR_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target);
 /* Lingering blasts strike again; once per simulation tic (one retail cycle). */
-void DR_TickEffects(void);
 /* TC_SPELL product for a SetMovement(SelfDestruct) weapon (QSELFDESTRUCT). */
 enum { DR_SPELL_SELF_DESTRUCT = 1 };
 bool DR_CanSelfDestruct(const mobj_t *unit);

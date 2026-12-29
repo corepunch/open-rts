@@ -41,13 +41,14 @@ static int native_of(const mobj_t *mobj) {
 } while (0)
 
 static const dr_defense_t *defense_of(const mobj_t *mobj) { int n = native_of(mobj); FIND(dr_defenses, n); }
-static const dr_weapon_t *weapon_of(const mobj_t *mobj) { int n = native_of(mobj); FIND(dr_weapons, n); }
+static const dr_weapon_t *weapon_by_native(int n) { FIND(dr_weapons, n); }
+static const dr_weapon_t *weapon_of(const mobj_t *mobj) { return weapon_by_native(native_of(mobj)); }
 
 /* The retail game draws from one global LCG. Here each roll is a hash of
  * state every peer shares, so lockstep and saves need nothing new. */
-static uint32_t roll(const mobj_t *attacker, const mobj_t *target, uint32_t salt) {
+static uint32_t roll(uint32_t attacker, const mobj_t *target, uint32_t salt) {
     uint32_t h = (uint32_t)leveltime * 0x9e3779b1u;
-    h ^= (attacker ? attacker->id : 0) * 0x85ebca6bu;
+    h ^= attacker * 0x85ebca6bu;
     h ^= target->id * 0xc2b2ae35u ^ (uint32_t)target->hp * 0x27d4eb2fu ^ salt;
     h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
     return h;
@@ -84,8 +85,8 @@ int DR_HitDamage(const mobj_t *attacker, const weapondef_t *weapon, mobj_t *targ
     if (!a || !t || a->offense < 0) return damage;
     bool critical;
     damage = DR_VulnerableDamage(a->offense, t->defense, t->strength, damage, 100,
-                                 (int)(roll(attacker, target, 1) % 100u),
-                                 (int)(roll(attacker, target, 2) & 0x7fffffff), &critical);
+                                 (int)(roll(attacker ? attacker->id : 0, target, 1) % 100u),
+                                 (int)(roll(attacker ? attacker->id : 0, target, 2) & 0x7fffffff), &critical);
     if (critical) return target->hp > 0 ? target->hp : damage;
     /* A hit always grazes: retail callers take the absolute value, and a
      * zero vulnerability (chaff on armour) leaves the target untouched. */
@@ -99,30 +100,21 @@ int DR_Falloff(int area, int distance) {
     return (int)(((int64_t)area * area - (int64_t)distance * distance) * 100 / ((int64_t)area * area));
 }
 
-/* Lingering blasts are simulation state: saved and in the lockstep hash. */
-size_t G_SaveExtraSize(void) { return sizeof(level.dr_effects); }
-void G_SaveExtra(void *out) { memcpy(out, level.dr_effects, sizeof(level.dr_effects)); }
-bool G_LoadExtra(const void *data, size_t size) {
-    if (size != sizeof(level.dr_effects)) return false;
-    memcpy(level.dr_effects, data, size);
-    return true;
-}
+/* Reject saves with the former level-wide blast array. */
+uint32_t G_SaveLayout(void) { return 1; }
 
-uint32_t G_ConsistencyExtra(uint32_t hash) {
-    for (int i = 0; i < DR_MAX_EFFECTS; ++i) {
-        const dr_effect_t *e = &level.dr_effects[i];
-        if (!e->remaining) continue;
-        uint32_t v[] = {e->attacker, (uint32_t)e->x, (uint32_t)e->y, (uint32_t)e->strength, (uint32_t)e->area,
-                        (uint32_t)e->offense, e->owner, e->remaining, e->period, e->wait, e->flying};
-        for (unsigned k = 0; k < sizeof(v) / sizeof(*v); ++k) hash = (hash ^ v[k]) * 16777619u;
-    }
-    return hash;
-}
-
-bool G_LoadLevelData(const char *root, level_t *map) {
-    (void)root;
-    memset(map->dr_effects, 0, sizeof(map->dr_effects));
-    return true;
+bool G_SavedObjectValid(const mobj_t *object) {
+    if (object->type_id != MT_DR_LINGER) return object->dr_blast.remaining == 0;
+    if (object->remove)
+        return object->core.state_id == S_NULL && object->dr_blast.remaining == 0;
+    const dr_weapon_t *w = weapon_by_native(object->dr_blast.weapon);
+    return w && w->persist.times && w->persist.offense >= 0 &&
+           object->dr_blast.remaining > 0 && object->dr_blast.remaining <= w->persist.times &&
+           object->dr_blast.flying <= 1 && object->hp == 0 &&
+           object->traits == (MF_NOBLOCKMAP | MF_LATESTATE) &&
+           object->dr_blast.source > 0 && object->dr_blast.source < object->id &&
+           (object->core.state_id == S_DR_LINGER_WAIT || object->core.state_id == S_DR_LINGER_HIT) &&
+           object->core.state_frame == 0 && object->core.tics > 0 && object->core.tics <= w->persist.cycles;
 }
 
 enum { WORLD_PER_CELL = 24 };
@@ -149,7 +141,7 @@ static mobj_t *mobj_by_id(uint32_t id) {
  * less its hit size, takes the falloff share; `direct` takes it whole.
  * Retail's target filter was not decoded; a Martyr dies in its own blast,
  * so the blast spares nobody on the layer it lands on. */
-static void impact(mobj_t *source, uint32_t source_id, fixed2_t at, int offense, int strength, int area,
+static void impact(mobj_t *source, uint32_t source_id, uint32_t attacker_roll, fixed2_t at, int offense, int strength, int area,
                    mobj_t *direct, bool flying) {
     /* SetUnitResponseRadius(3) widens candidate enumeration at 0x44a3ca.
      * 0x449cf0 applies the weapon's original area to exact damage falloff.
@@ -171,8 +163,8 @@ static void impact(mobj_t *source, uint32_t source_id, fixed2_t at, int offense,
         bool critical;
         uint32_t salt = source_id ^ ((uint32_t)offense << 24);
         int damage = DR_VulnerableDamage(offense, d->defense, d->strength, strength, falloff,
-                                         (int)(roll(source, victim, salt + 1) % 100u),
-                                         (int)(roll(source, victim, salt + 2) & 0x7fffffff), &critical);
+                                         (int)(roll(attacker_roll, victim, salt + 1) % 100u),
+                                         (int)(roll(attacker_roll, victim, salt + 2) & 0x7fffffff), &critical);
         if (critical) damage = victim->hp;
         if (damage < 0) damage = -damage;
         if (damage > 0) P_DamageMobj(victim, source, damage);
@@ -180,17 +172,30 @@ static void impact(mobj_t *source, uint32_t source_id, fixed2_t at, int offense,
     }
 }
 
-static void linger(const mobj_t *source, fixed2_t at, bool flying, const dr_weapon_t *w) {
-    if (!w->persist.times || w->persist.offense < 0) return;
-    for (int i = 0; i < DR_MAX_EFFECTS; ++i) {
-        dr_effect_t *e = &level.dr_effects[i];
-        if (e->remaining) continue;
-        *e = (dr_effect_t){.attacker = source->id, .x = at.x, .y = at.y, .strength = w->persist.strength,
-                           .area = w->persist.area, .offense = w->persist.offense, .owner = source->owner,
-                           .remaining = w->persist.times, .period = w->persist.cycles,
-                           .wait = w->persist.cycles, .flying = flying};
-        return;
-    }
+static bool linger(const mobj_t *source, fixed3_t at, bool flying, const dr_weapon_t *w) {
+    mobj_t *effect = P_SpawnMobj(at, MT_DR_LINGER);
+    if (!effect) return false;
+    effect->owner = source->owner;
+    effect->team = source->team;
+    effect->allegiance = source->allegiance;
+    effect->dr_blast.source = source->id;
+    effect->dr_blast.weapon = w->native;
+    effect->dr_blast.remaining = w->persist.times;
+    effect->dr_blast.flying = flying;
+    effect->core.tics = w->persist.cycles;
+    return true;
+}
+
+void A_DRRepeatImpact(mobj_t *effect) {
+    const dr_weapon_t *w = weapon_by_native(effect->dr_blast.weapon);
+    mobj_t *source = mobj_by_id(effect->dr_blast.source);
+    /* Once the source leaves the world, keep its owner's credit and use
+     * the old zero-source damage roll. The effect cannot be retaliated against. */
+    uint32_t id = source ? source->id : 0;
+    impact(source ? source : effect, id, id, fixed3_xy(effect->core.position),
+           w->persist.offense, w->persist.strength, w->persist.area, NULL, effect->dr_blast.flying);
+    if (--effect->dr_blast.remaining == 0) P_SetMobjState(effect, S_NULL);
+    else effect->core.tics = w->persist.cycles;
 }
 
 /* gameinfo_t.attack: Dark Reign's own impact for every damaging weapon.
@@ -214,25 +219,14 @@ bool DR_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target) {
     if (weapon->damage <= 0) return false;
     const dr_defense_t *a = defense_of(attacker);
     if (!a || a->offense < 0) return false;
-    fixed2_t at = fixed3_xy(target->core.position);
+    fixed3_t at = target->core.position;
     bool flying = (target->traits & MF_FLY) != 0;
+    if (w && w->persist.times && w->persist.offense >= 0 && !linger(attacker, at, flying, w))
+        return false;
     for (int i = 0; i < (weapon->hits ? weapon->hits : 1); ++i)
-        impact(attacker, attacker->id, at, a->offense, weapon->damage, w ? w->area : 0, target, flying);
-    if (w) linger(attacker, at, flying, w);
+        impact(attacker, attacker->id, attacker->id, fixed3_xy(at), a->offense,
+               weapon->damage, w ? w->area : 0, target, flying);
     return true;
-}
-
-/* Each lingering blast strikes again every `period` cycles where it landed. */
-void DR_TickEffects(void) {
-    for (int i = 0; i < DR_MAX_EFFECTS; ++i) {
-        dr_effect_t *e = &level.dr_effects[i];
-        if (!e->remaining || --e->wait > 0) continue;
-        e->wait = e->period;
-        e->remaining--;
-        mobj_t *source = mobj_by_id(e->attacker);
-        if (!source) e->attacker = 0;
-        impact(source, e->attacker, (fixed2_t){e->x, e->y}, e->offense, e->strength, e->area, NULL, e->flying);
-    }
 }
 
 /* SetMovement(SelfDestruct): an order, never automatic. The unit dies and
@@ -252,7 +246,7 @@ bool DR_SelfDestruct(mobj_t *unit) {
     bool flying = (unit->traits & MF_FLY) != 0;
     uint32_t id = unit->id;
     P_DamageMobj(unit, NULL, unit->hp);
-    impact(NULL, id, at, w->self_destruct.offense, strength, w->self_destruct.area, NULL, flying);
+    impact(NULL, id, 0, at, w->self_destruct.offense, strength, w->self_destruct.area, NULL, flying);
     return true;
 }
 

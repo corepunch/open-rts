@@ -498,6 +498,8 @@ typedef enum {
     S_NCSBH1L0_T_STND,
     S_NCSBV1L0_T_STND,
     S_NCSBC1L0_T_STND,
+    S_DR_LINGER_WAIT,
+    S_DR_LINGER_HIT,
     NUMSTATES
 } statenum_t;
 /* END_GENERATED_STATENUM */
@@ -653,6 +655,7 @@ enum {
     MT_TOGRAN_BRIDGE_H,
     MT_TOGRAN_BRIDGE_V,
     MT_TOGRAN_BRIDGE_C,
+    MT_DR_LINGER,
     NUMMOBJTYPES,
 };
 
