@@ -408,7 +408,11 @@ static int ai_scripts(void) {
     return 0;
 }
 
-enum { AIS_TEST_ID = 0x54534554, AIS_FORK = 0x4b524f46, AIS_BAD = 0x21444142, AIS_TABLE = 47 };
+enum { AIS_TEST_ID = 0x54534554, AIS_FORK = 0x4b524f46, AIS_BAD = 0x21444142,
+       AIS_OWN = 0x4e574f4e, AIS_TURRET = 0x52555454, AIS_NOOWN_BAD = 0x424e4f4e,
+       AIS_BAD_ROW = 0x574f5242, AIS_BAD_PC = 0x21435042,
+       AIS_TURRET_ROW = 4, AIS_TURRET_TYPE = AIS_TURRET_ROW + 1, AIS_TABLE = 89 };
+static mobj_t *spawn_at(int type_id, int owner, int cx, int cy);
 
 static int ai_thread_state_case(const char *root) {
     CHECK(load(NULL, NULL, 0));
@@ -546,6 +550,90 @@ static int ai_children(const char *root) {
     return 0;
 }
 
+static int ai_notowns(const char *root) {
+    /* TMCu at file 0x09d3 contains: 01 74 00 c7 09 (notowns_jump
+     * for unit row 116 to file 0x09c7). Bind that real cursor as well as
+     * exercising short, bounded scripts where each branch reaches a wait. */
+    blob_t native = {0};
+    CHECK(W_ReadFile("data/STARCRAFT/native/scripts/aiscript.bin", &native));
+    CHECK(native.size > 0x09d8 && native.bytes[0x09d3] == 0x01 &&
+          read_u16_le(native.bytes + 0x09d4) == 116 && read_u16_le(native.bytes + 0x09d6) == 0x09c7);
+    W_FreeFile(&native);
+    CHECK(load(NULL, NULL, 0));
+    sc_aiscript_root(NULL);
+    sc_mission_t *m = level.mission;
+    sc_ai_script_start(m, 1, UINT32_C(0x75434d54), 0); /* TMCu */
+    CHECK(m->ai_thread_count == 1 && m->ai_thread[0].id == UINT32_C(0x75434d54));
+    m->ai_thread[0].pc = 0x09d3 - 0x0534;
+    CHECK(sc_aiscript_valid(m));
+    sc_aiscript_frame(m);
+    CHECK(m->ai_thread[0].id == UINT32_C(0x75434d54) &&
+          m->ai_thread[0].pc == 0x09d3 - 0x0534 && m->ai_thread[0].wait_frames == 4500 &&
+          m->ai_fallback_count == 1 && m->ai_fallback[0] == UINT32_C(0x75434d54));
+    unload();
+
+    CHECK(load(NULL, NULL, 0));
+    sc_aiscript_root(root);
+    m = level.mission;
+    mobj_t *foreign = spawn_at(MT_SCIENCE_FACILITY, 0, 3, 3);
+    mobj_t *illusion = spawn_at(MT_SCIENCE_FACILITY, 1, 4, 3);
+    CHECK(foreign && illusion);
+    sc_initial_hallucination(illusion);
+    sc_ai_script_start(m, 1, AIS_OWN, 0);
+    sc_ai_thread_t *s = &m->ai_thread[0];
+    size_t size = G_SaveExtraSize();
+    void *save = malloc(size);
+    CHECK(save);
+    G_SaveExtra(save);
+    /* Foreign and hallucinated units do not satisfy the owner's unit
+     * counter. The absent case takes the branch to wait 20. */
+    sc_aiscript_frame(m);
+    CHECK(s->id == AIS_OWN && s->pc == 11 && s->wait_frames == 20 && !m->ai_fallback_count);
+    CHECK(G_LoadExtra(save, size));
+    m = level.mission;
+    s = &m->ai_thread[0];
+    sc_aiscript_frame(m);
+    CHECK(s->id == AIS_OWN && s->pc == 11 && s->wait_frames == 20 && !m->ai_fallback_count);
+    CHECK(G_LoadExtra(save, size));
+    m = level.mission;
+    s = &m->ai_thread[0];
+    mobj_t *unfinished = spawn_at(MT_SCIENCE_FACILITY, 1, 5, 3);
+    CHECK(unfinished && P_EnsureMobjProduction(unfinished));
+    unfinished->production->queue_count = 1;
+    unfinished->production->product_class = RTS_PRODUCT_BUILDING;
+    unfinished->production->placed = true;
+    /* Unit counters include an incomplete placed building and loaded units. */
+    unfinished->sc.flags |= SC_LOADED;
+    sc_aiscript_frame(m);
+    CHECK(s->id == AIS_OWN && s->pc == 8 && s->wait_frames == 10 && !m->ai_fallback_count);
+    CHECK(G_LoadExtra(save, size));
+    m = level.mission;
+    s = &m->ai_thread[0];
+    unfinished->hp = 0;
+    sc_aiscript_frame(m);
+    CHECK(s->id == AIS_OWN && s->pc == 11 && s->wait_frames == 20 && !m->ai_fallback_count);
+
+    sc_ai_script_start(m, 1, AIS_TURRET, 0);
+    s = &m->ai_thread[1];
+    mobj_t *turret = spawn_at(AIS_TURRET_TYPE, 1, 6, 3);
+    CHECK(turret);
+    sc_aiscript_frame(m);
+    CHECK(s->id == AIS_TURRET && s->pc == 11 && s->wait_frames == 20 && !m->ai_fallback_count);
+
+    sc_ai_script_start(m, 1, AIS_NOOWN_BAD, 0);
+    sc_aiscript_frame(m);
+    CHECK(!m->ai_thread[2].id && m->ai_fallback_count == 1 && m->ai_fallback[0] == AIS_NOOWN_BAD);
+    sc_ai_script_start(m, 1, AIS_BAD_ROW, 0);
+    sc_aiscript_frame(m);
+    CHECK(!m->ai_thread[2].id && m->ai_fallback_count == 2 && m->ai_fallback[1] == AIS_BAD_ROW);
+    sc_ai_script_start(m, 1, AIS_BAD_PC, 0);
+    sc_aiscript_frame(m);
+    CHECK(!m->ai_thread[2].id && m->ai_fallback_count == 3 && m->ai_fallback[2] == AIS_BAD_PC);
+    free(save);
+    unload();
+    return 0;
+}
+
 static int ai_thread_state(void) {
     char root[] = "/private/tmp/sc-aiscript-XXXXXX";
     CHECK(mkdtemp(root));
@@ -557,14 +645,19 @@ static int ai_thread_state(void) {
     if (mkdir(native, 0700) || mkdir(dir, 0700)) goto cleanup;
     /* Call the random branch. The branch skips a stop. The operands of
      * wait_train and set_attacks are also stops if decoded at bad widths. */
-    uint8_t bytes[AIS_TABLE + 3 * 16 + 4] = {
+    uint8_t bytes[AIS_TABLE + 8 * 16 + 4] = {
         AIS_TABLE, 0, 0, 0, 0x40, 8, 0, 0x24, 0x30, 90, 13, 0, 0x24,
         0x4e, 0x24, 0x24, 0x24, 0x4f, 0x24, 0x02, 2, 0, 0x41,
         /* FORK at 23. Call a one-minute gate, then fork and wait.
          * The child at 39 waits independently of the caller. */
         0x40, 27, 0, 0x24, 0x31, 1, 32, 0, 0x24, 0x48, 39, 0,
         0x02, 2, 0, 0x41, 0x02, 3, 0, 0x24,
-        0x48, 44, 0, 0x24 /* BAD! at 43 points into its own operand. */
+        0x48, 44, 0, 0x24, /* BAD! at 43 points into its own operand. */
+        0x01, 116, 0, 55, 0, 0x02, 10, 0, 0x02, 20, 0, 0x24,
+        0x01, AIS_TURRET_ROW, 0, 67, 0, 0x02, 10, 0, 0x02, 20, 0, 0x24,
+        0x01, 116, 0, 0xff, 0xff, 0x24,
+        0x01, SC_TYPES, 0, 82, 0, 0x24, /* Invalid unit, valid destination. */
+        0x01, 0x24, 0, 84, 0, 0x24 /* Operand looks like a stop. */
     };
     put_u32(bytes + AIS_TABLE, AIS_TEST_ID);
     put_u32(bytes + AIS_TABLE + 4, 4);
@@ -572,10 +665,20 @@ static int ai_thread_state(void) {
     put_u32(bytes + AIS_TABLE + 20, 23);
     put_u32(bytes + AIS_TABLE + 32, AIS_BAD);
     put_u32(bytes + AIS_TABLE + 36, 43);
+    put_u32(bytes + AIS_TABLE + 48, AIS_OWN);
+    put_u32(bytes + AIS_TABLE + 52, 47);
+    put_u32(bytes + AIS_TABLE + 64, AIS_TURRET);
+    put_u32(bytes + AIS_TABLE + 68, 59);
+    put_u32(bytes + AIS_TABLE + 80, AIS_NOOWN_BAD);
+    put_u32(bytes + AIS_TABLE + 84, 71);
+    put_u32(bytes + AIS_TABLE + 96, AIS_BAD_ROW);
+    put_u32(bytes + AIS_TABLE + 100, 77);
+    put_u32(bytes + AIS_TABLE + 112, AIS_BAD_PC);
+    put_u32(bytes + AIS_TABLE + 116, 83);
     FILE *f = fopen(file, "wb");
     if (!f) goto cleanup;
     bool ok = fwrite(bytes, 1, sizeof(bytes), f) == sizeof(bytes);
-    if (fclose(f) == 0 && ok) result = ai_thread_state_case(root) || ai_children(root);
+    if (fclose(f) == 0 && ok) result = ai_thread_state_case(root) || ai_children(root) || ai_notowns(root);
     unload();
 cleanup:
     sc_aiscript_root(NULL);

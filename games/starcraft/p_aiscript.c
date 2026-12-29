@@ -130,6 +130,21 @@ static bool run_one(sc_mission_t *m, const sc_ai_thread_t *s, unsigned op, unsig
     return true;
 }
 
+/* notowns_jump (0x48a444) reads one units.dat row and the thread owner,
+ * then tests that owner's unit counter (0x40e4d0). The native counter does
+ * not count hallucinations or turret types; it counts a placed building
+ * before completion and keeps loaded units in the owner's count. */
+static bool owns_unit_type(const sc_ai_thread_t *s, unsigned row) {
+    if (sc_units[row].flags & SC_UNIT_TURRET) return false;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        const mobj_t *mo = (const mobj_t *)th;
+        if (mo->owner == s->owner && mo->type_id == row + 1 && mo->hp > 0 && !mo->remove &&
+            !(mo->sc.flags & SC_HALLUCINATION)) return true;
+    }
+    return false;
+}
+
 void sc_ai_script_start(sc_mission_t *m, int owner, uint32_t id, uint32_t location) {
     if (!m || owner < 0 || owner >= 8) return;
     int kind = m->owners[owner];
@@ -227,10 +242,11 @@ static void run_thread(sc_mission_t *m, sc_ai_thread_t *s) {
     const uint8_t *code = script_bytes(s->id, &len, &base);
     if (!code) goto invalid;
     for (int step = 0; step < 256; ++step) {
-        uint32_t next = next_pc(code, len, s->pc);
+        uint32_t pc = s->pc;
+        uint32_t next = next_pc(code, len, pc);
         if (!next) goto invalid;
-        unsigned op = code[s->pc];
-        const uint8_t *arg = code + s->pc + 1;
+        unsigned op = code[pc];
+        const uint8_t *arg = code + pc + 1;
         s->pc = next;
         uint32_t dest;
         switch (op) {
@@ -238,6 +254,14 @@ static void run_thread(sc_mission_t *m, sc_ai_thread_t *s) {
         case 0x3c: /* groundmap_jump assumes a ground map */
             dest = read_u16_le(arg);
             break;
+        case 0x01: { /* notowns_jump */
+            unsigned row = read_u16_le(arg);
+            if (row >= SC_TYPES) goto invalid;
+            if (owns_unit_type(s, row)) continue;
+            dest = read_u16_le(arg + 2);
+            if (dest < base || !valid_cursor(code, len, dest - base, -1)) goto invalid;
+            break;
+        }
         case 0x02: /* wait */
             if (next >= len) goto invalid;
             s->wait_frames = read_u16_le(arg);

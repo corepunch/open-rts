@@ -4704,6 +4704,47 @@ r2 -q -c 'pd 20 @ 0x48a3ee' -c 'pd 14 @ 0x48ace2' -c 'pd 16 @ 0x48a080' \
    -c 'pd 24 @ 0x4b41c9' -c q data/STARCRAFT/install/files/starcraft.exe
 ```
 
+## AI notowns_jump unit-count branch
+
+**Confirmed from the installed executable.** The opcode table at `0x48af5c`
+selects handler `0x48a444` for opcode `0x01`. It reads a units.dat row and an
+absolute destination, then passes that row and the thread owner to
+`0x40e4d0`. That helper returns the owner/type counter at
+`0x4f303c + row * 48 + owner * 4`. A nonzero count falls through; zero stores
+the destination in the thread PC. The table update at `0x40dc40` excludes
+hallucinations (`unit+0xdc & 0x40000000`) and unit types with units.dat flag
+`0x10` (turret). It applies a signed count delta and clamps negative results
+to zero. It has no completion or loaded-state check, so incomplete placed
+buildings and loaded units remain counted. Wrapper `0x40ddd0` supplies the
+negative delta; the precise order between a unit reaching zero health and
+that decrement remains open.
+
+The installed TMCu script starts at `0x0534`. At file offset `0x09d3`
+(relative PC `0x049f`) it contains `01 74 00 c7 09`: test the executing
+owner's count of units.dat row 116 and jump to file offset `0x09c7` if empty.
+The next command at the branch destination is a native `define_max` sequence.
+TMCu has no direct Run AI Script action in the 35 installed campaign CHKs,
+but is present in the retail bank as a computer melee script. Other planner
+commands in that script remain unsupported and are not replaced with guessed
+behavior.
+
+`p_aiscript.c` checks live, non-hallucinated units of the exact native row and
+executing owner, excluding turret rows. It includes incomplete and loaded
+units. The trigger regression validates the real TMCu cursor and bytes, then
+uses short script segments to check empty and present counts, foreign owners,
+hallucinations, incomplete and loaded units, zero-health units, turret
+exclusion and save replay. The real TMCu branch reaches its 4,500-frame
+wait and reports unsupported commands on that path. The local liveness
+check ignores zero-health and removed actors. Malformed fixtures reject
+an out-of-range unit row, a destination outside the script and a jump
+into an operand whose byte would otherwise decode as a stop.
+
+```sh
+r2 -q -e bin.cache=true -c 'pxw 2 @ 0x48af5c; pd 20 @ 0x48a444' \
+  -c 'pd 40 @ 0x40e4d0' -c 'pd 46 @ 0x40dc40' -c q \
+  data/STARCRAFT/install/files/starcraft.exe
+```
+
 ## Zerg construction image transitions
 
 The installed `starcraft.exe` units.dat descriptors at `0x4ea188` and
