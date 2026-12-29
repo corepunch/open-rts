@@ -1,5 +1,6 @@
 #include "t_local.h"
 #include "sc_local.h"
+#include "sc_fixture.h"
 #include <stdlib.h>
 #define CHECK(c) RTS_CHECK(c,"StarCraft projectiles",#c)
 
@@ -9,9 +10,7 @@ static tileset_t tiles;
 static spritesheet_t fallback;
 static spritecache_t cache;
 static mobj_t *spawn(int type,fixed2_t at,int owner) {
-    mobj_t *u=P_SpawnMobj(fixed3_from_fixed2(at,0),(uint16_t)type);
-    if(u){u->owner=u->team=owner;u->allegiance=owner?ALLEGIANCE_ENEMY:ALLEGIANCE_PLAYER;}
-    return u;
+    return sc_fixture_spawn_player(type,at,owner,false);
 }
 static mobj_t *fire(mobj_t *source,mobj_t *target) {
     ((sc_mission_t *)level.mission)->rng=2;
@@ -20,7 +19,7 @@ static mobj_t *fire(mobj_t *source,mobj_t *target) {
     return P_MobjById(id);
 }
 static void flight(mobj_t *shot,int ticks) {
-    while(ticks--&&!shot->remove){++leveltime;P_TickMobjState(shot);if(!shot->remove)gameinfo->mobj_ticker(shot);}
+    while(ticks--&&!shot->remove)sc_fixture_tick_mobj(shot);
 }
 static int visuals(void) {
     int count=0;
@@ -149,7 +148,8 @@ static int acid_impact(void) {
     CHECK(base_tics>0&&base_tics<=2);
     flight(shot,base_tics);
     CHECK(shot->remove&&!effect->remove&&effects_for_image(510)==1);
-    CHECK(G_LoadGameBlob(impact_data,impact_length,&impact_app,&impact_ai,&impact_hud));
+    const uint32_t impact_ids[] = {shot_id,effect_id,target_id};
+    CHECK(sc_fixture_checkpoint_load(impact_data,impact_length,&impact_app,&impact_ai,&impact_hud,impact_hash,impact_ids,3));
     free(impact_data);
     shot=P_MobjById(shot_id);effect=P_MobjById(effect_id);target=P_MobjById(target_id);
     CHECK(shot&&effect&&target&&!shot->remove&&!effect->remove&&shot->core.state_id==sc_projectile_death_state(46));

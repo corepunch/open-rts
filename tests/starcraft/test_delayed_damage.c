@@ -7,6 +7,7 @@
  * bullet is left on the unit that fired it. */
 #include "t_local.h"
 #include "sc_local.h"
+#include "sc_fixture.h"
 #include <stdlib.h>
 #define CHECK(c) RTS_CHECK(c, "StarCraft delayed damage", #c)
 
@@ -17,9 +18,7 @@ static spritesheet_t fallback;
 static spritecache_t cache;
 
 static mobj_t *spawn(int type, fixed2_t at, int owner) {
-    mobj_t *u = P_SpawnMobj(fixed3_from_fixed2(at, 0), (uint16_t)type);
-    if (u) { u->owner = u->team = (uint8_t)owner; u->allegiance = owner ? ALLEGIANCE_ENEMY : ALLEGIANCE_PLAYER; sc_start(u); }
-    return u;
+    return sc_fixture_spawn_player(type, at, owner, true);
 }
 /* The unit type whose attack (ground or air) is native weapon id w. */
 static int user_of(int w, const weapondef_t **def) {
@@ -37,20 +36,13 @@ static bool shot_pose(const mobj_t *shot, const char *image, int pose) {
 }
 /* The engine tick on which script frame k runs for a bullet fired during tick start. */
 static int tick_of_frame(int start, int k) {
-    int tick = start;
-    for (int seen = 0; seen < k;) { ++tick; seen += tick * 24 / RTS_TICRATE - (tick - 1) * 24 / RTS_TICRATE; }
-    return tick;
-}
-static void clear_level(void) {
-    P_FreeThinkers(); P_InitThinkers();
-    memset(level.cell_solid, 0, (size_t)level.width * level.height);
-    memset(level.blocked, 0, (size_t)level.width * level.height);
+    return sc_fixture_native_frame(start, k);
 }
 static mobj_t *shooter, *victim;
 static const weapondef_t *shooter_def;
 /* A source of weapon w and a ground or air target 3 cells away. */
 static bool setup(int w) {
-    clear_level();
+    sc_fixture_reset_level(2);
     int type = user_of(w, &shooter_def);
     static weapondef_t bare; /* a weapon no unit row carries (Acid Spray) is fired by a Marine */
     if (!type) { bare = (weapondef_t){.native_id = (uint16_t)w, .damage = sc_weapons[w].damage, .hits = 1}; shooter_def = &bare; type = MT_MARINE; }
@@ -60,7 +52,7 @@ static bool setup(int w) {
     if (!shooter || !victim) return false;
     shooter->core.angle = 0;
     shooter->attack.target = victim;
-    P_UpdateSight();
+    sc_fixture_update_visibility();
     return true;
 }
 static mobj_t *fire(void) {
@@ -71,7 +63,7 @@ static mobj_t *fire(void) {
 }
 /* One engine tick of a bullet; the firing tick itself runs the bullet without advancing the clock. */
 static void same_tick(mobj_t *shot) { if (shot && !shot->remove) gameinfo->mobj_ticker(shot); }
-static void tick(mobj_t *shot) { ++leveltime; if (shot && !shot->remove) { P_TickMobjState(shot); if (!shot->remove) gameinfo->mobj_ticker(shot); } }
+static void tick(mobj_t *shot) { sc_fixture_tick_mobj(shot); }
 
 /* The tick offset (from the firing tick) at which the target's vitals first drop, or -1. */
 static int fire_start;

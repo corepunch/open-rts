@@ -3,6 +3,7 @@
  * each strikes on frame 5 of its Death script, around where it appeared. */
 #include "t_local.h"
 #include "sc_local.h"
+#include "sc_fixture.h"
 #include <stdlib.h>
 #define CHECK(c) RTS_CHECK(c, "StarCraft flames", #c)
 
@@ -13,21 +14,13 @@ static spritesheet_t fallback;
 static spritecache_t cache;
 
 static mobj_t *spawn(int type, int x, int y, int owner, int allegiance) {
-    mobj_t *u = P_SpawnMobj(fixed3_from_fixed2((fixed2_t){x * SC_PIXELS(1), y * SC_PIXELS(1)}, 0), (uint16_t)type);
-    if (u) { u->owner = u->team = (uint8_t)owner; u->allegiance = (uint8_t)allegiance; sc_start(u); }
-    return u;
+    fixed2_t at = {x * SC_PIXELS(1), y * SC_PIXELS(1)};
+    return sc_fixture_spawn(type, at, owner, allegiance, true);
 }
 /* Whole 1/256 points taken. */
 static int lost(const mobj_t *u) { return u->max_hp * 256 - (u->hp * 256 - u->sc.wound) + (sc_units[u->type_id - 1].shields << 8) - u->sc.shields; }
 static int tick_of_frame(int start, int k) {
-    int tick = start;
-    for (int seen = 0; seen < k;) { ++tick; seen += tick * 24 / RTS_TICRATE - (tick - 1) * 24 / RTS_TICRATE; }
-    return tick;
-}
-static void clear_level(void) {
-    P_FreeThinkers(); P_InitThinkers();
-    memset(level.cell_solid, 0, (size_t)level.width * level.height);
-    memset(level.blocked, 0, (size_t)level.width * level.height);
+    return sc_fixture_native_frame(start, k);
 }
 static void run_shots(void) {
     uint32_t ids[16]; int n = 0;
@@ -62,14 +55,13 @@ static mobj_t *bat, *a, *b, *c, *d, *e, *own, *ally;
 /* A Firebat at (160,160) facing east, enemy marines on its row 32 pixels apart (a, b, c, d), one
  * beside the first bullet's path (e), a marine of its own player and one of an allied player. */
 static void setup_type(int type) {
-    clear_level();
+    sc_fixture_reset_level(2);
     bat = spawn(type, 160, 160, 0, ALLEGIANCE_PLAYER);
     a = spawn(MT_MARINE, 192, 160, 1, ALLEGIANCE_ENEMY); b = spawn(MT_MARINE, 224, 160, 1, ALLEGIANCE_ENEMY);
     c = spawn(MT_MARINE, 256, 160, 1, ALLEGIANCE_ENEMY); d = spawn(MT_MARINE, 288, 160, 1, ALLEGIANCE_ENEMY);
     e = spawn(MT_MARINE, 200, 190, 1, ALLEGIANCE_ENEMY);
     own = spawn(MT_MARINE, 200, 130, 0, ALLEGIANCE_PLAYER); ally = spawn(MT_MARINE, 232, 190, 2, ALLEGIANCE_PLAYER);
     bat->core.angle = 0;
-    ((sc_mission_t *)level.mission)->rng = 2;
 }
 static void setup(void) { setup_type(MT_FIREBAT); }
 static int start;
