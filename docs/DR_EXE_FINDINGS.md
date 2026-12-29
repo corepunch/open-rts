@@ -1486,3 +1486,59 @@ r2 -q -c 'psz @ 0x5c3860' -c 'psz @ 0x5b9a58' \
 damage, rounding or elapsed time to refunds and repair charges. Matching
 field offsets in unrelated structures are insufficient to identify those
 consumers. The audit checks source data only.
+
+## Zero-damage neighboring-unit response (2026-12-29)
+
+**Confirmed in `dkreign.exe` (SHA-256 above).** `Impact` at `0x449e60`
+walks neighbors after the direct impact. `0x449cf0` computes each neighbor's
+damage. The block at `0x44a734` calls `0x42f3c0` at `0x44a73b`, then
+`0x4b95b0` at `0x44a744`, with
+`ECX` = neighboring victim, `EDX` = resolved source unit, and the computed
+damage as the stack argument (callee returns with `ret 4`). The victim type's
+`+0x53c & 0x40000` flag suppresses the response at `0x44a6d0`. Positive
+damage bypasses the zero-damage relationship filter and reaches the response
+via `0x44a6e1` after the strength change at `0x44a6b2..c3`.
+
+For zero damage, the direct target owner is read from the Impact context
+`[esi+0x14]` into `[ebp-0xc]` (`0x449ec0..d1`); owner −1 suppresses the
+response (`0x44a6e9`). The source team `[esi+0x24]` must not have relation
+value 4 to that direct target owner (`0x44a6fc`). If the direct target owner
+matches the neighbor victim owner `[edi+0x10]`, the response runs
+(`0x44a70c`). Otherwise the direct target owner must be allied (4) to the
+neighbor and the source team must be enemy (1) to it (`0x44a710..18`,
+`0x44a726..2e`). Thus a zero-damage neighboring hit can provoke a response
+without changing strength.
+
+A concrete branch case is source team S=0, direct-target owner A=1, neighbor
+owner A, zero computed damage, and the victim flag clear. If relation(S,A)=1
+(enemy) and the victim has a qualifying response row, the owner-match branch
+enters `0x4b95b0` with unchanged strength. The action dispatcher
+still has to select a response. Changing relation(S,A) to 4 (ally) suppresses the neighbor
+response at `0x44a6fc`. This is a control-flow scenario. An installed unit
+with a proven qualifying row has not yet been identified.
+
+`0x4b95b0` rejects null source/victim, victim type `+0xf0 == 2`, and a victim
+with both response-state fields `+0xc8` and `+0xcc` zero (`0x4b95d8..f6`).
+It scans the victim type's action rows (`+0x628` count, `+0x62c` base),
+checks weapon eligibility through `0x4c0290`, and requires the selected row's
+`+0x94` field to be nonnegative (`0x4b9684..8e`). When its response entry is
+present, it loads the global response radius at `0x5b2244`, sets victim
+`+0xcc = 2`, derives a destination around the source, then calls `0x4c0a60`
+(`0x4b98ab..0x4b9a7e`). That helper writes movement/action state `+0x184=3`,
+destination `+0x18c/+0x190`, and action handle `+0x194`. Shipped
+`GENERAL.TXT:15` sets the global radius to 3. The call establishes a movement or
+response order. The subsequent attack decision remains open.
+
+**Unknown.** The exact meanings of type `+0xf0`, row `+0x94`, response fields
+`+0xc8/+0xcc`, and the point scale/use of the radius in destination selection
+are not established. The current action model has not been shown to encode
+this dispatcher and its response movement exactly. `P_ProvokeMobj` assigns an attack target directly, so a
+port needs to resolve those fields first.
+
+These commands reproduce the control flow in the installed executable.
+
+```sh
+r2 -q -c 'pd 48 @ 0x44a6b2' -c 'pd 38 @ 0x44a6d0' \
+  -c 'pd 80 @ 0x4b95d8' -c 'pd 150 @ 0x4b98ab' \
+  -c 'pd 96 @ 0x4c0a60' -c q data/REIGN/dkreign.exe
+```
