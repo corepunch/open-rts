@@ -20,6 +20,45 @@ concurrency:
   cancel-in-progress: ${{ inputs.tag == '' }}
 
 jobs:
+  select:
+    name: Select Android games
+    runs-on: ubuntu-latest
+    outputs:
+      games: ${{ steps.select.outputs.games }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.sha }}
+      - name: Compile selector and run cases
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror .github/scripts/android-matrix.c -o "$RUNNER_TEMP/android-matrix"
+          .github/scripts/test-android-matrix.sh "$RUNNER_TEMP/android-matrix"
+      - id: select
+        name: Select changed games
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          base=
+          if [[ -z "$RELEASE_TAG" ]]; then
+            if [[ -n "$PR_BASE" ]]; then
+              base=$(git merge-base "$PR_BASE" "$HEAD_SHA") || base=
+            elif [[ -n "$BEFORE_SHA" ]] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+              base=$BEFORE_SHA
+            fi
+          fi
+          # No trusted diff (new branch, force push or missing commit) means full coverage.
+          paths="$RUNNER_TEMP/android-paths"
+          if [[ -n "$base" ]] && git diff --name-only -z --no-renames "$base" "$HEAD_SHA" > "$paths"; then
+            "$RUNNER_TEMP/android-matrix" < "$paths" >> "$GITHUB_OUTPUT"
+          else
+            "$RUNNER_TEMP/android-matrix" --full >> "$GITHUB_OUTPUT"
+          fi
+
   graphics:
     name: Graphics lifecycle regression
     runs-on: ubuntu-latest
@@ -33,32 +72,13 @@ jobs:
 
   build:
     name: Android / ${{ matrix.game }}
+    needs: select
+    if: needs.select.outputs.games != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - game: dark-reign
-            flavor: DarkReign
-            directory: darkReign
-          - game: dark-colony
-            flavor: DarkColony
-            directory: darkColony
-          - game: 7legion
-            flavor: Legion
-            directory: legion
-          - game: kknd
-            flavor: Kknd
-            directory: kknd
-          - game: warcraft-2
-            flavor: Warcraft2
-            directory: warcraft2
-          - game: starcraft
-            flavor: Starcraft
-            directory: starcraft
-          - game: z
-            flavor: Z
-            directory: z
+        include: ${{ fromJSON(needs.select.outputs.games) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -163,20 +183,13 @@ jobs:
 
   smoke:
     name: Android emulator / ${{ matrix.game }}
-    if: inputs.tag == ''
-    needs: build
+    if: inputs.tag == '' && needs.select.outputs.games != '[]'
+    needs: [select, build]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {game: dark-reign, package: darkreign}
-          - {game: dark-colony, package: darkcolony}
-          - {game: 7legion, package: legion}
-          - {game: kknd, package: kknd}
-          - {game: warcraft-2, package: warcraft2}
-          - {game: starcraft, package: starcraft}
-          - {game: z, package: z}
+        include: ${{ fromJSON(needs.select.outputs.games) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -196,7 +209,7 @@ jobs:
           disable-animations: true
           script: |
             adb install apk/*.apk
-            .github/scripts/android-smoke.sh org.openrts.${{ matrix.package }}
+            .github/scripts/android-smoke.sh org.openrts.${{ matrix.package }} ${{ matrix.repetitions }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
