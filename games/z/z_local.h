@@ -229,6 +229,8 @@ void Z_BridgeDamage(mobj_t *bridge);
 void Z_RebuildBridge(mobj_t *bridge);
 void Z_BridgeTick(mobj_t *bridge);
 void Z_BridgeEffectTick(mobj_t *effect);
+void A_ZBridgeRebuilt(mobj_t *effect);
+void A_ZBuildingRebuilt(mobj_t *effect);
 int Z_BridgeTerritory(const zmap_t *map, const mobj_t *bridge);
 bool Z_BridgeOrder(const ticcmd_t *cmd, mobj_t *const *units, int count);
 

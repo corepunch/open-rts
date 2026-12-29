@@ -797,7 +797,8 @@ static int test_pyro_flame_lifecycle(void) {
     if (G_SaveLayout() != 39 || S_WATER != S_PYRO_RECOVER + 1 ||
         S_PYRO_PROJECTILE != S_BULLET + 1 || S_INHABITANT != S_GROUND_FIRE + 1 ||
         S_GROUND_FIRE != S_PYRO_PROJECTILE + 1 || S_INHABITANT_BURST != S_INHABITANT + 1 ||
-        S_INHABITANT_BURST + 1 != NUMSTATES)
+        S_BRIDGE_REBUILD_DONE != S_INHABITANT_BURST + 1 ||
+        S_BUILDING_REBUILD_DONE != S_BRIDGE_REBUILD_DONE + 1)
         return fail("Pyro states preserve prior IDs and version the Z save layout");
     fixed2_t at = fixed2_cell_center((ivec2_t){20, 20});
     mobj_t *pyro = blast_unit(MT_UNIT_PYRO, 0, at, 500);

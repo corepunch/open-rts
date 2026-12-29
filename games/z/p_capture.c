@@ -1592,6 +1592,17 @@ static void spray_step(mobj_t **slots, int *end) {
     }
 }
 
+/* Travel enters the shot's hit state or makes its landing effect. Keep
+ * the slot occupied during that callback and release it as soon as it returns. */
+static mobj_t *step_flight(mobj_t *flight, uint32_t step) {
+    mobj_t *fire = NULL;
+    if (flight->type_id == MT_PYRO_PROJECTILE) fire = flame_step(flight, step);
+    else if (flight->type_id == MT_GRENADE) Z_GrenadeStep(flight);
+    else water_step(flight);
+    if (flight->remove || !in_flight(flight)) flight->z.flight_slot = 0;
+    return fire;
+}
+
 /* Native order per 70 Hz step: units (0x14be5), effects (0x14e66),
  * inhabitants (0x150a4), bullets (0x15387), flights (0x154a0). The views borrow
  * stable actors. A new fire first advances on the step after impact. */
@@ -1635,19 +1646,13 @@ void Z_RunProjectiles(void) {
         for (int i = 0; i < end; ++i) {
             mobj_t *mo = slots[i];
             if (!mo || mo->remove) continue;
-            if (mo->type_id == MT_PYRO_PROJECTILE) {
-                mobj_t *fire = flame_step(mo, step);
-                if (fire) {
-                    int n = fire->z.object_slot;
-                    fires[n - 1] = fire;
-                    if (n > fire_end) fire_end = n;
-                }
-            } else if (mo->type_id == MT_GRENADE) Z_GrenadeStep(mo);
-            else water_step(mo);
-            if (mo->remove || !in_flight(mo)) {
-                mo->z.flight_slot = 0;
-                slots[i] = NULL;
+            mobj_t *fire = step_flight(mo, step);
+            if (fire) {
+                int n = fire->z.object_slot;
+                fires[n - 1] = fire;
+                if (n > fire_end) fire_end = n;
             }
+            if (!mo->z.flight_slot) slots[i] = NULL;
         }
     }
 }
@@ -1671,7 +1676,7 @@ static void advance_ground_fire(mobj_t *fire, uint32_t native_end, zambientview_
         if (fire->z.fire.lifetime == 127) continue;
         fire->z.fire.lifetime = (uint8_t)(fire->z.fire.lifetime - 8);
         if (fire->z.fire.lifetime & 0x80) {
-            P_RemoveMobj(fire);
+            P_SetMobjState(fire, S_NULL);
             return;
         }
     }

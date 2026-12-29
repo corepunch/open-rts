@@ -2326,13 +2326,19 @@ static int test_automatic_bridge(void) {
     uint32_t id = bridge->id;
     int effects = bridge->z.service_ticks;
     app_t app = {0}; hudtext_t hud = {0}; void *save = NULL; size_t size = 0;
-    if (!G_SaveGameBlob(&save, &size, "Rebuilding bridge", &app, rts_game_model_ai(model), &hud) ||
-        !G_LoadGameBlob(save, size, &app, rts_game_model_ai(model), &hud)) return fail("save automatic reconstruction");
+    if (!G_SaveGameBlob(&save, &size, "Rebuilding bridge", &app, rts_game_model_ai(model), &hud))
+        return fail("save automatic reconstruction");
+    if (!tick(model, RTS_TICRATE) || bridge->hp != 600 || bridge->z.service_ticks)
+        return fail("uninterrupted segment effects finish");
+    uint32_t finished_hash = G_Consistency();
+    if (!G_LoadGameBlob(save, size, &app, rts_game_model_ai(model), &hud))
+        return fail("load automatic reconstruction");
     free(save);
     bridge = Z_ServiceTarget(id);
     if (!bridge || bridge->hp || bridge->z.service_ticks != effects || level.blocked[deck] ||
         !tick(model, RTS_TICRATE) || bridge->hp != 600 || bridge->z.service_ticks ||
-        bridge->z.hold != 58 * 17 + 1) return fail("restored effects finish and reset the bridge timer");
+        bridge->z.hold != 58 * 17 + 1 || G_Consistency() != finished_hash)
+        return fail("restored effects replay completion and reset the bridge timer");
     bridge->hp = 0;
     Z_BridgeDamage(bridge);
     for (int i = 0; i < 64; ++i)

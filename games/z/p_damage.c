@@ -42,6 +42,9 @@ void Z_NativeDamage(mobj_t *target, mobj_t *source, int damage) {
 
 /* A saved zero-health unit must be a live unit at the sentinel hp. */
 bool G_SavedObjectValid(const mobj_t *object) {
+    /* Entry actions immediately chain to S_NULL and cannot be resumed. */
+    if (object->core.state_id == S_BRIDGE_REBUILD_DONE ||
+        object->core.state_id == S_BUILDING_REBUILD_DONE) return false;
     if (object->type_id == MT_INHABITANT) {
         if (!Z_ValidInhabitant(object)) return false;
     } else if (object->type_id == MT_INHABITANT_BURST) {

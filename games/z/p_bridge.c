@@ -97,20 +97,25 @@ void Z_RebuildBridge(mobj_t *bridge) {
     if (!bridge->z.service_ticks) finish_bridge(bridge);
 }
 
+void A_ZBridgeRebuilt(mobj_t *effect) {
+    mobj_t *bridge = Z_ServiceTarget(effect->z.service);
+    if (bridge && bridge->z.service_ticks && !--bridge->z.service_ticks) finish_bridge(bridge);
+}
+
 void Z_BridgeEffectTick(mobj_t *effect) {
     const zmap_t *map = level.native_data;
     int script = effect->core.state_frame / Z_BRIDGE_REBUILD_FRAMES;
     effect->z.hold += Z_NativeSteps(leveltime, Z_NATIVE_HZ);
     if (effect->z.hold < 0) return;
+    /* The loaded script controls the final frame. The native clock can
+     * cross that frame within one engine tic. */
     int frames = map->bridge_scripts[script].bytes[0xb] - 1;
-    if (effect->z.hold < frames) {
-        effect->traits |= MF_RENDERABLE;
-        P_SetMobjStateFrame(effect, S_BRIDGE_REBUILD, script * Z_BRIDGE_REBUILD_FRAMES + effect->z.hold);
-    } else {
-        mobj_t *bridge = Z_ServiceTarget(effect->z.service);
-        if (bridge && bridge->z.service_ticks && !--bridge->z.service_ticks) finish_bridge(bridge);
-        P_RemoveMobj(effect);
+    if (effect->z.hold >= frames) {
+        P_SetMobjState(effect, S_BRIDGE_REBUILD_DONE);
+        return;
     }
+    effect->traits |= MF_RENDERABLE;
+    P_SetMobjStateFrame(effect, S_BRIDGE_REBUILD, script * Z_BRIDGE_REBUILD_FRAMES + effect->z.hold);
 }
 
 void Z_BridgeTick(mobj_t *bridge) {
