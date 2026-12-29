@@ -493,10 +493,7 @@ void           A_W2_Cast(mobj_t *unit) {
                 mobj_t *effect = spell_effect(unit, spell == W2_SPELL_BLIZZARD ? W2_FX_BLIZZARD : W2_FX_DECAY, start, 0, 0);
                 if (effect) {
                     effect->w2.fx.end    = end;
-                    effect->missile.wait = shard * (spell == W2_SPELL_BLIZZARD ? 16 : 8);
-                    if (effect->missile.wait) {
-                        effect->traits &= ~MF_RENDERABLE;
-                    }
+                    w2_delay_effect(effect, shard * (spell == W2_SPELL_BLIZZARD ? 16 : 8));
                 }
             }
         }

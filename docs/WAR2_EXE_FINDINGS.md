@@ -3657,3 +3657,17 @@ orders changed the Lordaeron replay checksum to `6de11a88`. Restricting
 only that step restores `9144e64e` at tic 247835 and preserves the five
 Orc 1 checks. Run `test_movement` and the two local fleet recordings
 with `--demo-check` to verify the result.
+
+The effect state table keeps the CD launch marker, pixel movement and
+post-flight rows separate from current endpoint, bounce and spell runs.
+Effect animation rows and wait counts are stored in the shared actor
+state. Disk and peer snapshots with an active effect in the old
+`W2_EFFECT_STATE` layout are rejected because that state number does
+not identify a phase. Legacy CD replay commands still start new shots
+with the native launch and impact rules.
+
+On ALAMO.PUD the CD projectile fixture passes all 42 flight traces and
+1,092 blast samples. The separate unit-animation fixture still records
+`4009e1d7` for death slot 1, speed −1, cargo 0, where the expected
+digest is `82d35000`. This mismatch also occurs before the effect state
+change.

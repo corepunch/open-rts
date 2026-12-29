@@ -2170,9 +2170,7 @@ void w2_build_info(void) {
     };
     mobjinfo[MT_W2_EFFECT] = (mobjinfo_t){.name = "warcraft-effect", .spawnhealth = 1,
         .spawnstate = W2_EFFECT_STATE};
-    states[W2_EFFECT_STATE] = (state_t){.sprite = W2_EFFECT_SPRITE, .tics = 1,
-        .count = 1, .action = A_W2_Effect, .nextstate = W2_EFFECT_STATE};
-    for (int i = 0; i < W2_FX_COUNT; ++i) sprnames[W2_EFFECT_SPRITE + i] = w2_effects[i].name;
+    w2_init_effect_states();
     for (int pud = 0; pud < W2_TYPE_COUNT; ++pud) {
         mobjinfo_t *unit = &mobjinfo[pud + 1];
         bool fighter = (unit->w2.attributes & W2_CAN_ATTACK) && unit->damage > 0;

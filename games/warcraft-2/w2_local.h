@@ -176,13 +176,28 @@ int  W2_AiScript(const level_t *map, int owner);
 bool W2_EnemyByLand(const level_t *map, int owner);
 bool w2_ai_dispatch(level_t *map, int owner, mobj_t *const *wave, int count, mobj_t *goal);
 void w2_ai_tactics(level_t *map, int owner, mobj_t *const *units, int count);
+typedef enum {
+    W2_FX_ANIMATION,
+    W2_FX_FLIGHT,
+    W2_FX_RUNE_FIELD,
+    W2_FX_ORBIT,
+    W2_FX_WANDER,
+    W2_FX_BURN,
+    W2_FX_DECAY_FIELD,
+    W2_FX_SPELL_LIGHT,
+} w2_effect_run_t;
+
 typedef struct {
     const char *name;
     int frames, sleep, speed, range, splash, impact, bounces;
     bool directional;
+    w2_effect_run_t run;
+    bool hit_strip;
+    bool cd_hit_strip;
 } w2_effect_t;
 extern const w2_effect_t w2_effects[W2_FX_COUNT];
-void A_W2_Effect(mobj_t *effect);
+void w2_init_effect_states(void);
+void w2_delay_effect(mobj_t *effect, int delay);
 mobj_t *w2_spawn_effect(mobj_t *source, int kind, fixed3_t position);
 bool w2_fire_projectile(mobj_t *source, mobj_t *target, int drain);
 bool w2_fire_ground(mobj_t *source, fixed3_t point);

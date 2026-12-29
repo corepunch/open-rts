@@ -239,7 +239,22 @@ typedef enum {
 #define W2_TANK_WAIT_STATE(pud) (W2_EFFECT_STATE + 1 + (pud) - 26)
 #define W2_TANK_CARRY_STATE(side) (W2_EFFECT_STATE + 3 + (side) * 2)
 #define W2_PLATFORM_ACTIVE_STATE(side) (W2_EFFECT_STATE + 7 + (side))
-#define W2_STATE_COUNT (W2_EFFECT_STATE + 9)
+enum {
+    W2_FX_BEGIN_STATE = W2_EFFECT_STATE + 9,
+    W2_FX_ARRIVE_STATE,
+    W2_FX_IMPACT_STATE,
+    W2_FX_DRAIN_STATE,
+    W2_FX_EXPIRE_STATE,
+    W2_FX_STATE_BASE,
+    W2_FX_STATE_COUNT = 6,
+};
+#define W2_FX_WAIT(kind)   (W2_FX_STATE_BASE + (kind) * W2_FX_STATE_COUNT)
+#define W2_FX_ACTIVE(kind) (W2_FX_WAIT(kind) + 1)
+#define W2_FX_CD(kind)     (W2_FX_WAIT(kind) + 2)
+#define W2_FX_HIT(kind)    (W2_FX_WAIT(kind) + 3)
+#define W2_FX_BOUNCE(kind) (W2_FX_WAIT(kind) + 4)
+#define W2_FX_CD_HIT(kind) (W2_FX_WAIT(kind) + 5)
+#define W2_STATE_COUNT W2_FX_WAIT(W2_FX_COUNT)
 
 /* Gameplay animation groups the engine reads (see state_t.group). Group 6
  * is the engine's "under construction": such a unit is not ready. */

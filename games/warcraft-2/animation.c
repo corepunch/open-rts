@@ -299,6 +299,17 @@ bool        G_SavedObjectValid(const mobj_t *unit) {
     if (!unit || (unsigned)unit->core.state_id >= W2_STATE_COUNT || unit->w2.build_left_tics < 0 || unit->w2.build_left_tics > unit->w2.build_tics) {
         return false;
     }
+    if (unit->type_id == MT_W2_EFFECT && !(unit->remove && unit->core.state_id == 0)) {
+        /* The pre-sequence effect state did not identify a lifecycle phase. */
+        int kind = unit->w2.fx.kind;
+        if ((unsigned)kind >= W2_FX_COUNT || unit->core.state_id < W2_FX_WAIT(kind) ||
+            unit->core.state_id >= W2_FX_WAIT(kind + 1) ||
+            !(unit->traits & MF_STATEONLY) || unit->core.tics <= 0 ||
+            (!states[unit->core.state_id].tics && !states[unit->core.state_id].steps) ||
+            (unsigned)unit->core.state_frame >= (unsigned)P_StateFrames(&states[unit->core.state_id])) {
+            return false;
+        }
+    }
     if (unit->type_id == MT_W2_EFFECT && unit->missile.duration) {
         /* endpoints are signed pixel differences on a PUD map */
         if ((unsigned)unit->missile.duration > INT16_MAX || (unsigned)unit->missile.age > UINT16_MAX || (unsigned)unit->missile.clock > UINT16_MAX || (unsigned)unit->w2.fx.clock > UINT16_MAX || (unsigned)unit->w2.fx.age > UINT16_MAX) {

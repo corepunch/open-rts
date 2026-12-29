@@ -8,45 +8,35 @@
  * attacks at 0x818e8 have a distinct minimum flight distance (0x81924).
  * Bouncing shots and spell effects still follow the Wargus definitions. */
 const w2_effect_t w2_effects[W2_FX_COUNT] = {
-    {"missile-lightning",               6, 2, 16, 0, 1, -1,                     0, true},
-    {"missile-griffon-hammer",          3, 1, 16, 2, 2, W2_FX_EXPLOSION,        3, true},
-    {"missile-dragon-breath",           1, 1, 16, 2, 2, W2_FX_EXPLOSION,        3, true},
-    {"missile-fireball",                1, 1, 16, 2, 2, W2_FX_EXPLOSION,        5, true},
-    {"missile-flame-shield",            6, 1,  0, 1, 1, -1,                     0, false},
-    {"missile-blizzard",                4, 1, 16, 1, 1, -1,                     0, false},
-    {"missile-death-and-decay",         8, 1,  0, 1, 1, -1,                     0, false},
-    {"missile-big-cannon",              4, 1, 12, 2, 4, W2_FX_TOWER_EXPLOSION,  0, true},
-    {"missile-exorcism",                6, 1,  0, 1, 1, -1,                     0, false},
-    {"missile-heal-effect",             6, 1,  0, 1, 1, -1,                     0, false},
-    {"missile-touch-of-death",          6, 3, 12, 0, 1, -1,                     0, true},
-    {"missile-rune",                    4, 5,  0, 1, 1, W2_FX_EXPLOSION,        0, false},
-    {"missile-whirlwind",               4, 1,  0, 2, 1, -1,                     0, false},
-    {"missile-catapult-rock",           3, 2,  8, 2, 4, W2_FX_IMPACT,           0, true},
-    {"missile-ballista-bolt",           1, 1,  8, 2, 4, W2_FX_IMPACT,           0, true},
-    {"missile-arrow",                   1, 1, 12, 0, 1, -1,                     0, true},
-    {"missile-axe",                     3, 4, 12, 0, 1, -1,                     0, true},
-    {"missile-submarine-missile",       1, 1, 16, 0, 1, W2_FX_EXPLOSION,        0, true},
-    {"missile-turtle-missile",          1, 1, 16, 0, 1, W2_FX_EXPLOSION,        0, true},
-    {"missile-small-fire",              6, 2,  0, 0, 1, -1,                     0, false},
-    {"missile-big-fire",               10, 2,  0, 0, 1, -1,                     0, false},
-    {"missile-impact",                  6, 1,  0, 0, 1, -1,                     0, false},
-    {"missile-normal-spell",            6, 5,  0, 0, 1, -1,                     0, false},
-    {"missile-explosion",              16, 1,  0, 0, 1, -1,                     0, false},
-    {"missile-small-cannon",            3, 1, 16, 2, 4, W2_FX_TOWER_EXPLOSION,  0, true},
-    {"missile-cannon-explosion",        4, 2,  0, 0, 1, -1,                     0, false},
-    {"missile-cannon-tower-explosion",  4, 2,  0, 0, 1, -1,                     0, false},
-    {"missile-daemon-fire",             3, 2, 12, 0, 1, -1,                     0, true},
+    {"missile-lightning",               6, 2, 16, 0, 1, -1,                     0, true, W2_FX_FLIGHT, true, true},
+    {"missile-griffon-hammer",          3, 1, 16, 2, 2, W2_FX_EXPLOSION,        3, true, W2_FX_FLIGHT, false, false},
+    {"missile-dragon-breath",           1, 1, 16, 2, 2, W2_FX_EXPLOSION,        3, true, W2_FX_FLIGHT, false, false},
+    {"missile-fireball",                1, 1, 16, 2, 2, W2_FX_EXPLOSION,        5, true, W2_FX_FLIGHT, false, false},
+    {"missile-flame-shield",            6, 1,  0, 1, 1, -1,                     0, false, W2_FX_ORBIT, false, false},
+    {"missile-blizzard",                4, 1, 16, 1, 1, -1,                     0, false, W2_FX_FLIGHT, true, false},
+    {"missile-death-and-decay",         8, 1,  0, 1, 1, -1,                     0, false, W2_FX_DECAY_FIELD, false, false},
+    {"missile-big-cannon",              4, 1, 12, 2, 4, W2_FX_TOWER_EXPLOSION,  0, true, W2_FX_FLIGHT, false, false},
+    {"missile-exorcism",                6, 1,  0, 1, 1, -1,                     0, false, W2_FX_ANIMATION, false, false},
+    {"missile-heal-effect",             6, 1,  0, 1, 1, -1,                     0, false, W2_FX_ANIMATION, false, false},
+    {"missile-touch-of-death",          6, 3, 12, 0, 1, -1,                     0, true, W2_FX_FLIGHT, true, true},
+    {"missile-rune",                    4, 5,  0, 1, 1, W2_FX_EXPLOSION,        0, false, W2_FX_RUNE_FIELD, false, false},
+    {"missile-whirlwind",               4, 1,  0, 2, 1, -1,                     0, false, W2_FX_WANDER, false, false},
+    {"missile-catapult-rock",           3, 2,  8, 2, 4, W2_FX_IMPACT,           0, true, W2_FX_FLIGHT, false, true},
+    {"missile-ballista-bolt",           1, 1,  8, 2, 4, W2_FX_IMPACT,           0, true, W2_FX_FLIGHT, false, false},
+    {"missile-arrow",                   1, 1, 12, 0, 1, -1,                     0, true, W2_FX_FLIGHT, false, false},
+    {"missile-axe",                     3, 4, 12, 0, 1, -1,                     0, true, W2_FX_FLIGHT, false, false},
+    {"missile-submarine-missile",       1, 1, 16, 0, 1, W2_FX_EXPLOSION,        0, true, W2_FX_FLIGHT, false, false},
+    {"missile-turtle-missile",          1, 1, 16, 0, 1, W2_FX_EXPLOSION,        0, true, W2_FX_FLIGHT, false, false},
+    {"missile-small-fire",              6, 2,  0, 0, 1, -1,                     0, false, W2_FX_BURN, false, false},
+    {"missile-big-fire",               10, 2,  0, 0, 1, -1,                     0, false, W2_FX_BURN, false, false},
+    {"missile-impact",                  6, 1,  0, 0, 1, -1,                     0, false, W2_FX_ANIMATION, false, false},
+    {"missile-normal-spell",            6, 5,  0, 0, 1, -1,                     0, false, W2_FX_SPELL_LIGHT, false, false},
+    {"missile-explosion",              16, 1,  0, 0, 1, -1,                     0, false, W2_FX_ANIMATION, false, false},
+    {"missile-small-cannon",            3, 1, 16, 2, 4, W2_FX_TOWER_EXPLOSION,  0, true, W2_FX_FLIGHT, false, false},
+    {"missile-cannon-explosion",        4, 2,  0, 0, 1, -1,                     0, false, W2_FX_ANIMATION, false, false},
+    {"missile-cannon-tower-explosion",  4, 2,  0, 0, 1, -1,                     0, false, W2_FX_ANIMATION, false, false},
+    {"missile-daemon-fire",             3, 2, 12, 0, 1, -1,                     0, true, W2_FX_FLIGHT, false, true},
 };
-
-static void pose(mobj_t *effect) {
-    int kind = effect->w2.fx.kind;
-    const w2_effect_t *def = &w2_effects[kind];
-    effect->core.sprite_id = W2_EFFECT_SPRITE + kind;
-    bool with_hit = kind == W2_FX_LIGHTNING || kind == W2_FX_TOUCH || kind == W2_FX_BLIZZARD;
-    effect->core.frame = with_hit ? effect->w2.fx.clock % def->frames :
-        (effect->w2.fx.age / def->sleep) % def->frames;
-    snprintf(effect->core.sprite_name, sizeof(effect->core.sprite_name), "%s", def->name);
-}
 
 mobj_t     *w2_spawn_effect(mobj_t *source, int kind, fixed3_t position) {
     if (kind < 0 || kind >= W2_FX_COUNT) return NULL;
@@ -61,7 +51,7 @@ mobj_t     *w2_spawn_effect(mobj_t *source, int kind, fixed3_t position) {
     effect->w2.fx.kind = kind;
     effect->w2.fx.end = position;
     effect->w2.fx.bounces = w2_effects[kind].bounces;
-    pose(effect);
+    P_SetMobjState(effect, W2_FX_WAIT(kind));
     return effect;
 }
 
@@ -159,21 +149,23 @@ ivec2_t     w2_line_step(ivec2_t delta, int *error) {
     return (ivec2_t){x >= y || diagonal ? (delta.x < 0 ? -1 : 1) : 0, x < y || diagonal ? (delta.y < 0 ? -1 : 1) : 0};
 }
 
-/* the two order markers surrounding flight each take a tic, even for an arrow with no hit pose */
-static bool advance(mobj_t *shot, const w2_effect_t *def) {
+/* The first CD order marker occupies one tic before the first pixel step. */
+static void A_W2_CDFlight(mobj_t *shot) {
     int kind = shot->w2.fx.kind;
-    if (shot->w2.fx.age == 1) {
-        return false;
-    }
+    const w2_effect_t *def = &w2_effects[kind];
+    ++shot->w2.fx.age;
+    if (shot->w2.fx.age == 1) return;
     if (shot->missile.age > shot->missile.duration) {
-        if (kind == W2_FX_LIGHTNING || kind == W2_FX_TOUCH || kind == W2_FX_ROCK || kind == W2_FX_DAEMON) {
-            int row = 1 + shot->w2.fx.clock++ / def->sleep;
-            if (row < def->frames) {
-                shot->core.frame = row;
-                return false;
+        if (def->cd_hit_strip) {
+            int frame = shot->w2.fx.clock / def->sleep;
+            if (frame < def->frames - 1) {
+                P_SetMobjStateFrame(shot, W2_FX_CD_HIT(kind), frame);
+                shot->core.tics -= shot->w2.fx.clock % def->sleep;
+                return;
             }
         }
-        return true;
+        P_SetMobjState(shot, W2_FX_IMPACT_STATE);
+        return;
     }
 
     ivec2_t direction = w2_line_step(shot->w2.fx.flight, &shot->missile.clock);
@@ -194,7 +186,6 @@ static bool advance(mobj_t *shot, const w2_effect_t *def) {
     } else if (kind == W2_FX_BIG_CANNON) {
         shot->core.frame = 1 + (shot->w2.fx.age - 2) % 3;
     }
-    return false;
 }
 
 /* 0x1d858 visits the centre tile first, then the surrounding 7x7 cells
@@ -345,143 +336,256 @@ static void impact(mobj_t *shot) {
     }
 }
 
-void        A_W2_Effect(mobj_t *effect) {
-    int kind = effect->w2.fx.kind;
-    if (kind < 0 || kind >= W2_FX_COUNT) { P_RemoveMobj(effect); return; }
-    const w2_effect_t *def = &w2_effects[kind];
-    if (effect->missile.wait > 0) { --effect->missile.wait; pose(effect); return; }
-    effect->traits |= MF_RENDERABLE;
-    if (effect->w2.ttl && --effect->w2.ttl == 0) { P_RemoveMobj(effect); return; }
+
+static void A_W2_Impact(mobj_t *effect) {
+    impact(effect);
+}
+
+static void A_W2_Drain(mobj_t *effect) {
+    mobj_t *victim = P_MobjById(effect->w2.fx.subject);
+    bool hostile = W2_Legacy() || W2_SpellEnemy(effect->target, victim);
+    if (hostile && victim && (mobjinfo[victim->type_id].w2.attributes & W2_ORGANIC)) {
+        P_DamageMobj(victim, effect->target, effect->missile.damage);
+        mobj_t *source = effect->target;
+        if (source && source->hp > 0) {
+            source->hp += effect->missile.damage;
+            if (source->hp > source->max_hp) source->hp = source->max_hp;
+        }
+    }
+}
+
+static void A_W2_Arrive(mobj_t *effect) {
+    P_SetMobjState(effect, effect->w2.cast.spell == W2_SPELL_DEATH_COIL
+        ? W2_FX_DRAIN_STATE : W2_FX_IMPACT_STATE);
+}
+
+static bool persist(mobj_t *effect) {
+    if (effect->w2.ttl && --effect->w2.ttl == 0) {
+        P_SetMobjState(effect, W2_FX_EXPIRE_STATE);
+        return false;
+    }
     ++effect->w2.fx.age;
-    if (effect->missile.duration > 0 && def->speed) {
-        pose(effect);
-        effect->core.frame = 0;
-        if (advance(effect, def)) {
-            impact(effect);
-            P_RemoveMobj(effect);
-        }
-        return;
-    }
-    if (effect->w2.cast.spell == W2_SPELL_VISION) {
-        if (effect->w2.fx.age >= def->frames * def->sleep) effect->traits &= ~MF_RENDERABLE;
-        pose(effect);
-        return;
-    }
-    if (kind == W2_FX_RUNE) {
-        if (effect->w2.fx.age % def->sleep) { pose(effect); return; }
-        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-            mobj_t *unit = (mobj_t *)th;
-            if (th->function == P_MobjThinker && unit->hp > 0 && !unit->remove &&
-                !(unit->traits & (MF_FLY | MF_NOBLOCKMAP)) && W2_Distance(effect, unit) == 0) {
-                impact(effect); P_RemoveMobj(effect); return;
-            }
-        }
-        pose(effect);
-        return;
-    }
-    if (kind == W2_FX_FLAME_SHIELD) {
-        mobj_t *unit = P_MobjById(effect->w2.fx.subject);
-        /* centre the shield on the container as in Stratagus. Keep the passenger
-         * as the subject so the shield follows it again on disembarkation. */
-        if (unit && unit->transport.boarded) {
-            unit = P_MobjById(unit->transport.carrier);
-        }
-        if (!unit) {
-            P_RemoveMobj(effect);
+    return true;
+}
+
+static void A_W2_Rune(mobj_t *effect) {
+    if (!persist(effect) || effect->core.state_frame % w2_effects[W2_FX_RUNE].sleep) return;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *unit = (mobj_t *)th;
+        if (th->function == P_MobjThinker && unit->hp > 0 && !unit->remove &&
+            !(unit->traits & (MF_FLY | MF_NOBLOCKMAP)) && W2_Distance(effect, unit) == 0) {
+            P_SetMobjState(effect, W2_FX_IMPACT_STATE);
             return;
         }
-        /* Authored 36-position circle in Stratagus MissileFlameShield. */
-        static const ivec2_t orbit[] = {
-            {0,32},{5,31},{10,30},{16,27},{20,24},{24,20},{27,15},{30,10},{31,5},
-            {32,0},{31,-5},{30,-10},{27,-16},{24,-20},{20,-24},{15,-27},{10,-30},{5,-31},
-            {0,-32},{-5,-31},{-10,-30},{-16,-27},{-20,-24},{-24,-20},{-27,-15},{-30,-10},{-31,-5},
-            {-32,0},{-31,5},{-30,10},{-27,16},{-24,20},{-20,24},{-15,27},{-10,30},{-5,31},
-        };
-        int     phase  = effect->w2.ttl + effect->w2.fx.clock;
-        ivec2_t offset = orbit[phase % 36];
-        effect->core.position = fixed3_add(unit->core.position, fixed3_from_fixed2((fixed2_t){offset.x * FIXED_ONE / TILE_W, offset.y * FIXED_ONE / TILE_H}, FIXED_ONE / 4));
-        if (!(phase & 7)) {
-            for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
-                mobj_t *victim = (mobj_t *)th;
-                if (th->function == P_MobjThinker && victim != unit && !(victim->traits & MF_NOBLOCKMAP) && W2_Distance(unit, victim) <= 1) {
-                    P_DamageMobj(victim, effect->target, effect->missile.damage);
-                }
+    }
+}
+
+static void A_W2_Orbit(mobj_t *effect) {
+    if (!persist(effect)) return;
+    mobj_t *unit = P_MobjById(effect->w2.fx.subject);
+    /* centre the shield on the container as in Stratagus. Keep the passenger
+     * as the subject so the shield follows it again on disembarkation. */
+    if (unit && unit->transport.boarded) {
+        unit = P_MobjById(unit->transport.carrier);
+    }
+    if (!unit) {
+        P_SetMobjState(effect, W2_FX_EXPIRE_STATE);
+        return;
+    }
+    /* Authored 36-position circle in Stratagus MissileFlameShield. */
+    static const ivec2_t orbit[] = {
+        {0,32},{5,31},{10,30},{16,27},{20,24},{24,20},{27,15},{30,10},{31,5},
+        {32,0},{31,-5},{30,-10},{27,-16},{24,-20},{20,-24},{15,-27},{10,-30},{5,-31},
+        {0,-32},{-5,-31},{-10,-30},{-16,-27},{-20,-24},{-24,-20},{-27,-15},{-30,-10},{-31,-5},
+        {-32,0},{-31,5},{-30,10},{-27,16},{-24,20},{-20,24},{-15,27},{-10,30},{-5,31},
+    };
+    int     phase  = effect->w2.ttl + effect->w2.fx.clock;
+    ivec2_t offset = orbit[phase % 36];
+    effect->core.position = fixed3_add(unit->core.position, fixed3_from_fixed2((fixed2_t){offset.x * FIXED_ONE / TILE_W, offset.y * FIXED_ONE / TILE_H}, FIXED_ONE / 4));
+    if (!(phase & 7)) {
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *victim = (mobj_t *)th;
+            if (th->function == P_MobjThinker && victim != unit && !(victim->traits & MF_NOBLOCKMAP) && W2_Distance(unit, victim) <= 1) {
+                P_DamageMobj(victim, effect->target, effect->missile.damage);
             }
         }
-        pose(effect);
+    }
+}
+
+static void A_W2_Whirlwind(mobj_t *effect) {
+    if (!persist(effect)) return;
+    if ((effect->w2.ttl % RTS_TICRATE) / 10 == 0) impact(effect);
+    if (effect->w2.ttl % 100 == 0) {
+        ivec2_t cell = fixed2_cell(fixed3_xy(effect->core.position)), goal;
+        do { goal = (ivec2_t){cell.x + (int)(W2_SyncRand() % 5) - 2, cell.y + (int)(W2_SyncRand() % 5) - 2}; }
+        while (!L_Contains(&level, goal.x, goal.y));
+        effect->w2.fx.end = fixed3_from_fixed2(fixed2_cell_center(goal), 0);
+    }
+    if (effect->w2.fx.age % 8 == 0) {
+        fixed2_t delta = fixed2_sub(fixed3_xy(effect->w2.fx.end), fixed3_xy(effect->core.position));
+        fixed_t distance = fixed2_length(delta);
+        if (distance > 0) effect->core.position = fixed3_add_planar(effect->core.position,
+            fixed3_planar_delta(fixed2_rescale(delta, distance, fixed_min(distance, 2 * FIXED_ONE / TILE_W))));
+    }
+}
+
+static void A_W2_Burning(mobj_t *effect) {
+    mobj_t *building = P_MobjById(effect->w2.fx.subject);
+    if (!building) {
+        P_SetMobjState(effect, W2_FX_EXPIRE_STATE);
         return;
     }
-    if (kind == W2_FX_WHIRLWIND) {
-        if ((effect->w2.ttl % RTS_TICRATE) / 10 == 0) impact(effect);
-        if (effect->w2.ttl % 100 == 0) {
-            ivec2_t cell = fixed2_cell(fixed3_xy(effect->core.position)), goal;
-            do { goal = (ivec2_t){cell.x + (int)(W2_SyncRand() % 5) - 2, cell.y + (int)(W2_SyncRand() % 5) - 2}; }
-            while (!L_Contains(&level, goal.x, goal.y));
-            effect->w2.fx.end = fixed3_from_fixed2(fixed2_cell_center(goal), 0);
-        }
-        if (effect->w2.fx.age % 8 == 0) {
-            fixed2_t delta = fixed2_sub(fixed3_xy(effect->w2.fx.end), fixed3_xy(effect->core.position));
-            fixed_t distance = fixed2_length(delta);
-            if (distance > 0) effect->core.position = fixed3_add_planar(effect->core.position,
-                fixed3_planar_delta(fixed2_rescale(delta, distance, fixed_min(distance, 2 * FIXED_ONE / TILE_W))));
-        }
-        pose(effect);
-        return;
-    }
-    if (kind == W2_FX_SMALL_FIRE || kind == W2_FX_BIG_FIRE) {
-        mobj_t *building = P_MobjById(effect->w2.fx.subject);
-        if (!building) { P_RemoveMobj(effect); return; }
-        if (effect->w2.fx.age % (def->frames * def->sleep) == 0) {
-            int next = fire_kind(building);
-            if (next < 0) { building->w2.fire = 0; P_RemoveMobj(effect); return; }
-            effect->w2.fx.kind = next;
+    ++effect->w2.fx.age;
+    if (effect->w2.fx.age > 0 && effect->core.state_frame == 0) {
+        int kind = fire_kind(building);
+        if (kind < 0) {
+            building->w2.fire = 0;
+            P_SetMobjState(effect, W2_FX_EXPIRE_STATE);
+        } else if (kind != effect->w2.fx.kind) {
+            effect->w2.fx.kind = kind;
+            effect->w2.fx.age = -1;
+            P_SetMobjState(effect, W2_FX_ACTIVE(kind));
+        } else {
             effect->w2.fx.age = 0;
         }
-    } else if (def->speed) {
-        fixed2_t delta = fixed2_sub(fixed3_xy(effect->w2.fx.end),
-                                    fixed3_xy(effect->core.position));
-        fixed_t distance = fixed2_length(delta);
-        int speed = def->speed;
-        if (!W2_Legacy()) {
-            switch (kind) {
-            case W2_FX_ARROW:  case W2_FX_AXE:                          speed = 32; break;
-            case W2_FX_CANNON:                                          speed = 22; break;
-            case W2_FX_TOUCH:  case W2_FX_DAEMON: case W2_FX_BIG_CANNON: speed = 16; break;
-            default: break;
-            }
+    }
+}
+
+static void A_W2_Vision(mobj_t *effect) {
+    if (!persist(effect)) return;
+    const w2_effect_t *def = &w2_effects[W2_FX_SPELL];
+    if (effect->w2.fx.age >= def->frames * def->sleep) {
+        if (effect->w2.cast.spell == W2_SPELL_VISION) effect->traits &= ~MF_RENDERABLE;
+        else P_SetMobjState(effect, W2_FX_EXPIRE_STATE);
+    }
+}
+
+static void A_W2_Bounce(mobj_t *effect) {
+    const w2_effect_t *def = &w2_effects[effect->w2.fx.kind];
+    effect->core.frame = effect->w2.fx.age / def->sleep % def->frames;
+    impact(effect);
+}
+
+static void A_W2_EndpointFlight(mobj_t *effect) {
+    int kind = effect->w2.fx.kind;
+    const w2_effect_t *def = &w2_effects[kind];
+    ++effect->w2.fx.age;
+    fixed2_t delta = fixed2_sub(fixed3_xy(effect->w2.fx.end),
+                                fixed3_xy(effect->core.position));
+    fixed_t distance = fixed2_length(delta);
+    int speed = def->speed;
+    if (!W2_Legacy()) {
+        switch (kind) {
+        case W2_FX_ARROW:  case W2_FX_AXE:                          speed = 32; break;
+        case W2_FX_CANNON:                                          speed = 22; break;
+        case W2_FX_TOUCH:  case W2_FX_DAEMON: case W2_FX_BIG_CANNON: speed = 16; break;
+        default: break;
         }
-        fixed_t step = speed * FIXED_ONE / TILE_W;
-        if (distance <= step) {
-            effect->core.position = effect->w2.fx.end;
-            if ((kind == W2_FX_LIGHTNING || kind == W2_FX_TOUCH || kind == W2_FX_BLIZZARD) &&
-                ++effect->w2.fx.clock < def->frames) { pose(effect); return; }
-            if (effect->w2.cast.spell == W2_SPELL_DEATH_COIL) {
-                mobj_t *victim = P_MobjById(effect->w2.fx.subject);
-                bool hostile = W2_Legacy() || W2_SpellEnemy(effect->target, victim);
-                if (hostile && victim && (mobjinfo[victim->type_id].w2.attributes & W2_ORGANIC)) {
-                    P_DamageMobj(victim, effect->target, effect->missile.damage);
-                    if (effect->target && effect->target->hp > 0) {
-                        effect->target->hp += effect->missile.damage;
-                        if (effect->target->hp > effect->target->max_hp) effect->target->hp = effect->target->max_hp;
-                    }
-                }
-                P_RemoveMobj(effect); return;
-            }
-            impact(effect);
-            if (effect->w2.fx.bounces > 1 && distance > 0) {
-                --effect->w2.fx.bounces;
-                /* Stratagus bounce advances (tile width + height) * 3 / 4. */
-                effect->w2.fx.end = fixed3_add_planar(effect->w2.fx.end,
-                    fixed3_planar_delta(fixed2_rescale(delta, distance, FIXED_LIT(1.5))));
-            } else { P_RemoveMobj(effect); return; }
-        } else {
-            effect->core.momentum = fixed3_planar_delta(fixed2_rescale(delta, distance, step));
-            effect->core.position = fixed3_add_planar(effect->core.position, effect->core.momentum);
-        }
-    } else if (effect->w2.fx.age >= def->frames * def->sleep) {
-        if (kind == W2_FX_DECAY) impact(effect);
-        P_RemoveMobj(effect);
+    }
+    fixed_t step = speed * FIXED_ONE / TILE_W;
+
+    if (distance > step) {
+        effect->core.momentum = fixed3_planar_delta(fixed2_rescale(delta, distance, step));
+        effect->core.position = fixed3_add_planar(effect->core.position, effect->core.momentum);
         return;
     }
-    pose(effect);
+    effect->core.position = effect->w2.fx.end;
+    if (def->hit_strip) {
+        P_SetMobjState(effect, W2_FX_HIT(kind));
+    } else if (effect->w2.fx.bounces > 1 && distance > 0) {
+        --effect->w2.fx.bounces;
+        /* Stratagus advances the target by (tile width + height) * 3 / 4. */
+        effect->w2.fx.end = fixed3_add_planar(effect->w2.fx.end,
+            fixed3_planar_delta(fixed2_rescale(delta, distance, FIXED_LIT(1.5))));
+        P_SetMobjState(effect, W2_FX_BOUNCE(kind));
+    } else {
+        A_W2_Arrive(effect);
+    }
+}
+
+static void A_W2_Begin(mobj_t *effect) {
+    int kind = effect->w2.fx.kind;
+    const w2_effect_t *def = &w2_effects[kind];
+    effect->traits |= MF_RENDERABLE;
+    if (effect->missile.duration > 0 && def->speed) {
+        P_SetMobjState(effect, W2_FX_CD(kind));
+        return;
+    }
+    int elapsed = effect->w2.fx.age + 1;
+    if (!states[W2_FX_ACTIVE(kind)].action) {
+        if (P_SetMobjStateFrame(effect, W2_FX_ACTIVE(kind), elapsed / def->sleep))
+            effect->core.tics -= elapsed % def->sleep;
+    } else {
+        P_SetMobjStateFrame(effect, W2_FX_ACTIVE(kind), elapsed % states[W2_FX_ACTIVE(kind)].count);
+    }
+}
+
+void w2_delay_effect(mobj_t *effect, int delay) {
+    if (delay > 0) {
+        effect->traits &= ~MF_RENDERABLE;
+        effect->core.tics = delay + 1;
+    }
+}
+
+void w2_init_effect_states(void) {
+    static w2_step_t frame_steps[W2_FX_COUNT][30];
+    static void (*const actions[])(mobj_t *) = {
+        [W2_FX_FLIGHT] = A_W2_EndpointFlight,
+        [W2_FX_RUNE_FIELD] = A_W2_Rune,
+        [W2_FX_ORBIT] = A_W2_Orbit,
+        [W2_FX_WANDER] = A_W2_Whirlwind,
+        [W2_FX_BURN] = A_W2_Burning,
+        [W2_FX_SPELL_LIGHT] = A_W2_Vision,
+    };
+
+    states[W2_FX_BEGIN_STATE] = (state_t){.action = A_W2_Begin};
+    states[W2_FX_ARRIVE_STATE] = (state_t){.action = A_W2_Arrive};
+    states[W2_FX_IMPACT_STATE] = (state_t){.action = A_W2_Impact};
+    states[W2_FX_DRAIN_STATE] = (state_t){.action = A_W2_Drain};
+    states[W2_FX_EXPIRE_STATE] = (state_t){0};
+    for (int kind = 0; kind < W2_FX_COUNT; ++kind) {
+        const w2_effect_t *def = &w2_effects[kind];
+        int sprite = W2_EFFECT_SPRITE + kind;
+        sprnames[sprite] = def->name;
+        states[W2_FX_WAIT(kind)] = (state_t){
+            .sprite = sprite, .tics = 1, .nextstate = W2_FX_BEGIN_STATE,
+        };
+        bool passive = def->run == W2_FX_ANIMATION || def->run == W2_FX_DECAY_FIELD;
+        state_t active = {.sprite = sprite, .count = def->frames, .tics = def->sleep};
+        if (passive) {
+            active.nextstate = def->run == W2_FX_DECAY_FIELD ? W2_FX_IMPACT_STATE : W2_FX_EXPIRE_STATE;
+        } else {
+            active.nextstate = W2_FX_ACTIVE(kind);
+            active.action = actions[def->run];
+            active.count = def->hit_strip ? 1 : def->frames * def->sleep;
+            active.steps = frame_steps[kind];
+            for (int tick = 0; tick < active.count; ++tick) {
+                frame_steps[kind][tick].row = tick / def->sleep;
+                frame_steps[kind][tick].wait = 1;
+            }
+        }
+        states[W2_FX_ACTIVE(kind)] = active;
+        if (def->speed) {
+            states[W2_FX_CD(kind)] = (state_t){
+                .sprite = sprite, .tics = 1, .nextstate = W2_FX_CD(kind), .action = A_W2_CDFlight,
+            };
+        }
+        if (def->hit_strip) {
+            states[W2_FX_HIT(kind)] = (state_t){
+                .sprite = sprite, .frame = 1, .count = def->frames - 1,
+                .tics = 1, .nextstate = W2_FX_ARRIVE_STATE,
+            };
+        }
+        if (def->cd_hit_strip) {
+            states[W2_FX_CD_HIT(kind)] = (state_t){
+                .sprite = sprite, .frame = 1, .count = def->frames - 1,
+                .tics = def->sleep, .nextstate = W2_FX_IMPACT_STATE,
+            };
+        }
+        if (def->bounces) {
+            states[W2_FX_BOUNCE(kind)] = (state_t){
+                .sprite = sprite, .tics = 1, .action = A_W2_Bounce, .nextstate = W2_FX_BEGIN_STATE,
+            };
+        }
+    }
 }

@@ -68,7 +68,7 @@ static void fill_actors(void) {
             dst->harvest.resources[resource].capacity = src->w2.gather[resource].capacity;
     }
     actor_storage[MT_W2_EFFECT - 1] = (mobjtype_t){.id = MT_W2_EFFECT,
-        .name = "warcraft-effect", .max_hp = 1, .traits = MF_RENDERABLE | MF_NOBLOCKMAP};
+        .name = "warcraft-effect", .max_hp = 1, .traits = MF_RENDERABLE | MF_NOBLOCKMAP | MF_STATEONLY};
 }
 
 void w2_refill_actors(void) { fill_actors(); }
