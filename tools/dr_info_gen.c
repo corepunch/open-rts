@@ -693,7 +693,7 @@ static bool write_info_h_enum(const char *info_h_path, const dr_entry_t *entries
         fprintf(out, "enum {\n    MT_NULL,\n");
         for (int i = 0; i < count; ++i)
             fprintf(out, "    MT_%s,\n", entries[i].type);
-        fprintf(out, "    NUMMOBJTYPES,\n};\n\n");
+        fprintf(out, "    MT_DR_LINGER,\n    NUMMOBJTYPES,\n};\n\n");
 
         fprintf(out,
             "extern const char *const sprnames[NUMSPRITES];\n"
@@ -725,8 +725,18 @@ static bool write_info_c(const char *path, const dr_entry_t *entries, int count)
     }
     fprintf(f, "};\n\n");
 
+    fprintf(f, "void A_DRRepeatImpact(mobj_t *effect);\n\n");
     write_states_begin(f);
+    fprintf(f, "    [S_DR_LINGER_WAIT] = { -1, 0, 1, 1, NULL, S_DR_LINGER_HIT, 0, NULL },\n"
+               "    [S_DR_LINGER_HIT] = { -1, 0, 1, 1, A_DRRepeatImpact, S_DR_LINGER_HIT, 0, NULL },\n");
     for (int i = 0; i < count; ++i) write_states(f, &entries[i]);
+    /* The designated effect rows above leave the retail state IDs intact. */
+    if (state_gen_count > STATE_GEN_MAX - 2) {
+        fclose(f);
+        return false;
+    }
+    snprintf(state_gen_names[state_gen_count++], sizeof(*state_gen_names), "S_DR_LINGER_WAIT");
+    snprintf(state_gen_names[state_gen_count++], sizeof(*state_gen_names), "S_DR_LINGER_HIT");
     fprintf(f, "};\n\n");
 
     /* mobjinfo */
@@ -771,7 +781,8 @@ static bool write_info_c(const char *path, const dr_entry_t *entries, int count)
                     e->radius, e->height, e->mass);
         fprintf(f, "        .flags = %s,\n    },\n", e->flags);
     }
-    fprintf(f, "};\n\n"
+    fprintf(f, "    [MT_DR_LINGER] = { .doomednum = -1, .spawnstate = S_DR_LINGER_WAIT, .deathstate = S_NULL },\n"
+               "};\n\n"
                "const gameinfo_t game_info = {\n"
                "    sprnames, NUMSPRITES, states, NUMSTATES, mobjinfo, NUMMOBJTYPES,\n"
                "    S_NULL, RTS_STATE_COORDS_GROUND_OFFSET,\n"
