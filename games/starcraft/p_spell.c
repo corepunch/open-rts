@@ -896,7 +896,7 @@ void sc_spell_ticker(mobj_t *mo, int frames) {
                 t[countdown[i]] = 0;
                 if (countdown[i] == SC_TIMER_MATRIX) mo->sc.matrix = 0;
             }
-        if ((leveltime * 24 / RTS_TICRATE) % SC_BEAT == 0) {
+        if (SC_FRAME_AT(leveltime) % SC_BEAT == 0) {
             t[SC_TIMER_STORM] = 0;
             if (t[SC_TIMER_IRRADIATE] > 0) irradiate(mo);
             if (t[SC_TIMER_PLAGUE] > 0) {

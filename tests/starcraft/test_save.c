@@ -164,7 +164,7 @@ static bool accepts_retry_or_release_state(const void *data,size_t length,uint32
 int main(void) {
     G_InitGame();
     P_InitThinkers();
-    CHECK(G_SaveLayout() == 39);
+    CHECK(G_SaveLayout() == 40);
     sc_set_map_mode(SC_MAP_CAMPAIGN);
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk", &level));
     CHECK(G_LoadLevelData(g_game_default_root,&level));
@@ -351,6 +351,18 @@ int main(void) {
     test_save_header_t *header=saved;
     CHECK(header->version==2 && !memcmp(header->magic,"ORTSV2",7));
     test_save_header_t current=*header;
+    /* Layout 39 counted compiled waits in engine ticks. Even a current
+     * envelope and matching map cannot make that countdown safe to use. */
+    blob_t scenario;
+    CHECK(W_ReadFile(header->info.map, &scenario));
+    int old_shape[] = {num_actor_types, gameinfo->state_count, (int)sizeof(mobj_t), 39};
+    header->signature = (save_test_checksum(scenario.bytes, scenario.size) ^
+                         save_test_checksum(old_shape, sizeof(old_shape))) * UINT32_C(16777619);
+    W_FreeFile(&scenario);
+    CHECK(header->signature != current.signature);
+    update_checksum(header);
+    CHECK(!G_LoadGameBlob(saved,length,&app,&ai,&hud) && G_Consistency()==queued_hash);
+    *header=current;
     header->version=1;
     update_checksum(header);
     CHECK(!G_LoadGameBlob(saved,length,&app,&ai,&hud) && G_Consistency()==queued_hash);

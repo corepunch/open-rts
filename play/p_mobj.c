@@ -390,12 +390,17 @@ bool P_SetMobjState(mobj_t *unit, int state_id) {
     return P_SetMobjStateFrame(unit, state_id, 0);
 }
 
+#ifndef STATE_TIC_STEP
+#define STATE_TIC_STEP(state) 1
+#endif
+
 bool P_TickMobjState(mobj_t *unit) {
     if (!gameinfo || !unit || unit->remove) return false;
-    if (unit->core.state_id <= 0) return false;
-    if (unit->core.tics > 0) unit->core.tics--;
-    if (unit->core.tics != 0) return true;
     int id = unit->core.state_id;
+    if (id <= 0 || id >= gameinfo->state_count) return false;
+    if (unit->core.tics > 0)
+        unit->core.tics -= STATE_TIC_STEP(&gameinfo->states[id]);
+    if (unit->core.tics != 0) return true;
     if (!P_SetMobjStateFrame(unit, id, unit->core.state_frame + 1)) {
         return false;
     }

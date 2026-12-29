@@ -21,6 +21,36 @@ static mobj_t *fire(mobj_t *source,mobj_t *target) {
 static void flight(mobj_t *shot,int ticks) {
     while(ticks--&&!shot->remove)sc_fixture_tick_mobj(shot);
 }
+static int actor_wait_ticks(const mobj_t *actor) {
+    if(!actor||actor->core.state_id<=0||actor->core.state_id>=SC_STATES)return 0;
+    int wait = actor->core.tics;
+    if(wait<=0)return 0;
+    return states[actor->core.state_id].native_wait ?
+        sc_fixture_native_frame(leveltime, wait) - leveltime : wait;
+}
+static bool finish_actor_wait(mobj_t *actor) {
+    int ticks=actor_wait_ticks(actor);
+    if(ticks<=0)return false;
+    int state=actor->core.state_id,frame=actor->core.state_frame;
+    if(ticks>1) {
+        flight(actor,ticks-1);
+        if(actor->remove||actor->core.state_id!=state||actor->core.state_frame!=frame)return false;
+    }
+    flight(actor,1);
+    return actor->remove||actor->core.state_id!=state||actor->core.state_frame!=frame;
+}
+static void world_until(int tick) { while(leveltime < tick)sc_fixture_step_world(); }
+static int native_state_duration(const mobj_t *actor) {
+    int state=actor->core.state_id, frame=actor->core.state_frame, total=0;
+    for(int guard=0;state>0&&state<SC_STATES&&guard<SC_STATES*2;guard++) {
+        const state_t *st=&states[state];
+        if(!st->native_wait)return -1;
+        total+=P_StateTics(st,frame);
+        if(++frame<P_StateFrames(st))continue;
+        frame=0;state=st->nextstate;
+    }
+    return state==S_NULL?total:-1;
+}
 static int visuals(void) {
     int count=0;
     for(thinker_t *th=thinkercap.next;th!=&thinkercap;th=th->next) {
@@ -28,6 +58,42 @@ static int visuals(void) {
         if(th->function==P_MobjThinker&&!mo->remove&&mo->type_id==MT_SC_PROJECTILE&&mo->sc.projectile.weapon<0)++count;
     }
     return count;
+}
+typedef struct {
+    int sprite,frame,tics,nextstate,group;
+    actionf_p1 action;
+    bool native_wait,flip;
+    uint8_t wait_min,wait_max,dir1;
+} compiled_state_t;
+static compiled_state_t *snapshot_states(void) {
+    compiled_state_t *copy=malloc((size_t)SC_STATES*sizeof(*copy));
+    if(!copy)return NULL;
+    for(int i=0;i<SC_STATES;i++) {
+        const state_t *s=&states[i];
+        copy[i]=(compiled_state_t){s->sprite,s->frame,s->tics,s->nextstate,s->group,s->action,
+            s->native_wait,s->flip,s->wait_min,s->wait_max,s->dir1};
+    }
+    return copy;
+}
+static bool same_state_compile(const compiled_state_t *expected,int sprite_count) {
+    if(gameinfo->sprite_count!=sprite_count) {
+        fprintf(stderr,"FAIL StarCraft state compile: sprite count expected %d actual %d\n",
+                sprite_count,gameinfo->sprite_count);
+        return false;
+    }
+    for(int i=0;i<SC_STATES;i++) {
+        const compiled_state_t *a=&expected[i];
+        const state_t *b=&states[i];
+#define STATE_FIELD(field) if(a->field!=b->field) { \
+            fprintf(stderr,"FAIL StarCraft state compile: state %d field %s differs\n",i,#field); \
+            return false; \
+        }
+        STATE_FIELD(sprite) STATE_FIELD(frame) STATE_FIELD(tics) STATE_FIELD(nextstate)
+        STATE_FIELD(group) STATE_FIELD(action) STATE_FIELD(native_wait) STATE_FIELD(wait_min)
+        STATE_FIELD(wait_max) STATE_FIELD(dir1) STATE_FIELD(flip)
+#undef STATE_FIELD
+    }
+    return true;
 }
 static mobj_t *effect_for_image(unsigned image) {
     char name[16];snprintf(name,sizeof(name),"sc-img-%03u",image);
@@ -77,10 +143,17 @@ static int building_death(void) {
     mobj_t *blast=effect_for_image(334);
     CHECK(blast&&blast!=bunker&&bunker->hp==0&&!bunker->remove);
     CHECK(bunker->core.sprite_id==body);
-    for(int i=0;i<12&&bunker->core.sprite_id==body;++i) {
-        P_TickMobjState(bunker);
-        P_TickMobjState(blast);
+    int native_frames=0,state=bunker->core.state_id;
+    for(int guard=0;state>0&&state<SC_STATES&&states[state].sprite==body&&guard<SC_STATES;++guard) {
+        CHECK(states[state].native_wait);
+        native_frames+=P_StateTics(&states[state],0);
+        state=states[state].nextstate;
     }
+    CHECK(native_frames>0&&state>0&&state<SC_STATES&&states[state].sprite!=body);
+    int transition=sc_fixture_native_frame(leveltime,native_frames);
+    world_until(transition-1);
+    CHECK(!bunker->remove&&bunker->core.sprite_id==body);
+    world_until(transition);
     CHECK(!bunker->remove&&bunker->core.sprite_id!=body&&effect_for_image(334)==blast);
     CHECK(!strcmp(sprnames[bunker->core.sprite_id],"sc-img-335"));
     return 0;
@@ -144,9 +217,8 @@ static int acid_impact(void) {
     app_t impact_app={0}; AiContext impact_ai={0}; hudtext_t impact_hud={0};
     void *impact_data=NULL; size_t impact_length=0;
     CHECK(G_SaveGameBlob(&impact_data,&impact_length,"Impact overlap",&impact_app,&impact_ai,&impact_hud));
-    int base_tics=shot->core.tics;
-    CHECK(base_tics>0&&base_tics<=2);
-    flight(shot,base_tics);
+    CHECK(states[shot->core.state_id].native_wait&&shot->core.tics>0&&shot->core.tics<=2);
+    CHECK(finish_actor_wait(shot));
     CHECK(shot->remove&&!effect->remove&&effects_for_image(510)==1);
     const uint32_t impact_ids[] = {shot_id,effect_id,target_id};
     CHECK(sc_fixture_checkpoint_load(impact_data,impact_length,&impact_app,&impact_ai,&impact_hud,impact_hash,impact_ids,3));
@@ -154,10 +226,12 @@ static int acid_impact(void) {
     shot=P_MobjById(shot_id);effect=P_MobjById(effect_id);target=P_MobjById(target_id);
     CHECK(shot&&effect&&target&&!shot->remove&&!effect->remove&&shot->core.state_id==sc_projectile_death_state(46));
     CHECK(effect->core.frame==0&&G_Consistency()==impact_hash&&effect_for_image(510)==effect);
-    base_tics=shot->core.tics;
-    flight(shot,base_tics);
+    CHECK(states[shot->core.state_id].native_wait&&shot->core.tics>0&&shot->core.tics<=2);
+    CHECK(finish_actor_wait(shot));
     CHECK(shot->remove&&!effect->remove&&effects_for_image(510)==1);
-    int elapsed=0;
+    int start_tick=leveltime,native_frames=native_state_duration(effect);
+    CHECK(native_frames==12);
+    int expected_end=sc_fixture_native_frame(start_tick,native_frames);
     for(int pose=0;pose<12;++pose) {
         CHECK(!effect->remove&&effect->core.frame==pose&&effects_for_image(510)==1);
         if(pose==3) {
@@ -165,18 +239,17 @@ static int acid_impact(void) {
             app_t app={0}; AiContext ai={0}; hudtext_t hud={0};
             void *data=NULL; size_t length=0;
             CHECK(G_SaveGameBlob(&data,&length,"Impact",&app,&ai,&hud));
-            flight(effect,4);
+            int replay=sc_fixture_native_frame(leveltime,4)-leveltime;
+            flight(effect,replay);
             CHECK(G_LoadGameBlob(data,length,&app,&ai,&hud));
             free(data);
             effect=P_MobjById(effect_id);target=P_MobjById(target_id);
             CHECK(effect&&target&&effect->core.frame==pose&&G_Consistency()==hash&&effect_for_image(510)==effect);
         }
-        int ticks=effect->core.tics;
-        CHECK(ticks>0&&ticks<=2);
-        elapsed+=ticks;
-        flight(effect,ticks);
+        CHECK(states[effect->core.state_id].native_wait&&effect->core.tics>0&&effect->core.tics<=2);
+        CHECK(finish_actor_wait(effect));
     }
-    CHECK(effect->remove&&elapsed==RTS_TICRATE/2);
+    CHECK(effect->remove&&leveltime==expected_end&&expected_end-start_tick==RTS_TICRATE/2);
     CHECK(target->sc.shields==hit_shields); /* the child image never owns damage */
     return 0;
 }
@@ -202,24 +275,22 @@ static int stationary_hit(void) {
     app_t app={0}; AiContext ai={0}; hudtext_t hud={0};
     void *data=NULL;size_t length=0;
     CHECK(G_SaveGameBlob(&data,&length,"Stationary impact",&app,&ai,&hud));
-    int elapsed=0;
-    while(!shot->remove&&elapsed<30) {
-        int ticks=shot->core.tics;
-        CHECK(ticks>0&&ticks<=2);
-        elapsed+=ticks;flight(shot,ticks);
-    }
-    CHECK(shot->remove&&effects_for_image(527)==0&&target->hp*256+target->sc.shields==after);
+    int start_tick=leveltime,native_frames=native_state_duration(shot);
+    CHECK(native_frames==15);
+    int expected_end=sc_fixture_native_frame(start_tick,native_frames);
+    while(!shot->remove)CHECK(finish_actor_wait(shot));
+    CHECK(shot->remove&&leveltime==expected_end&&expected_end-start_tick>=18&&expected_end-start_tick<=20&&
+          effects_for_image(527)==0&&target->hp*256+target->sc.shields==after);
     CHECK(G_LoadGameBlob(data,length,&app,&ai,&hud));free(data);
     shot=P_MobjById(shot_id);target=P_MobjById(target_id);
     CHECK(shot&&target&&!shot->remove&&effect_for_image(527)==shot);
     CHECK(G_Consistency()==hash&&shot->sc.projectile.weapon==-1&&!shot->sc.projectile.pending);
-    elapsed=0;
-    while(!shot->remove&&elapsed<30) {
-        int ticks=shot->core.tics;
-        CHECK(ticks>0&&ticks<=2);
-        elapsed+=ticks;flight(shot,ticks);
-    }
-    CHECK(shot->remove&&elapsed>=18&&elapsed<=20&&effects_for_image(527)==0);
+    start_tick=leveltime;native_frames=native_state_duration(shot);
+    CHECK(native_frames>0);
+    expected_end=sc_fixture_native_frame(start_tick,native_frames);
+    while(!shot->remove)CHECK(finish_actor_wait(shot));
+    CHECK(shot->remove&&leveltime==expected_end&&expected_end-start_tick>=18&&expected_end-start_tick<=20&&
+          effects_for_image(527)==0);
     CHECK(target->hp*256+target->sc.shields==after);
     P_FreeLevel(&level);P_InitThinkers();
     CHECK(G_DoLoadLevel(map,&level)&&P_InitSight());
@@ -228,7 +299,7 @@ static int stationary_hit(void) {
 /* A thinker can first visit a new shot before or on a 24 Hz frame boundary.
  * Both phase-zero and phase-two launches should reach the Vulture's frame 9. */
 static int launch_phases(void) {
-    for(int phase=0;phase<=2;phase+=2) {
+    for(int phase=0;phase<=4;phase++) {
         P_FreeLevel(&level);P_InitThinkers();
         CHECK(G_DoLoadLevel(map,&level)&&P_InitSight());
         leveltime=phase;
@@ -236,15 +307,19 @@ static int launch_phases(void) {
         mobj_t *target=spawn(MT_MARINE,FIXED2_LIT(12,8),1);
         CHECK(source&&target);source->core.angle=0;
         mobj_t *shot=fire(source,target);CHECK(shot&&!shot->sc.projectile.missed);
-        int launch_frame=leveltime*24/RTS_TICRATE;
+        int launch_tick=leveltime;
         fixed2_t start=fixed3_xy(shot->core.position);
         gameinfo->mobj_ticker(shot); /* P_RunThinkers visits the new shot on this tic. */
         CHECK(shot->missile.age==1&&fixed2_equal(start,fixed3_xy(shot->core.position)));
-        for(int t=0;t<RTS_TICRATE*2&&shot->sc.projectile.weapon>=0&&!shot->remove;t++) {
+        int native9=sc_fixture_native_frame(launch_tick,9);
+        while(leveltime<native9-1) {
             ++leveltime;P_TickMobjState(shot);
             if(!shot->remove)gameinfo->mobj_ticker(shot);
         }
-        CHECK(shot->sc.projectile.weapon==-1&&leveltime*24/RTS_TICRATE-launch_frame==9);
+        CHECK(!shot->remove&&shot->sc.projectile.weapon>=0);
+        ++leveltime;P_TickMobjState(shot);
+        if(!shot->remove)gameinfo->mobj_ticker(shot);
+        CHECK(leveltime==native9&&shot->sc.projectile.weapon==-1);
     }
     P_FreeLevel(&level);P_InitThinkers();
     CHECK(G_DoLoadLevel(map,&level)&&P_InitSight());
@@ -346,17 +421,15 @@ static int scenario(void) {
     CHECK(grenade_hit&&grenade_hit!=shot&&grenade_hit->core.frame==0&&effects_for_image(440)==1);
     CHECK(fixed2_equal(shot->movement.goal,aim));
     CHECK(!shot->remove&&shot->core.sprite_id!=grenade_hit->core.sprite_id);
-    int parent_ticks=shot->core.tics;
-    CHECK(parent_ticks>0&&parent_ticks<=2);
-    flight(shot,parent_ticks);
+    CHECK(states[shot->core.state_id].native_wait&&shot->core.tics>0&&shot->core.tics<=2);
+    CHECK(finish_actor_wait(shot));
     CHECK(shot->remove&&!grenade_hit->remove&&effects_for_image(440)==1);
-    int child_ticks=0;
-    while(!grenade_hit->remove&&child_ticks<30) {
-        int ticks=grenade_hit->core.tics;
-        CHECK(ticks>0&&ticks<=24);
-        child_ticks+=ticks;flight(grenade_hit,ticks);
-    }
-    CHECK(grenade_hit->remove&&child_ticks>=22&&child_ticks<=24&&effects_for_image(440)==0);
+    int start_tick=leveltime,native_frames=native_state_duration(grenade_hit);
+    CHECK(native_frames>0);
+    int expected_end=sc_fixture_native_frame(start_tick,native_frames);
+    while(!grenade_hit->remove)CHECK(finish_actor_wait(grenade_hit));
+    CHECK(grenade_hit->remove&&leveltime==expected_end&&expected_end-start_tick>=22&&expected_end-start_tick<=24&&
+          effects_for_image(440)==0);
     CHECK(target->sc.shields==shields-(24<<8));
     CHECK(target->attack.target==source); /* Shield-only hits still provoke. */
 
@@ -416,7 +489,7 @@ static int bounce(void) {
            *c=spawn(MT_MARINE,FIXED2_LIT(9,5),1);
     CHECK(muta&&a&&b&&c);P_UpdateSight();
     uint32_t a_id=a->id,b_id=b->id,c_id=c->id;
-    int launch_frame=leveltime*24/RTS_TICRATE;
+    int launch_tick=leveltime;
     mobj_t *shot=fire(muta,a);CHECK(shot&&!shot->sc.projectile.missed);
     gameinfo->mobj_ticker(shot); /* consume its birth tic before 24 Hz movement */
     CHECK(sc_projectile_trail_state(48)>0);
@@ -426,7 +499,7 @@ static int bounce(void) {
     int first_hit=-1;
     for(int t=0;t<RTS_TICRATE*5&&!shot->remove&&shot->missile.phase==0;t++) {
         flight(shot,1);
-        if(shot->missile.phase==1)first_hit=leveltime*24/RTS_TICRATE-launch_frame;
+        if(shot->missile.phase==1)first_hit=leveltime==sc_fixture_native_frame(launch_tick,7)?7:-1;
     }
     CHECK(first_hit==7);
     CHECK(!shot->remove&&shot->missile.phase==1&&a->hp==hp-9&&b->hp==hp&&c->hp==hp);
@@ -449,7 +522,7 @@ static int bounce(void) {
     int second_hit=-1;
     for(int t=0;t<RTS_TICRATE*5&&!shot->remove&&shot->missile.phase==1;t++) {
         flight(shot,1);
-        if(shot->missile.phase==2)second_hit=leveltime*24/RTS_TICRATE-launch_frame;
+        if(shot->missile.phase==2)second_hit=leveltime==sc_fixture_native_frame(launch_tick,9)?9:-1;
     }
     CHECK(second_hit==9);
     CHECK(!shot->remove&&shot->missile.phase==2&&b->hp==hp-3&&c->hp==hp);
@@ -457,16 +530,13 @@ static int bounce(void) {
     int final_hit=-1;
     for(int t=0;t<RTS_TICRATE*5&&!shot->remove&&c->hp==hp;t++) {
         flight(shot,1);
-        if(c->hp<hp)final_hit=leveltime*24/RTS_TICRATE-launch_frame;
+        if(c->hp<hp)final_hit=leveltime==sc_fixture_native_frame(launch_tick,11)?11:-1;
     }
     CHECK(!shot->remove&&c->hp==hp-1&&final_hit==11);
     for(int t=0;t<120&&!shot->remove;t++)flight(shot,1);
     CHECK(shot->remove&&c->hp==hp-1);
     bounce_hit=P_MobjById(bounce_hit_id);CHECK(bounce_hit);
-    for(int tic=0;tic<RTS_TICRATE;tic++) {
-        if(bounce_hit->remove)break;
-        P_TickMobjState(bounce_hit);
-    }
+    flight(bounce_hit,RTS_TICRATE);
     CHECK(bounce_hit->remove);
     P_RunThinkers();CHECK(!P_MobjById(bounce_hit_id));
     P_FreeLevel(&level);return 0;
@@ -563,7 +633,13 @@ int main(void) {
     CHECK(W_LoadAssets(root,&level,"sc-000",&tiles,&fallback));
     CHECK(P_LoadThings(level.map_path)>0);
     mobjlist_t units=P_ListMobjs();
+    CHECK(sc_compile_states(root,&level,NULL));
+    compiled_state_t *headless=snapshot_states();
+    CHECK(headless);
+    int headless_sprite_count=gameinfo->sprite_count;
     CHECK(R_InitSprites(root,&level,units.items,units.count,&cache));
+    CHECK(same_state_compile(headless,headless_sprite_count));
+    free(headless);
     CHECK(!effect_blend());
     CHECK(!building_death());
     P_FreeMobjList(&units);P_FreeThinkers();P_InitThinkers();CHECK(P_InitSight());

@@ -448,20 +448,14 @@ static void finish_unsignaled_hit(mobj_t *shot) {
     if(!shot->sc.script.active)finish_pending_hit(shot);
 }
 
-/* During the windup each compiled pose corresponds to one wait of the
- * running Death script. Let that cursor advance both the pose and the hit.
- * The ordinary state clock takes over for the remaining poses after impact. */
-static void pending_pose(mobj_t *shot,int state) {
-    if(P_SetMobjState(shot,state)&&shot->sc.projectile.pending)shot->core.tics=-1;
-}
-
 static void start_pending_death(mobj_t *shot) {
-    /* Frame-zero damage can retire the weapon before script_begin returns. */
+    /* The cursor owns frame-zero cues before the overlay action runs.
+     * Capture the image first because a frame-zero hit retires the weapon. */
     int weapon=shot->sc.projectile.weapon;
     int visual=sc_projectile_death_state(weapon);
     sc_script_begin(shot,sc_weapon_script[weapon],SC_ANIM_DEATH);
     finish_unsignaled_hit(shot);
-    if(visual>0&&!shot->remove)pending_pose(shot,visual);
+    if(visual>0&&!shot->remove)sc_script_pose(shot,visual);
 }
 
 /* OpenBW fire_weapon for a bullet that appears on its attacker (types 5 and
@@ -521,10 +515,8 @@ static void pending_tick(mobj_t *shot,int frames) {
         return;
     }
     if(!frames)return;
-    bool advance=shot->sc.script.wait==0&&shot->core.state_id>0&&sc_projectile_death_state(p->weapon)>0;
     sc_script_tick(shot,frames);
     finish_unsignaled_hit(shot);
-    if(advance&&!shot->remove)pending_pose(shot,states[shot->core.state_id].nextstate);
 }
 
 static void immediate_fire(mobj_t *source,const weapondef_t *def,mobj_t *target) {

@@ -2,6 +2,7 @@
 #include "t_local.h"
 #include "starcraft.h"
 #include "sc_local.h"
+#include "sc_fixture.h"
 #include <stdlib.h>
 #include <SDL.h>
 #include <unistd.h>
@@ -66,7 +67,7 @@ static int write_unit_map(const char *path) {
 }
 
 int main(void) {
-    CHECK(SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO) == 0);
+    CHECK(SDL_Init(SDL_INIT_TIMER) == 0);
     G_InitGame();
     P_InitThinkers();
     consoleplayer = 0;
@@ -157,8 +158,7 @@ int main(void) {
         if (placed.items[i]->type_id == MT_ZERGLING) placed_ling = placed.items[i];
         if (placed.items[i]->type_id == MT_WRAITH) placed_wraith = placed.items[i];
     }
-    spritecache_t cache = {0};
-    CHECK(R_InitSprites("data/STARCRAFT", &level, placed.items, placed.count, &cache));
+    CHECK(sc_fixture_load_states("data/STARCRAFT"));
     CHECK(placed_ghost && placed_ling && placed_wraith && (placed_ghost->traits & MF_CLOAKED));
     CHECK((placed_wraith->traits & MF_CLOAKED) && sc_energy(placed_wraith) == 50);
     CHECK((placed_ling->sc.flags & SC_BURROWED) && (placed_ling->traits & MF_CLOAKED));
@@ -232,6 +232,9 @@ int main(void) {
     level.upgrades[SC_UPGRADES + SC_TECH_PERSONNEL_CLOAKING][0].weapon = 1;
     level.upgrades[SC_UPGRADES + SC_TECH_BURROWING][0].weapon = 1;
     G_RunTiccmd(0, &cloak);
+    /* Seed these two waitrand 1..5 rolls locally, independent of how many
+     * unrelated units looked for targets during the map setup. */
+    ((sc_mission_t *)level.mission)->rng = 80;
     G_RunTiccmd(0, &burrow);
     CHECK(!(placed_ghost->traits & MF_CLOAKED));
     CHECK((placed_ling->sc.flags & SC_BURROWED) && placed_ling->sc.order.kind == SC_ORDER_UNBURROW);
@@ -252,6 +255,8 @@ int main(void) {
     G_RunTiccmd(defiler_owner, &defiler_burrow);
     CHECK((trigger_defiler->sc.flags & SC_BURROWED) &&
           trigger_defiler->sc.order.kind == SC_ORDER_UNBURROW && sc_energy(trigger_defiler) == defiler_energy);
+    CHECK(placed_ling->sc.script.wait == 1 && trigger_defiler->sc.script.wait == 0 &&
+          ((sc_mission_t *)level.mission)->rng == UINT32_C(3186981894));
     uint16_t defiler_unburrow_pc = trigger_defiler->sc.script.pc;
     G_RunTiccmd(defiler_owner, &defiler_burrow);
     CHECK((trigger_defiler->sc.flags & SC_BURROWED) &&

@@ -31,12 +31,16 @@ bool sc_read(const char *root,const char *name,blob_t *out) {
     char path[2048];sc_asset_path(path,sizeof(path),root,name);
     return W_ReadFile(path,out);
 }
+static int grp_frames(const uint8_t *header) {
+    int count=read_u16_le(header),w=read_u16_le(header+2),h=read_u16_le(header+4);
+    return count<=4096&&w>0&&w<=1024&&h>0&&h<=1024?count:0;
+}
 bool sc_decode_grp(const blob_t *file,const uint32_t *palette,bool turns,spritesheet_t *out) {
     memset(out,0,sizeof(*out));
     if(!file||file->size<6) return false;
     const uint8_t *b=file->bytes;
-    int count=read_u16_le(b),cw=read_u16_le(b+2),ch=read_u16_le(b+4);
-    if(count<1||count>4096||cw<1||cw>1024||ch<1||ch>1024||file->size<6u+count*8u) return false;
+    int count=grp_frames(b),cw=read_u16_le(b+2),ch=read_u16_le(b+4);
+    if(!count||file->size<6u+count*8u) return false;
     size_t raw_size=read_u32_le(b+10);
     for(int f=0;f<count;f++) {
         const uint8_t *r=b+6+f*8; bool unique=true;
@@ -337,10 +341,10 @@ actionf_p1 sc_attack_action(int id) {
  * argument is one of those, and the CHK ERA offsets it onto the tileset's own
  * frame. */
 static int script_tileset;
-static int script_frame(const spritesheet_t *sheet,bool turns,unsigned arg,bool fixed) {
-    if(arg>=(unsigned)sheet->numimages) return -1;
+static int script_frame(int frames,bool turns,unsigned arg,bool fixed) {
+    if(arg>=(unsigned)frames) return -1;
     if(!turns) return (int)arg;
-    int turning=(sheet->numimages+16)/17;
+    int turning=(frames+16)/17;
     return !fixed&&arg%17==0?(int)arg/17:turning+(int)arg;
 }
 typedef struct {
@@ -353,14 +357,13 @@ typedef struct {
 /* A script that waits before its first playfram keeps showing frame, the
  * picture the unit had (walking and attacks start from the idle pose). */
 static int animation(const blob_t *script,unsigned start,int sprite,int head,bool turns,int group,
-                     const spritesheet_t *sheet,sc_trail_t *trail,int frame) {
+                     int frames,sc_trail_t *trail,int frame) {
     if(!start||start>=script->size) return -1;
     bool once=group==SC_GROUP_DEATH,fixed=false,strike=false,struck=false,flip=false;
     uint8_t dir1=0;
     unsigned at=start,stack[16],sp=0,visited[128]; int ids[128],n=0,last=-1;
     unsigned melee_pc=0;
     unsigned sound_start=attack_cue_pc_count;
-    int wait_remainder=12;
     for(int step=0;step<2048 && at<script->size;step++) {
         unsigned here=at,op=script->bytes[at++];
         int size=sc_iscript_op_length(op,script->bytes+at,script->size-at);
@@ -371,10 +374,10 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
         if((group==SC_GROUP_ATTACK||(group==SC_GROUP_DEATH&&sprite<SC_TYPES))&&
            (op==0x18||op==0x19||op==0x1a)&&!add_attack_cue_pc(here)) break;
         if (group == SC_GROUP_ATTACK && op == 28 && arg[0]) melee_pc = here;
-        if(op==0) { int f=script_frame(sheet,turns,read_u16_le(arg),fixed); if(f<0) break; frame=f; }
+        if(op==0) { int f=script_frame(frames,turns,read_u16_le(arg),fixed); if(f<0) break; frame=f; }
         else if(op==1) {
             /* playframtile's operand plus the CHK ERA names one of the tileset's own frames. */
-            int f=script_frame(sheet,turns,read_u16_le(arg)+(unsigned)script_tileset,fixed); if(f<0) break; frame=f;
+            int f=script_frame(frames,turns,read_u16_le(arg)+(unsigned)script_tileset,fixed); if(f<0) break; frame=f;
         }
         /* setfldirect pins the picture to one facing: a raw image index for the rest
          * of this pass, and the heading the renderer keeps for the state. */
@@ -387,21 +390,11 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             }
             if(n==128||next_state>=SC_STATES) break;
             int id=n?next_state++:head;
+            /* Keep native wait units. Rounding a duration here would give
+             * every start phase the same deadline and drift across loops. */
             int ticks=arg[0]; if(ticks<1) ticks=1;
             int wait_min=op==6?arg[0]:0;
             int wait_max=op==6?arg[1]:0;
-            /* Native script waits count 24 Hz frames; engine ticks are 30 Hz. */
-            /* Round elapsed script time across consecutive fixed waits.
-             * Attack hits, sound cues and effect poses share that clock. */
-            if(op==5&&(group==SC_GROUP_ATTACK||(once&&sprite>=SC_TYPES)||
-                       (group==SC_GROUP_HOLD&&sprite>=SC_TYPES&&!trail))) {
-                int scaled=ticks*RTS_TICRATE+wait_remainder;
-                ticks=scaled/24;
-                wait_remainder=scaled%24;
-            } else {
-                if(group==SC_GROUP_ATTACK) wait_remainder=12;
-                ticks=(ticks*RTS_TICRATE+12)/24;
-            }
             actionf_p1 action=group==SC_GROUP_ATTACK?(strike?A_Attack:NULL):group==SC_GROUP_WALK?A_Chase:
                               group==SC_GROUP_IDLE?A_Look:NULL;
             /* A random wait rolls its length, then runs the action this wait replaces. */
@@ -423,7 +416,7 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             }
             if(strike) { strike=false; struck=true; }
             if(trail&&trail->image>=0&&!trail->image_state) trail->image_state=id;
-            states[id]=(state_t){.sprite=sprite,.frame=frame,.tics=ticks,
+            states[id]=(state_t){.sprite=sprite,.frame=frame,.tics=ticks,.native_wait=true,
                 .wait_min=(uint8_t)wait_min,.wait_max=(uint8_t)wait_max,
                 .group=group,.nextstate=head,.action=action,.dir1=dir1,.flip=flip};
             if(last>=0) states[last].nextstate=id;
@@ -499,11 +492,11 @@ typedef struct {
     const char *root;
     const blob_t *script,*images,*sprites,*names;
     spritecache_t *cache;
+    uint16_t *frames;
     unsigned ni,ns;
 } sc_effects_t;
-static sc_effects_t effects;
 int sc_fire_overlay_state;
-static int extra_count,extra_image[SC_EXTRA_SPRITES],extra_head[SC_EXTRA_SPRITES],extra_slot[SC_EXTRA_SPRITES];
+static int extra_count,extra_image[SC_EXTRA_SPRITES],extra_head[SC_EXTRA_SPRITES];
 static char extra_names[SC_EXTRA_SPRITES][16];
 static struct { int head; ivec2_t offset; bool random_wait; } death_overlay[SC_STATES];
 
@@ -561,24 +554,44 @@ const uint8_t *sc_image_blend(const blob_t *images, unsigned image) {
     return image_blends[remapping - 1].map;
 }
 
+/* IScript's playfram bounds and facing groups need the GRP frame count.
+ * A simulation can read just the six-byte header and check the table span. */
+static int animation_frames(const char *root,const char *grp,bool turns,spritesheet_t *sheet) {
+    char name[512]; snprintf(name,sizeof(name),"unit/%s",grp);
+    if(!sheet) {
+        char path[2048]; sc_asset_path(path,sizeof(path),root,name);
+        FILE *file=fopen(path,"rb");
+        if(!file)return 0;
+        uint8_t header[6];
+        int n=fread(header,1,sizeof(header),file)==sizeof(header)?grp_frames(header):0;
+        if(n&&(fseek(file,6+8*n-1,SEEK_SET)||fgetc(file)==EOF))n=0;
+        fclose(file);
+        return n;
+    }
+    blob_t file={0};
+    bool ok=sc_read(root,name,&file)&&sc_decode_grp(&file,sc_palette,turns,sheet);
+    W_FreeFile(&file);
+    if(!ok) { R_FreeSprite(sheet); return 0; }
+    return sheet->numimages;
+}
+
 static int extra_sprite(const sc_effects_t *e,unsigned image) {
     for(int k=0;k<extra_count;k++) if(extra_image[k]==(int)image) return k;
-    if(image>=e->ni||extra_count==SC_EXTRA_SPRITES||e->cache->count>=MAX_DECORATION_SPRITES) return -1;
+    if(image>=e->ni||extra_count==SC_EXTRA_SPRITES||
+       (e->cache&&e->cache->count>=MAX_DECORATION_SPRITES))return -1;
     const char *grp=sc_tbl_string(e->names,read_u32_le(e->images->bytes+image*4));
-    if(!grp) return -1;
-    cachedsprite_t *slot=&e->cache->entries[e->cache->count];
-    char path[512]; snprintf(path,sizeof(path),"unit/%s",grp);
-    blob_t file={0};
-    bool decoded=sc_read(e->root,path,&file)&&
-        sc_decode_grp(&file,sc_palette,e->images->bytes[e->ni*4+image]!=0,&slot->sprite);
-    W_FreeFile(&file);
-    if(!decoded) { R_FreeSprite(&slot->sprite); return -1; }
-    slot->sprite.indexed_blend_table = sc_image_blend(e->images, image);
+    if(!grp)return -1;
+    cachedsprite_t *slot=e->cache?&e->cache->entries[e->cache->count]:NULL;
+    int frames=animation_frames(e->root,grp,e->images->bytes[e->ni*4+image]!=0,slot?&slot->sprite:NULL);
+    if(!frames)return -1;
     int k=extra_count++;
-    extra_slot[k]=e->cache->count;
+    e->frames[SC_TYPES+k]=(uint16_t)frames;
     snprintf(extra_names[k],sizeof(extra_names[k]),"sc-img-%03u",image);
-    snprintf(slot->name,sizeof(slot->name),"%s",extra_names[k]);
-    e->cache->count++;
+    if(slot) {
+        slot->sprite.indexed_blend_table=sc_image_blend(e->images,image);
+        snprintf(slot->name,sizeof(slot->name),"%s",extra_names[k]);
+        e->cache->count++;
+    }
     sprnames[SC_TYPES+k]=extra_names[k];
     extra_image[k]=(int)image; extra_head[k]=0;
     return k;
@@ -588,10 +601,9 @@ static int effect_state(const sc_effects_t *e,unsigned image,bool per_actor) {
     if(k<0) return 0;
     if(!per_actor&&extra_head[k]) return extra_head[k];
     if(next_state>=SC_STATES) return 0;
-    const spritesheet_t *sheet=&e->cache->entries[extra_slot[k]].sprite;
     int head=next_state++;
     int last=animation(e->script,sc_iscript_animation(e->script,read_u32_le(e->images->bytes+e->ni*10+image*4),SC_INIT),
-                       SC_TYPES+k,head,e->images->bytes[e->ni*4+image]!=0,SC_GROUP_DEATH,sheet,NULL,0);
+                       SC_TYPES+k,head,e->images->bytes[e->ni*4+image]!=0,SC_GROUP_DEATH,e->frames[SC_TYPES+k],NULL,0);
     if(last<0) { next_state--; return 0; }
     if(!per_actor) extra_head[k]=head;
     return head;
@@ -604,14 +616,12 @@ static void append_remnant(const sc_effects_t *e,int tail,unsigned image) {
 
 int sc_construction_site_states[SC_TYPES][4], sc_construction_worker_state;
 
-static int hold_animation(const sc_effects_t *e, unsigned script, int anim, int sprite, int slot, bool turns,
+static int hold_animation(const sc_effects_t *e, unsigned script, int anim, int sprite, bool turns,
                           int group, int pose) {
     unsigned pc = sc_iscript_animation(e->script, script, anim);
     if (!pc || next_state >= SC_STATES) return 0;
-    const cachedsprite_t *entry = &e->cache->entries[slot];
-    const spritesheet_t *sheet = entry->alias ? entry->alias : &entry->sprite;
     int head = next_state++;
-    if (animation(e->script, pc, sprite, head, turns, group, sheet, NULL, pose) >= 0)
+    if (animation(e->script, pc, sprite, head, turns, group, e->frames[sprite], NULL, pose) >= 0)
         return head;
     --next_state;
     return 0;
@@ -651,7 +661,7 @@ static void load_construction(const sc_effects_t *e, const blob_t *units, const 
                 /* Three of the four installed images reuse the same loop. */
                 stages[i] = i && pc == previous ? stages[i - 1] :
                     hold_animation(e, script, anims[i], SC_TYPES + picture,
-                                   extra_slot[picture], turns, SC_GROUP_HOLD, 0);
+                                   turns, SC_GROUP_HOLD, 0);
                 previous = pc;
             }
             continue;
@@ -666,17 +676,17 @@ static void load_construction(const sc_effects_t *e, const blob_t *units, const 
             int pose = 0;
             for (int stage = 0; stage < 3; ++stage) {
                 stages[stage] = hold_animation(e, script, anims[stage], SC_TYPES + picture,
-                                               extra_slot[picture], turns, SC_GROUP_HOLD, pose);
+                                               turns, SC_GROUP_HOLD, pose);
                 if (stages[stage]) pose = states[stages[stage]].frame;
             }
         }
-        stages[3] = hold_animation(e, (unsigned)sc_unit_script[type], SC_ALMOST_BUILT, type, type,
+        stages[3] = hold_animation(e, (unsigned)sc_unit_script[type], SC_ALMOST_BUILT, type,
                                    e->images->bytes[e->ni * 4 + body[type]] != 0, SC_GROUP_HOLD,
                                    states[1 + type * 2].frame);
     }
     int worker = MT_SCV - 1;
     sc_construction_worker_state = hold_animation(e, (unsigned)sc_unit_script[worker], SC_ALMOST_BUILT,
-                                                  worker, worker, true, SC_GROUP_CONSTRUCT,
+                                                  worker, true, SC_GROUP_CONSTRUCT,
                                                   states[1 + worker * 2].frame);
 }
 
@@ -725,7 +735,7 @@ static bool compose_turrets(const char *root, const blob_t *units, const blob_t 
 }
 
 
-bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) {
+bool sc_compile_states(const char *root,const level_t *map,spritecache_t *cache) {
     blob_t units={0},flingy={0},sprites={0},images={0},names={0},script={0}; bool ok=false;
     script_tileset=map?map->tileset:0; /* playframtile's operand is offset by the CHK ERA */
     if(!sc_read(root,"arr/units.dat",&units)||!sc_read(root,"arr/flingy.dat",&flingy)||
@@ -749,9 +759,10 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     memset(attack_cue,0,sizeof(attack_cue));
     memset(attack_script_sound,0,sizeof(attack_script_sound));
     attack_cue_pc_count=0; attack_cue_overflow=false;
-    if(!sc_iscript_load(root) || !load_image_blends(root, map->tileset_name)) goto done;
+    if(!sc_iscript_load(root) || (cache&&!load_image_blends(root, map->tileset_name))) goto done;
     for(int i=1;i<NUMMOBJTYPES;i++) mobjinfo[i].deathstate=S_NULL;
     int loaded=0; unsigned image_ids[SC_SPRITES];
+    uint16_t frames[SC_SPRITES];
     for(int i=0;i<SC_TYPES;i++) {
         unsigned f=units.bytes[i]; if(f>=nf) goto done;
         unsigned s=read_u16_le(flingy.bytes+f*2); if(s>=ns) goto done;
@@ -759,21 +770,26 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         image_ids[i]=im;
         unsigned name=read_u32_le(images.bytes+im*4);
         const char *grp=sc_tbl_string(&names,name); if(!grp) goto done;
-        cachedsprite_t *slot=&cache->entries[cache->count];
-        snprintf(slot->name,sizeof(slot->name),"%s",sc_names[i]);
-        for(int j=0;j<i;j++) if(image_ids[j]==im) {
-            slot->alias=cache->entries[j].alias?cache->entries[j].alias:&cache->entries[j].sprite; break;
-        }
+        cachedsprite_t *slot=cache?&cache->entries[cache->count]:NULL;
         bool turns=images.bytes[ni*4+im]!=0;
-        if(!slot->alias) {
-            char path[512]; snprintf(path,sizeof(path),"unit/%s",grp); blob_t file={0};
-            if(!sc_read(root,path,&file)||!sc_decode_grp(&file,sc_palette,turns,&slot->sprite)) {
-                fprintf(stderr,"starcraft: unit %d image %u could not load %s\n",i,im,path); W_FreeFile(&file); goto done;
+        int j=0;
+        while(j<i&&image_ids[j]!=im)++j;
+        if(j<i) {
+            frames[i]=frames[j];
+            if(slot)slot->alias=&cache->entries[j].sprite;
+        }else {
+            int n=animation_frames(root,grp,turns,slot?&slot->sprite:NULL);
+            if(!n) {
+                fprintf(stderr,"starcraft: unit %d image %u could not load %s\n",i,im,grp);
+                goto done;
             }
-            W_FreeFile(&file); ++loaded;
+            frames[i]=(uint16_t)n;
+            ++loaded;
         }
-        cache->count++;
-        const spritesheet_t *sheet=slot->alias?slot->alias:&slot->sprite;
+        if(slot) {
+            snprintf(slot->name,sizeof(slot->name),"%s",sc_names[i]);
+            cache->count++;
+        }
         unsigned scriptid=read_u32_le(images.bytes+ni*10+im*4);
         sc_unit_script[i]=(int)scriptid;
         /* The editor preview shows doors open. THG2 chooses the game pose. */
@@ -781,11 +797,11 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         if(!init) init=sc_iscript_animation(&script,scriptid,SC_INIT);
         unsigned attack=sc_iscript_animation(&script,scriptid,SC_GND_ATTACK);
         if(!attack) attack=sc_iscript_animation(&script,scriptid,SC_AIR_ATTACK);
-        animation(&script,init,i,1+i*2,turns,SC_GROUP_IDLE,sheet,NULL,0);
+        animation(&script,init,i,1+i*2,turns,SC_GROUP_IDLE,frames[i],NULL,0);
         int pose=states[1+i*2].frame;
-        animation(&script,sc_iscript_animation(&script,scriptid,SC_WALKING),i,2+i*2,turns,SC_GROUP_WALK,sheet,NULL,pose);
+        animation(&script,sc_iscript_animation(&script,scriptid,SC_WALKING),i,2+i*2,turns,SC_GROUP_WALK,frames[i],NULL,pose);
         int head=1+SC_TYPES*2+i;
-        if(animation(&script,attack,i,head,turns,SC_GROUP_ATTACK,sheet,NULL,pose)>=0 &&
+        if(animation(&script,attack,i,head,turns,SC_GROUP_ATTACK,frames[i],NULL,pose)>=0 &&
            !sc_hangar_type((uint16_t)(i+1))) {
             for(int air=0;air<2;++air)
                 first_sound(&script,scriptid,air?SC_AIR_ATTACK:SC_GND_ATTACK,&attack_opening[i][air],1,true);
@@ -797,11 +813,10 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     }
     /* Deaths, after every unit has its cache slot: overlays and remnants are
      * appended past them. Mining swings for the workers. */
-    effects=(sc_effects_t){.root=root,.script=&script,.images=&images,.sprites=&sprites,.names=&names,
+    sc_effects_t effects={.root=root,.frames=frames,.script=&script,.images=&images,.sprites=&sprites,.names=&names,
                            .cache=cache,.ni=ni,.ns=ns};
     sc_fire_overlay_state=(unsigned)sc_fire_overlay_image<ni?effect_state(&effects,sc_fire_overlay_image,false):0;
     for(int i=0;i<SC_TYPES;i++) {
-        const spritesheet_t *sheet=cache->entries[i].alias?cache->entries[i].alias:&cache->entries[i].sprite;
         unsigned im=image_ids[i],scriptid=read_u32_le(images.bytes+ni*10+im*4);
         bool turns=images.bytes[ni*4+im]!=0;
         unsigned death=sc_iscript_animation(&script,scriptid,SC_DEATH);
@@ -809,7 +824,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
             unsigned start=sc_iscript_animation(&script,scriptid,phase?SC_LANDING:SC_LIFT_OFF);
             if(start&&next_state<SC_STATES) {
                 int head=next_state++;
-                if(animation(&script,start,i,head,turns,SC_GROUP_WORK,sheet,NULL,states[1+i*2].frame)>=0)
+                if(animation(&script,start,i,head,turns,SC_GROUP_WORK,frames[i],NULL,states[1+i*2].frame)>=0)
                     sc_flight_states[i][phase]=head;
             }
         }
@@ -819,7 +834,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
             unsigned start=sc_iscript_animation(&script,scriptid,phase?SC_UNBURROW:SC_BURROW);
             if(start&&next_state<SC_STATES) {
                 int head=next_state++;
-                int final=animation(&script,start,i,head,turns,SC_GROUP_HOLD,sheet,NULL,states[1+i*2].frame);
+                int final=animation(&script,start,i,head,turns,SC_GROUP_HOLD,frames[i],NULL,states[1+i*2].frame);
                 if(final>=0) {
                     sc_burrow_states[i][phase]=head;
                     if(!phase) sc_burrow_final_states[i]=final;
@@ -829,7 +844,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         if(death&&next_state<SC_STATES) {
             int head=next_state++;
             sc_trail_t trail={.image=-1,.sprite=-1};
-            int tail=animation(&script,death,i,head,turns,SC_GROUP_DEATH,sheet,&trail,states[1+i*2].frame);
+            int tail=animation(&script,death,i,head,turns,SC_GROUP_DEATH,frames[i],&trail,states[1+i*2].frame);
             if(tail>=0) {
                 mobjinfo[i+1].deathstate=head;
                 bool remnant=trail.sprite>=0&&(unsigned)trail.sprite<ns;
@@ -854,7 +869,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         if(!mine) mine=sc_iscript_animation(&script,scriptid,SC_GND_ATTACK);
         if((sc_units[i].flags&8)&&mine&&next_state<SC_STATES) {
             int head=next_state++;
-            if(animation(&script,mine,i,head,turns,SC_GROUP_WORK,sheet,NULL,states[1+i*2].frame)>=0)
+            if(animation(&script,mine,i,head,turns,SC_GROUP_WORK,frames[i],NULL,states[1+i*2].frame)>=0)
                 sc_set_harvest_state(i+1,head);
         }
     }
@@ -893,15 +908,13 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         projectile_hidden_range[w]=image_hidden_range(&script,
             sc_iscript_animation(&script,scriptid,SC_INIT));
         int k=-1;
-        const spritesheet_t *sheet=NULL;
         if(moving) {
             k=extra_sprite(&effects,image);
             if(k<0||next_state>=SC_STATES)goto done;
-            sheet=&cache->entries[extra_slot[k]].sprite;
             int head=next_state++;
             sc_trail_t trail={.image=-1,.sprite=-1};
             if(animation(&script,sc_iscript_animation(&script,scriptid,SC_GND_ATTACK),SC_TYPES+k,head,
-                         images.bytes[ni*4+image]!=0,SC_GROUP_HOLD,sheet,&trail,0)<0)goto done;
+                         images.bytes[ni*4+image]!=0,SC_GROUP_HOLD,frames[SC_TYPES+k],&trail,0)<0)goto done;
             sc_projectile_states[w]=head;
             if(trail.sprite>=0&&(unsigned)trail.sprite<ns) {
                 unsigned trail_image=read_u16_le(sprites.bytes+trail.sprite*2);
@@ -911,7 +924,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
                     int trail_tail=animation(&script,sc_iscript_animation(&script,
                         read_u32_le(images.bytes+ni*10+trail_image*4),SC_INIT),SC_TYPES+trail_slot,
                         trail_head,images.bytes[ni*4+trail_image]!=0,SC_GROUP_DEATH,
-                        &cache->entries[extra_slot[trail_slot]].sprite,NULL,0);
+                        frames[SC_TYPES+trail_slot],NULL,0);
                     if(trail_tail>=0) {
                         projectile_trail_states[w]=trail_head;
                         projectile_trail_repeats[w]=trail.sprite_count>1;
@@ -921,15 +934,14 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         }
         unsigned death=sc_iscript_animation(&script,scriptid,SC_DEATH);
         if(death&&next_state<SC_STATES) {
-            if(!sheet) {
+            if(k<0) {
                 k=extra_sprite(&effects,image);
                 if(k<0)goto done;
-                sheet=&cache->entries[extra_slot[k]].sprite;
             }
             int death_head=next_state++;
             sc_trail_t impact={.image=-1,.sprite=-1};
             int death_tail=animation(&script,death,SC_TYPES+k,death_head,
-                images.bytes[ni*4+image]!=0,SC_GROUP_DEATH,sheet,&impact,0);
+                images.bytes[ni*4+image]!=0,SC_GROUP_DEATH,frames[SC_TYPES+k],&impact,0);
             if(death_tail>=0) {
                 int hit=impact.image;
                 if(hit<0&&impact.sprite>=0&&(unsigned)impact.sprite<ns)
@@ -953,6 +965,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     if(attack_cue_overflow) goto done;
     load_construction(&effects, &units, image_ids);
     game_info.sprite_count=SC_TYPES+extra_count;
+    if(!cache) { ok=true; goto done; }
     for (int extra = 0; extra < extra_count; ++extra)
         image_ids[SC_TYPES + extra] = (unsigned)extra_image[extra];
     spritesheet_t ramp={0}; char ramp_path[2048];

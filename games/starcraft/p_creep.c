@@ -465,7 +465,7 @@ void sc_creep_initial(mobj_t *mo) {
 }
 
 void sc_creep_ticker(void) {
-    int frames = leveltime * 24 / RTS_TICRATE - (leveltime - 1) * 24 / RTS_TICRATE;
+    int frames = sc_tic_frames();
     sc_creep_t *c = state();
     if (!c) return;
     snaps_t s;
