@@ -137,6 +137,10 @@ sc_lock_t sc_product_lock(int owner, const mobj_t *maker, const StaticProductDef
 /* The "Requires ..." line of a greyed command-card button, or "". */
 const char *sc_command_note(const menuitem_t *item);
 bool sc_cancel_production(mobj_t *producer, int slot);
+/* Restore the native geyser after an unfinished Extractor is cancelled or dies. */
+void sc_restore_extractor_vent(mobj_t *site);
+void sc_extractor_source_killed(mobj_t *source);
+int sc_zerg_construction_first_transition(int build_time);
 /* An unfinished placed building; OpenBW gates unit services on u_completed. */
 bool sc_foundation(const mobj_t *unit);
 void sc_cancel_pending_construction(mobj_t *worker, bool preserve_move);
@@ -168,7 +172,10 @@ bool sc_load_worker_effects(const char *root, const blob_t *images, const blob_t
 void sc_draw_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_world_overlays(const unitoverlaycontext_t *ctx);
 void sc_draw_shadow(const unitoverlaycontext_t *ctx);
-void sc_draw_silhouette(const unitoverlaycontext_t *ctx, const spritesheet_t *sheet,
+void sc_draw_shadow_sprite(const unitoverlaycontext_t *ctx, int sprite, int frame);
+void sc_draw_extractor_underlay(const unitoverlaycontext_t *ctx);
+bool sc_extractor_underlay_visible(const mobj_t *unit);
+void sc_draw_image_layer(const unitoverlaycontext_t *ctx, const spritesheet_t *sheet,
                         int frame, ivec2_t offset, const uint8_t *map);
 /* Spell/ability status overlays (Defensive Matrix, Irradiate, Ensnare, Plague,
  * Lockdown, Stasis): load once from images.dat; draw per-unit when timer > 0. */

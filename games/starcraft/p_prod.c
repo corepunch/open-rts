@@ -357,6 +357,8 @@ static bool sc_builder_adjacent(const mobj_t *builder,const mobj_t *site) {
     return dx<=1&&dy<=1;
 }
 
+static void sc_advance_terran_foundation_order(mobj_t *site);
+
 bool G_ModelConstructionNeedsWorker(const mobj_t *unit,const StaticProductDefinition *p) {
     return sc_worker_build_product(unit,p);
 }
@@ -375,7 +377,13 @@ bool G_ModelIsConstructionSite(const mobj_t *unit,const StaticProductDefinition 
 
 bool G_ModelCanProgressConstruction(mobj_t *site,const StaticProductDefinition *p) {
     if(!G_ModelIsConstructionSite(site,p))return false;
-    if(sc_addon_parent(site->type_id)) {
+    uint16_t addon_parent=sc_addon_parent(site->type_id);
+    /* OpenBW's incomplete-building order advances independently of its SCV.
+     * Keep that visual order moving on the native 24 Hz cadence even while
+     * the worker is absent, travelling, or its parent add-on is disabled. */
+    if(addon_parent||p->makers[0]==MT_SCV)
+        sc_advance_terran_foundation_order(site);
+    if(addon_parent) {
         /* secondary_order_BuildAddon runs on the building: it steps the add-on
          * while grounded and not disabled, and cancels it once lifted. An
          * add-on its building let go of (infestation clears the secondary
@@ -454,6 +462,24 @@ bool G_ModelPlaceConstruction(RtsGameModel *m,mobj_t *builder,
  * mirror first). */
 static int frames_to_ms(int frames) { return (frames*1000+23)/24; }
 static int64_t raw_hp(const mobj_t *unit) { return (int64_t)unit->hp*256-unit->sc.wound; }
+static void sc_advance_terran_foundation_order(mobj_t *site) {
+    int frames=leveltime*24/RTS_TICRATE-(leveltime-1)*24/RTS_TICRATE;
+    if(frames<=0)return;
+    sc_construction_t *construction=&site->sc.construction;
+    int order=construction->stage;
+    if(order<0||order>6)order=0;
+    const int *art=sc_construction_site_states[site->type_id-1];
+    int64_t hp=raw_hp(site);
+    for(int frame=0;frame<frames;frame++) {
+        if(order>=6)break;
+        int phase=1+order/2;
+        if(order&1) {
+            if(art[phase])P_SetMobjState(site,art[phase]);
+            ++order;
+        } else if(hp*5>(int64_t)site->max_hp*256*phase)++order;
+    }
+    construction->stage=order;
+}
 static void set_raw_hp(mobj_t *unit,int64_t raw) {
     int64_t maximum=(int64_t)unit->max_hp*256;
     if(raw>maximum)raw=maximum;
@@ -469,11 +495,55 @@ static int64_t construction_hp_rate(const mobj_t *unit,int build_time) {
     int64_t rate=(maximum-maximum/10+build_time-1)/build_time;
     return rate?rate:1;
 }
+int sc_zerg_construction_first_transition(int build_time) {
+    return build_time*3/4-2;
+}
 static int construction_shield_rate(const sc_unit_t *type) {
     if(type->build_time<=0)return 256;
     int maximum=type->shields*256;
     int rate=(maximum-maximum/10)/type->build_time;
     return rate?rate:256;
+}
+
+static mobj_t *sc_building_on_source(const mobj_t *site,uint16_t source_type) {
+    if(!site)return NULL;
+    irect_t bounds=P_MobjCells(site);
+    for(thinker_t *th=thinkercap.next;th!=&thinkercap;th=th->next) {
+        if(th->function!=P_MobjThinker)continue;
+        mobj_t *source=(mobj_t *)th;
+        if(source==site||source->remove||source->type_id!=source_type)continue;
+        irect_t source_bounds=P_MobjCells(source);
+        if(source_bounds.x==bounds.x&&source_bounds.y==bounds.y&&
+           source_bounds.w==bounds.w&&source_bounds.h==bounds.h)return source;
+    }
+    return NULL;
+}
+
+static void sc_capture_extractor_vent(mobj_t *site) {
+    if(!site||site->type_id!=MT_EXTRACTOR)return;
+    mobj_t *source=sc_building_on_source(site,MT_VESPENE_GEYSER);
+    if(!source)return;
+    site->sc.parent=source->id;
+    P_MobjSetHidden(source,true);
+}
+
+void sc_restore_extractor_vent(mobj_t *site) {
+    if(!site||site->type_id!=MT_EXTRACTOR||!site->sc.parent)return;
+    mobj_t *source=P_MobjById(site->sc.parent);
+    if(source&&source->type_id==MT_VESPENE_GEYSER&&!source->remove)
+        P_MobjSetHidden(source,false);
+    site->sc.parent=0;
+}
+
+void sc_extractor_source_killed(mobj_t *source) {
+    if(!source||source->type_id!=MT_VESPENE_GEYSER)return;
+    for(thinker_t *th=thinkercap.next;th!=&thinkercap;th=th->next) {
+        if(th->function!=P_MobjThinker)continue;
+        mobj_t *site=(mobj_t *)th;
+        if(site->remove||site->type_id!=MT_EXTRACTOR||!site->production||
+           !site->production->placed||site->sc.parent!=source->id)continue;
+        site->sc.parent=0;
+    }
 }
 
 bool G_ModelStartConstruction(RtsGameModel *m,mobj_t *builder,
@@ -555,6 +625,7 @@ bool G_ModelStartConstruction(RtsGameModel *m,mobj_t *builder,
     saved.time_left_ms=saved.time_ms;
     site->sc.construction=(sc_construction_t){.worker_hp=zerg?previous_worker_hp:0,
         .frames=sc_unit(site)->build_time};
+    sc_capture_extractor_vent(site);
     int foundation=sc_construction_site_states[site->type_id-1][0];
     if(foundation)P_SetMobjState(site,foundation);
     *construction=saved;
@@ -651,14 +722,6 @@ void G_ModelUpdateConstruction(RtsGameModel *m,mobj_t *site,const StaticProductD
     /* An add-on steps like an SCV's building (resume_building_unit). */
     uint16_t maker=sc_addon_parent(site->type_id)?MT_SCV:p->makers[0];
     if(maker==MT_SCV) {
-        const int *art=sc_construction_site_states[site->type_id-1];
-        int pose=0;
-        for(int phase=1;phase<4;++phase)
-            if(art[phase]&&site->core.state_id==art[phase])pose=phase;
-        int next=pose;
-        while(next<3&&raw_hp(site)*5>(int64_t)site->max_hp*256*(next+1))++next;
-        while(next>pose&&!art[next])--next;
-        if(next>pose)P_SetMobjState(site,art[next]);
         mobj_t *worker=site->target;
         if(worker&&sc_construction_worker_state>0&&
            (worker->core.state_id<=0||worker->core.state_id>=SC_STATES||
@@ -681,7 +744,7 @@ void G_ModelUpdateConstruction(RtsGameModel *m,mobj_t *site,const StaticProductD
         if(maker==MT_DRONE) {
             int phase = 0;
             if(!remaining && stage==1) phase=3;
-            else if(remaining>0 && remaining+2==type->build_time*3/4) phase=1;
+            else if(remaining>0 && remaining==sc_zerg_construction_first_transition(type->build_time)) phase=1;
             else if(remaining>0 && remaining+2==type->build_time/2) phase=2;
             if(phase) {
                 int state_id=sc_construction_site_states[site->type_id-1][phase];
@@ -734,14 +797,8 @@ bool G_ModelCompleteConstruction(RtsGameModel *m,mobj_t *site,
     }
     const mobjtype_t *type=P_ActorType(site->type_id);
     if(type&&type->build_on_type) {
-        irect_t bounds=P_MobjCells(site);
-        for(thinker_t *th=thinkercap.next;th!=&thinkercap;th=th->next) {
-            if(th->function!=P_MobjThinker)continue;
-            mobj_t *source=(mobj_t *)th;
-            if(source==site||source->remove||source->type_id!=type->build_on_type)continue;
-            irect_t source_bounds=P_MobjCells(source);
-            if(source_bounds.x!=bounds.x||source_bounds.y!=bounds.y||
-               source_bounds.w!=bounds.w||source_bounds.h!=bounds.h)continue;
+        mobj_t *source=sc_building_on_source(site,type->build_on_type);
+        if(source) {
             for(int i=0;i<level.resource_vent_count;i++) {
                 resourcevent_t *vent=&level.resource_vents[i];
                 if(vent->source_id!=source->id)continue;
@@ -749,9 +806,9 @@ bool G_ModelCompleteConstruction(RtsGameModel *m,mobj_t *site,
                 vent->active=vent->amount>0||vent->depleted;
             }
             P_RemoveMobj(source);
-            break;
         }
     }
+    if(site->type_id==MT_EXTRACTOR)site->sc.parent=0;
     site->target=NULL;
     const int *art=sc_construction_site_states[site->type_id-1];
     if(art[0]||art[3])P_SetMobjState(site,mobjinfo[site->type_id].spawnstate);
@@ -868,6 +925,7 @@ bool sc_cancel_production(mobj_t *producer,int slot) {
             /* cancel_building_unit builds a fresh Drone for an Extractor, whose
              * HP is the geyser's, capped at a Drone's maximum. */
             int restore_hp=product->product_type==MT_EXTRACTOR?0:producer->sc.construction.worker_hp;
+            if(product->product_type==MT_EXTRACTOR)sc_restore_extractor_vent(producer);
             if(!P_MorphMobj(producer,MT_DRONE))return false;
             producer->hp=restore_hp>0&&restore_hp<producer->max_hp?restore_hp:producer->max_hp;
             producer->sc.wound=0;

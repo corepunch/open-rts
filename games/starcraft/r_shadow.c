@@ -86,16 +86,23 @@ bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images,
     return ok;
 }
 
+void sc_draw_shadow_sprite(const unitoverlaycontext_t *ctx, int sprite, int frame) {
+    if (!shadows_loaded || sprite < 0 || sprite >= SC_SPRITES) return;
+    const shadow_t *shadow = shadows + sprite;
+    if (!shadow->sheet) return;
+    sc_draw_image_layer(ctx, shadow->sheet, frame, shadow->offset, darken);
+}
+
 void sc_draw_shadow(const unitoverlaycontext_t *ctx) {
     const mobj_t *mo = ctx->unit;
     unsigned sprite = (unsigned)mo->core.sprite_id;
-    if (!shadows_loaded || sprite >= SC_SPRITES || !sc_unit(mo) ||
-        (mo->sc.flags & (SC_BURROWED | SC_LOADED))) return;
-    const shadow_t *shadow = shadows + sprite;
-    sc_draw_silhouette(ctx, shadow->sheet, mo->core.frame, shadow->offset, darken);
+    if (shadows_loaded && sprite < SC_SPRITES && sc_unit(mo) &&
+        !(mo->sc.flags & (SC_BURROWED | SC_LOADED)))
+        sc_draw_shadow_sprite(ctx, (int)sprite, mo->core.frame);
+    sc_draw_extractor_underlay(ctx);
 }
 
-void sc_draw_silhouette(const unitoverlaycontext_t *ctx, const spritesheet_t *sheet,
+void sc_draw_image_layer(const unitoverlaycontext_t *ctx, const spritesheet_t *sheet,
                         int frame, ivec2_t offset, const uint8_t *map) {
     if (!sheet || !sheet->spritedef.spriteframes || sheet->spritedef.numframes <= 0) return;
     const mobj_t *mo = ctx->unit;
@@ -112,7 +119,8 @@ void sc_draw_silhouette(const unitoverlaycontext_t *ctx, const spritesheet_t *sh
     ivec2_t anchor = {(int)lroundf(ctx->anchor.x),
         (int)lroundf(ctx->anchor.y + fixed_to_float(mo->core.position.z) * ctx->app->cell.h)};
     ivec2_t at = ivec2_sub(ivec2_add(anchor, offset), pivot);
-    V_DrawSilhouetteColormap(at, sheet->images[part->cell].indices,
-                             (isize2_t){cell->rect.w, cell->rect.h}, cell->rect.w,
-                             map, flip ? V_FLIP_X : 0);
+    if (map) V_DrawSilhouetteColormap(at, sheet->images[part->cell].indices,
+                                      (isize2_t){cell->rect.w, cell->rect.h}, cell->rect.w,
+                                      map, flip ? V_FLIP_X : 0);
+    else V_DrawSpriteCell(at, sheet, part->cell, NULL, flip ? V_FLIP_X : 0);
 }

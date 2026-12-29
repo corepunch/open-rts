@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 37 stores the native campaign-AI flag byte per owner. */
-uint32_t G_SaveLayout(void) { return 37; }
+/* Layout 38 stores Extractor source visibility and its construction link. */
+uint32_t G_SaveLayout(void) { return 38; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 
@@ -123,10 +123,12 @@ void G_UnitProduced(mobj_t *unit,const mobj_t *producer) {
 
 void G_UnitKilled(mobj_t *victim,mobj_t *killer) {
     if(victim) {
+        if(victim->type_id==MT_VESPENE_GEYSER)sc_extractor_source_killed(victim);
         production_t *production=victim->production;
         bool construction_site=production&&production->placed&&
             production->product_class==RTS_PRODUCT_BUILDING&&production->actor_id==victim->type_id;
         if(construction_site) {
+            if(victim->type_id==MT_EXTRACTOR)sc_restore_extractor_vent(victim);
             mobj_t *builder=victim->target;
             if(builder&&builder->target==victim) {
                 builder->target=NULL;
