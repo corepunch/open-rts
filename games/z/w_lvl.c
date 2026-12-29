@@ -838,7 +838,7 @@ int Z_LoadThings(void) {
         W_FreeFile(&blob);
     }
     Z_StampHouseTerrain();
-    count += Z_PopulateHouses();
+    count += Z_PopulateAmbient();
     for (int i = 0; i < Z_BRIDGES; ++i) {
         const zbridge_t *record = &map->bridges[i];
         irect_t r = record->bounds;

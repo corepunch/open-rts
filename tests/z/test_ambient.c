@@ -14,6 +14,11 @@ static zambientview_t collect(void) {
     return view;
 }
 
+static fixed3_t test_position(int x, int y) {
+    fixed2_t at = fixed2_scale(fixed2_from_cell((ivec2_t){x, y}), FIXED_ONE / Z_TILE);
+    return fixed3_from_fixed2(at, 0);
+}
+
 /* Slot-ordered checksum of the same fields extracted from each occupied
  * ZED record. No runtime object IDs, padding or palette data. */
 static uint32_t snapshot(const zambientview_t *view) {
@@ -29,6 +34,274 @@ static uint32_t snapshot(const zambientview_t *view) {
     return sum;
 }
 
+static int species_count(const zambientview_t *view, int species_id) {
+    int count = 0;
+    for (int i = 0; i < view->end; ++i)
+        if (view->slots[i] && !view->slots[i]->remove && view->slots[i]->z.inhabitant.species == species_id)
+            ++count;
+    return count;
+}
+
+static int gaff_inputs(const zmap_t *map, int expected, int expected_open) {
+    char path[1024]; blob_t blob = {0};
+    CHECK(snprintf(path, sizeof(path), "%s/%s", map->dir, map->objects) > 0);
+    CHECK(W_ReadFile(path, &blob) && blob.size == 1500);
+    int count = 0, accepted = 0;
+    for (size_t at = 0; at < blob.size; at += 10) {
+        const uint8_t *r = blob.bytes + at;
+        if (r[4] + 1 != MT_GOPHERS_GAFF || (r[0] == 0xff && r[1] == 0xff)) continue;
+        int x = r[0] | r[1] << 8, y = r[2] | r[3] << 8;
+        CHECK(x / Z_TILE < Z_MAP_STRIDE && y / Z_TILE < Z_MAP_STRIDE);
+        int terrain = map->terrain[(y / Z_TILE) * Z_MAP_STRIDE + x / Z_TILE];
+        int open = (terrain & 0x7f) == 0;
+        ++count; accepted += open;
+    }
+    W_FreeFile(&blob);
+    CHECK(count == expected);
+    CHECK(accepted == expected_open);
+    return 0;
+}
+
+static int gaff_levels(RtsGameModel *m) {
+    static const struct { const char *path; int gaffs, openings; } cases[] = {
+        {"LEVEL02/LEVEL02.MAP", 1, 0}, {"LEVEL40/LEVEL40.MAP", 9, 9}
+    };
+    RtsGameModelConfig config = {.data_root = "data/Z"};
+    RtsRenderSnapshot screen;
+    app_t app = {0}; hudtext_t hud = {0};
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k) {
+        config.map_path = cases[k].path;
+        CHECK(rts_game_model_load(m, &config));
+        zambientview_t view = collect();
+        CHECK(!gaff_inputs(level.native_data, cases[k].gaffs, cases[k].openings));
+        CHECK(species_count(&view, 6) == cases[k].openings);
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            mobj_t *mo = (mobj_t *)th;
+            CHECK(mo->type_id != MT_GOPHERS_GAFF || mo->remove || !mo->z.object_slot);
+        }
+        uint32_t hash = G_Consistency();
+        void *blob = NULL; size_t bytes = 0;
+        CHECK(G_SaveGameBlob(&blob, &bytes, "Gaff", &app, rts_game_model_ai(m), &hud));
+        CHECK(rts_tick(m, &screen));
+        uint32_t expected = G_Consistency();
+        CHECK(G_LoadGameBlob(blob, bytes, &app, rts_game_model_ai(m), &hud));
+        free(blob);
+        CHECK(G_Consistency() == hash);
+        CHECK(rts_tick(m, &screen) && G_Consistency() == expected);
+    }
+    return 0;
+}
+
+static mobj_t *spawn_gaff(int x, int y) {
+    isize2_t size;
+    if (!Z_SpriteSize(level.native_data, states[mobjinfo[MT_GOPHERS_GAFF].spawnstate].frame, &size)) return NULL;
+    fixed2_t pos = fixed2_scale(fixed2_from_cell((ivec2_t){x + size.w / 2, y + size.h / 2}), FIXED_ONE / Z_TILE);
+    mobj_t *gaff = P_SpawnMobj(fixed3_from_fixed2(pos, 0), MT_GOPHERS_GAFF);
+    if (gaff) gaff->z.object_slot = Z_OBJECT_SLOTS;
+    return gaff;
+}
+
+static int controlled_gaff(RtsGameModel *m) {
+    RtsGameModelConfig config = {.data_root = "data/Z", .map_path = "LEVEL01/LEVEL01.MAP"};
+    CHECK(rts_game_model_load(m, &config));
+    zmap_t *map = level.native_data;
+    CHECK(map);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        if (mo->type_id == MT_INHABITANT) P_RemoveMobj(mo);
+        else {
+            ivec2_t home;
+            if (Z_HouseOrigin(mo, &home)) P_RemoveMobj(mo);
+        }
+    }
+    int tile = 48 * Z_MAP_STRIDE + 48;
+    uint8_t old_terrain = map->terrain[tile];
+    map->terrain[tile] = 0x80;
+    mobj_t *placed = spawn_gaff(771, 773);
+    CHECK(placed && Z_ObjectOrigin(placed).x == 771 && Z_ObjectOrigin(placed).y == 773);
+    CHECK(Z_PopulateAmbient() == 1);
+    zambientview_t view = collect();
+    CHECK(view.end == 1 && view.slots[0]->z.inhabitant.species == 6);
+    mobj_t *opening = view.slots[0];
+    zinhabitant_t *oa = &opening->z.inhabitant;
+    CHECK(oa->x == 768 && oa->y == 768 && G_SavedObjectValid(opening));
+    oa->delay = 2;
+    for (int step = 1; step <= 12; ++step) {
+        Z_AmbientStep(&view);
+        if (step == 2) CHECK(!oa->delay && !(opening->traits & MF_RENDERABLE));
+        if (step == 4) CHECK(oa->frame == 1 && opening->core.frame == 2282);
+        if (step == 10) CHECK(oa->frame == 4 && opening->core.frame == 2285);
+    }
+    CHECK(view.end == 2 && view.slots[0]->z.inhabitant.species == 5 &&
+          view.slots[0]->z.inhabitant.x == 768 && view.slots[0]->z.inhabitant.y == 768 &&
+          view.slots[0]->z.inhabitant.timer == 3);
+    CHECK(view.slots[1]->z.inhabitant.species == 12 && view.slots[1]->z.inhabitant.y == 763 &&
+          view.slots[1]->z.inhabitant.timer == 1 && view.slots[1]->z.inhabitant.repeats == 16);
+    zinhabitant_t saved_hole = view.slots[1]->z.inhabitant;
+    view.slots[1]->z.inhabitant.repeats = 17;
+    CHECK(!G_SavedObjectValid(view.slots[1]));
+    view.slots[1]->z.inhabitant = saved_hole;
+    CHECK(G_SavedObjectValid(view.slots[1]));
+
+    app_t app = {0}; hudtext_t hud = {0}; void *blob = NULL; size_t bytes = 0;
+    uint32_t hash = G_Consistency();
+    CHECK(G_SaveGameBlob(&blob, &bytes, "GaffSequence", &app, rts_game_model_ai(m), &hud));
+    CHECK(G_LoadGameBlob(blob, bytes, &app, rts_game_model_ai(m), &hud));
+    free(blob);
+    blob = NULL;
+    CHECK(G_Consistency() == hash);
+    map = level.native_data;
+    map->terrain[tile] = 0x80;
+    view = collect();
+    mobj_t *gopher = view.slots[0];
+
+    for (int step = 13; step <= 15; ++step) {
+        Z_AmbientStep(&view);
+        if (step == 15) CHECK(gopher->z.inhabitant.y == 767 && gopher->z.inhabitant.frame == 1);
+    }
+    gopher->z.inhabitant.x = 768; gopher->z.inhabitant.y = 769;
+    gopher->z.inhabitant.flags = 1; gopher->z.inhabitant.facing = 0;
+    gopher->z.inhabitant.timer = 1; gopher->z.inhabitant.distance = 1;
+    map->combat_seed = 0x1234;
+    Z_AmbientStep(&view);
+    CHECK(view.slots[0]->z.inhabitant.species == 14 && view.slots[0]->z.inhabitant.flags == 8);
+    CHECK(view.end == 3 && view.slots[1]->z.inhabitant.species == 12 &&
+          view.slots[2]->z.inhabitant.species == 6 && view.slots[2]->z.inhabitant.delay == 37);
+    for (int step = 17; step <= 45; ++step) {
+        Z_AmbientStep(&view);
+        if (step == 44) CHECK(view.slots[1]->z.inhabitant.repeats == 0 && view.slots[1]->z.inhabitant.timer == 1);
+        if (step == 45) {
+            CHECK(view.slots[0] && view.slots[0]->z.inhabitant.species == 13 && !view.slots[1]);
+            hash = G_Consistency();
+            CHECK(G_SaveGameBlob(&blob, &bytes, "GaffClose", &app, rts_game_model_ai(m), &hud));
+            CHECK(G_LoadGameBlob(blob, bytes, &app, rts_game_model_ai(m), &hud));
+            free(blob); blob = NULL;
+            CHECK(G_Consistency() == hash);
+            map = level.native_data;
+            map->terrain[tile] = 0x80;
+            view = collect();
+        }
+    }
+    CHECK(view.slots[0]->z.inhabitant.species == 13 && view.slots[0]->z.inhabitant.timer == 2);
+    for (int step = 46; step <= 53; ++step) {
+        Z_AmbientStep(&view);
+        if (step == 47) CHECK(view.slots[0]->z.inhabitant.frame == 1);
+        if (step == 50) CHECK(view.slots[0]->z.inhabitant.frame == 2 && view.slots[0]->z.inhabitant.timer == 1);
+        if (step == 52) CHECK(view.slots[0]->z.inhabitant.frame == 3 && view.slots[0]->z.inhabitant.timer == 1);
+        if (step == 53) CHECK(!view.slots[0]);
+    }
+    hash = G_Consistency();
+    CHECK(G_SaveGameBlob(&blob, &bytes, "GaffClosed", &app, rts_game_model_ai(m), &hud));
+    CHECK(G_LoadGameBlob(blob, bytes, &app, rts_game_model_ai(m), &hud));
+    free(blob);
+    CHECK(G_Consistency() == hash);
+    map = level.native_data;
+    map->terrain[tile] = 0x80;
+    view = collect();
+
+    mobj_t *crushed_opening = P_SpawnMobj(test_position(768, 768), MT_INHABITANT);
+    CHECK(crushed_opening);
+    Z_SetTeam(crushed_opening, Z_NEUTRAL);
+    crushed_opening->z.ambient_slot = 4;
+    crushed_opening->z.inhabitant = (zinhabitant_t){.x=768,.y=768,.home_x=768,.home_y=768,
+        .species=6,.timer=2,.distance=16};
+    view.slots[3] = crushed_opening; view.end = 4;
+    mobj_t *crushed_gopher = P_SpawnMobj(test_position(768, 768), MT_INHABITANT);
+    CHECK(crushed_gopher);
+    Z_SetTeam(crushed_gopher, Z_NEUTRAL);
+    crushed_gopher->z.ambient_slot = 1;
+    crushed_gopher->z.inhabitant = (zinhabitant_t){.x=768,.y=768,.home_x=768,.home_y=768,
+        .species=5,.timer=3,.distance=16};
+    view.slots[0] = crushed_gopher;
+    mobj_t *hole = P_SpawnMobj(test_position(768, 763), MT_INHABITANT);
+    CHECK(hole);
+    Z_SetTeam(hole, Z_NEUTRAL);
+    hole->z.ambient_slot = 2;
+    hole->z.inhabitant = (zinhabitant_t){.x=768,.y=763,.home_x=768,.home_y=763,
+        .species=12,.timer=2,.distance=16,.repeats=16};
+    view.slots[1] = hole;
+    mobj_t *higher = P_SpawnMobj(test_position(768, 768), MT_INHABITANT);
+    CHECK(higher);
+    Z_SetTeam(higher, Z_NEUTRAL);
+    higher->z.ambient_slot = 5;
+    higher->z.inhabitant = (zinhabitant_t){.x=768,.y=768,.home_x=768,.home_y=768,
+        .species=52,.timer=2,.distance=16};
+    view.slots[4] = higher; view.end = 5;
+    fixed2_t centre;
+    CHECK(Z_UnitCentre(map, MT_UNIT_LIGHT_TANK - MT_UNITS, (ivec2_t){768,768}, &centre));
+    mobj_t *tank = P_SpawnMobj(fixed3_from_fixed2(centre, 0), MT_UNIT_LIGHT_TANK);
+    CHECK(tank); Z_SetTeam(tank, 0); tank->z.squad = Z_AllocateSquad(0);
+    Z_AmbientStep(&view);
+    CHECK((crushed_gopher->z.inhabitant.flags & 4) && crushed_gopher->z.inhabitant.timer == 126);
+    CHECK((crushed_opening->z.inhabitant.flags & 4) && (crushed_opening->traits & MF_RENDERABLE));
+    CHECK((higher->z.inhabitant.flags & 4) && G_SavedObjectValid(higher));
+    CHECK(!(hole->z.inhabitant.flags & 4) && G_SavedObjectValid(crushed_gopher) &&
+          G_SavedObjectValid(crushed_opening) && G_SavedObjectValid(higher));
+    Z_AmbientStep(&view);
+    CHECK(!(crushed_opening->traits & MF_RENDERABLE) && (crushed_gopher->traits & MF_RENDERABLE) &&
+          crushed_gopher->core.frame == 3515 && (higher->traits & MF_RENDERABLE) &&
+          higher->core.frame == 3758);
+    int openings = species_count(&view, 6);
+    map->terrain[tile] = 0x81;
+    CHECK(spawn_gaff(771, 773));
+    Z_PopulateAmbient();
+    view = collect();
+    CHECK(species_count(&view, 6) == openings);
+    map->terrain[tile] = old_terrain;
+    return 0;
+}
+
+static int gaff_first_free_slot(RtsGameModel *m) {
+    RtsGameModelConfig config = {.data_root = "data/Z", .map_path = "LEVEL01/LEVEL01.MAP"};
+    CHECK(rts_game_model_load(m, &config));
+    zmap_t *map = level.native_data;
+    CHECK(map);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        if (mo->type_id == MT_INHABITANT) P_RemoveMobj(mo);
+        else {
+            ivec2_t home;
+            if (Z_HouseOrigin(mo, &home)) P_RemoveMobj(mo);
+        }
+    }
+    int tile = 48 * Z_MAP_STRIDE + 48;
+    uint8_t old_terrain = map->terrain[tile];
+    map->terrain[tile] = 0x80;
+    mobj_t *keeper = P_SpawnMobj(test_position(900, 900), MT_INHABITANT);
+    mobj_t *opening = P_SpawnMobj(test_position(768, 768), MT_INHABITANT);
+    CHECK(keeper && opening);
+    Z_SetTeam(keeper, Z_NEUTRAL);
+    keeper->z.ambient_slot = 2;
+    keeper->z.inhabitant = (zinhabitant_t){.x=900,.y=900,.home_x=900,.home_y=900,
+        .species=52,.timer=2,.delay=1,.distance=16};
+    Z_SetTeam(opening, Z_NEUTRAL);
+    opening->z.ambient_slot = 3;
+    opening->z.inhabitant = (zinhabitant_t){.x=768,.y=768,.home_x=768,.home_y=768,
+        .species=6,.frame=4,.timer=1,.distance=16};
+    zambientview_t view = {.slots={NULL, keeper, opening}, .end=3};
+    Z_AmbientStep(&view);
+    CHECK(view.slots[0] && view.slots[0]->z.inhabitant.species == 5 && view.slots[0]->z.inhabitant.timer == 3);
+    CHECK(view.slots[1] == keeper && view.slots[1]->z.inhabitant.delay == 0);
+    CHECK(view.slots[2] && view.slots[2]->z.inhabitant.species == 12 &&
+          view.slots[2]->z.inhabitant.timer == 2 && view.slots[2]->z.inhabitant.repeats == 16);
+    CHECK(opening->remove && opening->z.inhabitant.frame == 4 && opening->z.inhabitant.timer == 1 &&
+          G_SavedObjectValid(opening));
+    app_t app = {0}; hudtext_t hud = {0}; void *blob = NULL; size_t bytes = 0;
+    uint32_t hash = G_Consistency();
+    CHECK(G_SaveGameBlob(&blob, &bytes, "GaffFirstFree", &app, rts_game_model_ai(m), &hud));
+    CHECK(G_LoadGameBlob(blob, bytes, &app, rts_game_model_ai(m), &hud));
+    free(blob);
+    CHECK(G_Consistency() == hash);
+    map = level.native_data;
+    map->terrain[tile] = old_terrain;
+    view = collect();
+    CHECK(view.slots[0]->z.inhabitant.species == 5 && view.slots[0]->z.inhabitant.timer == 3);
+    CHECK(view.slots[2]->z.inhabitant.species == 12 && view.slots[2]->z.inhabitant.timer == 2);
+    return 0;
+}
+
 static int retail_start(void) {
     zmap_t *map = level.native_data;
     zambientview_t view = collect();
@@ -41,7 +314,7 @@ static int retail_start(void) {
     /* LEVEL01, same seed at 0x87475. Before the isolated 0x88c17 calls,
      * restore the seed captured at the first live 0x150a4 call. */
     map->combat_seed = 0x4d3c;
-    int count = Z_PopulateHouses();
+    int count = Z_PopulateAmbient();
     view = collect();
     CHECK(count == 60 && view.end == 60 && map->combat_seed == 0xfce4);
     CHECK(snapshot(&view) == 0xdebe09cf);
@@ -128,6 +401,9 @@ int main(void) {
     CHECK(!retail_start());
     CHECK(rts_game_model_load(m, &config));
     CHECK(!save_resume(m));
+    CHECK(!gaff_levels(m));
+    CHECK(!controlled_gaff(m));
+    CHECK(!gaff_first_free_slot(m));
     config.map_path = "LEVEL18/LEVEL18.MAP";
     CHECK(rts_game_model_load(m, &config));
     zambientview_t full = collect();

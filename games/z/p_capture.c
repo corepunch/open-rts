@@ -342,7 +342,7 @@ static bool squad_mate(const mobj_t *robot, const mobj_t *other) {
                               other->team == robot->team && robot_type(other) >= 0);
 }
 
-static ivec2_t object_origin(const mobj_t *object) {
+ivec2_t Z_ObjectOrigin(const mobj_t *object) {
     const zmap_t *map = level.native_data;
     isize2_t size = {0};
     Z_SpriteSize(map, states[mobjinfo[object->type_id].spawnstate].frame, &size);
@@ -369,7 +369,7 @@ static bool pick_up(mobj_t *robot, mobj_t *crate) {
         int count = share + (other == leader ? total % members : 0);
         other->z.grenades = (uint8_t)(count < MAX_GRENADES ? count : MAX_GRENADES);
     }
-    Z_RestoreObjectTerrain(crate, object_origin(crate));
+    Z_RestoreObjectTerrain(crate, Z_ObjectOrigin(crate));
     P_RemoveMobj(crate);
     return true;
 }
