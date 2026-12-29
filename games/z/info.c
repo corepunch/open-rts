@@ -110,6 +110,7 @@ const state_t states[NUMSTATES] = {
     [S_PYRO_RECOVER] = { SPR_PYRO, Z_ROBOT_PYRO, 1, 1, A_PyroRecover, S_PYRO_STND, 3, NULL },
     [S_PYRO_PROJECTILE] = { SPR_RSC, 0, 1, 1, NULL, S_PYRO_PROJECTILE, 0, NULL },
     [S_GROUND_FIRE] = { SPR_RSC, 0, 1, 1, NULL, S_GROUND_FIRE, 0, NULL },
+    [S_INHABITANT] = { SPR_RSC, 0, 1, -1, NULL, S_INHABITANT, 0, NULL },
 };
 
 const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
@@ -162,6 +163,8 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     [MT_GROUND_FIRE] = { .doomednum = -1, .spawnstate = S_GROUND_FIRE,
                          .deathstate = S_NULL, .xdeathstate = S_NULL,
                          .flags = MF_RENDERABLE | MF_NOBLOCKMAP },
+    [MT_INHABITANT] = { .doomednum = -1, .spawnstate = S_INHABITANT, .spawnhealth = 1,
+                        .flags = MF_NOBLOCKMAP },
     [MT_BOX_BLAST] = { .doomednum = -1, .spawnstate = S_BOX_WAIT, .spawnhealth = 1,
                        .flags = MF_RENDERABLE | MF_NOBLOCKMAP },
 };

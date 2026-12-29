@@ -847,9 +847,15 @@ static int free_bullet_slot(void) {
 bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
     bool used[Z_BULLET_SLOTS] = {false}, flights[Z_FLIGHT_SLOTS] = {false};
     bool effects[Z_OBJECT_SLOTS] = {false};
+    bool occupied[Z_AMBIENT_SLOTS] = {false};
     for (int i = 0; i < count; ++i) {
         const mobj_t *mo = objects[i];
         if (!mo->thinker.function) continue;
+        int occupant = mo->z.ambient_slot;
+        if (occupant) {
+            if (mo->type_id != MT_INHABITANT || occupant > Z_AMBIENT_SLOTS || occupied[occupant - 1]) return false;
+            occupied[occupant - 1] = true;
+        } else if (mo->type_id == MT_INHABITANT) return false;
         int effect = mo->z.object_slot;
         if (effect) {
             if (effect > Z_OBJECT_SLOTS || effects[effect - 1]) return false;
@@ -1535,12 +1541,13 @@ static void spray_step(mobj_t **slots, int *end) {
 }
 
 /* Native order per 70 Hz step: units (0x14be5), effects (0x14e66),
- * bullets (0x15387), then flights (0x154a0). The slot views borrow
+ * inhabitants (0x150a4), bullets (0x15387), flights (0x154a0). The views borrow
  * stable actors. A new fire first advances on the step after impact. */
 void Z_RunProjectiles(void) {
     mobj_t *bullets[Z_BULLET_SLOTS] = {0}, *slots[Z_FLIGHT_SLOTS] = {0}, *fires[Z_OBJECT_SLOTS] = {0};
     int bullet_end = 0, end = 0, fire_end = 0;
     bool trucks = false;
+    zambientview_t ambient = {0};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
         mobj_t *mo = (mobj_t *)th;
@@ -1555,6 +1562,7 @@ void Z_RunProjectiles(void) {
             fires[n - 1] = mo;
             if (n > fire_end) fire_end = n;
         } else if (mo->type_id == MT_UNIT_FIRE_TRUCK) trucks = true;
+        else if (mo->type_id == MT_INHABITANT || mo->z.object_slot) Z_IndexAmbient(&ambient, mo);
         else if (mo->z.flight_slot && mo->z.flight_slot <= Z_FLIGHT_SLOTS && in_flight(mo)) {
             int n = mo->z.flight_slot;
             slots[n - 1] = mo;
@@ -1567,6 +1575,7 @@ void Z_RunProjectiles(void) {
         if (trucks) spray_step(slots, &end);
         for (int i = 0; i < fire_end; ++i)
             if (fires[i] && !fires[i]->remove) Z_AdvanceGroundFire(fires[i], step);
+        if (ambient.end) Z_AmbientStep(&ambient);
         for (int i = 0; i < bullet_end; ++i)
             if (bullets[i] && !bullets[i]->remove) Z_BulletStep(bullets[i]);
         for (int i = 0; i < end; ++i) {
