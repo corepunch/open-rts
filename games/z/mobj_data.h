@@ -5,6 +5,7 @@ enum { Z_CREW_MAX = 21 }; /* ROBOTS.DAT group has 21 member slots. */
 enum { Z_BULLET_SLOTS = 200 }; /* ZED.EXE 0x5b021. */
 enum { Z_OBJECT_SLOTS = 200 }; /* 0x4a5d7, placed objects and effects. */
 enum { Z_AMBIENT_SLOTS = 100 }; /* 0x889fc, independent of placed objects. */
+enum { Z_PARTICLE_SLOTS = 2000 }; /* 0x6e0f1; represented particles only. */
 enum { Z_FLIGHT_SLOTS = 50 }; /* 0x592a8, shared by arcs, rockets, water and flames. */
 enum { Z_GUN_STOCK = 4 }; /* Native building +0x4b..+0x4e. */
 typedef struct { int hp; uint16_t robot; uint8_t type, grenades, home, flame_phase, zero; bool manufactured; } zcrew_t;
@@ -55,7 +56,7 @@ typedef struct {
     uint32_t rating; /* Native building +0x0c production technology. */ \
     int32_t rebuild_stock; uint16_t rebuild_setting; /* BUILD +0x45 / +0x49. */ \
     union { \
-        struct { ivec2_t origin, position, velocity; int height, rise, ticks; uint8_t kind, samples; } debris; \
+        struct { ivec2_t origin, position, velocity; int height, rise, ticks; uint16_t slot, sprite; int8_t rotation; uint8_t kind, samples; } debris; \
         zinhabitant_t inhabitant; \
     }; \
     uint8_t ambient_slot; /* One-based, zero for all other thinkers. */ \
@@ -111,7 +112,8 @@ typedef struct {
         HASH((mo)->z.debris.position.x); HASH((mo)->z.debris.position.y); \
         HASH((mo)->z.debris.velocity.x); HASH((mo)->z.debris.velocity.y); \
         HASH((mo)->z.debris.height); HASH((mo)->z.debris.rise); HASH((mo)->z.debris.ticks); \
-        HASH((mo)->z.debris.kind); HASH((mo)->z.debris.samples); \
+        HASH((mo)->z.debris.kind); HASH((mo)->z.debris.samples); HASH((mo)->z.debris.slot); \
+        HASH((mo)->z.debris.sprite); HASH((mo)->z.debris.rotation); \
     } \
     HASH((mo)->z.water.bullet_slot); HASH((mo)->z.flight_slot); \
     HASH((mo)->z.water.start.x); HASH((mo)->z.water.start.y); \

@@ -1,8 +1,8 @@
 #include "z_local.h"
 #include "info.h"
 
-/* Layout 38 records Gophers Gaff sequences and their repeat count. */
-uint32_t G_SaveLayout(void) { return 38; }
+/* Layout 39 records Gophers Gaff and ambient burst state. */
+uint32_t G_SaveLayout(void) { return 39; }
 
 /* 0x63900..0x63917 installs the boarding robot's range on an APC. */
 fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {

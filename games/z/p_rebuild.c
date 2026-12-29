@@ -29,6 +29,27 @@ static int kind(const mobj_t *mo) {
     }
 }
 
+static void collect_particle_slots(uint8_t used[Z_PARTICLE_SLOTS / 8]) {
+    memset(used, 0, Z_PARTICLE_SLOTS / 8);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        const mobj_t *mo = (const mobj_t *)th;
+        if ((mo->type_id != MT_BUILDING_DEBRIS && mo->type_id != MT_INHABITANT_BURST) || mo->remove) continue;
+        uint16_t slot = mo->z.debris.slot;
+        if (slot && slot <= Z_PARTICLE_SLOTS) used[(slot - 1) >> 3] |= (uint8_t)(1u << ((slot - 1) & 7));
+    }
+}
+
+static int take_particle_slot(uint8_t used[Z_PARTICLE_SLOTS / 8]) {
+    for (int i = 0; i < Z_PARTICLE_SLOTS; ++i) {
+        uint8_t mask = (uint8_t)(1u << (i & 7));
+        if (used[i >> 3] & mask) continue;
+        used[i >> 3] |= mask;
+        return i + 1;
+    }
+    return 0;
+}
+
 void Z_BuildingDestroyed(mobj_t *building) {
     zmap_t *map = level.native_data;
     int k = kind(building);
@@ -37,9 +58,14 @@ void Z_BuildingDestroyed(mobj_t *building) {
     static const size_t counts[] = {sizeof(repair)/sizeof(*repair), sizeof(tank)/sizeof(*tank),
                                     sizeof(robot)/sizeof(*robot), sizeof(radar)/sizeof(*radar)};
     ivec2_t origin = Z_BuildingOrigin(building);
+    uint8_t used[Z_PARTICLE_SLOTS / 8];
+    collect_particle_slots(used);
     for (size_t i = 0; i < counts[k]; ++i) {
+        int slot = take_particle_slot(used);
+        if (!slot) break;
         mobj_t *p = P_SpawnMobj((fixed3_t){0}, MT_BUILDING_DEBRIS);
         if (!p) break;
+        p->z.debris.slot = (uint16_t)slot;
         uint16_t a = Z_NextRandom(&map->rebuild.seed);
         uint16_t b = Z_NextRandom(&map->rebuild.seed);
         (void)Z_NextRandom(&map->rebuild.seed); /* burst8 rotation */
@@ -65,20 +91,22 @@ static ivec2_t project(const zmap_t *map, const mobj_t *p) {
     return (ivec2_t){(int16_t)result.x, (int16_t)result.y};
 }
 
-static void record_step(zmap_t *map, mobj_t *p) {
-    if (p->z.debris.kind >= sizeof(map->rebuild.frames)) {
+static void record_step(zmap_t *map, mobj_t *p, zambientview_t *view) {
+    bool burst = p->type_id == MT_INHABITANT_BURST;
+    if ((!burst && p->z.debris.kind >= sizeof(map->rebuild.frames)) ||
+        (burst && p->z.debris.kind != UINT8_MAX)) {
         P_RemoveMobj(p);
         return;
     }
     /* burst8 starts with lifetime 400; 0x6d43b decrements it before
      * recording and killpix runs when it becomes negative. */
     if (p->z.debris.ticks >= 400) {
-        map->rebuild.frames[p->z.debris.kind] = p->z.debris.samples;
+        if (!burst) map->rebuild.frames[p->z.debris.kind] = p->z.debris.samples;
         P_RemoveMobj(p);
         return;
     }
     ivec2_t at = project(map, p);
-    if (p->z.debris.ticks & 1) ++p->z.debris.samples;
+    if (!burst && (p->z.debris.ticks & 1)) ++p->z.debris.samples;
     p->z.debris.position = (ivec2_t){
         (int16_t)((int16_t)p->z.debris.position.x + (int8_t)p->z.debris.velocity.x),
         (int16_t)((int16_t)p->z.debris.position.y + (int8_t)p->z.debris.velocity.y)};
@@ -86,11 +114,26 @@ static void record_step(zmap_t *map, mobj_t *p) {
         P_RemoveMobj(p); /* 0x6e0e6 bypasses killpix and its descriptor write. */
         return;
     }
+    if (burst) {
+        isize2_t size;
+        if (!Z_SpriteSize(map, p->z.debris.sprite, &size)) {
+            P_RemoveMobj(p);
+            return;
+        }
+        p->core.frame = p->z.debris.sprite;
+        p->core.position = fixed3_from_fixed2(
+            fixed2_scale(fixed2_from_cell(ivec2_add(at, (ivec2_t){size.w / 2, size.h / 2})),
+                         FIXED_ONE / Z_TILE), 0);
+        p->traits |= MF_RENDERABLE;
+    }
     p->z.debris.height = (int16_t)((int16_t)p->z.debris.height + (int8_t)p->z.debris.rise);
     ++p->z.debris.ticks;
     if (p->z.debris.height > 0) {
-        map->rebuild.frames[p->z.debris.kind] = p->z.debris.samples;
-        P_RemoveMobj(p);
+        if (burst) {
+            if (view) Z_AmbientLanding(view, at);
+            P_RemoveMobj(p);
+        } else map->rebuild.frames[p->z.debris.kind] = p->z.debris.samples;
+        if (!burst) P_RemoveMobj(p);
         return;
     }
     if (p->z.debris.ticks % 5 == 0) {
@@ -99,6 +142,98 @@ static void record_step(zmap_t *map, mobj_t *p) {
         v->y -= (v->y > 0) - (v->y < 0);
         p->z.debris.rise = (int8_t)((int8_t)p->z.debris.rise + 1);
     }
+}
+
+void Z_StartAmbientBurst(zambientview_t *view, ivec2_t origin, int sprite) {
+    zmap_t *map = level.native_data;
+    if (!view || !map || sprite < 0 || sprite > UINT16_MAX ||
+        origin.x < INT16_MIN || origin.x > INT16_MAX || origin.y < INT16_MIN || origin.y > INT16_MAX) return;
+    if (!view->particle_used_ready) {
+        collect_particle_slots(view->particle_used);
+        view->particle_used_ready = true;
+    }
+    int slot = take_particle_slot(view->particle_used);
+    if (!slot) return;
+    mobj_t *p = P_SpawnMobj(fixed3_zero(), MT_INHABITANT_BURST);
+    if (!p) {
+        int i = slot - 1;
+        view->particle_used[i >> 3] &= (uint8_t)~(1u << (i & 7));
+        return;
+    }
+    uint16_t velocity = Z_NextRandom(&map->combat_seed);
+    uint16_t rise = Z_NextRandom(&map->combat_seed);
+    uint16_t rotation = Z_NextRandom(&map->combat_seed);
+    Z_SetTeam(p, Z_NEUTRAL);
+    p->z.debris.origin = ivec2_sub(origin, (ivec2_t){160,92});
+    p->z.debris.position = (ivec2_t){0};
+    p->z.debris.velocity = (ivec2_t){(velocity & 31) - 16, ((velocity >> 8) & 31) - 16};
+    p->z.debris.height = 0;
+    p->z.debris.rise = -(int)(rise & 3) - 4;
+    p->z.debris.ticks = 0;
+    p->z.debris.slot = (uint16_t)slot;
+    p->z.debris.sprite = (uint16_t)sprite;
+    p->z.debris.rotation = (int8_t)((rotation & 63) - 32);
+    p->z.debris.kind = UINT8_MAX;
+    p->z.debris.samples = 0;
+    p->traits &= ~MF_RENDERABLE;
+    p->core.frame = sprite;
+    view->has_bursts = true;
+    if (view->particles) {
+        view->particles[slot - 1] = p;
+        if (slot > view->particle_end) view->particle_end = slot;
+    }
+}
+
+void Z_AdvanceAmbientBursts(zambientview_t *view) {
+    if (!view || !view->has_bursts) return;
+    zmap_t *map = level.native_data;
+    if (!map) return;
+    mobj_t *particles[Z_PARTICLE_SLOTS] = {0};
+    int end = 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        if (mo->remove || (mo->type_id != MT_BUILDING_DEBRIS && mo->type_id != MT_INHABITANT_BURST)) continue;
+        int slot = mo->z.debris.slot;
+        if (slot < 1 || slot > Z_PARTICLE_SLOTS) continue;
+        particles[slot - 1] = mo;
+        if (slot > end) end = slot;
+    }
+    view->particles = particles;
+    view->particle_end = end;
+    for (int i = 0; i < view->particle_end; ++i) {
+        mobj_t *mo = particles[i];
+        if (!mo || mo->remove || mo->type_id != MT_INHABITANT_BURST) continue;
+        record_step(map, mo, view);
+        if (mo->remove) view->particle_used[i >> 3] &= (uint8_t)~(1u << (i & 7));
+    }
+    view->particles = NULL;
+    view->particle_end = 0;
+    view->has_bursts = false;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function == P_MobjThinker && !((mobj_t *)th)->remove &&
+            ((mobj_t *)th)->type_id == MT_INHABITANT_BURST) { view->has_bursts = true; break; }
+}
+
+bool Z_ValidAmbientBurst(const mobj_t *actor) {
+    if (!actor || actor->type_id != MT_INHABITANT_BURST || actor->z.ambient_slot ||
+        actor->team != Z_NEUTRAL || actor->owner != 7 || actor->allegiance != ALLEGIANCE_NEUTRAL ||
+        actor->hp != 1 || actor->core.state_id != S_INHABITANT_BURST) return false;
+    isize2_t size;
+    return actor->z.debris.kind == UINT8_MAX && actor->z.debris.samples == 0 &&
+        actor->z.debris.slot >= 1 && actor->z.debris.slot <= Z_PARTICLE_SLOTS &&
+        actor->z.debris.ticks >= 0 && actor->z.debris.ticks <= 400 &&
+        actor->z.debris.origin.x >= INT16_MIN && actor->z.debris.origin.x <= INT16_MAX &&
+        actor->z.debris.origin.y >= INT16_MIN && actor->z.debris.origin.y <= INT16_MAX &&
+        actor->z.debris.position.x >= INT16_MIN && actor->z.debris.position.x <= INT16_MAX &&
+        actor->z.debris.position.y >= INT16_MIN && actor->z.debris.position.y <= INT16_MAX &&
+        actor->z.debris.height >= INT16_MIN && actor->z.debris.height <= INT16_MAX &&
+        actor->z.debris.rise >= -7 && actor->z.debris.rise <= 8 &&
+        actor->z.debris.velocity.x >= -16 && actor->z.debris.velocity.x <= 15 &&
+        actor->z.debris.velocity.y >= -16 && actor->z.debris.velocity.y <= 15 &&
+        actor->z.debris.rotation >= -32 && actor->z.debris.rotation <= 31 &&
+        Z_SpriteSize(level.native_data, actor->z.debris.sprite, &size) &&
+        actor->core.frame == actor->z.debris.sprite;
 }
 
 static void restore(mobj_t *building) {
@@ -170,7 +305,7 @@ void Z_RebuildTicker(void) {
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
             if (th->function != P_MobjThinker) continue;
             mobj_t *mo = (mobj_t *)th;
-            if (!mo->remove && mo->type_id == MT_BUILDING_DEBRIS) record_step(map, mo);
+            if (!mo->remove && mo->type_id == MT_BUILDING_DEBRIS) record_step(map, mo, NULL);
         }
     }
 }

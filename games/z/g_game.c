@@ -78,6 +78,8 @@ static const mobjtype_t ACTOR_TYPES[] = {
      .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
     {.id = MT_INHABITANT, .name = "House inhabitant", .sprite_name = "SPRITES.RSC",
      .traits = MF_NOBLOCKMAP, .max_hp = 1},
+    {.id = MT_INHABITANT_BURST, .name = "Inhabitant burst", .sprite_name = "SPRITES.RSC",
+     .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
     {.id = MT_BOX_BLAST, .name = "Grenade box blast", .sprite_name = "SPRITES.RSC",
      .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
 };
