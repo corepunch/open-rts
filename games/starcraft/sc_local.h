@@ -422,6 +422,11 @@ bool sc_tech_aimed(int tech);
 /* Spell upkeep each engine tic: timers, damage over time, effect areas,
  * disabled units and pending casts. frames is the 24 Hz frames passed. */
 void sc_spell_ticker(mobj_t *mo, int frames);
+void sc_spell_iscript_cast(mobj_t *caster);
+enum { SC_CAST_SCRIPT_PENDING = 1 };
+static inline bool sc_cast_pending(const mobj_t *mo) {
+    return mo->sc.order.kind == SC_ORDER_CAST && mo->sc.order.time == SC_CAST_SCRIPT_PENDING;
+}
 void sc_cloak_fields(void);
 /* Dark Swarm is checked at launch; hallucination and Matrix affect hits. */
 bool sc_dark_swarm_protects(const mobj_t *target);
@@ -548,7 +553,8 @@ const blob_t *sc_iscript_bin(void);
 /* iscript ids of each unit row's and weapon's bullet image, or -1; filled by w_assets.c. */
 extern int sc_unit_script[SC_TYPES], sc_weapon_script[SC_WEAPONS];
 /* Animations the game starts on a running mobj (PyMS HEADER order). */
-enum { SC_ANIM_INIT = 0, SC_ANIM_DEATH = 1, SC_ANIM_SPECIAL1 = 13, SC_ANIM_SPECIAL2 = 14, SC_ANIM_LANDING = 17, SC_ANIM_LIFT_OFF = 18,
+enum { SC_ANIM_INIT = 0, SC_ANIM_DEATH = 1, SC_ANIM_CAST = 7,
+       SC_ANIM_SPECIAL1 = 13, SC_ANIM_SPECIAL2 = 14, SC_ANIM_LANDING = 17, SC_ANIM_LIFT_OFF = 18,
        SC_ANIM_BURROW = 25, SC_ANIM_UNBURROW = 26 };
 void sc_script_begin(mobj_t *mo, int script, int anim);
 void sc_script_tick(mobj_t *mo, int frames);

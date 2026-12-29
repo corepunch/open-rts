@@ -837,7 +837,7 @@ static void sc_mobj_ticker(mobj_t *mo) {
 static bool can_target(const mobj_t *attacker, const mobj_t *victim) {
     if (!sc_type(victim) || !sc_type(attacker)) return true;
     return !victim->sc.timers[SC_TIMER_STASIS] && !(victim->sc.flags & SC_LOADED) && !sc_disabled(attacker) &&
-        !(attacker->sc.flags & SC_BURROWED);
+        !(attacker->sc.flags & SC_BURROWED) && !sc_cast_pending(attacker);
 }
 
 /* OpenBW unit_target_attack_priority compares the threat posed by the

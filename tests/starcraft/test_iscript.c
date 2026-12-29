@@ -312,8 +312,9 @@ static int synthetic(void) {
 typedef struct { int tick, row; } heard_t;
 static heard_t sounds[32];
 static int sound_count;
+static const mobj_t *sound_actor;
 static void record(const mobj_t *actor, int row) {
-    (void)actor;
+    sound_actor = actor;
     if (sound_count < 32) sounds[sound_count++] = (heard_t){leveltime, row};
 }
 static mobj_t *spawn(int type, fixed2_t at, int owner) {
@@ -626,6 +627,141 @@ static int real_scripts(void) {
     return 0;
 }
 
+/* Native CastSpell (animation 7) reaches Psionic Storm's castspell at frame 4
+ * for High Templar/Tassadar and frame 7 for Infested Kerrigan. The cursor
+ * starts on the order tick, so frame 0 has already run before these counts. */
+static int storm_castscripts(void) {
+    static const struct { int type, cast_frame; } casters[] = {
+        {MT_HIGH_TEMPLAR, 4}, {MT_TASSADAR, 4}, {MT_INFESTED_KERRIGAN, 7},
+    };
+    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    CHECK(S_Init(root));
+    sc_script_play = record;
+    for (unsigned i = 0; i < sizeof(casters) / sizeof(*casters); ++i) {
+        clear_level();
+        level.upgrades[SC_UPGRADES + SC_TECH_PSIONIC_STORM][0].weapon = 1;
+        fixed2_t center = FIXED2_LIT(10.5, 10.5);
+        mobj_t *caster = spawn(casters[i].type, center, 0);
+        mobj_t *victim = spawn(MT_MARINE, fixed2_add(center, (fixed2_t){SC_PIXELS(32), 0}), 1);
+        CHECK(caster && victim);
+        sc_start(caster);
+        caster->sc.energy = 200 << 8;
+        int hp = victim->hp, start = leveltime;
+        sound_count = 0;
+        CHECK(sc_cast(caster, SC_TECH_PSIONIC_STORM, NULL, center));
+        CHECK(sc_cast_pending(caster) && caster->sc.script.active && caster->sc.script.anim == SC_ANIM_CAST);
+        CHECK(G_SavedObjectValid(caster) && !P_CanTarget(caster, victim));
+        CHECK(caster->sc.energy == (125 << 8) && caster->sc.timers[SC_TIMER_SPELL_COOLDOWN] > 0);
+        mobj_t invalid = *caster;
+        invalid.sc.script = (sc_script_t){0};
+        CHECK(!G_SavedObjectValid(&invalid));
+        invalid = *caster;
+        invalid.sc.order.time = 2;
+        CHECK(!G_SavedObjectValid(&invalid));
+        CHECK(victim->hp == hp && sound_count == 0);
+        for (int frame = 1; frame < casters[i].cast_frame; ++frame) {
+            while (leveltime < tick_of_frame(start, frame)) step(caster);
+            CHECK(victim->hp == hp && sound_count == 0 && sc_cast_pending(caster) && !caster->attack.target);
+        }
+        while (leveltime < tick_of_frame(start, casters[i].cast_frame)) step(caster);
+        CHECK(sound_count == 1 && sounds[0].row == 620 &&
+              sounds[0].tick == tick_of_frame(start, casters[i].cast_frame));
+        CHECK(sound_actor && sound_actor->type_id == MT_MAP_REVEALER);
+        CHECK(victim->hp < hp && caster->sc.order.kind == SC_ORDER_NONE);
+        CHECK(caster->sc.energy >= (125 << 8) && caster->sc.energy < (126 << 8));
+    }
+
+    /* No cast starts without energy or research. */
+    clear_level();
+    mobj_t *failed = spawn(MT_HIGH_TEMPLAR, FIXED2_LIT(8, 8), 0);
+    CHECK(failed);
+    level.upgrades[SC_UPGRADES + SC_TECH_PSIONIC_STORM][0].weapon = 1;
+    failed->sc.energy = 0;
+    sound_count = 0;
+    CHECK(!sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
+    CHECK(!failed->sc.script.active && failed->sc.order.kind == SC_ORDER_NONE && sound_count == 0);
+    level.upgrades[SC_UPGRADES + SC_TECH_PSIONIC_STORM][0].weapon = 0;
+    failed->sc.energy = 200 << 8;
+    CHECK(!sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
+    CHECK(!failed->sc.script.active && failed->sc.order.kind == SC_ORDER_NONE && sound_count == 0);
+
+    level.upgrades[SC_UPGRADES + SC_TECH_PSIONIC_STORM][0].weapon = 1;
+    failed->sc.timers[SC_TIMER_STASIS] = 5;
+    CHECK(!sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
+    failed->sc.timers[SC_TIMER_STASIS] = 0;
+    failed->sc.flags |= SC_LOADED;
+    CHECK(!sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
+    failed->sc.flags &= ~SC_LOADED;
+    CHECK(!failed->sc.script.active && failed->sc.energy == (200 << 8) && !sound_count);
+
+    /* A saved cursor resumes the pending release without repaying energy. */
+    failed->sc.energy = 200 << 8;
+    fixed2_t center = FIXED2_LIT(8, 8);
+    mobj_t *saved_victim = spawn(MT_MARINE, fixed2_add(center, (fixed2_t){SC_PIXELS(32), 0}), 1);
+    CHECK(saved_victim);
+    int saved_victim_hp = saved_victim->hp;
+    int start = leveltime;
+    CHECK(sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, center));
+    while (leveltime < tick_of_frame(start, 2)) step(failed);
+    uint32_t saved_id = failed->id;
+    uint32_t saved_victim_id = saved_victim->id;
+    uint32_t saved_hash = G_Consistency();
+    sc_script_t saved_cursor = failed->sc.script;
+    app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+    void *saved = NULL; size_t saved_length = 0;
+    CHECK(saved_cursor.active && G_SaveGameBlob(&saved, &saved_length, "storm", &app, &ai, &hud));
+    while (leveltime < tick_of_frame(start, 4)) step(failed);
+    CHECK(sound_count == 1 && sounds[0].row == 620 && saved_victim->hp < saved_victim_hp);
+    uint32_t cast_hash = G_Consistency();
+    P_FreeLevel(&level); P_InitThinkers();
+    CHECK(G_DoLoadLevel(map, &level) && P_InitSight());
+    CHECK(G_LoadGameBlob(saved, saved_length, &app, &ai, &hud));
+    free(saved);
+    failed = P_MobjById(saved_id);
+    CHECK(failed && !memcmp(&failed->sc.script, &saved_cursor, sizeof(saved_cursor)) &&
+          G_Consistency() == saved_hash);
+    sound_count = 0;
+    while (leveltime < tick_of_frame(start, 4)) step(failed);
+    saved_victim = P_MobjById(saved_victim_id);
+    CHECK(sound_count == 1 && sounds[0].row == 620 &&
+          sounds[0].tick == tick_of_frame(start, 4) && saved_victim &&
+          saved_victim->hp < saved_victim_hp && G_Consistency() == cast_hash);
+
+    /* Legality is checked again at the actual script event. */
+    failed->sc.timers[SC_TIMER_SPELL_COOLDOWN] = 0;
+    failed->sc.energy = 200 << 8;
+    sound_count = 0;
+    start = leveltime;
+    CHECK(sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
+    while (leveltime < tick_of_frame(start, 2)) step(failed);
+    level.upgrades[SC_UPGRADES + SC_TECH_PSIONIC_STORM][0].weapon = 0;
+    while (leveltime < tick_of_frame(start, 4)) step(failed);
+    CHECK(sound_count == 0 && failed->sc.order.kind == SC_ORDER_NONE);
+
+    /* An explicit interruption during the wind-up cannot emit later. */
+    level.upgrades[SC_UPGRADES + SC_TECH_PSIONIC_STORM][0].weapon = 1;
+    failed->sc.timers[SC_TIMER_SPELL_COOLDOWN] = 0;
+    failed->sc.energy = 200 << 8;
+    start = leveltime;
+    CHECK(sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
+    while (leveltime < tick_of_frame(start, 2)) step(failed);
+    sc_interrupt(failed);
+    while (leveltime < tick_of_frame(start, 4)) step(failed);
+    CHECK(sound_count == 0 && failed->sc.order.kind == SC_ORDER_NONE &&
+          !failed->sc.script.active);
+    failed->sc.timers[SC_TIMER_SPELL_COOLDOWN] = 0;
+    failed->sc.energy = 200 << 8;
+    sound_count = 0;
+    start = leveltime;
+    CHECK(sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
+    while (leveltime < tick_of_frame(start, 4)) step(failed);
+    CHECK(sound_count == 1 && sounds[0].row == 620 &&
+          sounds[0].tick == tick_of_frame(start, 4));
+    S_Shutdown();
+    clear_level();
+    return 0;
+}
+
 /* A worker swing (the compiled harvest states) ends where its script's opcode 42 is. That
  * opcode is gotorepeatattk, as PyMS and OpenBW name it (engframe is 43); the SCV, Drone and
  * Probe attack scripts all end their blow with it, then ignorerest, and none uses engframe. */
@@ -879,7 +1015,7 @@ int main(int argc, char **argv) {
     if (compiled_fields()) return 1;
     P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
     if (argc == 2 && !strcmp(argv[1], "--audio-inventory")) return audio_inventory();
-    if (opening_sounds() || delayed_attack_sound() || real_scripts() || missile_sounds() || worker_swings() || morph_save() || saves()) return 1;
+    if (opening_sounds() || delayed_attack_sound() || real_scripts() || storm_castscripts() || missile_sounds() || worker_swings() || morph_save() || saves()) return 1;
     puts("PASS: IScript timing, branches, random draws, sounds and cursor saves");
     return 0;
 }

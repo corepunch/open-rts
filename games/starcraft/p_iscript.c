@@ -203,6 +203,11 @@ bool sc_script_valid(const sc_script_t *c) {
 bool G_SavedObjectValid(const mobj_t *mo) {
     if (mo->sc.doodad_disabled > 1 || (mo->sc.doodad_disabled && !sc_unit(mo))) return false;
     if (!sc_door_valid(mo)) return false;
+    if (mo->sc.order.kind == SC_ORDER_CAST && mo->sc.order.time &&
+        (!sc_cast_pending(mo) || mo->sc.order.tech != SC_TECH_PSIONIC_STORM ||
+         !mo->sc.script.active || mo->sc.script.anim != SC_ANIM_CAST || mo->sc.order.target ||
+         (mo->type_id != MT_HIGH_TEMPLAR && mo->type_id != MT_TASSADAR &&
+          mo->type_id != MT_INFESTED_KERRIGAN))) return false;
     if (mo->sc.field_cloak > SC_FIELD_OVER_CLOAK ||
         (mo->sc.field_cloak && (!sc_unit(mo) || !(mo->traits & MF_CLOAKED)))) return false;
     /* A pending hit needs a weapon row to deal it from. */
@@ -290,6 +295,7 @@ static void host_op(void *ctx, int op, const int *arg, int n) {
         if (op == 36 && (arg[0] & 1)) mo->sc.order.time = 1;
     }
     if (op == 36) mo->sc.script = (sc_script_t){0};
+    else if (op == 0x27) sc_spell_iscript_cast(mo);
     else if (op == 27 || op == 68) sc_projectile_script_hit(ctx); /* domissiledmg, dogrddamage */
 }
 static const sc_script_host_t mobj_host_template = {host_random, host_op, host_cond, host_sound, NULL};
