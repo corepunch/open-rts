@@ -444,10 +444,12 @@ reference to the Spire. The former eight-slot allocation was a storage limit.
 The hand and deal clock still live in the player Rites block. Version RFS3
 archives the strike with the other mobjs and rejects the previous pool layout.
 
-After movement, Rustfront runs actor maintenance and trails before contact
-checks, then advances pending strikes. Each pass uses thinker order. Newly laid mines join the
-contact pass on the following tic. The mission ticker owns faction resources,
-dealing and economic decisions. Campaign and skirmish use the shared pause and
+After movement and AI decisions, Rustfront runs actor maintenance and trails
+before contact checks. Each pass uses thinker order. Newly laid mines join
+the contact pass on the following tic. The player Rites block deals cards
+after contacts and before strikes advance. The AI decision tic counts toward
+a strike's delay. The mission ticker owns faction resources and economic
+decisions. Campaign and skirmish use the shared pause and
 have no Rustfront-specific world freeze or cinematic tick mode.
 
 Before the migration, the deterministic strike fixture saw warning starts at

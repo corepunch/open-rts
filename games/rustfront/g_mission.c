@@ -119,7 +119,6 @@ const char *RF_ScoreRank(int score) {
 void RF_MissionTicker(level_t *map, mobj_t *const *mobjs, int count) {
     count_income();
     if (leveltime % (RTS_TICRATE / 2) == 0) RF_SyncBlocking(map);
-    RF_TickRites();
     if (leveltime % RTS_TICRATE == 0) {
         send_idle_harvesters(map, mobjs, count);
         RF_ClearMinedOre(map);
