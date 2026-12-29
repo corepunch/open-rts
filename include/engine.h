@@ -695,6 +695,7 @@ typedef struct {
     uint8_t bounces;
     fixed_t radius[3]; /* Splash: full damage inside [0], half inside [1], a quarter inside [2]. */
     uint16_t native_id; /* The game's own weapon row, for gameinfo_t.hit_damage. */
+    bool effect_only; /* A game attack callback resolves this weapon without damage. */
 } weapondef_t;
 #define WEAPON_BOUNCE_RANGE FIXED_FROM_INT(3) /* OpenBW glaive bounce search, 96 pixels. */
 
@@ -929,6 +930,9 @@ struct gameinfo_s {
     /* Optional: false when the game's rules keep this attacker off this
      * victim whatever the weapon (Z robots need grenades for buildings). */
     bool (*can_target)(const struct mobj_s *attacker, const struct mobj_s *victim);
+    /* Optional extra filter for units found by automatic target search.
+     * Explicit orders and an already assigned target use can_target only. */
+    bool (*can_auto_target)(const struct mobj_s *attacker, const struct mobj_s *victim);
     /* Lower ranks win automatic acquisition. Equal ranks use distance. */
     int (*target_priority)(const mobj_t *attacker, const mobj_t *victim);
     /* Optional: true while the game keeps this attacker from firing on this

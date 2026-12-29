@@ -313,3 +313,12 @@ bool DR_CanTarget(const mobj_t *attacker, const mobj_t *victim) {
     const dr_weapon_t *w = weapon_of(attacker);
     return !(w && w->booster.hp && victim->dr.boost);
 }
+
+/* Amper acquisition (dkreign.exe 0x4b9180 -> 0x4b8a60) prefers only allied
+ * units below one third strength. Keep this out of DR_CanTarget: an explicit
+ * order or already assigned target can still be hit directly. */
+bool DR_CanAutoTarget(const mobj_t *attacker, const mobj_t *victim) {
+    if (!attacker || !victim) return false;
+    if (attacker->type_id != MT_IMP_AMPER) return true;
+    return P_IsAlly(attacker, victim) && victim->hp < victim->max_hp / 3;
+}

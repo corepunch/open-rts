@@ -676,8 +676,7 @@ Constructor 0x467f20 assigns control 90 the wide SBTNS style at (504,150).
 Its callback 0x463fa0 dispatches to 0x46dac0. The button and Shift+D now
 share a selection filter and command. Rolls
 hash shared state (tic, ids, hp) instead of the native global stream. Not
-ported: the Rift's vortex. The Amper boost side filter and unit counter at
-+0xe4 remain undecoded. Verified by `tests/dark-reign/test_damage.c` and
+ported: the Rift's vortex. Verified by `tests/dark-reign/test_damage.c` and
 `make test-info-gen`. The Shift+D input path is covered by
 `tests/dark-reign/test_mission_hud.c`.
 
@@ -696,8 +695,45 @@ reach the floor, where the boost ends at the floor. A CanCancelBoosting hit
 on a boosted unit clears the state, keeps its hit points and discards the
 heal (c:107968). Port: `DR_Boost`, `DR_MobjTicker`, `DR_CanTarget` in
 `games/dark-reign/p_damage.c`; the Amper is an `MF_HEAL` unit, so it boosts
-wounded allied humans. Not decoded: the boost hit's side filter and the
-counter at unit +0xe4 that can transform a unit.
+wounded allied humans on direct eligible hits.
+
+**Automatic target selection (2026-12-29).** Amper's `CanBoost()` sets unit
+type flag `+0x53c & 0x80` (parser `0x445c90`). Unit dispatch `0x4c2e00`
+reaches `0x4b9180`; that flag selects the support scan `0x4b8a60` instead of
+the normal enemy scan. The support scan tests team relation through
+`0x4c5ad0` and keeps only matrix value 4 (allied), excludes the unit itself,
+and requires current strength at unit `+0xe0` to be less than the integer
+quotient of maximum strength at type `+0x19c` divided by 3. For nonnegative
+strength this is `hp < floor(max_hp/3)`: a 100-strength Raider is eligible at
+32 and not at 33. The signed divide at `0x4b8b26` precedes the comparison
+and rejection at `0x4b8b28..2e`. A nonzero result from `0x474e40` rejects the
+candidate. That helper tests a stored reference and clears it when stale.
+The exact role of this reference remains unknown. The weapon-part checks
+at `0x4c0290` and `0x4c0210` must succeed before the target is queued via
+`0x4b6f50`. In the installed WEAPON.TXT, AmperAmp explicitly requires
+`CanOnlyShootHumans()` and `CanShootGroundUnit()`.
+
+The impact path shares the splash relation check below. After the human/ground
+weapon filters, byte `+0xc9` gates the optional booster call at `0x44a1d1..dd`;
+the shared relation lookup at `0x44a26e` follows it. See
+[Splash relationship check](#splash-relationship-check-2026-12-29) for that
+lookup's effect on damage. Port: `DR_CanAutoTarget` is wired through the
+optional automatic-only hook in `gameinfo_t`. The Amper weapon's
+`effect_only` flag allows the engine to acquire a target for its zero-damage
+support effect. Direct orders keep their broader eligibility. The
+[damage fixture](../tests/dark-reign/test_damage.c)
+checks the exact boundary, a nondivisible maximum (100), allied/enemy/neutral
+selection, a manually assigned target at the boundary, and already-boosted
+rejection.
+
+**Boost counter.** `0x49d0ac..0x49d0b3` increments unit `+0xe4` after an
+unboosted target accepts a booster. It is veteran progress: `CanVeteran`
+sets type flag `+0x53c & 0x1000`, veteran type `+0x574`, and required count
+`+0x578`; at the threshold the hit handler calls `0x49b980(1)` to promote.
+The shipped `UNITS.TXT` contains only commented `CanVeteran` entries for
+TScout and TMechanic, so this counter path is dormant in the active roster.
+The post-handler relation lookup at `0x44a26e` is shared with splash impact and
+does not change the traced automatic scan filter.
 
 ## Rundown strength and team checks
 

@@ -144,7 +144,8 @@ static int weapon_damage(const mobj_t *unit, const weapondef_t *weapon) {
 
 static bool mobj_armed(const mobj_t *unit) {
     return unit && unit->info &&
-        (weapon_damage(unit, &unit->info->attack) != 0 || unit->info->air_attack.damage != 0);
+        (weapon_damage(unit, &unit->info->attack) != 0 || unit->info->air_attack.damage != 0 ||
+         (unit->info->attack.effect_only && gameinfo && gameinfo->attack));
 }
 
 static int weapon_cooldown_ms(const mobj_t *unit, const weapondef_t *weapon) {
@@ -765,6 +766,7 @@ static mobj_t *find_attack_target(const mobj_t *attacker, bool *chasing, bool re
             (candidate->traits & (MF_NOBLOCKMAP | MF_MISSILE)) ||
             candidate->allegiance == ALLEGIANCE_NEUTRAL ||
             !P_CanTarget(attacker, candidate) ||
+            (gameinfo && gameinfo->can_auto_target && !gameinfo->can_auto_target(attacker, candidate)) ||
             !target_visible(attacker, candidate) ||
             !within_attack_range(attacker, candidate, mobj_attack_range(attacker, candidate))) continue;
         int64_t dist2 = fixed2_distance_squared64(
