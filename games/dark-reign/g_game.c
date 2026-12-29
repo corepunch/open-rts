@@ -999,6 +999,7 @@ static const mobjtype_t DARK_REIGN_ACTOR_TYPES[] = {
     BUILDING(MT_TOGRAN_BRIDGE_H, "Togran Small Horizontal Bridge", "ncsbh1l0.spr", "bcsbhsh0.spr", 400, 3, 5, "   xxx======xxx"),
     BUILDING(MT_TOGRAN_BRIDGE_V, "Togran Small Vertical Bridge", "ncsbv1l0.spr", "bcsbvsh0.spr", 400, 4, 3, "x==xx==xx==x"),
     BUILDING(MT_TOGRAN_BRIDGE_C, "Togran Small Centre Bridge", "ncsbc1l0.spr", "bcsbcsh0.spr", 400, 4, 4, "x==x========x==x"),
+    { .id = MT_DR_LINGER, .name = "Lingering impact", .traits = MF_NOBLOCKMAP | MF_LATESTATE },
 };
 #undef BUILDING
 
@@ -1204,11 +1205,9 @@ bool HU_LoadFont(const char *root, bitmapfont_t *font) {
     return false;
 }
 
-void  G_MissionTicker(level_t *map, mobj_t *const *mobjs, int *count,
-                      hudtext_t *hud, int dt_ms) {
-    (void)map; (void)mobjs; (void)count;
-    (void)hud; (void)dt_ms;
-    DR_TickEffects();
+void G_MissionTicker(level_t *map, mobj_t *const *mobjs, int *count,
+                     hudtext_t *hud, int dt_ms) {
+    (void)map; (void)mobjs; (void)count; (void)hud; (void)dt_ms;
 }
 
 bool G_UpdateProduction(level_t *map, mobj_t *const *units, int *unit_count, int dt_ms) {

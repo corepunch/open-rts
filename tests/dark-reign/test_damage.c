@@ -45,6 +45,7 @@ static int coverage(void) {
     int armed = 0;
     for (int i = 0; i < num_actor_types; ++i) {
         const mobjtype_t *type = &actor_types[i];
+        if (type->id == MT_DR_LINGER) continue;
         mobj_t probe = {0};
         probe.type_id = type->id;
         if (DR_DefenseOf(&probe) < 0) {
@@ -104,13 +105,13 @@ static RtsGameModel *fresh(void) {
     if (!model || !rts_game_model_load(model, &config)) return NULL;
     P_FreeThinkers();
     P_InitThinkers();
-    memset(level.dr_effects, 0, sizeof(level.dr_effects));
     return model;
 }
 
 static int active_effects(void) {
     int n = 0;
-    for (int i = 0; i < DR_MAX_EFFECTS; ++i) n += level.dr_effects[i].remaining != 0;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function && ((mobj_t *)th)->type_id == MT_DR_LINGER) ++n;
     return n;
 }
 
@@ -167,36 +168,85 @@ static int martyr(void) {
     return 0;
 }
 
-/* The SCARAB shell's PersistentDamage(5 10 E3 2 90) strikes five more
- * times, ten cycles apart, where it landed; it is saved and hashed. */
-static int lingering(void) {
+enum { LINGER_TICKS = 60 };
+
+static int saturation(int total, int hp_trace[LINGER_TICKS]) {
     RtsGameModel *model = fresh();
     CHECK(model);
     mobj_t *scarab = spawn(MT_IMP_SCARAB, 0, FIXED2_LIT(10, 40));
     mobj_t *raider = spawn(MT_FG_RAIDER, 1, FIXED2_LIT(40, 40));
     CHECK(scarab && raider);
-    uint32_t before = G_ConsistencyExtra(0);
+    raider->traits &= ~(MF_ATTACK | MF_MOBILE);
+    uint32_t raider_id = raider->id;
+    for (int i = 1; i < total; ++i) {
+        mobj_t *seed = spawn(MT_FG_RAIDER, 1, FIXED2_LIT(10, 10));
+        CHECK(seed && DR_Attack(scarab, &scarab->info->attack, seed));
+        P_RemoveMobj(seed);
+    }
     CHECK(DR_Attack(scarab, &scarab->info->attack, raider));
-    CHECK(active_effects() == 1);
-    CHECK(G_ConsistencyExtra(0) != before);
+    CHECK(active_effects() == total);
     int hp = raider->hp;
-    CHECK(hp > 0 && hp < raider->max_hp);
-    for (int tic = 0; tic < 9; ++tic) DR_TickEffects();
-    CHECK(raider->hp == hp);
-    DR_TickEffects();
-    CHECK(raider->hp < hp);
-    /* Save and reload mid-blast. */
-    CHECK(G_SaveExtraSize() == sizeof(level.dr_effects));
-    uint8_t saved[sizeof(level.dr_effects)];
-    G_SaveExtra(saved);
-    memset(level.dr_effects, 0, sizeof(level.dr_effects));
-    CHECK(G_LoadExtra(saved, sizeof(saved)) && active_effects() == 1);
-    CHECK(!G_LoadExtra(saved, sizeof(saved) - 1));
-    /* It keeps burning if the shooter dies, and ends after five strikes. */
+    CHECK(hp > 5 && hp < raider->max_hp);
+    /* Both the dying shooter and a shooter already absent must leave the
+     * damage and its attribution intact. */
     P_DamageMobj(scarab, NULL, scarab->hp);
-    for (int tic = 0; tic < 40; ++tic) DR_TickEffects();
-    CHECK(active_effects() == 0);
-    CHECK(raider->hp <= hp - 4);
+    P_RemoveMobj(scarab);
+    mobjlist_t peak = P_ListMobjs();
+    CHECK(peak.count == total + 1);
+    int peak_count = peak.count;
+    P_FreeMobjList(&peak);
+
+    for (int i = 0; i < 9; ++i) {
+        P_Ticker();
+        hp_trace[i] = raider->hp;
+        CHECK(raider->hp == hp && active_effects() == total);
+    }
+    app_t app = {0};
+    hudtext_t hud = {0};
+    AiContext *ai = rts_game_model_ai(model);
+    void *save, *bad;
+    size_t size, bad_size;
+    CHECK(G_SaveGameBlob(&save, &size, "Lingering damage", &app, ai, &hud));
+    mobj_t *last = (mobj_t *)thinkercap.prev;
+    CHECK(last->type_id == MT_DR_LINGER && last->core.tics == 1);
+    last->core.tics = 0;
+    CHECK(G_SaveGameBlob(&bad, &bad_size, "Malformed blast", &app, ai, &hud));
+    CHECK(!G_LoadGameBlob(bad, bad_size, &app, ai, &hud));
+    free(bad);
+    last->core.tics = 1;
+
+    uint32_t hash[LINGER_TICKS];
+    int living[LINGER_TICKS];
+    for (int i = 9; i < LINGER_TICKS; ++i) {
+        P_Ticker();
+        hp_trace[i] = raider->hp;
+        CHECK((i < 50 && i % 10 == 9) ? raider->hp < hp : raider->hp == hp);
+        hp = raider->hp;
+        living[i] = active_effects();
+        CHECK(living[i] == (i < 49 ? total : 0));
+        hash[i] = G_Consistency();
+    }
+    CHECK(G_LoadGameBlob(save, size, &app, ai, &hud));
+    free(save);
+    raider = P_MobjById(raider_id);
+    CHECK(raider);
+    for (int i = 9; i < LINGER_TICKS; ++i) {
+        P_Ticker();
+        CHECK(raider->hp == hp_trace[i] && active_effects() == living[i]);
+        CHECK(G_Consistency() == hash[i]);
+    }
+    printf("PASS: %d simultaneous SCARAB blasts, peak %d live actors, %zu save bytes\n",
+           total, peak_count, size);
+    rts_game_model_destroy(model);
+    return 0;
+}
+
+static int lingering(void) {
+    int trace64[LINGER_TICKS], trace65[LINGER_TICKS];
+    CHECK(saturation(64, trace64) == 0 && saturation(65, trace65) == 0);
+    CHECK(memcmp(trace64, trace65, sizeof(trace64)) == 0);
+    RtsGameModel *model = fresh();
+    CHECK(model);
     /* Chaff lingers among flyers and never touches the ground. */
     mobj_t *flak = spawn(MT_FG_MAD, 0, FIXED2_LIT(10, 10));
     mobj_t *bike = spawn(MT_FG_SKY_BIKE, 1, FIXED2_LIT(14, 10));
@@ -209,8 +259,12 @@ static int lingering(void) {
     CHECK(flak && bike && ground && inner && outer && (bike->traits & MF_FLY));
     CHECK(DR_Attack(flak, &flak->info->attack, bike));
     CHECK(inner->hp < inner->max_hp && outer->hp == outer->max_hp);
+    bike->traits &= ~(MF_ATTACK | MF_MOBILE);
+    inner->traits &= ~(MF_ATTACK | MF_MOBILE);
+    outer->traits &= ~(MF_ATTACK | MF_MOBILE);
+    P_DamageMobj(flak, NULL, flak->hp);
     int bike_hp = bike->hp;
-    for (int tic = 0; tic < 50; ++tic) DR_TickEffects();
+    for (int tic = 0; tic < 50; ++tic) P_Ticker();
     CHECK(bike->hp < bike_hp && ground->hp == ground->max_hp);
     CHECK(outer->hp == outer->max_hp);
     rts_game_model_destroy(model);

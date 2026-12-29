@@ -155,8 +155,12 @@ const char *const sprnames[NUMSPRITES] = {
     "ncsbc1l0.spr",
 };
 
+void A_DRRepeatImpact(mobj_t *effect);
+
 const state_t states[NUMSTATES] = {
     { 0, 0, 0, -1, NULL, S_NULL, 0, NULL },
+    [S_DR_LINGER_WAIT] = { -1, 0, 1, 1, NULL, S_DR_LINGER_HIT, 0, NULL },
+    [S_DR_LINGER_HIT] = { -1, 0, 1, 1, A_DRRepeatImpact, S_DR_LINGER_HIT, 0, NULL },
     [S_UCFCNST0_STND] = { SPR_UCFCNST0, 6, 1, -1, NULL, S_UCFCNST0_STND, 0, NULL },
     [S_UCFCNST0_RUN1] = { SPR_UCFCNST0, 0, 6, 4, NULL, S_UCFCNST0_RUN1, 2, NULL },
     [S_UCFRGST0_STND] = { SPR_UCFRGST0, 0, 1, -1, NULL, S_UCFRGST0_STND, 0, NULL },
@@ -1383,6 +1387,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
         .deathstate = S_NULL, .xdeathstate = S_NULL,
         .flags = MF_SELECTABLE|MF_RENDERABLE,
     },
+    [MT_DR_LINGER] = { .doomednum = -1, .spawnstate = S_DR_LINGER_WAIT, .deathstate = S_NULL },
 };
 
 const gameinfo_t game_info = {
