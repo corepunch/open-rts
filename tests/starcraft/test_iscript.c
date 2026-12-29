@@ -20,6 +20,7 @@ static event_t events[64];
 static int event_count, frame_now, draws, draw_sources[16], cond_calls[16], cond_count;
 static uint32_t rolls[16];
 static bool cond_answer;
+static uint32_t inventory_roll[8];
 
 static void note(char kind, int value) {
     if (event_count < 64) events[event_count++] = (event_t){frame_now, kind, value};
@@ -55,11 +56,12 @@ typedef struct {
     sc_script_t cursor;
     int frame, strike, first_sound, first_row, delayed, sound_count;
     int last_sound, same_frame;
+    int rows[64], sound_frames[64];
 } sound_inventory_t;
 
 static uint32_t inventory_random(void *ctx, int source) {
-    (void)ctx; (void)source;
-    return 0;
+    (void)ctx;
+    return source >= 0 && source < 8 ? inventory_roll[source] : 0;
 }
 static void inventory_op(void *ctx, int op, const int *arg, int n) {
     sound_inventory_t *scan = ctx;
@@ -71,7 +73,7 @@ static void inventory_op(void *ctx, int op, const int *arg, int n) {
 }
 static bool inventory_cond(void *ctx, int op, const int *arg) {
     (void)ctx; (void)arg;
-    return op == 48;
+    return op == 48 || cond_answer;
 }
 static void inventory_sound(void *ctx, int row) {
     sound_inventory_t *scan = ctx;
@@ -79,13 +81,46 @@ static void inventory_sound(void *ctx, int row) {
         scan->first_row = row;
         scan->first_sound = scan->frame;
     }
+    if (scan->sound_count <= (int)(sizeof(scan->rows) / sizeof(*scan->rows))) {
+        scan->rows[scan->sound_count - 1] = row;
+        scan->sound_frames[scan->sound_count - 1] = scan->frame;
+    }
     if (scan->sound_count > 1 && scan->last_sound == scan->frame) ++scan->same_frame;
     scan->last_sound = scan->frame;
     if (scan->frame > 0) scan->delayed = 1;
 }
 
+typedef struct { int controls, random_branches, sounds; } cue_audit_t;
+static void audit_cue_op(void *ctx, unsigned pc, unsigned op, const uint8_t *arg, unsigned len) {
+    cue_audit_t *audit = ctx;
+    (void)pc; (void)arg; (void)len;
+    if (op == 30) { ++audit->controls; ++audit->random_branches; }
+    else if ((op >= 57 && op <= 60) || op == 63) ++audit->controls;
+    if (op == 24 || op == 25 || op == 26 || op == 28) ++audit->sounds;
+}
+static bool same_sound_events(const sound_inventory_t *a, const sound_inventory_t *b) {
+    if (a->sound_count != b->sound_count) return false;
+    int count = a->sound_count < 64 ? a->sound_count : 64;
+    for (int i = 0; i < count; ++i)
+        if (a->rows[i] != b->rows[i] || a->sound_frames[i] != b->sound_frames[i]) return false;
+    return true;
+}
+static void run_inventory_path(const blob_t *bin, unsigned script, int anim,
+                               bool branch, uint32_t roll, sound_inventory_t *scan) {
+    memset(scan, 0, sizeof(*scan));
+    scan->strike = -1;
+    cond_answer = branch;
+    memset(inventory_roll, 0, sizeof(inventory_roll));
+    inventory_roll[7] = roll;
+    sc_script_host_t callbacks = {inventory_random, inventory_op, inventory_cond,
+                                  inventory_sound, scan};
+    bool running = sc_script_start(bin, &scan->cursor, script, anim, &callbacks);
+    for (scan->frame = 1; running && scan->frame < 256; ++scan->frame)
+        running = sc_script_frame(bin, &scan->cursor, &callbacks);
+}
+
 static int audio_inventory(void) {
-    enum { GROUND_ATTACK_INIT = 2, AIR_ATTACK_INIT = 3, MAX_FRAMES = 256 };
+    enum { GROUND_ATTACK_INIT = 2, AIR_ATTACK_INIT = 3 };
     static const struct { const char *name; int anim; bool projectile; } scans[] = {
         {"death", SC_ANIM_DEATH, false}, {"ground-attack-init", GROUND_ATTACK_INIT, false},
         {"air-attack-init", AIR_ATTACK_INIT, false}, {"projectile-init", SC_ANIM_INIT, true},
@@ -94,6 +129,9 @@ static int audio_inventory(void) {
     };
     const blob_t *bin = sc_iscript_bin();
     CHECK(bin);
+    uint8_t *seen = malloc(bin->size);
+    CHECK(seen);
+    int branch_sound_scripts = 0, conditional_sound_changes = 0, random_sound_changes = 0;
     for (size_t s = 0; s < sizeof(scans) / sizeof(*scans); ++s) {
         int anim = scans[s].anim;
         bool projectile = scans[s].projectile;
@@ -103,13 +141,27 @@ static int audio_inventory(void) {
             if (projectile && (!sc_projectile_states[i] ||
                 (anim == SC_ANIM_SPECIAL1 && sc_weapons[i].behavior != SC_BEHAVIOR_BOUNCE))) continue;
             int script = projectile ? sc_weapon_script[i] : sc_unit_script[i];
-            if (script < 0 || !sc_iscript_animation(bin, (unsigned)script, anim)) continue;
+            if (script < 0) continue;
+            unsigned start = sc_iscript_animation(bin, (unsigned)script, anim);
+            if (!start) continue;
             ++entries;
-            sound_inventory_t scan = {.strike = -1};
-            sc_script_host_t callbacks = {inventory_random, inventory_op, inventory_cond, inventory_sound, &scan};
-            bool running = sc_script_start(bin, &scan.cursor, (unsigned)script, anim, &callbacks);
-            for (scan.frame = 1; running && scan.frame < MAX_FRAMES; ++scan.frame)
-                running = sc_script_frame(bin, &scan.cursor, &callbacks);
+            sound_inventory_t scan;
+            run_inventory_path(bin, (unsigned)script, anim, false, 0, &scan);
+            if (!projectile) {
+                cue_audit_t audit = {0};
+                memset(seen, 0, bin->size);
+                CHECK(sc_iscript_walk(bin, start, seen, audit_cue_op, &audit));
+                if (audit.controls && audit.sounds) {
+                    ++branch_sound_scripts;
+                    sound_inventory_t branch;
+                    run_inventory_path(bin, (unsigned)script, anim, true, 0, &branch);
+                    conditional_sound_changes += !same_sound_events(&scan, &branch);
+                    if (audit.random_branches) {
+                        run_inventory_path(bin, (unsigned)script, anim, false, 255, &branch);
+                        random_sound_changes += !same_sound_events(&scan, &branch);
+                    }
+                }
+            }
             if (!scan.sound_count) continue;
             ++audible;
             delayed += scan.delayed;
@@ -131,6 +183,9 @@ static int audio_inventory(void) {
         printf("%s: entries=%d audible=%d delayed=%d multiple=%d same-frame=%d off-strike=%d\n",
                name, entries, audible, delayed, multiple, same_frame, offset);
     }
+    free(seen);
+    printf("unit cue branch audit: reachable conditional/sound scripts=%d target-branch sound changes=%d random-branch sound changes=%d\n",
+           branch_sound_scripts, conditional_sound_changes, random_sound_changes);
     return 0;
 }
 
@@ -228,11 +283,25 @@ static int synthetic(void) {
     rolls[0] = 0x164; /* only the low byte counts: 0x64 = 100 */
     run(rc, sizeof(rc), 3);
     CHECK(is(0, 0, 'f', 2));
+    /* A random conditional selects one sound-bearing arm and consumes source 7. */
+    const uint8_t branch_sound[] = {0xff, RANDCONDJMP, 0, 9, 0,
+                                    PLAYSND, 10, 0, END, PLAYSND, 11, 0, END};
+    rolls[0] = 0;
+    run(branch_sound, sizeof(branch_sound), 2);
+    CHECK(draws == 1 && draw_sources[0] == 7 && is(0, 0, 's', 11) && count_event('s', 10) == 0);
+    rolls[0] = 1;
+    run(branch_sound, sizeof(branch_sound), 2);
+    CHECK(draws == 1 && draw_sources[0] == 7 && is(0, 0, 's', 10) && count_event('s', 11) == 0);
 
     /* playsnd plays at its own frame; none is drawn. */
     const uint8_t ps[] = {0xff, WAIT, 4, PLAYSND, 0x2c, 1, END};
     run(ps, sizeof(ps), 8);
     CHECK(draws == 0 && is(0, 4, 's', 300));
+    /* Two ordinary cues between waits keep their order and the same frame. */
+    const uint8_t multi[] = {0xff, WAIT, 1, PLAYSND, 9, 0, PLAYSND, 10, 0,
+                             WAIT, 1, END};
+    run(multi, sizeof(multi), 4);
+    CHECK(draws == 0 && is(0, 1, 's', 9) && is(1, 1, 's', 10));
     /* playsndrand picks row roll % count, source 4. */
     const uint8_t pr[] = {0xff, PLAYSNDRAND, 3, 10, 0, 20, 0, 30, 0, END};
     rolls[0] = 7;
@@ -344,6 +413,7 @@ static mobj_t *spawn(int type, fixed2_t at, int owner) {
     return u;
 }
 static void step(mobj_t *mo) { ++leveltime; P_TickMobjState(mo); if (!mo->remove) gameinfo->mobj_ticker(mo); }
+static void step_world(void) { ++leveltime; P_RunThinkers(); }
 /* The engine tick on which script frame k runs, for a script started during
  * tick start: each tick advances the 24 Hz script by 0 or 1 frames. */
 static int tick_of_frame(int start, int k) {
@@ -365,7 +435,8 @@ static int opening_sounds(void) {
     CHECK(S_Init(root));
     sc_script_play = record;
     static const struct { int type, target, row; } cases[] = {
-        {MT_DRONE, MT_MARINE, 64}, {MT_MUTALISK, MT_MARINE, 113}, {MT_MUTALISK, MT_MUTALISK, 113},
+        {MT_DRONE, MT_MARINE, 64}, {MT_MUTALISK, MT_MARINE, 113},
+        {MT_MUTALISK, MT_MUTALISK, 113},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         int anim = cases[i].target == MT_MUTALISK ? 3 : 2;
@@ -402,6 +473,47 @@ static int opening_sounds(void) {
         CHECK(unit->attack.cooldown_left_ms > 0 && sound_count == 1);
         CHECK(gameinfo->sound->actor_sound(unit, SE_ATTACK) == 0);
     }
+    /* Scourge's row 778 belongs only to Air Attack Init. */
+    clear_level();
+    mobj_t *scourge = spawn(MT_SCOURGE, FIXED2_LIT(5, 5), 0);
+    mobj_t *ground = spawn(MT_MARINE, FIXED2_LIT(6, 5), 1);
+    mobj_t *air = spawn(MT_MUTALISK, FIXED2_LIT(6, 6), 1);
+    CHECK(scourge && ground && air);
+    scourge->attack.target = ground;
+    sound_count = 0;
+    CHECK(P_SetMobjState(scourge, mobjinfo[MT_SCOURGE].missilestate));
+    CHECK(sound_count == 0);
+    scourge->attack.target = air;
+    sound_count = 0;
+    CHECK(P_SetMobjState(scourge, mobjinfo[MT_SCOURGE].missilestate));
+    CHECK(sound_count == 1 && sounds[0].row == 778);
+    /* Both turret entries exist but only the ground path has a cue. */
+    int turret = sc_units[MT_GOLIATH - 1].subunit;
+    CHECK(turret >= 0 && turret < SC_TYPES);
+    int script = sc_unit_script[turret];
+    sound_inventory_t turret_ground, turret_air;
+    run_inventory_path(sc_iscript_bin(), script, 2, false, 0, &turret_ground);
+    run_inventory_path(sc_iscript_bin(), script, 3, false, 0, &turret_air);
+    CHECK(sc_iscript_animation(sc_iscript_bin(), script, 3) &&
+          turret_ground.sound_count == 1 && turret_ground.first_row == 70 &&
+          turret_ground.first_sound == 0 && !turret_air.sound_count);
+    /* Death's script row plays on the compiled first Death state, once. */
+    uint16_t death_rows[MAXSFXLINKS];
+    int death_count = sc_iscript_sounds(sc_iscript_bin(),
+        (unsigned)sc_unit_script[MT_MARINE - 1], SC_ANIM_DEATH,
+        death_rows, MAXSFXLINKS);
+    CHECK(death_count > 0);
+    clear_level();
+    mobj_t *victim = spawn(MT_MARINE, FIXED2_LIT(5, 5), 1);
+    CHECK(victim);
+    victim->hp = 1;
+    sound_count = 0;
+    int death_tick = leveltime;
+    P_DamageMobj(victim, NULL, 1);
+    CHECK(sound_count == 1 && sounds[0].tick == death_tick);
+    bool expected_death_row = false;
+    for (int i = 0; i < death_count; ++i) expected_death_row |= sounds[0].row == death_rows[i];
+    CHECK(expected_death_row);
     S_Shutdown();
     clear_level();
     return 0;
@@ -645,12 +757,69 @@ static int real_scripts(void) {
     for (int i = 0; i < 200 && tank->type_id != MT_SIEGE_TANK; ++i) P_Ticker();
     CHECK(tank->type_id == MT_SIEGE_TANK);
     CHECK(sound_count >= 2 && sounds[1].row == 319 && sounds[1].tick == tick_of_frame(unsiege - 1, 38));
+
+    /* A state wait uses one source-3 draw's low byte as a 24 Hz duration. */
+    clear_level();
+    mobj_t *scourge_unit = spawn(MT_SCOURGE, FIXED2_LIT(5, 5), 0);
+    CHECK(scourge_unit);
+    int scourge_state = 1 + (MT_SCOURGE - 1) * 2;
+    ((sc_mission_t *)level.mission)->rng = 1;
+    CHECK(P_SetMobjState(scourge_unit, scourge_state));
+    CHECK(((sc_mission_t *)level.mission)->rng == UINT32_C(22695478) && scourge_unit->core.tics == 1);
+    ((sc_mission_t *)level.mission)->rng = 3;
+    CHECK(P_SetMobjState(scourge_unit, scourge_state));
+    CHECK(((sc_mission_t *)level.mission)->rng == UINT32_C(68086432) && scourge_unit->core.tics == 6);
+    app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+    void *scourge_save = NULL;
+    size_t scourge_size = 0;
+    uint32_t scourge_id = scourge_unit->id, scourge_hash = G_Consistency();
+    CHECK(G_SaveGameBlob(&scourge_save, &scourge_size, "scourge waitrand", &app, &ai, &hud));
+    CHECK(G_LoadGameBlob(scourge_save, scourge_size, &app, &ai, &hud));
+    free(scourge_save);
+    scourge_unit = P_MobjById(scourge_id);
+    CHECK(scourge_unit && scourge_unit->core.state_id == scourge_state &&
+          scourge_unit->core.tics == 6 && ((sc_mission_t *)level.mission)->rng == UINT32_C(68086432) &&
+          G_Consistency() == scourge_hash);
+
+    /* Seed 42's first LCG state and frame-8 UnBurrow signal match the pinned
+     * OpenBW run. P_SetMobjState happens before sc_script_begin here. */
+    clear_level();
+    mobj_t *zergling = spawn(MT_ZERGLING, FIXED2_LIT(5, 5), 0);
+    CHECK(zergling);
+    zergling->sc.flags |= SC_BURROWED;
+    ((sc_mission_t *)level.mission)->rng = 42;
+    int unburrow_start = leveltime;
+    sc_unburrow(zergling);
+    const uint32_t unburrow_rng = UINT32_C(953210035);
+    CHECK(zergling->sc.script.active && zergling->sc.script.wait == 3 && zergling->core.tics == 5 &&
+          ((sc_mission_t *)level.mission)->rng == unburrow_rng);
+    int signal_tick = tick_of_frame(unburrow_start, 8);
+    uint32_t zergling_id = zergling->id;
+    void *unburrow_save = NULL;
+    size_t unburrow_size = 0;
+    uint32_t unburrow_hash;
+    CHECK(G_SaveGameBlob(&unburrow_save, &unburrow_size, "unburrow waitrand", &app, &ai, &hud));
+    while (leveltime < signal_tick) step(zergling);
+    CHECK(leveltime == signal_tick && zergling->sc.order.kind == SC_ORDER_NONE &&
+          zergling->core.state_id == mobjinfo[MT_ZERGLING].spawnstate &&
+          ((sc_mission_t *)level.mission)->rng == unburrow_rng);
+    unburrow_hash = G_Consistency();
+    CHECK(G_LoadGameBlob(unburrow_save, unburrow_size, &app, &ai, &hud));
+    free(unburrow_save);
+    zergling = P_MobjById(zergling_id);
+    CHECK(zergling);
+    while (leveltime < signal_tick - 1) step(zergling);
+    CHECK(zergling->sc.order.kind == SC_ORDER_UNBURROW);
+    step(zergling);
+    CHECK(leveltime == signal_tick && zergling->sc.order.kind == SC_ORDER_NONE &&
+          zergling->core.state_id == mobjinfo[MT_ZERGLING].spawnstate &&
+          ((sc_mission_t *)level.mission)->rng == unburrow_rng && G_Consistency() == unburrow_hash);
     return 0;
 }
 
 /* Native CastSpell (animation 7) reaches Psionic Storm's castspell at frame 4
- * for High Templar/Tassadar and frame 7 for Infested Kerrigan. The cursor
- * starts on the order tick, so frame 0 has already run before these counts. */
+ * for High Templar/Tassadar and frame 7 for Infested Kerrigan. The area then
+ * waits seven 24 Hz frames before its first strike. */
 static int storm_castscripts(void) {
     static const struct { int type, cast_frame; } casters[] = {
         {MT_HIGH_TEMPLAR, 4}, {MT_TASSADAR, 4}, {MT_INFESTED_KERRIGAN, 7},
@@ -665,6 +834,8 @@ static int storm_castscripts(void) {
         mobj_t *caster = spawn(casters[i].type, center, 0);
         mobj_t *victim = spawn(MT_MARINE, fixed2_add(center, (fixed2_t){SC_PIXELS(32), 0}), 1);
         CHECK(caster && victim);
+        caster->traits &= ~MF_ATTACK;
+        victim->traits &= ~MF_ATTACK;
         sc_start(caster);
         caster->sc.energy = 200 << 8;
         int hp = victim->hp, start = leveltime;
@@ -681,14 +852,18 @@ static int storm_castscripts(void) {
         CHECK(!G_SavedObjectValid(&invalid));
         CHECK(victim->hp == hp && sound_count == 0);
         for (int frame = 1; frame < casters[i].cast_frame; ++frame) {
-            while (leveltime < tick_of_frame(start, frame)) step(caster);
+            while (leveltime < tick_of_frame(start, frame)) step_world();
             CHECK(victim->hp == hp && sound_count == 0 && sc_cast_pending(caster) && !caster->attack.target);
         }
-        while (leveltime < tick_of_frame(start, casters[i].cast_frame)) step(caster);
+        while (leveltime < tick_of_frame(start, casters[i].cast_frame)) step_world();
         CHECK(sound_count == 1 && sounds[0].row == 620 &&
               sounds[0].tick == tick_of_frame(start, casters[i].cast_frame));
-        CHECK(sound_actor && sound_actor->type_id == MT_MAP_REVEALER);
-        CHECK(victim->hp < hp && caster->sc.order.kind == SC_ORDER_NONE);
+        CHECK(sound_actor == caster);
+        CHECK(victim->hp == hp && caster->sc.order.kind == SC_ORDER_NONE);
+        while (leveltime < tick_of_frame(start, casters[i].cast_frame + 6)) step_world();
+        CHECK(victim->hp == hp);
+        while (leveltime < tick_of_frame(start, casters[i].cast_frame + 7)) step_world();
+        CHECK(victim->hp < hp);
         CHECK(caster->sc.energy >= (125 << 8) && caster->sc.energy < (126 << 8));
     }
 
@@ -731,8 +906,10 @@ static int storm_castscripts(void) {
     app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
     void *saved = NULL; size_t saved_length = 0;
     CHECK(saved_cursor.active && G_SaveGameBlob(&saved, &saved_length, "storm", &app, &ai, &hud));
-    while (leveltime < tick_of_frame(start, 4)) step(failed);
-    CHECK(sound_count == 1 && sounds[0].row == 620 && saved_victim->hp < saved_victim_hp);
+    while (leveltime < tick_of_frame(start, 4)) step_world();
+    CHECK(sound_count == 1 && sounds[0].row == 620 && saved_victim->hp == saved_victim_hp);
+    while (leveltime < tick_of_frame(start, 11)) step_world();
+    CHECK(saved_victim->hp < saved_victim_hp);
     uint32_t cast_hash = G_Consistency();
     P_FreeLevel(&level); P_InitThinkers();
     CHECK(G_DoLoadLevel(map, &level) && P_InitSight());
@@ -742,7 +919,7 @@ static int storm_castscripts(void) {
     CHECK(failed && !memcmp(&failed->sc.script, &saved_cursor, sizeof(saved_cursor)) &&
           G_Consistency() == saved_hash);
     sound_count = 0;
-    while (leveltime < tick_of_frame(start, 4)) step(failed);
+    while (leveltime < tick_of_frame(start, 11)) step_world();
     saved_victim = P_MobjById(saved_victim_id);
     CHECK(sound_count == 1 && sounds[0].row == 620 &&
           sounds[0].tick == tick_of_frame(start, 4) && saved_victim &&
@@ -754,9 +931,9 @@ static int storm_castscripts(void) {
     sound_count = 0;
     start = leveltime;
     CHECK(sc_cast(failed, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(8, 8)));
-    while (leveltime < tick_of_frame(start, 2)) step(failed);
+    while (leveltime < tick_of_frame(start, 2)) step_world();
     level.upgrades[SC_UPGRADES + SC_TECH_PSIONIC_STORM][0].weapon = 0;
-    while (leveltime < tick_of_frame(start, 4)) step(failed);
+    while (leveltime < tick_of_frame(start, 11)) step_world();
     CHECK(sound_count == 0 && failed->sc.order.kind == SC_ORDER_NONE);
 
     /* An explicit interruption during the wind-up cannot emit later. */
@@ -778,6 +955,143 @@ static int storm_castscripts(void) {
     while (leveltime < tick_of_frame(start, 4)) step(failed);
     CHECK(sound_count == 1 && sounds[0].row == 620 &&
           sounds[0].tick == tick_of_frame(start, 4));
+    S_Shutdown();
+    clear_level();
+    return 0;
+}
+
+static bool heard_once(int row, int tick) {
+    int count = 0;
+    for (int i = 0; i < sound_count; ++i) if (sounds[i].row == row) {
+        if (sounds[i].tick != tick) return false;
+        ++count;
+    }
+    return count == 1;
+}
+static void spell_until_frame(int start, int frame) {
+    while (leveltime < tick_of_frame(start, frame)) step_world();
+}
+static bool spell_landed(int tech, const mobj_t *target, int hp) {
+    if (tech == SC_TECH_SPAWN_BROODLING || tech == SC_TECH_CONSUME)
+        return !target || target->remove || target->hp <= 0;
+    if (!target) return false;
+    switch (tech) {
+    case SC_TECH_LOCKDOWN: return target->sc.timers[SC_TIMER_LOCKDOWN] != 0;
+    case SC_TECH_STASIS_FIELD: return target->sc.timers[SC_TIMER_STASIS] != 0;
+    case SC_TECH_YAMATO_GUN: return target->hp < hp;
+    case SC_TECH_EMP: return !target->sc.energy && !target->sc.shields;
+    case SC_TECH_IRRADIATE: return target->sc.timers[SC_TIMER_IRRADIATE] != 0;
+    case SC_TECH_PARASITE: return target->sc.parasite != 0;
+    case SC_TECH_ENSNARE: return target->sc.timers[SC_TIMER_ENSNARE] != 0;
+    case SC_TECH_PLAGUE: return target->sc.timers[SC_TIMER_PLAGUE] != 0;
+    case SC_TECH_DARK_SWARM:
+        for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+            const mobj_t *mo = (const mobj_t *)th;
+            if (th->function == P_MobjThinker && !mo->remove && mo->type_id == MT_DARK_SWARM) return true;
+        }
+        break;
+    }
+    return false;
+}
+
+/* OpenBW, facing east at 96 pixels. Consume needs a nearby friendly unit. */
+static int spell_cast_events(void) {
+    static const struct {
+        int caster, tech, victim;
+        bool targeted;
+        int release, impact, launch_row, hit_row;
+    } casts[] = {
+        {MT_GHOST, SC_TECH_LOCKDOWN, MT_GOLIATH, true, 1, 12, 80, 9},
+        {MT_ARBITER, SC_TECH_STASIS_FIELD, MT_MARINE, false, 1, 6, 548, 0},
+        {MT_BATTLECRUISER, SC_TECH_YAMATO_GUN, MT_BATTLECRUISER, true, 44, 46, 179, 0},
+        {MT_SCIENCE_VESSEL, SC_TECH_EMP, MT_HIGH_TEMPLAR, false, 3, 14, 0, 7},
+        {MT_SCIENCE_VESSEL, SC_TECH_IRRADIATE, MT_MARINE, true, 3, 8, 0, 351},
+        {MT_QUEEN, SC_TECH_PARASITE, MT_MARINE, true, 3, 11, 0, 921},
+        {MT_QUEEN, SC_TECH_SPAWN_BROODLING, MT_MARINE, true, 3, 11, 0, 0},
+        {MT_QUEEN, SC_TECH_ENSNARE, MT_MARINE, false, 3, 11, 0, 924},
+        {MT_DEFILER, SC_TECH_DARK_SWARM, MT_MARINE, false, 4, 9, 0, 922},
+        {MT_DEFILER, SC_TECH_PLAGUE, MT_MARINE, false, 4, 12, 816, 0},
+        {MT_DEFILER, SC_TECH_CONSUME, MT_ZERGLING, true, 4, 36, 813, 0},
+    };
+    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    CHECK(S_Init(root));
+    sc_script_play = record;
+    fixed2_t center = FIXED2_LIT(10, 10);
+    for (unsigned i = 0; i < sizeof(casts) / sizeof(*casts); ++i) {
+        clear_level();
+        int tech = casts[i].tech, start = leveltime;
+        bool consume = tech == SC_TECH_CONSUME;
+        fixed2_t point = fixed2_add(center, (fixed2_t){SC_PIXELS(consume ? 32 : 96), 0});
+        level.upgrades[SC_UPGRADES + tech][0].weapon = 1;
+        mobj_t *unit = spawn(casts[i].caster, center, 0);
+        mobj_t *target = spawn(casts[i].victim, point, consume ? 0 : 1);
+        CHECK(unit && target);
+        sc_start(unit);
+        sc_start(target);
+        unit->traits &= ~MF_ATTACK;
+        unit->core.angle = 0;
+        target->traits &= ~(MF_ATTACK | MF_MOBILE);
+        unit->sc.energy = 200 << 8;
+        int paid = unit->sc.energy - (sc_techs[tech].energy << 8), hp = target->hp;
+        uint32_t id = target->id;
+        sound_count = 0;
+        CHECK(sc_cast(unit, tech, casts[i].targeted ? target : NULL, point));
+        CHECK(sc_cast_pending(unit) && unit->sc.energy == paid);
+        if (tech == SC_TECH_LOCKDOWN) {
+            mobj_t invalid = *unit;
+            invalid.sc.order.target = 0;
+            CHECK(!G_SavedObjectValid(&invalid));
+        }
+        if (tech == SC_TECH_YAMATO_GUN) CHECK(heard_once(178, start));
+        spell_until_frame(start, casts[i].release - 1);
+        CHECK(sc_cast_pending(unit) && !spell_landed(tech, P_MobjById(id), hp));
+        spell_until_frame(start, casts[i].release);
+        CHECK(unit->sc.order.kind == SC_ORDER_NONE && unit->sc.energy >= paid);
+        int release = tick_of_frame(start, casts[i].release);
+        if (tech == SC_TECH_LOCKDOWN) CHECK(heard_once(240, release));
+        if (casts[i].launch_row) CHECK(heard_once(casts[i].launch_row, release));
+        if (casts[i].impact > casts[i].release) {
+            spell_until_frame(start, casts[i].impact - 1);
+            CHECK(!spell_landed(tech, P_MobjById(id), hp));
+        }
+        app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+        void *save = NULL; size_t length = 0;
+        uint32_t before = 0;
+        if (tech == SC_TECH_EMP) {
+            before = G_Consistency();
+            CHECK(G_SaveGameBlob(&save, &length, "emp flight", &app, &ai, &hud));
+        }
+        spell_until_frame(start, casts[i].impact);
+        CHECK(spell_landed(tech, P_MobjById(id), hp));
+        if (casts[i].hit_row) CHECK(heard_once(casts[i].hit_row, tick_of_frame(start, casts[i].impact)));
+        if (save) {
+            uint32_t after = G_Consistency();
+            CHECK(G_LoadGameBlob(save, length, &app, &ai, &hud));
+            free(save);
+            CHECK(G_Consistency() == before && !spell_landed(tech, P_MobjById(id), hp));
+            sound_count = 0;
+            spell_until_frame(start, casts[i].impact);
+            CHECK(G_Consistency() == after && spell_landed(tech, P_MobjById(id), hp));
+            CHECK(heard_once(casts[i].hit_row, tick_of_frame(start, casts[i].impact)));
+        }
+    }
+
+    /* A unit removed while Irradiate waits must not produce an impact cue. */
+    clear_level();
+    mobj_t *vessel = spawn(MT_SCIENCE_VESSEL, center, 0);
+    mobj_t *victim = spawn(MT_MARINE, fixed2_add(center, (fixed2_t){SC_PIXELS(96), 0}), 1);
+    CHECK(vessel && victim);
+    sc_start(vessel);
+    vessel->sc.energy = 200 << 8;
+    sound_count = 0;
+    int start = leveltime;
+    uint32_t id = victim->id;
+    CHECK(sc_cast(vessel, SC_TECH_IRRADIATE, victim, fixed3_xy(victim->core.position)));
+    spell_until_frame(start, 4);
+    P_RemoveMobj(victim);
+    spell_until_frame(start, 8);
+    CHECK(!P_MobjById(id) && vessel->sc.order.kind == SC_ORDER_NONE);
+    for (int i = 0; i < sound_count; ++i) CHECK(sounds[i].row != 351);
     S_Shutdown();
     clear_level();
     return 0;
@@ -1080,6 +1394,7 @@ static int signal_saves(void) {
     step(zergling);
     CHECK((zergling->sc.flags & SC_BURROWED) && sound_count == completed_sounds &&
           G_Consistency() == completed_hash);
+
     return 0;
 }
 
@@ -1097,8 +1412,16 @@ static int compiled_fields(void) {
      * frames at 24 Hz are 1 and 6 engine ticks, and an idle wait keeps the
      * group's own action so the unit still looks for a target. */
     const state_t *scourge = &states[1 + (MT_SCOURGE - 1) * 2];
-    CHECK(scourge->tics == 1 && scourge->tics_max == 6);
+    CHECK(scourge->tics == 1 && scourge->wait_min == 1 && scourge->wait_max == 5);
     CHECK(scourge->group == SC_GROUP_IDLE && scourge->action == A_WaitRandAction);
+    int death_cues=0;
+    for(int type=1;type<=SC_TYPES;type++) {
+        uint16_t rows[MAXSFXLINKS];
+        int n=sc_iscript_sounds(sc_iscript_bin(),(unsigned)sc_unit_script[type-1],
+                                SC_ANIM_DEATH,rows,MAXSFXLINKS);
+        if(n>0) { ++death_cues; CHECK(sc_unit_death_has_script_cue(type)); }
+    }
+    CHECK(death_cues==180);
     return 0;
 }
 
@@ -1115,7 +1438,8 @@ int main(int argc, char **argv) {
     if (compiled_fields()) return 1;
     P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
     if (argc == 2 && !strcmp(argv[1], "--audio-inventory")) return audio_inventory();
-    if (opening_sounds() || delayed_attack_sound() || real_scripts() || storm_castscripts() || missile_sounds() || worker_swings() || morph_save() || saves() || signal_saves()) return 1;
+    if (opening_sounds() || delayed_attack_sound() || real_scripts() || storm_castscripts() || spell_cast_events() ||
+        missile_sounds() || worker_swings() || morph_save() || saves() || signal_saves()) return 1;
     puts("PASS: IScript timing, branches, random draws, sounds and cursor saves");
     return 0;
 }

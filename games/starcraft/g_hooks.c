@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 38 stores Extractor source visibility and its construction link. */
-uint32_t G_SaveLayout(void) { return 38; }
+/* Layout 39 changes compiled image state IDs and the Storm area clock. */
+uint32_t G_SaveLayout(void) { return 39; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 

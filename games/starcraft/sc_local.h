@@ -47,6 +47,10 @@ enum {
 };
 /* Map pixels (32 to a cell) as 16.16 cells. */
 #define SC_PIXELS(px) ((fixed_t)((px) * (FIXED_ONE / 32)))
+/* The 24 Hz frames this engine tic spans (0 or 1 at 30 tics a second). */
+static inline int sc_tic_frames(void) {
+    return leveltime * 24 / RTS_TICRATE - (leveltime - 1) * 24 / RTS_TICRATE;
+}
 /* Whether a mobj is a units.dat type, and its row. */
 static inline const sc_unit_t *sc_unit(const mobj_t *mo) {
     return mo && mo->type_id >= 1 && mo->type_id <= SC_TYPES ? &sc_units[mo->type_id - 1] : NULL;
@@ -60,7 +64,7 @@ bool sc_door_valid(const mobj_t *door);
 static inline bool sc_trap_type(unsigned row) { return row == 203 || (row >= 209 && row <= 213); }
 /* weapons.dat (PyMS names). Ranges and radii are pixels, cooldown 24 Hz
  * frames; factor is the hits of one attack. Rows past the DAT have no name. */
-enum { SC_WEAPONS = 130 };
+enum { SC_WEAPONS = 130, SC_WEAPON_YAMATO = 30, SC_WEAPON_LOCKDOWN = 32, SC_WEAPON_STASIS = 83 };
 enum { SC_DAMAGE_INDEPENDENT, SC_DAMAGE_EXPLOSIVE, SC_DAMAGE_CONCUSSIVE, SC_DAMAGE_NORMAL, SC_DAMAGE_IGNORE_ARMOR };
 enum { SC_EXPLOSION_RADIAL = 2, SC_EXPLOSION_ENEMY = 3, SC_EXPLOSION_AIR = 24 };
 /* OpenBW bullet types that never fly: 2 appears at the target, rolls once per
@@ -82,8 +86,14 @@ typedef struct {
 } sc_weapon_t;
 extern sc_weapon_t sc_weapons[SC_WEAPONS];
 extern int sc_projectile_states[SC_WEAPONS];
+int sc_projectile_death_state(int weapon);
+int sc_projectile_hit_state(int weapon);
+int sc_projectile_hidden_range(int weapon);
 bool sc_projectile_weapon(int id);
 bool sc_projectile_fire(mobj_t *source, const weapondef_t *weapon, mobj_t *target);
+void sc_fire_spell(mobj_t *source, int weapon, mobj_t *target, fixed2_t at);
+int sc_weapon_spell(const sc_weapon_t *weapon);
+void sc_spell_impact(mobj_t *shot, int tech);
 /* A bullet of weapons.dat row weapon that appears on source (behavior 5 or 6),
  * made now (delay 0) or after delay 24 Hz frames of its attacker's script;
  * shift replaces the weapon's forward offset. Returns the pending shot. */
@@ -193,6 +203,7 @@ bool sc_load_shadows(const char *root, const level_t *map, const blob_t *images,
                      const blob_t *script, const unsigned *body, int count, spritecache_t *cache);
 const uint8_t *sc_image_blend(const blob_t *images, unsigned image);
 void sc_spawn_visual(fixed3_t position, int state);
+void sc_spawn_oriented_visual(fixed3_t position, int state, angle_t angle);
 void sc_asset_path(char *out, size_t size, const char *root, const char *name);
 bool sc_briefing(const char *path, char *text, size_t text_size, char *objectives, size_t objectives_size);
 /* MBRF actions in order (PyMS TRG.py briefing table). Text and wav are
@@ -438,6 +449,7 @@ bool sc_tech_aimed(int tech);
  * disabled units and pending casts. frames is the 24 Hz frames passed. */
 void sc_spell_ticker(mobj_t *mo, int frames);
 void sc_spell_iscript_cast(mobj_t *caster);
+bool sc_spell_script_valid(const mobj_t *caster);
 enum { SC_CAST_SCRIPT_PENDING = 1 };
 static inline bool sc_cast_pending(const mobj_t *mo) {
     return mo->sc.order.kind == SC_ORDER_CAST && mo->sc.order.time == SC_CAST_SCRIPT_PENDING;
@@ -470,6 +482,7 @@ int sc_hangar_count(const mobj_t *maker);
 void sc_unit_ticker(mobj_t *mo, int frames);
 bool sc_core_order(int player, const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t *target);
 int sc_point_distance(const mobj_t *unit, fixed2_t at);
+int sc_distance_xy(int dx,int dy);
 bool sc_queue_order(int player, const ticcmd_t *cmd, mobj_t *const *units, int count);
 void sc_repair_ticker(mobj_t *mo, int frames);
 bool sc_can_recharge_shields(const mobj_t *unit, mobj_t *battery);
@@ -565,21 +578,25 @@ void sc_handover_load(const char *root, const blob_t *bin);
 bool sc_warp_overlay(int type_id, int stage, int *modifier, ivec2_t *offset);
 bool sc_load_warp_light(const char *root, const level_t *map);
 const blob_t *sc_iscript_bin(void);
-/* iscript ids of each unit row's and weapon's bullet image, or -1; filled by w_assets.c. */
+/* IScript IDs resolved at program load, including in headless matches. */
 extern int sc_unit_script[SC_TYPES], sc_weapon_script[SC_WEAPONS];
+extern int sc_fire_overlay_state, sc_fire_overlay_image, sc_fire_overlay_script;
+extern int sc_yamato_cast_child_script;
 /* Animations the game starts on a running mobj (PyMS HEADER order). */
-enum { SC_ANIM_INIT = 0, SC_ANIM_DEATH = 1, SC_ANIM_CAST = 7,
+enum { SC_ANIM_INIT = 0, SC_ANIM_DEATH = 1, SC_ANIM_GROUND_ATTACK = 2, SC_ANIM_CAST = 7,
        SC_ANIM_SPECIAL1 = 13, SC_ANIM_SPECIAL2 = 14, SC_ANIM_LANDING = 17, SC_ANIM_LIFT_OFF = 18,
        SC_ANIM_BURROW = 25, SC_ANIM_UNBURROW = 26 };
 void sc_script_begin(mobj_t *mo, int script, int anim);
 void sc_script_tick(mobj_t *mo, int frames);
 void sc_script_play_sound_at(mobj_t *mo, unsigned pc);
+void sc_script_first_frame(mobj_t *mo, int script, int anim);
 /* Where script sounds go; sounds.c plays them (tests replace it). */
 extern void (*sc_script_play)(const mobj_t *actor, int row);
+void sc_spell_impact_sound(const mobj_t *actor, int tech);
 /* sfxdata.dat ids of the first sound of an iscript animation; see w_assets.c. */
 int sc_iscript_sounds(const blob_t *script, unsigned id, int anim, uint16_t *out, int max);
-int sc_attack_opening_sound(const mobj_t *unit);
 bool sc_attack_has_script_sound(const mobj_t *unit);
+bool sc_unit_death_has_script_cue(int type_id);
 bool sc_script_melee_hit(mobj_t *unit, const weapondef_t *weapon, mobj_t *target);
 actionf_p1 sc_attack_action(int id);
 /* waitrand's compiled wait (w_assets.c names it on the state): the roll, and

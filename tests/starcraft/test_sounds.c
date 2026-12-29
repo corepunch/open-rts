@@ -31,6 +31,10 @@ static bool named(int id, const char *file) {
     const sfxinfo_t *sfx = S_Sfx(id);
     return sfx && sfx->data && strstr(sfx->name, file);
 }
+static bool native_row(int id) {
+    const sfxinfo_t *sfx = S_Sfx(id);
+    return sfx && sfx->data && sfx->name[0] && strstr(sfx->name, "sound/");
+}
 /* The Marine's ranges, read here from units.dat by PyMS's column layout. */
 static int marine_ranges(int out[7]) {
     blob_t units = {0};
@@ -50,6 +54,10 @@ static int bank(void) {
     }
     printf("StarCraft: %d native WAV samples and %d sound groups loaded\n", loaded, groups);
     CHECK(loaded > 700 && groups > 100);
+    /* Spell impact rows come from the native sfxdata bank and carry resolved
+     * WAV names; these are absent from ordinary unit/weapon script traversal. */
+    CHECK(native_row(7) && native_row(351) && native_row(921) && native_row(922) && native_row(924));
+    CHECK(named(314, "TFBFir00.WAV") && named(315, "TFBFir01.WAV"));
     /* Glave Wurm SpecialState1 can choose either bounce. Death uses the third sample. */
     CHECK(named(91, "ZQuHit00.wav") && named(92, "ZQuHit01.wav") && named(93, "ZQuHit02.wav"));
     CHECK(named(gameinfo->sound->ui[UI_SOUND_CLICK], "Misc\\Button.wav"));

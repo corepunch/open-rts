@@ -167,13 +167,32 @@ const char *sc_tbl_string(const blob_t *tbl,unsigned index) {
  * weapon's further hits (two attackmelee for the Zealot), which the engine
  * deals from weapondef_t.hits, so they do not strike again. */
 static int next_state;
-static int projectile_death_states[SC_WEAPONS], projectile_trail_states[SC_WEAPONS];
+static int projectile_death_states[SC_WEAPONS], projectile_hit_states[SC_WEAPONS], projectile_trail_states[SC_WEAPONS];
+static int projectile_hidden_range[SC_WEAPONS];
 static bool projectile_trail_repeats[SC_WEAPONS];
+enum { SC_OP_TMP_GRAPHIC_START=50, SC_OP_TMP_GRAPHIC_END=51, SC_OP_TARGET_RANGE_JUMP=58 };
+
+/* Cache only the native Init prefix: its target skips exactly the temporary
+ * graphic end, so no search can accidentally cross a wait or goto. */
+static int image_hidden_range(const blob_t *script,unsigned start) {
+    if(!start||start>script->size||script->size-start<7)return -1;
+    const uint8_t *code=script->bytes+start;
+    if(code[0]!=SC_OP_TMP_GRAPHIC_START||code[1]!=SC_OP_TARGET_RANGE_JUMP||
+       code[6]!=SC_OP_TMP_GRAPHIC_END||read_u16_le(code+4)!=start+7)return -1;
+    return read_u16_le(code+2);
+}
+
 int sc_projectile_death_state(int weapon) {
     return weapon >= 0 && weapon < SC_WEAPONS ? projectile_death_states[weapon] : 0;
 }
 int sc_projectile_trail_state(int weapon) {
     return weapon >= 0 && weapon < SC_WEAPONS ? projectile_trail_states[weapon] : 0;
+}
+int sc_projectile_hit_state(int weapon) {
+    return weapon >= 0 && weapon < SC_WEAPONS ? projectile_hit_states[weapon] : 0;
+}
+int sc_projectile_hidden_range(int weapon) {
+    return weapon >= 0 && weapon < SC_WEAPONS ? projectile_hidden_range[weapon] : -1;
 }
 bool sc_projectile_trail_repeats(int weapon) {
     return weapon >= 0 && weapon < SC_WEAPONS && projectile_trail_repeats[weapon];
@@ -218,16 +237,31 @@ int sc_iscript_sounds(const blob_t *script,unsigned id,int anim,uint16_t *out,in
  * only to classes that actually use the compiled script. */
 static uint16_t attack_opening[SC_TYPES][2];
 static bool attack_script_sound[SC_TYPES][2];
+static bool unit_death_cue[SC_TYPES];
+static uint16_t *attack_cue_pcs;
+static unsigned attack_cue_pc_count, attack_cue_pc_capacity;
+static bool attack_cue_overflow;
 static struct {
-    unsigned pc, melee_pc;
+    uint16_t first, count;
+    unsigned melee_pc;
     actionf_p1 action; /* The original strike or random wait at this point. */
 } attack_cue[SC_STATES];
 
-int sc_attack_opening_sound(const mobj_t *unit) {
-    int id=unit->core.state_id;
-    if(!unit->attack.target || unit->type_id<1 || unit->type_id>SC_TYPES ||
-       id<0 || id>=SC_STATES || states[id].group!=SC_GROUP_ATTACK) return 0;
-    return attack_opening[unit->type_id-1][(unit->attack.target->traits & MF_FLY)!=0];
+static bool add_attack_cue_pc(unsigned pc) {
+    if (pc > UINT16_MAX || attack_cue_pc_count >= UINT16_MAX) {
+        attack_cue_overflow = true;
+        return false;
+    }
+    if (attack_cue_pc_count == attack_cue_pc_capacity) {
+        unsigned capacity = attack_cue_pc_capacity ? attack_cue_pc_capacity * 2 : 128;
+        if (capacity > UINT16_MAX) capacity = UINT16_MAX;
+        uint16_t *cues = realloc(attack_cue_pcs, capacity * sizeof(*cues));
+        if (!cues) { attack_cue_overflow = true; return false; }
+        attack_cue_pcs = cues;
+        attack_cue_pc_capacity = capacity;
+    }
+    attack_cue_pcs[attack_cue_pc_count++] = (uint16_t)pc;
+    return true;
 }
 
 bool sc_attack_has_script_sound(const mobj_t *unit) {
@@ -238,9 +272,8 @@ bool sc_attack_has_script_sound(const mobj_t *unit) {
     return attack_opening[unit->type_id-1][air]||attack_script_sound[unit->type_id-1][air];
 }
 
-static void A_AttackOpening(mobj_t *unit) {
-    int row=sc_attack_opening_sound(unit);
-    if(row) sc_script_play(unit,row);
+bool sc_unit_death_has_script_cue(int type) {
+    return type>=1&&type<=SC_TYPES&&unit_death_cue[type-1];
 }
 
 static void A_AttackCue(mobj_t *unit) {
@@ -248,8 +281,14 @@ static void A_AttackCue(mobj_t *unit) {
     int frame = unit->core.state_frame;
     actionf_p1 action = sc_attack_action(id);
     const mobj_t *target = unit->attack.target;
-    bool cue = target && attack_script_sound[states[id].sprite][(target->traits & MF_FLY) != 0];
-    if (cue && attack_cue[id].pc) sc_script_play_sound_at(unit, attack_cue[id].pc);
+    int sprite = states[id].sprite;
+    int air = target && (target->traits & MF_FLY);
+    bool cue = target && attack_script_sound[sprite][air];
+    /* A different air/ground path can have its own fixed opening row. */
+    if (target && !cue && id == 1 + SC_TYPES * 2 + sprite && attack_opening[sprite][air])
+        sc_script_play(unit, attack_opening[sprite][air]);
+    if (cue) for (unsigned i = 0; i < attack_cue[id].count; ++i)
+        sc_script_play_sound_at(unit, attack_cue_pcs[attack_cue[id].first + i]);
     /* attackmelee deals damage before choosing its sound. The following
      * waitrand, if any, consumes a separate random draw after the sound. */
     if (action == A_Attack || action == A_WaitRandAction) A_Attack(unit);
@@ -261,6 +300,16 @@ static void A_AttackCue(mobj_t *unit) {
      * already installed and belongs to that state. */
     if (!unit->remove && unit->core.state_id == id && unit->core.state_frame == frame &&
         (action == A_WaitRand || action == A_WaitRandAction)) A_WaitRand(unit);
+}
+
+static void A_DeathCue(mobj_t *unit) {
+    int id = unit->core.state_id;
+    if (id < 0 || id >= SC_STATES) return;
+    for (unsigned i = 0; i < attack_cue[id].count; ++i)
+        sc_script_play_sound_at(unit, attack_cue_pcs[attack_cue[id].first + i]);
+    /* A cue collected before this wait must draw before waitrand. */
+    if (states[id].action == A_DeathCue && attack_cue[id].action == A_WaitRand)
+        A_WaitRand(unit);
 }
 
 /* Each attackmelee calls 0x418c20 once. The shared attack starts the
@@ -309,7 +358,8 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
     bool once=group==SC_GROUP_DEATH,fixed=false,strike=false,struck=false,flip=false;
     uint8_t dir1=0;
     unsigned at=start,stack[16],sp=0,visited[128]; int ids[128],n=0,last=-1;
-    unsigned sound_pc=0, melee_pc=0;
+    unsigned melee_pc=0;
+    unsigned sound_start=attack_cue_pc_count;
     int wait_remainder=12;
     for(int step=0;step<2048 && at<script->size;step++) {
         unsigned here=at,op=script->bytes[at++];
@@ -318,8 +368,8 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
         unsigned len=(unsigned)size;
         const uint8_t *arg=script->bytes+at; at+=len;
         if(trail&&(op==0||op==1)) trail->parent_pose=true;
-        if(group==SC_GROUP_ATTACK&&n&&!sound_pc&&
-           (op==0x18||op==0x19||op==0x1a))sound_pc=here;
+        if((group==SC_GROUP_ATTACK||(group==SC_GROUP_DEATH&&sprite<SC_TYPES))&&
+           (op==0x18||op==0x19||op==0x1a)&&!add_attack_cue_pc(here)) break;
         if (group == SC_GROUP_ATTACK && op == 28 && arg[0]) melee_pc = here;
         if(op==0) { int f=script_frame(sheet,turns,read_u16_le(arg),fixed); if(f<0) break; frame=f; }
         else if(op==1) {
@@ -338,7 +388,8 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
             if(n==128||next_state>=SC_STATES) break;
             int id=n?next_state++:head;
             int ticks=arg[0]; if(ticks<1) ticks=1;
-            int ticks_max=op==6&&arg[1]>arg[0]?arg[1]:0;
+            int wait_min=op==6?arg[0]:0;
+            int wait_max=op==6?arg[1]:0;
             /* Native script waits count 24 Hz frames; engine ticks are 30 Hz. */
             /* Round elapsed script time across consecutive fixed waits.
              * Attack hits, sound cues and effect poses share that clock. */
@@ -351,24 +402,29 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
                 if(group==SC_GROUP_ATTACK) wait_remainder=12;
                 ticks=(ticks*RTS_TICRATE+12)/24;
             }
-            if(ticks_max) ticks_max=(ticks_max*RTS_TICRATE+12)/24;
             actionf_p1 action=group==SC_GROUP_ATTACK?(strike?A_Attack:NULL):group==SC_GROUP_WALK?A_Chase:
                               group==SC_GROUP_IDLE?A_Look:NULL;
             /* A random wait rolls its length, then runs the action this wait replaces. */
             if(op==6) action=action?A_WaitRandAction:A_WaitRand;
-            if (sound_pc || melee_pc) {
+            if (attack_cue_pc_count > sound_start || melee_pc) {
                 unsigned script_id = sc_unit_script[sprite];
-                attack_script_sound[sprite][0] = start == sc_iscript_animation(script, script_id, SC_GND_ATTACK);
-                attack_script_sound[sprite][1] = start == sc_iscript_animation(script, script_id, SC_AIR_ATTACK);
-                attack_cue[id].pc = sound_pc;
+                if (group == SC_GROUP_ATTACK) {
+                    attack_script_sound[sprite][0] = start == sc_iscript_animation(script, script_id, SC_GND_ATTACK);
+                    attack_script_sound[sprite][1] = start == sc_iscript_animation(script, script_id, SC_AIR_ATTACK);
+                }
+                attack_cue[id].first = (uint16_t)sound_start;
+                attack_cue[id].count = (uint16_t)(attack_cue_pc_count - sound_start);
                 attack_cue[id].melee_pc = melee_pc;
                 attack_cue[id].action = action;
-                action = A_AttackCue;
-                sound_pc = melee_pc = 0;
+                action = group == SC_GROUP_DEATH ? A_DeathCue : A_AttackCue;
+                if(group==SC_GROUP_DEATH&&sprite<SC_TYPES) unit_death_cue[sprite]=true;
+                sound_start = attack_cue_pc_count;
+                melee_pc = 0;
             }
             if(strike) { strike=false; struck=true; }
             if(trail&&trail->image>=0&&!trail->image_state) trail->image_state=id;
-            states[id]=(state_t){.sprite=sprite,.frame=frame,.tics=ticks,.tics_max=ticks_max,
+            states[id]=(state_t){.sprite=sprite,.frame=frame,.tics=ticks,
+                .wait_min=(uint8_t)wait_min,.wait_max=(uint8_t)wait_max,
                 .group=group,.nextstate=head,.action=action,.dir1=dir1,.flip=flip};
             if(last>=0) states[last].nextstate=id;
             visited[n]=here; ids[n++]=id; last=id;
@@ -399,9 +455,37 @@ static int animation(const blob_t *script,unsigned start,int sprite,int head,boo
         last=head;
     }
     if(trail&&trail->image>=0&&!trail->image_state) trail->image_state=last;
-    /* Attack scripts without an attack opcode still strike on their first frame. */
-    if(group==SC_GROUP_ATTACK&&!struck)
-        states[head].action=states[head].action==A_WaitRand?A_WaitRandAction:A_Attack;
+    /* Attack scripts without an attack opcode still strike on their first
+     * frame. Keep an opening sound/cue action and compose it with the strike. */
+    if(group==SC_GROUP_ATTACK&&!struck) {
+        if(states[head].action==A_WaitRand) states[head].action=A_WaitRandAction;
+        else if(!states[head].action) states[head].action=A_Attack;
+        else if(states[head].action==A_AttackCue) {
+            if(attack_cue[head].action==A_WaitRand) attack_cue[head].action=A_WaitRandAction;
+            else if(!attack_cue[head].action) attack_cue[head].action=A_Attack;
+        }
+    }
+    /* A Death sound after the final wait still runs when that wait expires.
+     * If there was no wait, use the initial state for its frame-zero action. */
+    if(once&&attack_cue_pc_count>sound_start) {
+        int id=last;
+        if(n>0) {
+            if(next_state>=SC_STATES) return -1;
+            id=next_state++;
+            states[id]=(state_t){.sprite=sprite,.frame=frame,.tics=1,.group=group,
+                .nextstate=S_NULL,.action=A_DeathCue,.dir1=dir1,.flip=flip};
+            states[last].nextstate=id;
+            last=id;
+        } else {
+            states[head].action=A_DeathCue;
+            states[head].nextstate=S_NULL;
+            id=head;
+        }
+        attack_cue[id].first=(uint16_t)sound_start;
+        attack_cue[id].count=(uint16_t)(attack_cue_pc_count-sound_start);
+        attack_cue[id].action=NULL;
+        unit_death_cue[sprite]=true;
+    }
     if(group==SC_GROUP_ATTACK||group==SC_GROUP_WORK) states[last].nextstate=1+sprite*2;
     else if(once) states[last].nextstate=S_NULL;
     else { states[last].nextstate=last; states[last].tics=1; }
@@ -418,13 +502,18 @@ typedef struct {
     unsigned ni,ns;
 } sc_effects_t;
 static sc_effects_t effects;
+int sc_fire_overlay_state;
 static int extra_count,extra_image[SC_EXTRA_SPRITES],extra_head[SC_EXTRA_SPRITES],extra_slot[SC_EXTRA_SPRITES];
 static char extra_names[SC_EXTRA_SPRITES][16];
 static struct { int head; ivec2_t offset; bool random_wait; } death_overlay[SC_STATES];
 
 static void A_DeathOverlay(mobj_t *actor) {
     int state=actor->core.state_id;
-    if(death_overlay[state].random_wait) A_WaitRand(actor);
+    bool cursor_owned=actor->type_id==MT_SC_PROJECTILE&&actor->sc.script.active;
+    if(!cursor_owned) {
+        A_DeathCue(actor);
+        if(death_overlay[state].random_wait) A_WaitRand(actor);
+    }
     ivec2_t offset=death_overlay[state].offset;
     fixed3_t at=fixed3_add(actor->core.position,
         fixed3_from_fixed2((fixed2_t){SC_PIXELS(offset.x),SC_PIXELS(offset.y)},0));
@@ -647,14 +736,19 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     /* The original disc has 386 image indices (772 bytes); Stargus's
      * 7-byte row formula is for the expanded Brood War table. */
     unsigned ns=sprites.size==2081?386:130+((unsigned)sprites.size-520)/7;
+    /* The short health-bar column starts at sprite 207 (130 in Brood War).
+     * The visibility column follows it and the unused full byte column. */
+    const uint8_t *visible=sprites.bytes+4*ns-(sprites.size==2081?207:130);
+    free(attack_cue_pcs); attack_cue_pcs=NULL; attack_cue_pc_capacity=0;
     next_state=SC_SCRIPT_STATES;
     memset(sc_flight_states,0,sizeof(sc_flight_states));
     memset(death_overlay,0,sizeof(death_overlay));
     extra_count=0;
-    memset(sc_unit_script,-1,sizeof(sc_unit_script)); memset(sc_weapon_script,-1,sizeof(sc_weapon_script));
     memset(attack_opening,0,sizeof(attack_opening));
+    memset(unit_death_cue,0,sizeof(unit_death_cue));
     memset(attack_cue,0,sizeof(attack_cue));
     memset(attack_script_sound,0,sizeof(attack_script_sound));
+    attack_cue_pc_count=0; attack_cue_overflow=false;
     if(!sc_iscript_load(root) || !load_image_blends(root, map->tileset_name)) goto done;
     for(int i=1;i<NUMMOBJTYPES;i++) mobjinfo[i].deathstate=S_NULL;
     int loaded=0; unsigned image_ids[SC_SPRITES];
@@ -692,16 +786,20 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         animation(&script,sc_iscript_animation(&script,scriptid,SC_WALKING),i,2+i*2,turns,SC_GROUP_WALK,sheet,NULL,pose);
         int head=1+SC_TYPES*2+i;
         if(animation(&script,attack,i,head,turns,SC_GROUP_ATTACK,sheet,NULL,pose)>=0 &&
-           !states[head].action && !sc_hangar_type((uint16_t)(i+1))) {
+           !sc_hangar_type((uint16_t)(i+1))) {
             for(int air=0;air<2;++air)
                 first_sound(&script,scriptid,air?SC_AIR_ATTACK:SC_GND_ATTACK,&attack_opening[i][air],1,true);
-            if(attack_opening[i][0] || attack_opening[i][1]) states[head].action=A_AttackOpening;
+            if((attack_opening[i][0]||attack_opening[i][1])&&states[head].action!=A_AttackCue) {
+                attack_cue[head].action=states[head].action;
+                states[head].action=A_AttackCue;
+            }
         }
     }
     /* Deaths, after every unit has its cache slot: overlays and remnants are
      * appended past them. Mining swings for the workers. */
     effects=(sc_effects_t){.root=root,.script=&script,.images=&images,.sprites=&sprites,.names=&names,
                            .cache=cache,.ni=ni,.ns=ns};
+    sc_fire_overlay_state=(unsigned)sc_fire_overlay_image<ni?effect_state(&effects,sc_fire_overlay_image,false):0;
     for(int i=0;i<SC_TYPES;i++) {
         const spritesheet_t *sheet=cache->entries[i].alias?cache->entries[i].alias:&cache->entries[i].sprite;
         unsigned im=image_ids[i],scriptid=read_u32_le(images.bytes+ni*10+im*4);
@@ -743,7 +841,8 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
                         int attach=trail.image_state;
                         death_overlay[attach].head=overlay;
                         death_overlay[attach].offset=trail.image_offset;
-                        death_overlay[attach].random_wait=states[attach].action==A_WaitRand;
+                        death_overlay[attach].random_wait=states[attach].action==A_WaitRand ||
+                            (states[attach].action==A_DeathCue && attack_cue[attach].action==A_WaitRand);
                         states[attach].action=A_DeathOverlay;
                     }
                 }
@@ -760,55 +859,73 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
         }
     }
     memset(sc_projectile_states,0,sizeof(sc_projectile_states));
-    for(int w=0;w<SC_WEAPONS;w++) {
-        unsigned f=(unsigned)sc_weapons[w].flingy,sprite,image;
-        if(f>=nf||(sprite=read_u16_le(flingy.bytes+f*2))>=ns||(image=read_u16_le(sprites.bytes+sprite*2))>=ni) continue;
-        sc_weapon_script[w]=(int)read_u32_le(images.bytes+ni*10+image*4);
-    }
     memset(projectile_death_states,0,sizeof(projectile_death_states));
+    memset(projectile_hit_states,0,sizeof(projectile_hit_states));
     memset(projectile_trail_states,0,sizeof(projectile_trail_states));
     memset(projectile_trail_repeats,0,sizeof(projectile_trail_repeats));
+    for(int w=0;w<SC_WEAPONS;w++)projectile_hidden_range[w]=-1;
     for(int w=0;w<SC_WEAPONS;w++) {
-        if(!sc_projectile_weapon(w))continue;
         const sc_weapon_t *weapon=&sc_weapons[w];
-        for(int prev=0;prev<w;prev++)if(sc_projectile_states[prev]&&sc_weapons[prev].flingy==weapon->flingy) {
+        bool spell=sc_weapon_spell(weapon)!=0;
+        bool moving=sc_projectile_weapon(w)||(spell&&weapon->behavior<=1);
+        bool stationary=(spell&&!moving)||(weapon->behavior==SC_BEHAVIOR_APPEAR_TARGET&&weapon->damage>0&&
+            (weapon->explosion==1||weapon->explosion==SC_EXPLOSION_RADIAL||weapon->explosion==SC_EXPLOSION_ENEMY));
+        if(!moving&&!stationary)continue;
+        for(int prev=0;prev<w;prev++)if((sc_projectile_states[prev]||projectile_death_states[prev])&&
+            sc_weapons[prev].flingy==weapon->flingy) {
             sc_projectile_states[w]=sc_projectile_states[prev];
             projectile_death_states[w]=projectile_death_states[prev];
+            projectile_hit_states[w]=projectile_hit_states[prev];
             projectile_trail_states[w]=projectile_trail_states[prev];
             projectile_trail_repeats[w]=projectile_trail_repeats[prev];
+            projectile_hidden_range[w]=projectile_hidden_range[prev];
         }
-        if(sc_projectile_states[w])continue;
+        if((moving&&sc_projectile_states[w])||(stationary&&projectile_death_states[w]))continue;
         unsigned f=(unsigned)weapon->flingy;
         if(f>=nf)goto done;
         unsigned sprite=read_u16_le(flingy.bytes+f*2);
         if(sprite>=ns)goto done;
+        /* Sprite 370 is a hidden marker. Its Death script (292) still runs
+         * from sc_weapon_script and has no child image to draw. */
+        if(!visible[sprite])continue;
         unsigned image=read_u16_le(sprites.bytes+sprite*2);
-        int k=extra_sprite(&effects,image);
-        if(k<0||next_state>=SC_STATES)goto done;
         unsigned scriptid=read_u32_le(images.bytes+ni*10+image*4);
-        const spritesheet_t *sheet=&cache->entries[extra_slot[k]].sprite;
-        int head=next_state++;
-        sc_trail_t trail={.image=-1,.sprite=-1};
-        if(animation(&script,sc_iscript_animation(&script,scriptid,SC_GND_ATTACK),SC_TYPES+k,head,
-                     images.bytes[ni*4+image]!=0,SC_GROUP_HOLD,sheet,&trail,0)<0)goto done;
-        sc_projectile_states[w]=head;
-        if(trail.sprite>=0&&(unsigned)trail.sprite<ns) {
-            unsigned trail_image=read_u16_le(sprites.bytes+trail.sprite*2);
-            int trail_slot=extra_sprite(&effects,trail_image);
-            if(trail_slot>=0&&next_state<SC_STATES) {
-                int trail_head=next_state++;
-                int trail_tail=animation(&script,sc_iscript_animation(&script,
-                    read_u32_le(images.bytes+ni*10+trail_image*4),SC_INIT),SC_TYPES+trail_slot,
-                    trail_head,images.bytes[ni*4+trail_image]!=0,SC_GROUP_DEATH,
-                    &cache->entries[extra_slot[trail_slot]].sprite,NULL,0);
-                if(trail_tail>=0) {
-                    projectile_trail_states[w]=trail_head;
-                    projectile_trail_repeats[w]=trail.sprite_count>1;
+        projectile_hidden_range[w]=image_hidden_range(&script,
+            sc_iscript_animation(&script,scriptid,SC_INIT));
+        int k=-1;
+        const spritesheet_t *sheet=NULL;
+        if(moving) {
+            k=extra_sprite(&effects,image);
+            if(k<0||next_state>=SC_STATES)goto done;
+            sheet=&cache->entries[extra_slot[k]].sprite;
+            int head=next_state++;
+            sc_trail_t trail={.image=-1,.sprite=-1};
+            if(animation(&script,sc_iscript_animation(&script,scriptid,SC_GND_ATTACK),SC_TYPES+k,head,
+                         images.bytes[ni*4+image]!=0,SC_GROUP_HOLD,sheet,&trail,0)<0)goto done;
+            sc_projectile_states[w]=head;
+            if(trail.sprite>=0&&(unsigned)trail.sprite<ns) {
+                unsigned trail_image=read_u16_le(sprites.bytes+trail.sprite*2);
+                int trail_slot=extra_sprite(&effects,trail_image);
+                if(trail_slot>=0&&next_state<SC_STATES) {
+                    int trail_head=next_state++;
+                    int trail_tail=animation(&script,sc_iscript_animation(&script,
+                        read_u32_le(images.bytes+ni*10+trail_image*4),SC_INIT),SC_TYPES+trail_slot,
+                        trail_head,images.bytes[ni*4+trail_image]!=0,SC_GROUP_DEATH,
+                        &cache->entries[extra_slot[trail_slot]].sprite,NULL,0);
+                    if(trail_tail>=0) {
+                        projectile_trail_states[w]=trail_head;
+                        projectile_trail_repeats[w]=trail.sprite_count>1;
+                    }
                 }
             }
         }
         unsigned death=sc_iscript_animation(&script,scriptid,SC_DEATH);
         if(death&&next_state<SC_STATES) {
+            if(!sheet) {
+                k=extra_sprite(&effects,image);
+                if(k<0)goto done;
+                sheet=&cache->entries[extra_slot[k]].sprite;
+            }
             int death_head=next_state++;
             sc_trail_t impact={.image=-1,.sprite=-1};
             int death_tail=animation(&script,death,SC_TYPES+k,death_head,
@@ -818,17 +935,22 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
                 if(hit<0&&impact.sprite>=0&&(unsigned)impact.sprite<ns)
                     hit=read_u16_le(sprites.bytes+(size_t)impact.sprite*2);
                 int overlay=hit>=0?effect_state(&effects,(unsigned)hit,false):0;
-                /* The installed Death programs emit the hit image before
-                 * their first wait without drawing another missile pose.
-                 * Reuse the projectile for that image on the impact tick.
-                 * The sound cursor still executes Death independently. */
-                if(overlay&&impact.immediate&&!impact.parent_pose&&death_head==death_tail)
-                    death_head=overlay;
-                else if(overlay) states[death_tail].nextstate=overlay;
+                /* imgol creates another image on the bullet's sprite. Keep
+                 * the missile's Death pose and run the hit image as a sibling
+                 * visual; replacing the bullet here loses the missile during
+                 * the wait and makes the two images mutually exclusive. */
+                if(overlay&&impact.immediate&&!impact.parent_pose) {
+                    projectile_hit_states[w]=overlay;
+                    death_overlay[death_head].head=overlay;
+                    death_overlay[death_head].offset=impact.image_offset;
+                    death_overlay[death_head].random_wait=states[death_head].action==A_WaitRand;
+                    states[death_head].action=A_DeathOverlay;
+                } else if(overlay) states[death_tail].nextstate=overlay;
                 projectile_death_states[w]=death_head;
             }
         }
     }
+    if(attack_cue_overflow) goto done;
     load_construction(&effects, &units, image_ids);
     game_info.sprite_count=SC_TYPES+extra_count;
     for (int extra = 0; extra < extra_count; ++extra)
@@ -900,6 +1022,7 @@ bool sc_load_graphics(const char *root,const level_t *map,spritecache_t *cache) 
     }
     ok=true;
 done:
+    if(!ok) { free(attack_cue_pcs); attack_cue_pcs=NULL; attack_cue_pc_count=0; attack_cue_pc_capacity=0; }
     W_FreeFile(&units); W_FreeFile(&flingy); W_FreeFile(&sprites); W_FreeFile(&images); W_FreeFile(&names); W_FreeFile(&script);
     return ok;
 }

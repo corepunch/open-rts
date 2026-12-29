@@ -640,6 +640,11 @@ static int storm_unit_box_range(void) {
     int hp48 = range48->hp, hp49 = range49->hp;
     int hp_diagonal48 = diagonal48->hp, hp_diagonal49 = diagonal49->hp;
     CHECK(sc_cast(templar, SC_TECH_PSIONIC_STORM, NULL, center));
+    CHECK(range48->hp == hp48 && range49->hp == hp49 &&
+          diagonal48->hp == hp_diagonal48 && diagonal49->hp == hp_diagonal49);
+    tick(9);
+    CHECK(range48->hp == hp48 && diagonal48->hp == hp_diagonal48);
+    tick(1);
     CHECK(range48->hp < hp48 && range49->hp == hp49);
     CHECK(diagonal48->hp < hp_diagonal48 && diagonal49->hp == hp_diagonal49);
     reset();
