@@ -486,7 +486,8 @@ bool G_ModelStartConstruction(RtsGameModel *m,mobj_t *builder,
     sc_order_queue_t builder_queue=builder->sc.queue;
     ivec2_t cell=saved.cell;
     uint16_t type_id=(uint16_t)p->product_type;
-    int previous_worker_hp=builder->hp;
+    int previous_worker_hp=(int)(raw_hp(builder)/256);
+    if(previous_worker_hp<1)previous_worker_hp=1;
     bool zerg=builder->type_id==MT_DRONE;
     production_t *construction=zerg?builder->production:malloc(sizeof(*construction));
     if(!construction)return false;
