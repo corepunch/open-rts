@@ -181,6 +181,46 @@ static int blocked_tiles(void) {
     CHECK(cc&&total()==200&&has(28,20));
     return 0;
 }
+/* A creep-eligible tile may have no VF4-walkable minitiles. OpenBW's
+ * is_walkable checks creep first, so that tile must be traversable until its
+ * creep recedes; a partly walkable tile remains excluded from creep. */
+static int creep_walkability(void) {
+    reset(990);
+    level.blocked[20*W+15]=1;
+    mobj_t *h=spawn(MT_HATCHERY,FIXED2_LIT(20,20.5),0);
+    CHECK(h);
+    sc_creep_initial(h);
+    CHECK(has(15,20)&&level.blocked[20*W+15]);
+    P_DamageMobj(h,NULL,h->hp);
+    until(2500);
+    CHECK(!has(15,20)&&level.blocked[20*W+15]);
+
+    reset(991);
+    mission.terrain=calloc((size_t)W*W,sizeof(sc_terrain_t));
+    CHECK(mission.terrain);
+    for(int i=0;i<W*W;i++)for(int k=0;k<16;k++)mission.terrain[i].vf4[k]=1;
+    for(int k=0;k<16;k++)mission.terrain[20*W+15].vf4[k]=0;
+    mission.terrain[20*W+14].vf4[0]=0;
+    level.blocked[20*W+15]=1;
+    h=spawn(MT_HATCHERY,FIXED2_LIT(20,20.5),0);
+    CHECK(h);
+    sc_creep_initial(h);
+    CHECK(has(15,20)&&!level.blocked[20*W+15]&&L_IsWalkable(&level,15,20));
+    CHECK(!has(14,20)&&!level.blocked[20*W+14]);
+
+    size_t size=G_SaveExtraSize();
+    uint8_t *saved=malloc(size);
+    CHECK(saved);
+    G_SaveExtra(saved);
+    level.blocked[20*W+15]=1;
+    CHECK(G_LoadExtra(saved,size)&&has(15,20)&&!level.blocked[20*W+15]);
+    free(saved);
+
+    P_DamageMobj(h,NULL,h->hp);
+    until(2500);
+    CHECK(!has(15,20)&&level.blocked[20*W+15]&&!L_IsWalkable(&level,15,20));
+    return 0;
+}
 
 /* A foundation covers only its footprint; once complete (or still morphing
  * after it was) the Hatchery gets its ring and spreads. */
@@ -495,13 +535,14 @@ static int chunk(FILE *f,const char *tag,const void *data,size_t size) {
     return fwrite(head,1,8,f)!=8||fwrite(data,1,size,f)!=size;
 }
 /* A CHK with a Hatchery and a Command Center, in the given UNIT order. */
-static int write_map(const char *path,bool center_first) {
+static int write_map(const char *path,bool center_first,bool blocked_creep) {
     FILE *f=fopen(path,"wb");
     if(!f)return 1;
     uint8_t dim[4],era[2]={0},owners[12]={6,5},units[2*36]={0};
     static uint16_t terrain[W*W];
     put_u16(dim,W);put_u16(dim+2,W);
     for(int i=0;i<W*W;i++)terrain[i]=32;
+    if(blocked_creep)terrain[10*W+10]=29; /* Badlands CV5 group 1, sub 13 -> VF4 record 0. */
     uint8_t *hatchery=units+(center_first?36:0),*center=units+(center_first?0:36);
     put_u16(hatchery+4,640);put_u16(hatchery+6,656);put_u16(hatchery+8,MT_HATCHERY-1);hatchery[16]=0;
     put_u16(center+4,960);put_u16(center+6,656);put_u16(center+8,MT_COMMAND_CENTER-1);center[16]=0;
@@ -519,7 +560,7 @@ static int chk_pre_placed(void) {
     P_FreeLevel(&level);
     for(int center_first=0;center_first<2;center_first++) {
         const char *path="/tmp/open-rts-sc-creep-initial.chk";
-        CHECK(!write_map(path,center_first));
+        CHECK(!write_map(path,center_first,false));
         CHECK(G_DoLoadLevel(path,&level)&&G_LoadLevelData("data/STARCRAFT",&level)&&P_InitSight());
         CHECK(P_LoadThings(level.map_path)==2);
         int count=0;
@@ -536,6 +577,18 @@ static int chk_pre_placed(void) {
     }
     return 0;
 }
+static int chk_static_blocked_creep(void) {
+    const char *path="/tmp/open-rts-sc-creep-blocked.chk";
+    CHECK(!write_map(path,false,true));
+    CHECK(G_DoLoadLevel(path,&level)&&G_LoadLevelData("data/STARCRAFT",&level)&&P_InitSight());
+    CHECK(level.blocked[10*W+10]); /* VF4 record 0 has zero walkable minitiles. */
+    CHECK(P_LoadThings(level.map_path)==2);
+    CHECK(has(10,10)&&!level.blocked[10*W+10]&&L_IsWalkable(&level,10,10));
+    P_FreeThinkers();P_InitThinkers();
+    P_FreeLevel(&level);
+    remove(path);
+    return 0;
+}
 
 int main(void) {
     G_InitGame();
@@ -548,6 +601,7 @@ int main(void) {
     CHECK(hatchery_growth()==0);
     CHECK(colony_growth()==0);
     CHECK(blocked_tiles()==0);
+    CHECK(creep_walkability()==0);
     CHECK(incomplete_provider()==0);
     CHECK(morphing_provider()==0);
     CHECK(pre_placed()==0);
@@ -558,6 +612,7 @@ int main(void) {
     CHECK(save_load()==0);
     CHECK(malformed()==0);
     CHECK(chk_pre_placed()==0);
+    CHECK(chk_static_blocked_creep()==0);
     puts("PASS: creep growth, ellipse footprint, blocked tiles, completion, game-start state, recession, sustained creep, placement, determinism, save and malformed state");
     return 0;
 }
