@@ -2052,16 +2052,18 @@ shadow image 331. Bunker body image 304's AlmostBuilt uses frame 1 and Built
 uses frame 0. The SCV's AlmostBuilt script cycles frame set `0x22` with the
 Fusion Cutter, then holds set `0x11` for its native random wait.
 
-**Implementation.** The earlier production path advanced HP and build time
-but rendered the finished body throughout. The SCV now faces its build
-target from the engine's existing approach bay and plays its cutter cycle.
-The Terran site changes to its authored intermediate poses above one fifth
-and two fifths HP, then to the body AlmostBuilt pose above three fifths.
-Completion restores the normal idle state. OpenBW uses these HP thresholds;
-the engine retains its existing approach-bay path rather than porting the
-original's movement around the footprint. The construction states follow the
-previously compiled states, preserving their indices for saves.
-[OpenBW construction order](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L4362-L4464)
+**Local implementation.** The SCV now travels from the initial approach to a
+work point within the site's sprite bounds, faces the site and plays its
+cutter cycle. The Terran site changes to its authored intermediate poses above
+one fifth and two fifths HP, then to the body AlmostBuilt pose above three
+fifths. Completion restores the normal idle state. Local movement and worker
+animation are implemented in [`p_builder.c`](../games/starcraft/p_builder.c),
+principally in `sc_builder_worker_tick` and its work-target helpers. OpenBW's
+[`order_ConstructingBuilding`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L4642-L4738)
+also moves the SCV around the footprint and supplies the reference for the
+order states and art thresholds. The local work-point sequence and cutter
+timing remain approximations. The construction states follow the previously
+compiled states, preserving their indices for saves.
 
 Reproduce the lookup with `xxd -s 0x728 -l 4 data/STARCRAFT/native/arr/units.dat`
 and the gameplay animation test. The Zero Manifest demo asserts that Nera's
@@ -2681,22 +2683,30 @@ establishes these rules. Reproduce with
 
 ### Terran building fire (2026-11-12)
 
-**Confirmed in OpenBW, not independently executable-verified.** Pinned OpenBW
-`bwgame.h` `update_unit_values` applies 20/256 HP direct damage per 24 Hz frame
-to completed grounded or flying Terran buildings when the visible rounded-up
-HP percentage, truncated to an integer, is at most 33. Its `unit_deal_damage`
-does not check invincibility; weapon damage does that separately. Stargus's
-Terran building definitions also implement burning, but use their own 30%
-threshold and `BurnDamageRate` rather than this OpenBW timing.
+**Confirmed in OpenBW, not independently executable-verified.** Pinned OpenBW's
+[`update_unit_values`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L1209-L1252)
+applies 20/256 HP direct damage per 24 Hz frame to completed grounded or
+flying Terran buildings when the visible rounded-up HP percentage, truncated
+to an integer, is at most 33. The check is inside the completed-unit branch.
+Its `unit_deal_damage` does not check invincibility. Weapon damage has its own
+invincibility check. Stargus's Terran building definitions also implement
+burning with their own 30% threshold and `BurnDamageRate`.
 
-The engine accumulates burn damage in `sc.wound`, routes whole damage through
-the normal death path, and checks the threshold each frame so repair ends the
-burn. Its construction model creates the building mobj only once completed.
-Weapons and spell target filters retain their invincibility checks; the old
-post-damage health restoration was removed so direct effects, including fire
-and explicit scenario kills, can bypass them. The unused saved `guard_hp`
-field was removed, so the save signature rejects prior incompatible StarCraft
-saves. Fire visuals and native audio are not established by this change.
+Locally, foundations already have building mobjs. The burn predicate in
+[`p_combat.c`](../games/starcraft/p_combat.c) requires a Terran building with
+positive maximum HP and `hp * 100 / max_hp <= 33`. It excludes a placed
+construction record whose product class is building and whose actor id matches
+the unit type. Local `mo->hp` is the rounded-up integer representation of raw
+HP, retained as `mo->hp * 256 - mo->sc.wound`. OpenBW's `unit_hp_percent` also
+rounds raw HP up before computing the integer percentage
+([`bwgame.h:1203–1207`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L1203-L1207)).
+Burn damage accumulates in `sc.wound` and each
+whole HP point goes through `P_DamageMobj`. Repair can stop burn by raising HP
+above the threshold. Weapon and spell target filters retain their invincibility
+checks. Direct effects, including fire and explicit scenario kills, can bypass
+them. The unused saved `guard_hp` field was removed, so the save signature
+rejects prior incompatible StarCraft saves. Fire visuals and native audio are
+not established by this change.
 
 Reproduce with `make build/bin/tests/starcraft/test_combat` and run
 `env SDL_VIDEODRIVER=dummy build/bin/tests/starcraft/test_combat`.
@@ -4288,7 +4298,7 @@ the engine and remains open. `start_town` dispatches through
 Ter3 bank, an independent second-owner flag, the PC 4 / wait 1 checkpoint,
 save/hash replay, a second thread start, a fresh mission reset, and rejection
 of an unknown flag bit. `tests/starcraft/test_mission.c` checks the real
-Terran03 CHK and replay. `tests/starcraft/test_save.c` checks layout 37,
+Terran03 CHK and replay. `tests/starcraft/test_save.c` checks layout 38,
 persistence, hashing and malformed-state rejection. Reproduce with the
 focused StarCraft trigger, mission and save test binaries after integration
 builds.
@@ -4812,7 +4822,8 @@ first loop. AlmostBuilt shows frames 28–30 and signals bit 4. The
 [construction fixtures](SC_CONSTRUCTION_FINDINGS.md#zerg-final-construction-phase)
 check the main construction image. The [Zerg construction underlay](SC_CONSTRUCTION_FINDINGS.md#zerg-construction-underlay)
 fixture now verifies image 106 against the indexed framebuffer. Other
-overlay transitions and a live retail frame comparison remain open in #99.
+overlay transitions are covered by the focused construction frame regression.
+Live retail frame comparison remains unverified.
 
 ```sh
 r2 -q -c 'pd 85 @ 0x436b3d' -c 'pd 32 @ 0x41dd5b' -c 'pd 13 @ 0x4090c0' \

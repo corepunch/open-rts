@@ -14,14 +14,19 @@ until the foundation's placed production record is removed on completion.
 An unfinished grounded foundation still reveals sight at radius 4, as OpenBW
 does, but contributes no detector coverage before completion.
 
-Evidence is the pinned OpenBW source in `REFERENCES.md`. `secondary_order_SpawningLarva`
-is the completed Hatchery's Larva production path (`bwgame.h` around 7899), and
-`order_IncompleteWarping` keeps a Protoss foundation incomplete while updating
-its HP/shields until `complete_unit` (`bwgame.h` around 6662–6708). OpenBW only
-updates regeneration and Terran low-HP burn in its completed-unit branch
-(`bwgame.h` around 1160–1178). Its `order_InitializePsiProvider` registers a
-Pylon's psi provider (`bwgame.h` around 6710–6724); local foundations now wait
-for completion before entering the psi lookup.
+Evidence is the pinned OpenBW source in `REFERENCES.md`. The completed
+Hatchery path calls `secondary_order_SpawningLarva`
+([`bwgame.h:8273–8303`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L8273-L8303)).
+`order_IncompleteWarping` updates a Protoss foundation's HP and shields until
+completion ([`bwgame.h:6997–7046`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L6997-L7046)).
+`update_unit_values` regenerates shields by 7 raw units per frame even while
+unfinished, and eligible units regenerate 4 raw HP only after completion. Its
+completed-unit branch burns Terran buildings at or below 33 percent HP using
+the truncated integer percentage
+([`bwgame.h:1214–1246`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L1214-L1246)).
+`order_InitializePsiProvider` registers a Pylon's psi provider
+([`bwgame.h:7048–7062`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L7048-L7062)).
+The local model waits for completion before entering the psi lookup.
 
 `tests/starcraft/test_zerg.c` checks Larva production and psi before/after
 foundation completion, plus the existing in-place Lair morph. The dedicated
@@ -38,10 +43,16 @@ cloak fixture verifies detector coverage appears only after completion. The
 resource fixture carries eight minerals through an SCV return trip and checks
 they enter player stock after the depot is complete.
 
-The additional source checks are OpenBW's completed-unit branches:
-`secondary_order_SpawningLarva`/creep provider at `bwgame.h` 805–810,
-`unit_returnCargo` at 2191–2198, detector update at 12672–12676, and
-`unit_can_load_target` at 1789–1791. Local readiness guards are at
+The additional source checks are OpenBW's completed-unit branches.
+`secondary_order_SpawningLarva` and `secondary_order_SpreadCreep` are at
+[`bwgame.h:8273–8303`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L8273-L8303).
+The creep provider and completion paths are at
+[`bwgame.h:3956–4026`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L3956-L4026)
+and [`bwgame.h:6508–6553`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L6508-L6553).
+Local tile state, spread and recession are implemented in
+[`p_creep.c:296–487`](../games/starcraft/p_creep.c). `order_ReturnMinerals` is at
+`bwgame.h:4451–4470`, detector eligibility at `12672–12677`, and
+`unit_can_load_target` at `1789–1801`. Local readiness guards are at
 `games/starcraft/p_zerg.c` (creep), `play/p_mobj.c` (harvest return),
 `play/p_sight.c` (unfinished-building radius and detector sight), and
 `games/starcraft/p_units.c` (Bunker boarding). The unrelated shared
@@ -61,7 +72,7 @@ Local status was checked by `tests/starcraft/test_service_audit.c`,
 | Detector | `unit_can_detect` needs `u_completed` | Matches (turret foundation) |
 | Supply provided | `add_completed_unit` at `complete_unit`; a morph never removes it until `morph_unit` swaps the type | Matches (foundation excluded; supply unchanged through a Lair morph) |
 | Psi power | `order_InitializePsiProvider` after completion | Matches |
-| Creep | `zerg_building_start_construction` calls `add_creep_provider` (footprint only until `unit_type_spreads_creep` with completion); `set_creep_building_tiles` at completion; spreading by `secondary_order_SpreadCreep` | Matches: per-tile state in `p_creep.c` (see the creep section below); a foundation and a morphing Hatchery or Colony cover their footprint only |
+| Creep | `zerg_building_start_construction` calls `add_creep_provider` to stop recession under the footprint. `set_creep_building_tiles` marks the footprint at completion. `secondary_order_SpreadCreep` grows creep. | Matches the tested foundation and morph provider rules. Per-tile state is in [`p_creep.c`](../games/starcraft/p_creep.c). A foundation adds no new creep, while a morphing Hatchery or Colony sustains only its footprint |
 | Weapons | main order `IncompleteBuilding`, `IncompleteWarping` or `IncompleteMorphing` never runs the attack order | Matches (turret foundation) |
 | Resource depot | `unit_is_active_resource_depot`: completed, Lair, Hive, or a Hatchery that is morphing | Matches (foundation rejects return cargo; morph keeps it) |
 | Gas harvesting | `unit_can_gather_gas` needs a completed refinery | Matches (nothing mined from an Assimilator foundation, gas flows after completion) |
@@ -75,8 +86,20 @@ Local status was checked by `tests/starcraft/test_service_audit.c`,
 `tests/starcraft/test_autotarget_priority.c` checks that a Marine prefers a
 completed Supply Depot to a nearer Barracks foundation, can still attack the
 foundation alone or by explicit order, and ranks an armed enemy above a worker.
-This compares the implementation with the pinned reference source. A retail
-playthrough remains outstanding.
+This compares the implementation with the pinned reference source. Three
+bounded replays of original CHK campaign maps in the local engine are documented
+in [Native campaign construction scenarios](SC_CONSTRUCTION_FINDINGS.md#native-campaign-construction-scenarios).
+A comparison against the Windows game remains outstanding.
+
+The focused `AI_RACE=1` run on `(2)road war.scm` also caught a construction
+regression. Add-on clearance tried to move SCVs away from a Command Center's
+reserved pad while they were building Supply Depots, leaving the AI stuck at
+16 purchases with no attack waves. `p_tactics.c::clear_addon_place` now
+protects working SCVs while still sending an idle bystander away. The 30-minute
+local run then made 159 purchases, sent six attack waves, reached 74 fighters,
+expanded and researched 12 upgrades. `test_units` and `test_tech_path` cover
+the protections. These are local observations and do not include a Windows
+comparison.
 
 ## Terran add-on under construction (issue 99)
 
@@ -124,8 +147,8 @@ place is taken by then, the full cost comes back (OpenBW never takes it).
 `G_ModelCanProgressConstruction` runs the BuildAddon rules on the site, and
 `G_ModelUpdateConstruction` steps it as an SCV building. No new saved fields:
 the link, the site's production and `sc.construction` were already saved and
-hashed, so `G_SaveLayout` stays 28; an older save with a queued add-on is
-converted on its first tick. The Factory card shows only Cancel Addon.
+hashed, so the current layout already stores these fields. Earlier layouts are
+rejected. The Factory card shows only Cancel Addon.
 `tests/starcraft/test_addon_construction.c` covers the ramp (Machine Shop
 19200 + 288 per frame in 1/256 HP, 601 steps), damage, completion and tech,
 both cancels (37/37 back), Lift Off, the building's death (incomplete
@@ -179,11 +202,20 @@ through 5. This choice never advances mission RNG or adds save fields.
 header, a 96 by 96 patch on each tileset and a camera offset of (-9,-11).
 `test_creep` checks removal and restored visibility during growth and
 recession. These comparisons cover the native files and reference algorithm.
-Retail frame capture and the exact cosmetic seed remain unverified.
+Locally, tracked buildings sync once per engine tic and the shared RNG call
+order differs from OpenBW. Retail frame capture and the exact cosmetic seed
+remain unverified.
 
 ### Growth rules
 
-Rules, all confirmed in `bwgame.h`:
+The OpenBW rules below use its pinned
+[`add_creep_provider`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L3956-L4026),
+[`order_InitCreepGrowth`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L6293-L6296),
+[`order_IncompleteMorphing`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L6508-L6553),
+[`secondary_order_SpawningLarva` and `secondary_order_SpreadCreep`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L8273-L8303),
+and [`spread_creep`](https://github.com/OpenBW/openbw/blob/4b046d5f65302b10cb0a745f0fecd37ec85b20a8/bwgame.h#L19444-L19495).
+The local per-tile implementation is [`p_creep.c`](../games/starcraft/p_creep.c),
+including `spread` and completion sync at lines 296–487.
 
 - Tiles: bit `flag_has_creep` and `flag_creep_receding`. A map starts with creep
   on every tile whose CV5 group carries flag 0x40 (the MTXM bit 15 of `tile_id`
@@ -384,6 +416,10 @@ no native frame) and the incomplete-hatchery check uses the packed timer;
 `test_gameplay` cancel of an egg now expects the egg dead; `test_creep`
 hatcheries are created without a larva order (larvae draw the shared LCG).
 
-Item 3 (creep and walkability for non-Zerg) was not started: `is_walkable`
-treats creep as walkable, `sc_ground_ok` already refuses non-Zerg buildings on
-creep; no further change was traced.
+Item 3 now has a per-tile creep model in `games/starcraft/p_creep.c`.
+`sc_creep_initial` applies the full OpenBW start state in CHK order,
+`sc_creep_ticker` handles provider growth and recession, and the walkability
+hook clears and restores terrain blocking as creep arrives and leaves.
+`tests/starcraft/test_creep.c` covers growth, placement, occupancy, same-CHK
+order, removal and save/reload. Retail timing and shared RNG call order remain
+unverified.

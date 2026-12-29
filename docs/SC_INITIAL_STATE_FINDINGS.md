@@ -65,8 +65,8 @@ exemption already exists in `sc_unit_has_tech`.
 
 The OpenBW action source and the retail trace now cover manual toggles. A
 separate, evidence-backed gap is that this port does not grant a unit type's
-techs on an ownership change (`give_unit_to`); that belongs with the trigger
-Give Units action.
+techs to the new owner when `give_unit_to` changes ownership. That behavior
+belongs with the trigger Give Units action.
 
 ## Retail trace of the four toggle commands (batch three): settled
 
