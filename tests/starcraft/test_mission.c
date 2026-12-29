@@ -3080,8 +3080,17 @@ int main(void) {
     }
     CHECK(burrowed->sc.flags & SC_BURROWED);
     ticks(1, &(hudtext_t){0});
-    CHECK(!(burrowed->sc.flags & SC_BURROWED) && burrowed->sc.queue.count == 1 &&
+    CHECK((burrowed->sc.flags & SC_BURROWED) &&
+          burrowed->sc.order.kind == SC_ORDER_UNBURROW &&
+          burrowed->sc.queue.count == 1 &&
           burrowed->sc.queue.pending[0].order == TC_PATH);
+    for (int i = 0; i < 500 && (burrowed->sc.flags & SC_BURROWED); i++) {
+        CHECK(burrowed->sc.queue.count == 1 &&
+              burrowed->sc.queue.pending[0].order == TC_PATH);
+        P_Ticker(); G_ProductionTicker(RTS_TICK_MS);
+    }
+    CHECK(!(burrowed->sc.flags & SC_BURROWED) &&
+          burrowed->sc.queue.count == 0 && burrowed->sc.queue.active == TC_PATH);
     for (int i = 0; i < 500 && !P_HasMoveOrder(burrowed); i++) {
         P_Ticker(); G_ProductionTicker(RTS_TICK_MS);
     }

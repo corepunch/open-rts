@@ -286,14 +286,18 @@ static bool host_cond(void *ctx, int op, const int *arg) {
      * building's flight and the unit's idle path (ignorerest) are answered. */
     return op == 63 ? (mo->traits & MF_FLY) != 0 : op == 48;
 }
-/* An animation that signals its order done (sigorder) has handed back to the
- * idle loops that follow it, which this runtime does not play: the cursor stops. */
+/* A sigorder hands the cursor back to the idle loop. Burrow orders also retain
+ * the native signal mask so their order ticker can finish at signal 4. */
 static void host_op(void *ctx, int op, const int *arg, int n) {
     mobj_t *mo = ctx;
     if (sc_door_type(mo->type_id - 1) && n) {
         if (op == 0) mo->core.frame = arg[0];
         if (op == 36 && (arg[0] & 1)) mo->sc.order.time = 1;
     }
+    if (op == 36 && n && (arg[0] & 4) &&
+        ((mo->sc.order.kind == SC_ORDER_BURROW && mo->sc.script.anim == SC_ANIM_BURROW) ||
+         (mo->sc.order.kind == SC_ORDER_UNBURROW && mo->sc.script.anim == SC_ANIM_UNBURROW)))
+        mo->sc.order.time |= 4;
     if (op == 36) mo->sc.script = (sc_script_t){0};
     else if (op == 0x27) sc_spell_iscript_cast(mo);
     else if (op == 27 || op == 68) sc_projectile_script_hit(ctx); /* domissiledmg, dogrddamage */
