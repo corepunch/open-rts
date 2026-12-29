@@ -10,6 +10,43 @@ static void put_u16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t
 static void put_u32(uint8_t *p, unsigned v) { put_u16(p, v); put_u16(p + 2, v >> 16); }
 static int force_fixture = -1;
 
+/* The installed original campaigns have three tutorials, 12 Terran
+ * chapters and ten each for Zerg and Protoss. Check every route, including
+ * terminal maps. Missing an intermediate CHK must fail the inventory. */
+static int campaign_inventory(void) {
+    static const struct { const char *race; int chapters; } campaigns[] = {
+        {"terran", 12}, {"zerg", 10}, {"protoss", 10}
+    };
+    for (size_t r = 0; r < sizeof(campaigns) / sizeof(*campaigns); ++r) {
+        const char *race = campaigns[r].race;
+        for (int i = 0; i <= campaigns[r].chapters; ++i) {
+            char folder[32] = "tutorial", file[256], next[256], expected[256];
+            if (i) snprintf(folder, sizeof(folder), "%s%02d", race, i);
+            snprintf(file, sizeof(file), "data/STARCRAFT/install/campaign/%s/%s/staredit/scenario.chk", race, folder);
+            P_InitThinkers();
+            CHECK(G_DoLoadLevel(file, &level));
+            sc_mission_t *m = level.mission;
+            CHECK(m && m->trig_count > 0 && !m->result && !m->next_scenario[0]);
+            CHECK(P_LoadThings(level.map_path) > 0);
+            if (i == campaigns[r].chapters) {
+                CHECK(!sc_campaign_next(file, next, sizeof(next)) && !next[0]);
+            } else {
+                snprintf(expected, sizeof(expected), "install/campaign/%s/%s%02d/staredit/scenario.chk",
+                         race, race, i + 1);
+                CHECK(sc_campaign_next(file, next, sizeof(next)) && !strcmp(next, expected));
+            }
+            if (i == 1) {
+                /* A readable explicit destination overrides chapter order. */
+                snprintf(m->next_scenario, sizeof(m->next_scenario),
+                         "data/STARCRAFT/install/campaign/%s/tutorial/staredit/scenario.chk", race);
+                CHECK(sc_campaign_next(file, next, sizeof(next)) && !strcmp(next, m->next_scenario));
+            }
+            P_FreeLevel(&level);
+        }
+    }
+    return 0;
+}
+
 static int write_map_sized(const char *path, const uint8_t owners[12], const uint8_t *trig, size_t trig_size) {
     FILE *f = fopen(path, "wb");
     if (!f) return 1;
@@ -3834,6 +3871,18 @@ int main(void) {
         CHECK(loss->wait_ms > 0 && m->trigger_paused == (i == 0));
         ticks(32, &hud);
         CHECK(m->result == 2 && !m->trigger_paused);
+        /* This loss was raised by the installed campaign TRIG after its
+         * rescue hero died. Loading its retry target must clear that result
+         * and every per-trigger cursor from the prior mission. */
+        unload();
+        P_InitThinkers();
+        CHECK(G_DoLoadLevel(rescues[i].path, &level));
+        CHECK(P_LoadThings(level.map_path) > 0);
+        m = level.mission;
+        CHECK(m && m->trig_count > 0 && !m->result && !m->next_scenario[0]);
+        for (int p = 0; p < 8; ++p) CHECK(!m->player_result[p]);
+        for (int j = 0; j < m->trig_count * 8; ++j)
+            CHECK(!m->rt[j].cursor && !m->rt[j].wait_ms && !m->rt[j].running);
         unload();
     }
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/zerg/zerg05/staredit/scenario.chk", &level));
@@ -3851,6 +3900,7 @@ int main(void) {
     CHECK(P_LoadThings(level.map_path) > 0 && P_InitSight());
     CHECK(!campaign_doodads(12, 3, 0, 3, 0, 0));
     unload();
-    puts("PASS: campaign advance, triggers, elimination, supply and Terran 01");
+    CHECK(!campaign_inventory());
+    puts("PASS: campaign advance, triggers, elimination, supply and real campaign inventory");
     return 0;
 }
