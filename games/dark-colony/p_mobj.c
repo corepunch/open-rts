@@ -269,7 +269,6 @@ static void    approach(mobj_t *ship, fixed2_t goal)                            
     drop->heading    = DC_Heading(x, y);
     ivec2_t dir      = DC_Direction(drop->heading);
     drop->steps      = (uint16_t)(((int64_t)x * dir.x + (int64_t)y * dir.y) / 2048 / DC_SHIP_SPEED);
-    drop->stage      = DC_SHIP_TURN;
     ship->movement.goal = goal;
 }
 
@@ -293,6 +292,7 @@ void           A_DC_Drop(mobj_t *ship)                                          
             fixed2_t delta = fixed2_sub(at, position);
             if (abs(delta.x) + abs(delta.y) > FIXED_ONE) {
                 approach(ship, at);
+                P_SetMobjState(ship, S_SHIP_TURN_WAIT);
                 return;
             }
             if (unit->hp <= 0 && (unit->traits & MF_CORPSE_SIGHT)) {
@@ -319,89 +319,82 @@ void           A_DC_Drop(mobj_t *ship)                                          
     }
     if (drop->payload_index == drop->payload_count) {
         DC_SetAnimation(ship, DC_ANIM_STAND, DC_ANIM_LOOP);
-        drop->stage           = DC_SHIP_ASCEND;
+        P_SetMobjState(ship, S_SHIP_ASCEND_WAIT);
         drop->vertical        = 0;
         ship->core.position.z = ship_height(ship);
     } else if (!pickup) {
         ivec2_t next;
         if (DC_FindClearSpot(drop->origin, false, &next)) {
             approach(ship, fixed2_cell_center(next));
+            P_SetMobjState(ship, S_SHIP_TURN_WAIT);
         }
     }
 }
 
-void           A_DC_Arrive(mobj_t *ship)                                                                     {
-    if (ship->drop.payload_index >= ship->drop.payload_count) {
-        P_SetMobjState(ship, S_NULL);
-    }
-}
-
-void           DC_TickDropship(mobj_t *ship)                                                                 {
-    dc_drop_t *drop = &ship->drop;
-    if (drop->stage == DC_SHIP_LEGACY) {
-        return;
-    }
-    if (drop->stage == DC_SHIP_LAUNCH) {
-        drop->stage = DC_SHIP_DESCEND;
-        return;
-    }
-    if (drop->stage == DC_SHIP_BUILD_IN || drop->stage == DC_SHIP_BUILD_OUT) {
-        bool depart = drop->stage == DC_SHIP_BUILD_OUT;
-        if (drop->steps >= DC_SHIP_TURNS + !depart) {
-            P_RemoveMobj(ship);
-            return;
-        }
-        int base = ship->native_type_id == DC_TYPE_SAUCER ? 1412 : 900;
-        int time = depart ? drop->steps : DC_SHIP_TURNS - drop->steps;
-        if (depart || time) {
-            ship->core.position.z = (base + 3 * time * time) * DC_NATIVE_SCALE;
-        }
-        ++drop->steps;
-        return;
-    }
-    if (drop->stage == DC_SHIP_ASCEND) {
-        if (drop->vertical == DC_SHIP_TURNS) {
-            A_DC_Arrive(ship);
-            return;
-        }
+void A_DC_ShipDescent(mobj_t *ship) {
+    if (!ship->drop.vertical) {
+        P_SetMobjState(ship, S_SHIP_TURN);
+    } else if (--ship->drop.vertical) {
+        /* The launch sampled t=50. Leave the final t=1 height in place. */
         ship->core.position.z = ship_height(ship);
-        ++drop->vertical;
-        return;
     }
-    if (drop->stage == DC_SHIP_DESCEND) {
-        if (drop->vertical) {
-            // the launch tick already sampled t=50. Pop the descent at
-            // zero without overwriting the final t=1 height.
-            if (--drop->vertical) {
-                ship->core.position.z = ship_height(ship);
-            }
-            return;
-        }
-        drop->stage = DC_SHIP_TURN;
-    }
-    if (drop->stage == DC_SHIP_TURN) {
-        if (!DC_Pivot(ship, drop->heading, DC_FLIGHT_TURN)) {
-            return;
-        }
-        drop->stage = DC_SHIP_MOVE;
+}
+
+void A_DC_ShipTurn(mobj_t *ship) {
+    if (DC_Pivot(ship, ship->drop.heading, DC_FLIGHT_TURN)) {
         DC_SetAnimation(ship, DC_ANIM_MOVE, DC_ANIM_LOOP);
+        P_SetMobjState(ship, S_SHIP_MOVE);
     }
-    if (drop->stage == DC_SHIP_MOVE) {
-        if (drop->steps) {
-            ivec2_t dir = DC_Direction(drop->heading);
-            ship->core.position.x += dir.x * DC_SHIP_SPEED / 2048 * DC_NATIVE_SCALE;
-            ship->core.position.y += dir.y * DC_SHIP_SPEED / 2048 * DC_NATIVE_SCALE;
-            --drop->steps;
-        } else {
-            drop->stage = DC_SHIP_ALIGN;
-        }
+}
+
+void A_DC_ShipMove(mobj_t *ship) {
+    if (!ship->drop.steps) {
+        P_SetMobjState(ship, S_SHIP_ALIGN_WAIT);
         return;
     }
-    if (drop->stage == DC_SHIP_ALIGN) {
-        ship->core.position = fixed3_with_xy(ship->core.position, ship->movement.goal);
-        drop->stage         = DC_SHIP_UNLOAD;
+    ivec2_t dir = DC_Direction(ship->drop.heading);
+    ship->core.position.x += dir.x * DC_SHIP_SPEED / 2048 * DC_NATIVE_SCALE;
+    ship->core.position.y += dir.y * DC_SHIP_SPEED / 2048 * DC_NATIVE_SCALE;
+    --ship->drop.steps;
+}
+
+void A_DC_ShipAlign(mobj_t *ship) {
+    ship->core.position = fixed3_with_xy(ship->core.position, ship->movement.goal);
+    P_SetMobjState(ship, S_SHIP_RELEASE);
+}
+
+void A_DC_ShipAscend(mobj_t *ship) {
+    if (ship->drop.vertical == DC_SHIP_TURNS) {
+        P_SetMobjState(ship, S_NULL);
+        return;
     }
-    A_DC_Drop(ship);
+    ship->core.position.z = ship_height(ship);
+    ++ship->drop.vertical;
+}
+
+void A_DC_BuildShip(mobj_t *ship) {
+    bool depart = ship->core.state_id == S_SHIP_BUILD_OUT;
+    if (ship->drop.steps >= DC_SHIP_TURNS + !depart) {
+        P_SetMobjState(ship, S_NULL);
+        return;
+    }
+    int base = ship->native_type_id == DC_TYPE_SAUCER ? 1412 : 900;
+    int time = depart ? ship->drop.steps : DC_SHIP_TURNS - ship->drop.steps;
+    if (depart || time) {
+        ship->core.position.z = (base + 3 * time * time) * DC_NATIVE_SCALE;
+    }
+    ++ship->drop.steps;
+}
+
+bool DC_IsBuildingShip(const mobj_t *ship) {
+    return ship->core.state_id >= S_SHIP_BUILD_IN_WAIT && ship->core.state_id <= S_SHIP_BUILD_OUT;
+}
+
+void DC_TickShipState(mobj_t *ship) {
+    fixed3_t before = ship->core.position;
+    DC_AdvanceAnimation(ship);
+    P_TickMobjState(ship);
+    ship->core.momentum = fixed3_sub(ship->core.position, before);
 }
 
 static mobj_t *launch_ship(int team, fixed2_t start)                                                         {
@@ -415,7 +408,7 @@ static mobj_t *launch_ship(int team, fixed2_t start)                            
     ship->team           = DC_TEAM_NEUTRAL;
     ship->allegiance     = ALLEGIANCE_NEUTRAL;
     ship->native_type_id = saucer ? DC_TYPE_SAUCER : DC_TYPE_DROPSHIP;
-    ship->traits         = MF_RENDERABLE | MF_FLY | MF_NOBLOCKMAP;
+    ship->traits         = MF_RENDERABLE | MF_FLY | MF_NOBLOCKMAP | MF_ORDEREDSTATE;
     ship->core.angle     = (angle_t)dc_gamestat_units[ship->native_type_id].values[DC_COLUMN_HEADING] << 24;
     P_SetMobjState(ship, saucer ? S_SAUC_MOVE : S_DROP_MOVE1);
     return ship;
@@ -429,7 +422,7 @@ void           DC_BuildShip(const mobj_t *unit, int slot, bool depart)          
     start.y += offset[slot] * 8 * DC_NATIVE_SCALE;
     mobj_t *ship = launch_ship(unit->team, start);
     if (ship) {
-        ship->drop.stage = depart ? DC_SHIP_BUILD_OUT : DC_SHIP_BUILD_IN;
+        P_SetMobjState(ship, depart ? S_SHIP_BUILD_OUT_WAIT : S_SHIP_BUILD_IN_WAIT);
     }
 }
 
@@ -446,7 +439,7 @@ mobj_t        *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload 
     int active = 0;
     for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
         const mobj_t *other = (const mobj_t *)th;
-        if (th->function == P_MobjThinker && !other->remove && other->type_id == MT_DROPSHIP && other->owner == team && other->drop.stage < DC_SHIP_BUILD_IN && ++active >= DC_SHIP_LIMIT) {
+        if (th->function == P_MobjThinker && !other->remove && other->type_id == MT_DROPSHIP && other->owner == team && !DC_IsBuildingShip(other) && ++active >= DC_SHIP_LIMIT) {
             return NULL;
         }
     }
@@ -461,7 +454,7 @@ mobj_t        *DC_StartDropship(int team, ivec2_t origin, const DropshipPayload 
     memcpy(ship->drop.payload, payload, (size_t)payload_count * sizeof(*payload));
     ship->core.position.z = ship_height(ship);
     approach(ship, fixed2_cell_center(origin));
-    ship->drop.stage = DC_SHIP_DESCEND;
+    P_SetMobjState(ship, S_SHIP_DESCENT_WAIT);
     S_ActorSound(ship, SE_ACTIVE);
     return ship;
 }

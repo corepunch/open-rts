@@ -476,8 +476,8 @@ void            DC_ReleaseUnits(void)                                           
         }
         int                 team = unit->owner;
         const production_t *q    = unit->production;
-        if (unit->type_id == MT_DROPSHIP) {
-            if (unit->drop.stage >= DC_SHIP_BUILD_IN) {
+        if (unit->type_id == MT_DROPSHIP && (unit->traits & MF_ORDEREDSTATE)) {
+            if (DC_IsBuildingShip(unit)) {
                 releases[team][DC_CITY_SLOT_COUNT] = unit;
             } else if (ships[team] < DC_SHIP_LIMIT) {
                 releases[team][FIRST_SHIP + ships[team]++] = unit;
@@ -498,10 +498,7 @@ void            DC_ReleaseUnits(void)                                           
             if (slot < DC_CITY_SLOT_COUNT) {
                 G_ReleaseProduct(unit);
             } else {
-                fixed3_t before = unit->core.position;
-                DC_AdvanceAnimation(unit);
-                DC_TickDropship(unit);
-                unit->core.momentum = fixed3_sub(unit->core.position, before);
+                DC_TickShipState(unit);
             }
         }
     }

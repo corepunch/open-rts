@@ -827,15 +827,13 @@ void           DC_TickSupport(int64_t clock)                                    
             continue;
         }
         if (actor->type_id == MT_DROPSHIP) {
-            if (!level.native_data) {
-                fixed3_t before = actor->core.position;
-                DC_TickDropship(actor);
-                actor->core.momentum = fixed3_sub(actor->core.position, before);
+            if (!level.native_data && (actor->traits & MF_ORDEREDSTATE)) {
+                DC_TickShipState(actor);
             }
             continue;
         }
         if (actor->type_id == MT_NAPALM || actor->type_id == MT_DISEASE) {
-            DC_TickField(actor);
+            P_TickMobjState(actor);
             continue;
         }
         if (DC_IsSiphon(actor)) {

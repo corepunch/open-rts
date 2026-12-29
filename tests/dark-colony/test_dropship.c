@@ -134,6 +134,73 @@ static int expansion(RtsGameModel *model)              {
     return 0;
 }
 
+static bool checkpoint(void) {
+    const char *path = "build/test-dc-ordered.sav";
+    app_t app = {0};
+    AiContext ai;
+    P_AiInit(&ai);
+    P_AiAttachGame(&ai, G_AiInterface());
+    hudtext_t hud = {0};
+    uint32_t before = G_Consistency();
+    if (!DC_SaveGame(path, "Ordered actor", &app, &ai, &hud)) return false;
+    uint32_t after[10];
+    for (size_t i = 0; i < sizeof(after) / sizeof(*after); ++i) {
+        P_Ticker();
+        after[i] = G_Consistency();
+    }
+    bool match = DC_LoadGame(path, &app, &ai, &hud) && G_Consistency() == before;
+    for (size_t i = 0; match && i < sizeof(after) / sizeof(*after); ++i) {
+        P_Ticker();
+        match = G_Consistency() == after[i];
+    }
+    remove(path);
+    return match;
+}
+
+static int saved_flight(void) {
+    ivec2_t origin;
+    RTS_CHECK(DC_FindClearSpot((ivec2_t){14, 14}, false, &origin), "dropship save", "find landing cell");
+    const DropshipPayload cargo = {DC_TYPE_TROOPER, 3};
+    mobj_t *flight = DC_StartDropship(0, origin, &cargo, 1);
+    RTS_CHECK(flight, "dropship save", "launch with three troops");
+    uint32_t flight_id = flight->id;
+    bool descent = false, unload = false;
+    for (int tick = 0; tick < 320 && !unload; ++tick) {
+        P_Ticker();
+        for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+            mobj_t *ship = (mobj_t *)p;
+            if (p->function != P_MobjThinker || ship->id != flight_id) continue;
+            if (!descent && ship->core.state_id == S_SHIP_DESCENT) {
+                RTS_CHECK(checkpoint(), "dropship save", "descent round trip");
+                descent = true;
+                break;
+            }
+            if (descent && ship->drop.released_count > 0) {
+                RTS_CHECK(checkpoint(), "dropship save", "partial manifest round trip");
+                unload = true;
+                break;
+            }
+        }
+    }
+    RTS_CHECK(descent && unload, "dropship save", "reach both checkpoint phases");
+    RTS_CHECK(DC_FindClearSpot((ivec2_t){20, 20}, false, &origin), "field save", "find unoccupied test cell");
+    fixed3_t at = fixed3_from_fixed2(fixed2_cell_center(origin), 0);
+    mobj_t *victim = P_SpawnMobj(at, MT_TROOPER);
+    mobj_t *shot = P_SpawnMobj(at, MT_CANNONBALL);
+    RTS_CHECK(victim && shot, "field save", "spawn caster impact and victim");
+    DC_AssignTeam(victim, 1);
+    shot->missile.damage = 100;
+    shot->special.bombard = DC_GUN_NAPALM;
+    shot->special.ground = fixed3_xy(at);
+    P_ExplodeMissile(shot);
+    mobj_t *field = (mobj_t *)thinkercap.prev;
+    RTS_CHECK(field->type_id == MT_NAPALM, "field save", "spawn napalm field");
+    for (int tick = 0; tick < 8; ++tick) P_Ticker();
+    RTS_CHECK(victim->hp < victim->max_hp, "field save", "first pulse damages a troop");
+    RTS_CHECK(field->core.state_id == S_NAPALM && checkpoint(), "field save", "active field round trip");
+    return 0;
+}
+
 int main(void) {
     RtsGameModel *model = rts_game_model_create();
     RtsGameModelConfig config = {
@@ -196,6 +263,8 @@ int main(void) {
     fprintf(stderr, "dropship seen=%d delivered=%d departed=%d troopers=%d -> %d\n",
             seen, delivered, departed, initial, troopers(&snapshot));
     RTS_CHECK(descended && ascending && released == 5 && smooth_ticks > 0, "dropship", "move between animation frame changes");
+    RTS_CHECK(rts_game_model_load(model, &config), "dropship save", "reload Human01");
+    RTS_RUN(saved_flight());
     RTS_RUN(expansion(model));
     rts_game_model_destroy(model);
     RTS_CHECK(seen && delivered && departed, "dropship", "deliver all four Troopers and remove ship object");

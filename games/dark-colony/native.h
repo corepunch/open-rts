@@ -286,6 +286,7 @@ enum {
     DC_ROUTE_STEPS       = 32,
     DC_TARGET_RADIUS     = 16,
     DC_MAX_EXPOSURE      = 31,
+    DC_FIELD_TURNS      = 0x348 / 4 + 1,
     DC_SHIP_TURNS        = 50,
     DC_SHIP_SPEED        = 50,
     DC_SHIP_LIMIT        = 8,

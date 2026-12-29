@@ -2,7 +2,6 @@
 #define OPEN_RTS_GAMES_DARK_COLONY_MOBJ_DATA_H
 
 enum { DROPSHIP_MAX_PAYLOAD_TYPES = 5 };
-enum { DC_SHIP_LEGACY, DC_SHIP_DESCEND, DC_SHIP_TURN, DC_SHIP_MOVE, DC_SHIP_ALIGN, DC_SHIP_UNLOAD, DC_SHIP_ASCEND, DC_SHIP_LAUNCH, DC_SHIP_BUILD_IN, DC_SHIP_BUILD_OUT };
 enum { DC_BUILD_IDLE, DC_BUILD_WAITING, DC_BUILD_APPROACH, DC_BUILD_INSTALL, DC_BUILD_DEPART, DC_BUILD_DIRECT, DC_BUILD_UPGRADE };
 typedef struct { int type; int count; } DropshipPayload;
 
@@ -10,16 +9,14 @@ typedef struct {
     ivec2_t         origin;
     DropshipPayload payload[DROPSHIP_MAX_PAYLOAD_TYPES];
     uint8_t         payload_count;
-    uint8_t         stage;
     uint8_t         vertical;
     uint8_t         heading;
     uint8_t         payload_index;
-    uint8_t         reserved;
     uint16_t        steps;
     int             released_count;
 } dc_drop_t;
 
-_Static_assert(sizeof(dc_drop_t) == 60, "preserve saved payload offsets");
+_Static_assert(sizeof(dc_drop_t) == 60, "keep drop and special data at the same stride");
 
 /* a dropship carries passengers and never executes ordinary ground
  * orders. Keep the existing stride even in wasm32 saves. */
@@ -108,7 +105,9 @@ typedef struct {
     int      repair_wait; \
     uint8_t  ability_charge; \
     uint8_t  capturable; \
-    uint16_t trip_cell;
+    uint16_t trip_cell; \
+    uint32_t heal_turn; \
+    uint8_t  heal_source;
 
 // a directly placed saucer uses a regular mobile slot
 #define DC_DROP_FLIGHT(actor) ((actor)->native_type_id == DC_TYPE_DROPSHIP || ((actor)->native_type_id == DC_TYPE_SAUCER && ((actor)->traits & MF_NOBLOCKMAP)))
@@ -171,7 +170,6 @@ typedef struct {
     } else if (DC_DROP_FLIGHT(actor)) { \
         HASH((actor)->drop.origin.x); \
         HASH((actor)->drop.origin.y); \
-        HASH((actor)->drop.stage); \
         HASH((actor)->drop.vertical); \
         HASH((actor)->drop.heading); \
         HASH((actor)->drop.steps); \

@@ -1,10 +1,8 @@
-> Runtime correction (2026-09-09): the historical custom movement routines below
-> have been superseded by ordinary flying `P_MoveUnitTo` orders and per-tic shared
-> movement. `A_DC_Fly` / `P_MoveMobjToward` are removed. See the dated engine movement
-> correction in `DC_EXE_FINDINGS.md`; this is requested engine behavior, not a new
-> claim about retail gameplay.
-
 # DC.EXE Dropship Animation System
+
+The [runtime phases](#runtime-phase-ownership) below describe the current
+engine. The older implementation excerpts in this analysis document
+earlier ports of the native mechanics.
 
 > Retail unload timing correction (2026-09-10): DC.EXE's FIN loader replaces a
 > zero `DROP.FIN` frame delay with 15, then computes `((15 + 3) * 15) / 100 = 2`
@@ -387,3 +385,37 @@ Relevant Files
 - data/DCOLONY/ANIMATE/DROP.FIN: Binary animation file, 51370 bytes
 - data/DCOLONY/DC.EXE: Retail executable, 566272 bytes
 - reverse/dc-exe-r2ghidra/dc_exe.c: Decompiled output (56221 lines)
+
+
+## Runtime phase ownership
+
+The city-slot pass ticks delivery and building flights once per native
+world turn. The late support pass ticks synthetic flights and fields.
+The order matches `do_building_code` at 0x41c6ce and the setup in
+`drop_start` (0x421746) and `drop_do` (0x421845). Flight state entries
+own movement, alignment, cargo release and ascent. The inert states
+before descent, alignment and ascent retain the turns where the native
+routine changes the order without taking another motion step.
+
+The FIN pose advances on the 66 ms world turn. Update_Animation at
+0x426468 treats a newly selected strip as frame zero with a zero timer,
+then advances on the next call. Load_Animation at 0x43451a converts
+the individual FIN delays. Check_Animation at 0x43545f resets to
+the first frame and its full delay when a heading change selects a
+shorter strip. These rules require the native pose clock for variable
+facing strips. Flight order and position are independent of that pose.
+City installation uses the shared sequence frame index, with entry
+timed by the native world-turn delay. Deploy, corpse, and extractor
+completion still consume the native FIN clock.
+
+Napalm and disease reserve and hit cells from the ordered field state.
+They enter the expiry state after 211 world turns, starting at native
+age 0 with a stride of 4. Expiry releases only the cells the field
+reserved.
+
+Healing stores its GLOT start and source on the patient, following EXP
+0x41bed8 and the FIREA lookup at 0x452d0c. Each 18-frame strip lasts 35
+world turns and rendering samples it without changing either actor's
+state. Blood has its own actor and keeps its spawn position. Dark
+Colony save version 15 records the ordered states and the patient's
+healing pose.
