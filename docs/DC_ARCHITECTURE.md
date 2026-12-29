@@ -5,10 +5,9 @@ The active `level_t` owns the `Mission` aggregate through `mission` and
 
 ## Simulation
 
-- `p_spec.c`: mission allocation, destruction, and ticker orchestration. Each
-  active tick runs AI, then script commands, then dropships, preserving the
-  previous order. Mission completion freezes subsequent mission ticks. Also
-  owns level-wide per-tic specials: exo income and healer support.
+- `g_hooks.c` schedules native turns. City slots advance native flights
+  early. `p_spec.c` handles support, including synthetic flights, fields and
+  healing. The patient stores its own overlay. See the [phase order](DC_DROPSHIP_ANIMATION.md#runtime-phase-ownership).
 - `p_enemy.c`: Doom-style state actions for units and structures (Reaper
   death direction, resource vents, damaged-building idle animation).
 - `p_script.c` / `p_script.h`: private script state, MSG/TRO parsing, city-slot
@@ -19,16 +18,16 @@ The active `level_t` owns the `Mission` aggregate through `mission` and
   Timers and the retained wave target belong to an `AiState` per mission.
 - `p_mobj.c`: cell occupancy queries, native script type mapping and
   reinforcement spawning (shared by script commands and dropship unloading),
-  and dropship mobjs with their `A_DC_Drop` / `A_DC_Arrive` actions.
+  and dropship movement, `A_DC_Drop` and `A_DC_ShipAscend` actions.
+- `p_actor.c` binds the module's actor and missile rules to the immutable
+  game table. Startup copies these rules when installing runtime data.
 - `g_game.c`: also holds the menu-to-loader skirmish handoff, as Doom's
   `G_DeferedInitNew` keeps the pending new game there.
 - `p_prod.c` and `sb_bar.c`: production and custom UI.
 
-This refactor retains existing state/action signatures, timings, animation
-conversion formulas, AI policy, and script interpretation. It does not claim
-that those behaviors are all verified retail behavior. In particular, the
-current engine still passes `statecontext_t *` to world actions; migrating the
-shared action ABI to the documented Hexen-style contract is separate work.
+World actions receive only the acting `mobj_t *`. The active level owns the
+mission. Flight orders enter states on native turns. FIN pose sampling can
+change the displayed facing without repeating a gameplay action.
 
 ## Asset loading
 
@@ -45,15 +44,13 @@ shared action ABI to the documented Hexen-style contract is separate work.
   successfully loaded sheet enters the cache before dependencies are followed,
   preserving cycle termination. Failed dependencies retain the existing error
   behavior; this is not a transactional cache loader.
-- `w_drop.c`: conversion of FIN labels into dropship animation data, independent
-  of SDL sprite-cache construction.
+- `animation.c` samples native FIN strips and facing changes.
 - `w_sprite_private.h`: loader-only FIN types and cross-file helpers. The SPR
   buffer is freed on return. `DC_LoadSpriteWithAnimation` transfers FIN
   ownership to its caller when requested; the cache frees it after following
   dependencies. Renderer structures retain engine images and definitions only.
 
-The build discovers all sources automatically; no per-file Makefile list is
-needed. Generated state tables and their Reaper timings are unchanged.
+The build discovers sources automatically.
 
 ## Refactor verification
 

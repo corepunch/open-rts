@@ -1190,7 +1190,9 @@ objects have their movement states switched automatically by the shared ticker.
 The existing Dropship Link type (map type 89, CENT sprite) is now separate from
 the flying ship instead of inheriting its flight states and altitude.
 
-**2026-09-09 engine movement correction (user-requested, not retail evidence):**
+**Historical engine movement correction, 2026-09-09.** The current
+[native turn implementation](DC_DROPSHIP_ANIMATION.md#runtime-phase-ownership)
+supersedes this earlier per-tic movement experiment.
 The state-entry movement described above is superseded. Diagnostic logging
 confirmed that `A_DC_Fly` applied 4–5 tics of displacement every 133–167 ms,
 producing visibly stepped flight. Dropships now have `MF_MOBILE | MF_FLY` and
