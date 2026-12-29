@@ -6,6 +6,8 @@
 
 #define CHECK(c) RTS_CHECK(c,"StarCraft construction frames",#c)
 
+static spritecache_t cache;
+
 /* Expected values follow OpenBW initialize_unit_type and the per-frame
  * updates in resume_building_unit, order_IncompleteWarping and
  * order_IncompleteMorphing, worked out by hand in 1/256 HP:
@@ -20,6 +22,49 @@ static mobj_t *spawn(int type,fixed2_t at,int owner) {
 }
 static void tick(void) { P_Ticker(); G_ProductionTicker(RTS_TICK_MS); }
 static int64_t raw(const mobj_t *unit) { return (int64_t)unit->hp*256-unit->sc.wound; }
+
+static unsigned current_image(const mobj_t *unit) {
+    if (!unit || unit->core.state_id <= 0 || unit->core.state_id >= SC_STATES) return 0;
+    int sprite = states[unit->core.state_id].sprite;
+    unsigned image = 0;
+    if (sprite >= SC_TYPES && sprite < SC_SPRITES)
+        (void)sscanf(sprnames[sprite], "sc-img-%u", &image);
+    return image;
+}
+
+static int shadow_pixels_match(mobj_t *unit,const spritesheet_t *underlay) {
+    enum { VIEW=512 };
+    static uint8_t actual[VIEW*VIEW],expected[VIEW*VIEW],background[VIEW*VIEW];
+    app_t app={.win={VIEW,VIEW},.cell={32,32}};
+    unitoverlaycontext_t context={.app=&app,.unit=unit,.cache=&cache,.game_info=gameinfo,
+        .anchor={256,256}};
+    spritesheet_t shade={0};
+    char path[2048];
+    sc_asset_path(path,sizeof(path),"data/STARCRAFT","tileset/badlands/dark.pcx");
+    CHECK(W_LoadIndexedSheet(path,&shade));
+    CHECK(shade.frame_size.w==256&&shade.frame_size.h==32&&shade.images&&shade.images[0].indices);
+    uint8_t *darken=shade.images[0].indices+18*256;
+    V_AllocScreen(VIEW,VIEW);
+    V_BeginFrame(0xff00ff00);
+    CHECK(I_ReadScreen(background));
+    sc_draw_shadow(&context);
+    CHECK(I_ReadScreen(actual));
+    int frame=unit->core.frame;
+    CHECK(frame>=0&&frame<underlay->numimages);
+    const spritecell_t *cell=&underlay->cells[frame];
+    ivec2_t at={256-cell->ground_point.x,256-cell->ground_point.y};
+    V_BeginFrame(0xff00ff00);
+    V_DrawSilhouetteColormap(at,underlay->images[frame].indices,
+        (isize2_t){cell->rect.w,cell->rect.h},cell->rect.w,darken,0);
+    CHECK(I_ReadScreen(expected));
+    CHECK(!memcmp(actual,expected,sizeof(actual)));
+    bool changed=false;
+    for(size_t i=0;i<sizeof(actual);i++) if(actual[i]!=background[i]) { changed=true; break; }
+    CHECK(changed);
+    V_FreeScreen();
+    R_FreeSprite(&shade);
+    return 0;
+}
 
 static mobj_t *site_of(uint16_t type,const mobj_t *morphing) {
     for(thinker_t *th=thinkercap.next;th!=&thinkercap;th=th->next) {
@@ -225,6 +270,10 @@ static int zerg_steps_and_cancel(void) {
     CHECK(G_PlaceProduct(drone,product,(ivec2_t){16,34}));
     mobj_t *site=reach_site(MT_SPAWNING_POOL,drone);
     CHECK(site==drone&&site->sc.construction.worker_hp==17);
+    const spritesheet_t *underlay=R_CacheLookup(&cache,"sc-shadow-106");
+    CHECK(underlay&&underlay->numimages==31&&underlay->frame_size.w==160&&underlay->frame_size.h==192);
+    CHECK(current_image(site)>=103&&current_image(site)<=105&&site->core.frame>=0&&site->core.frame<underlay->numimages);
+    CHECK(!shadow_pixels_match(site,underlay));
     CHECK(raw(site)==19200+144*(1200-site->sc.construction.frames));
     CHECK(until_frames(site,1100));
     /* 19200+144*100 = 33600: 131.25 HP, kept as 132 and 192/256 wound. */
@@ -235,8 +284,13 @@ static int zerg_steps_and_cancel(void) {
     CHECK(art[0]&&art[1]&&art[2]&&art[3]);
     CHECK(until_frames(site,898)&&site->core.state_id!=art[1]);
     CHECK(until_frames(site,897)&&site->core.state_id==art[1]);
+    CHECK(current_image(site)>=103&&current_image(site)<=105);
+    CHECK(!shadow_pixels_match(site,underlay));
     CHECK(until_frames(site,597)&&site->core.state_id==art[2]);
+    CHECK(current_image(site)>=103&&current_image(site)<=105);
+    CHECK(!shadow_pixels_match(site,underlay));
     for(int i=0;i<4000&&site->production;i++)tick();
+    CHECK(current_image(site)<103||current_image(site)>105);
     /* order_IncompleteMorphing steps while the timer runs (1100 more frames) and
      * on the two frames after it (states 4 and 5); state 6 then waits for the
      * AlmostBuilt signal (sigorder 4 on call 6) and completes 7 frames after T,
@@ -253,10 +307,12 @@ static int zerg_steps_and_cancel(void) {
     CHECK(G_PlaceProduct(drone,product,(ivec2_t){16,34}));
     site=reach_site(MT_SPAWNING_POOL,drone);
     CHECK(site&&until_frames(site,900));
+    CHECK(current_image(site)>=103&&current_image(site)<=105);
     int before=level.player_resources[0][0];
     CHECK(sc_cancel_production(site,-1));
     CHECK(level.player_resources[0][0]==before+product->cost*3/4);
     CHECK(drone->type_id==MT_DRONE&&drone->hp==17&&drone->sc.wound==0);
+    CHECK(current_image(drone)<103||current_image(drone)>105);
     return 0;
 }
 
@@ -358,6 +414,7 @@ static int extractor_build(bool cancel) {
     CHECK(G_PlaceProduct(drone,product,cell));
     mobj_t *site=reach_site(MT_EXTRACTOR,drone);
     CHECK(site==drone&&site->production->placed);
+    CHECK(current_image(site)==102);
     int steps=600-site->sc.construction.frames;
     CHECK(steps<=1&&raw(site)==(int64_t)site->max_hp*256/10+(int64_t)steps*
           (((int64_t)site->max_hp*256*9/10+599)/600));
@@ -392,7 +449,6 @@ static int extractor_build(bool cancel) {
 }
 
 int main(void) {
-    static spritecache_t cache;
     G_InitGame();P_InitThinkers();consoleplayer=0;
     level.width=level.height=48;
     level.blocked=calloc(48*48,1);
