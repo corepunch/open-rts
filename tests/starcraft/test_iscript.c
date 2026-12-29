@@ -169,6 +169,13 @@ static int count_event(char kind, int value) {
 enum { PLAYFRAM = 0, WAIT = 5, WAITRAND = 6, GOTO = 7, END = 22, PLAYSND = 24, PLAYSNDRAND = 25, PLAYSNDBTWN = 26,
        ATTACKMELEE = 28, RANDCONDJMP = 30, TURNRAND = 34, IGNOREREST = 48, CALL = 53, RETURN = 54, LIFTOFFCONDJMP = 63 };
 
+static void replace_cursor(void *ctx, int op, const int *arg, int count) {
+    (void)arg;
+    (void)count;
+    sc_script_t *cursor = ctx;
+    if (op == 36) *cursor = (sc_script_t){.pc = 7, .anim = 2, .active = 1};
+}
+
 static int synthetic(void) {
     /* wait n resumes n frames later: frame changes at 0, 3 and 4 (OpenBW stores n-1 and counts it down). */
     const uint8_t wait[] = {0xff, PLAYFRAM, 1, 0, WAIT, 3, PLAYFRAM, 2, 0, WAIT, 1, PLAYFRAM, 3, 0, END};
@@ -284,6 +291,20 @@ static int synthetic(void) {
     blob_t bin = {.bytes = (uint8_t *)wait, .size = sizeof(wait)};
     sc_script_t ended = {0};
     CHECK(!sc_script_frame(&bin, &ended, &host));
+
+    /* The signal replaces the cursor. The old frame's sound and wait must
+     * not run or overwrite the replacement, even on a multi-frame tick. */
+    const uint8_t signal_replace[] = {0xff, 36, 1, PLAYSND, 9, 0, WAIT, PLAYSND, 10, 0, END};
+    sc_script_t replacement = {.pc = 1, .anim = 1, .active = 1};
+    sc_script_host_t replacing_host = host;
+    replacing_host.ctx = &replacement;
+    replacing_host.op = replace_cursor;
+    bin = (blob_t){.bytes = (uint8_t *)signal_replace, .size = sizeof(signal_replace)};
+    event_count = 0;
+    CHECK(!sc_script_frame(&bin, &replacement, &replacing_host) &&
+          replacement.active && replacement.pc == 7 && replacement.anim == 2 && !event_count);
+    CHECK(!sc_script_frame(&bin, &replacement, &replacing_host) &&
+          !replacement.active && is(0, frame_now, 's', 10));
 
     /* Header lookup and start: SCPE with two entry points; start runs frame 0 at once. */
     uint8_t file[64] = {0x10, 0};
@@ -969,6 +990,17 @@ static int saves(void) {
     CHECK(!loads_with_cursor(saved, length, id, (sc_script_t){.pc = cursor.pc, .anim = 99, .active = 1}));
     CHECK(!loads_with_cursor(saved, length, id, (sc_script_t){.pc = 0, .active = 1}));
     CHECK(!loads_with_cursor(saved, length, id, (sc_script_t){.pc = 5}));
+    sc_script_t malformed = cursor;
+    malformed.wait = UINT16_MAX;
+    CHECK(!loads_with_cursor(saved, length, id, malformed));
+    if (sc_iscript_bin()->size <= UINT16_MAX) {
+        malformed = cursor;
+        malformed.pc = (uint16_t)sc_iscript_bin()->size;
+        CHECK(!loads_with_cursor(saved, length, id, malformed));
+        malformed = cursor;
+        malformed.ret = (uint16_t)sc_iscript_bin()->size;
+        CHECK(!loads_with_cursor(saved, length, id, malformed));
+    }
     P_FreeLevel(&level); P_InitThinkers();
     CHECK(G_DoLoadLevel(map, &level) && P_InitSight());
     CHECK(G_LoadGameBlob(saved, length, &app, &ai, &hud));

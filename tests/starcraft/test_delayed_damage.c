@@ -325,6 +325,10 @@ static int saved_pending(void) {
     app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
     void *saved = NULL; size_t length = 0;
     CHECK(G_SaveGameBlob(&saved, &length, "pending", &app, &ai, &hud));
+    while (leveltime < hit_tick) tick(shot);
+    CHECK(shot->remove && vitals(victim) < before);
+    int hit_hp = vitals(victim);
+    uint32_t hit_hash = G_Consistency();
     CHECK(loads_with_weapon(saved, length, shot_id, pending.weapon));
     CHECK(!loads_with_weapon(saved, length, shot_id, 999));
     CHECK(!loads_with_weapon(saved, length, shot_id, -1));
@@ -340,7 +344,15 @@ static int saved_pending(void) {
     while (leveltime < hit_tick - 1) tick(shot);
     CHECK(vitals(victim) == before && !shot->remove);
     tick(shot);
-    CHECK(vitals(victim) < before && shot->remove);
+    CHECK(vitals(victim) == hit_hp && shot->remove && G_Consistency() == hit_hash);
+    sc_projectile_script_hit(shot);
+    CHECK(vitals(victim) == hit_hp && G_Consistency() == hit_hash);
+    saved = NULL;
+    CHECK(G_SaveGameBlob(&saved, &length, "after pending hit", &app, &ai, &hud));
+    CHECK(G_LoadGameBlob(saved, length, &app, &ai, &hud));
+    free(saved);
+    victim = P_MobjById(victim_id);
+    CHECK(victim && vitals(victim) == hit_hp && !P_MobjById(shot_id) && G_Consistency() == hit_hash);
     return 0;
 }
 
