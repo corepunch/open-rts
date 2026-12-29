@@ -2,7 +2,7 @@
 #include "info.h"
 
 /* House selection at 0x45a62, 0x87553 and descriptor words at 0x14c309.
- * Keep just the rows used by the five installed house families. */
+ * Keep the rows used by the five installed house families and Gophers Gaff. */
 static const uint8_t species[Z_WORLDS][4] = {
     {2,3,11,2}, {15,16,42,15}, {32,32,33,41}, {8,9,10,37}, {18,19,20,52}
 };
@@ -12,8 +12,11 @@ typedef struct {
     uint8_t frames, hit, stride;
 } inhabitantdef_t;
 
+enum { GOPHER = 5, OPENING = 6, OPEN_HOLE = 12, CLOSING = 13, DIVING = 14 };
 static const inhabitantdef_t kinds[] = {
     [ 2] = {2181,2245,2249,4,8,2}, [ 3] = {2213,2247,2265,4,6,2},
+    [GOPHER] = {3419,3515,3519,4,8,1}, [OPENING] = {2282,0xffff,0,5,0,0},
+    [OPEN_HOLE] = {2285,0xffff,0,1,0,0}, [CLOSING] = {2285,0xffff,0,4,0,0}, [DIVING] = {2286,0xffff,0,4,0,0},
     [ 8] = {3660,3708,3692,4,8,2}, [ 9] = {2325,2373,2357,4,8,2},
     [10] = {3610,3658,3642,4,8,2}, [11] = {3451,3517,   0,8,6,1},
     [15] = {3770,3818,3802,4,8,1}, [16] = {3820,3868,3852,4,8,2},
@@ -24,7 +27,7 @@ static const inhabitantdef_t kinds[] = {
     [52] = {3710,3758,3742,4,8,1}
 };
 
-enum { RETURNING = 1, LOOKING = 2, FLATTENED = 4, SOUTH = 4, WATER_KIND = 18 };
+enum { RETURNING = 1, LOOKING = 2, FLATTENED = 4, REVERSE = 8, SOUTH = 4, WATER_KIND = 18 };
 static const int8_t delta[8][2] = {
     {0,-1}, {1,-1}, {1,0}, {1,1}, {0,1}, {-1,1}, {-1,0}, {-1,-1}
 };
@@ -33,35 +36,73 @@ static fixed3_t pixel_position(int x, int y) {
     return fixed3_from_fixed2(fixed2_scale(fixed2_from_cell((ivec2_t){x,y}), FIXED_ONE / Z_TILE), 0);
 }
 
+static void set_actor(mobj_t *actor, int slot, int x, int y, int kind,
+                      int delay, int facing, bool reverse) {
+    if (y < 0) { y = -y; reverse = true; }
+    actor->traits &= ~MF_RENDERABLE;
+    Z_SetTeam(actor, Z_NEUTRAL);
+    actor->z.ambient_slot = (uint8_t)(slot + 1);
+    actor->z.inhabitant = (zinhabitant_t){
+        .x = x, .y = y, .home_x = x, .home_y = y, .species = kind, .delay = delay,
+        .timer = kind == GOPHER ? 3 : 2, .distance = 16, .facing = facing, .pose = facing,
+        .flags = reverse ? REVERSE : 0, .repeats = kind == OPEN_HOLE ? 16 : 0
+    };
+}
+
+static bool add_actor(zambientview_t *view, int x, int y, int kind, int delay, int facing, bool reverse) {
+    int i = 0;
+    while (i < view->end && view->slots[i] && !view->slots[i]->remove) ++i;
+    if (i == Z_AMBIENT_SLOTS) return false;
+    if (y < 0) { y = -y; reverse = true; }
+    mobj_t *actor = P_SpawnMobj(pixel_position(x, y), MT_INHABITANT);
+    if (!actor) return false;
+    set_actor(actor, i, x, y, kind, delay, facing, reverse);
+    view->slots[i] = actor;
+    if (i == view->end) ++view->end;
+    return true;
+}
+
+static int terrain_at(const zmap_t *map, int x, int y) {
+    if (x < 0 || y < 0 || !L_Contains(&level, x / Z_TILE, y / Z_TILE)) return -1;
+    return map->terrain[y / Z_TILE * Z_MAP_STRIDE + x / Z_TILE] & 0x7f;
+}
+
+/* 0x879b0 checks the terrain byte before rounding down to the tile. */
+static bool open_gaff(zambientview_t *view, int x, int y, int delay) {
+    return !terrain_at(level.native_data, x, y) &&
+           add_actor(view, x & -Z_TILE, y & -Z_TILE, OPENING, delay, 0, false);
+}
+
 /* 0x87475 walks the just-created OBJECT slots in ascending order. Four
  * unconditional attempts then two masked draws. Even a failed allocation
  * has already consumed its delay and species draws. */
-int Z_PopulateHouses(void) {
+int Z_PopulateAmbient(void) {
     zmap_t *map = level.native_data;
     if (!map || (unsigned)map->world >= Z_WORLDS) return 0;
-    int count = 0;
+    zambientview_t view = {0};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *object = (mobj_t *)th;
+        if (!object->z.object_slot || object->remove) continue;
+        if (object->type_id == MT_GOPHERS_GAFF) {
+            ivec2_t origin = Z_ObjectOrigin(object);
+            int delay = 20 + Z_NextRandom(&map->combat_seed) / (65535 / 61 + 1);
+            P_RemoveMobj(object);
+            open_gaff(&view, origin.x, origin.y, delay);
+            continue;
+        }
         ivec2_t home;
-        if (th->function != P_MobjThinker || !Z_HouseOrigin((mobj_t *)th, &home)) continue;
+        if (!Z_HouseOrigin(object, &home)) continue;
         int mask = 1;
         for (int n = 6; n; --n) {
             if (n <= 2 && (Z_NextRandom(&map->combat_seed) & mask)) continue;
             mask = mask * 2 + 1;
             int delay = 32 + Z_NextRandom(&map->combat_seed) / (65535 / 11 + 1);
             int kind = species[map->world][Z_NextRandom(&map->combat_seed) & 3];
-            if (count >= Z_AMBIENT_SLOTS) continue;
-            mobj_t *actor = P_SpawnMobj(pixel_position(home.x, home.y), MT_INHABITANT);
-            if (!actor) continue;
-            Z_SetTeam(actor, Z_NEUTRAL);
-            actor->z.ambient_slot = (uint8_t)++count;
-            actor->z.inhabitant = (zinhabitant_t){
-                .x = home.x, .y = home.y, .home_x = home.x, .home_y = home.y,
-                .species = kind, .delay = delay, .timer = 2, .distance = 16,
-                .facing = SOUTH, .pose = SOUTH
-            };
+            add_actor(&view, home.x, home.y, kind, delay, SOUTH, false);
         }
     }
-    return count;
+    return view.end;
 }
 
 bool Z_ValidInhabitant(const mobj_t *actor) {
@@ -71,13 +112,25 @@ bool Z_ValidInhabitant(const mobj_t *actor) {
         actor->allegiance != ALLEGIANCE_NEUTRAL || actor->hp != 1 ||
         actor->core.state_id != S_INHABITANT || a->species >= sizeof(kinds) / sizeof(*kinds)) return false;
     const inhabitantdef_t *kind = &kinds[a->species];
+    bool gaff = a->species == GOPHER || a->species == OPENING || a->species == OPEN_HOLE ||
+                a->species == CLOSING || a->species == DIVING;
+    bool effect = a->species == OPENING || a->species == OPEN_HOLE ||
+                  a->species == CLOSING || a->species == DIVING;
+    bool reverse = a->species == CLOSING || a->species == DIVING;
+    bool reverse_allowed = reverse || a->species == OPEN_HOLE;
+    bool can_flatten = a->species != OPEN_HOLE && a->species != CLOSING && a->species != DIVING;
+    int timer_max = (a->flags & FLATTENED) ? 126 : a->species == GOPHER ? 24 : gaff ? 2 : 16;
     return kind->frames && a->frame < kind->frames && a->facing < 8 && a->pose < 8 &&
-        a->delay <= 287 && a->timer && a->timer <= ((a->flags & FLATTENED) ? 126 : 16) &&
+        a->delay <= (gaff ? 80 : 287) && a->timer && a->timer <= timer_max &&
         a->distance && a->distance <= 16 && a->pause <= 15 && a->grace <= 15 &&
-        !(a->flags & ~(RETURNING | LOOKING | FLATTENED)) &&
+        !(a->flags & ~(RETURNING | LOOKING | FLATTENED | REVERSE)) &&
+        (!(a->flags & FLATTENED) || can_flatten) && (!effect || !(a->flags & (RETURNING | LOOKING))) &&
+        (!(a->flags & REVERSE) || reverse_allowed) && (!(reverse) || (a->flags & REVERSE)) &&
+        (a->species == OPEN_HOLE ? a->repeats <= 16 : a->repeats == 0) &&
         (!(a->flags & LOOKING) || (kind->look && a->frame < 4)) &&
         a->home_x >= 0 && a->home_y >= 0 && a->home_x < Z_MAP_STRIDE * Z_TILE &&
-        a->home_y < Z_MAP_STRIDE * Z_TILE && abs(a->x - a->home_x) < 80 && abs(a->y - a->home_y) < 80;
+        a->home_y < Z_MAP_STRIDE * Z_TILE && abs(a->x - a->home_x) < 80 && abs(a->y - a->home_y) < 80 &&
+        (!effect || (a->x == a->home_x && a->y == a->home_y));
 }
 
 void Z_IndexAmbient(zambientview_t *view, mobj_t *actor) {
@@ -94,9 +147,14 @@ void Z_IndexAmbient(zambientview_t *view, mobj_t *actor) {
 /* 0x89280 submits the current graphic before motion. RSC cells in this
  * renderer have a centred pivot whereas ZED records the top left. */
 static void show(mobj_t *actor, const zinhabitant_t *a, const inhabitantdef_t *kind) {
+    actor->traits &= ~MF_RENDERABLE;
     int image;
-    if (a->flags & FLATTENED) image = kind->flat;
+    if (a->flags & FLATTENED) {
+        if (!kind->flat || kind->flat == 0xffff) return;
+        image = kind->flat;
+    }
     else if (a->flags & LOOKING) image = kind->look + (a->facing & 6) * 2 + a->frame;
+    else if (a->flags & REVERSE) image = kind->walk - a->frame;
     else image = kind->walk + a->pose * kind->frames + a->frame;
     isize2_t size;
     if (!Z_SpriteSize(level.native_data, image, &size)) return;
@@ -106,11 +164,6 @@ static void show(mobj_t *actor, const zinhabitant_t *a, const inhabitantdef_t *k
 }
 
 static bool water(int terrain) { return terrain == 9 || terrain == 38; }
-
-static int terrain_at(const zmap_t *map, int x, int y) {
-    if (x < 0 || y < 0 || !L_Contains(&level, x / Z_TILE, y / Z_TILE)) return -1;
-    return map->terrain[y / Z_TILE * Z_MAP_STRIDE + x / Z_TILE] & 0x7f;
-}
 
 /* 0x88dae tries nine successive headings. A terrain rejection repeats
  * the turn. Only failing the home rectangle widens it by an octant. */
@@ -186,6 +239,7 @@ static void traffic(const zambientview_t *view, uint8_t counts[256], bool crushe
             const mobj_t *actor = view->slots[i];
             if (!actor || actor->remove) continue;
             const zinhabitant_t *a = &actor->z.inhabitant;
+            if (a->species == OPEN_HOLE || a->species == CLOSING || a->species == DIVING) continue;
             if ((unsigned)(pos.x - a->x + 8) <= 24 && (unsigned)(pos.y - a->y + 8) <= 24)
                 crushed[i] = true;
         }
@@ -204,20 +258,22 @@ static void hide(zinhabitant_t *a, zmap_t *map) {
     a->grace = a->delay & 15;
 }
 
-static bool advance(const zambientview_t *view, zinhabitant_t *a, const inhabitantdef_t *kind,
+static bool advance(zambientview_t *view, mobj_t *actor, int slot, zinhabitant_t *a,
+                    const inhabitantdef_t *kind,
                     const uint8_t counts[256], zmap_t *map) {
     int bin = (a->x >> 7) + (a->y >> 7) * 16;
     int distance = 1;
     if (a->flags & LOOKING) {
         /* 0x8926d skips both the long wait and the increment once
          * the look frame is odd. It holds that pose for the rest. */
-        a->timer = 2;
+        a->timer = a->species == GOPHER ? 3 : 2;
         if (!(a->frame & 1)) {
-            a->timer = 16;
+            a->timer = a->species == GOPHER ? 24 : 16;
             ++a->frame;
         }
     } else {
-        a->timer = (a->flags & RETURNING) ? 1 : 2;
+        a->timer = a->species == GOPHER ? ((a->flags & RETURNING) ? 1 : 3) :
+                   (a->flags & RETURNING) ? 1 : 2;
         a->pose = a->facing;
         if (a->pause) return --a->pause || wander(a, map, kind);
         if (++a->frame == kind->frames) a->frame = 0;
@@ -228,7 +284,7 @@ static bool advance(const zambientview_t *view, zinhabitant_t *a, const inhabita
     if (a->species == WATER_KIND && a->distance == 16 && water(terrain_at(map, a->x, a->y)))
         return false;
     a->distance = a->distance <= distance ? 16 : a->distance - distance;
-    if (at_house(view, a)) {
+    if (a->species != GOPHER && at_house(view, a)) {
         hide(a, map);
         return true;
     }
@@ -241,6 +297,16 @@ static bool advance(const zambientview_t *view, zinhabitant_t *a, const inhabita
     }
     if (!(a->flags & RETURNING)) return wander(a, map, kind);
     if (a->x == a->home_x && a->y == a->home_y) {
+        if (a->species == GOPHER) {
+            int delay = 32 + Z_NextRandom(&map->combat_seed) / (65535 / 33 + 1);
+            open_gaff(view, a->x, a->y, delay);
+            int x = a->x, y = a->y;
+            a->timer = 1;
+            P_RemoveMobj(actor);
+            view->slots[slot] = NULL;
+            add_actor(view, x, y, DIVING, 0, 0, true);
+            return true;
+        }
         hide(a, map);
         return true;
     }
@@ -249,7 +315,43 @@ static bool advance(const zambientview_t *view, zinhabitant_t *a, const inhabita
     return choose_direction(a, map, turn - 4);
 }
 
-void Z_AmbientStep(const zambientview_t *view) {
+static void advance_gaff_effect(zambientview_t *view, mobj_t *actor, int slot,
+                                zinhabitant_t *a) {
+    if (a->species == OPENING) {
+        if (a->frame + 1 < kinds[OPENING].frames) {
+            ++a->frame;
+            a->timer = 2;
+            return;
+        }
+        int x = a->x, y = a->y;
+        P_RemoveMobj(actor);
+        view->slots[slot] = NULL;
+        add_actor(view, x, y, GOPHER, 0, 0, false);
+        add_actor(view, x, y - 5, OPEN_HOLE, 0, 0, false);
+        return;
+    }
+    if (a->species == OPEN_HOLE) {
+        if (a->repeats) {
+            --a->repeats;
+            a->timer = 2;
+            return;
+        }
+        int x = a->x, y = a->y;
+        P_RemoveMobj(actor);
+        view->slots[slot] = NULL;
+        add_actor(view, x, y, CLOSING, 0, 0, true);
+        return;
+    }
+    if (a->frame + 1 < kinds[a->species].frames) {
+        ++a->frame;
+        a->timer = 2;
+        return;
+    }
+    P_RemoveMobj(actor);
+    view->slots[slot] = NULL;
+}
+
+void Z_AmbientStep(zambientview_t *view) {
     zmap_t *map = level.native_data;
     if (!map || !view->end) return;
     uint8_t counts[256] = {0};
@@ -276,6 +378,19 @@ void Z_AmbientStep(const zambientview_t *view) {
             a->frame = 0;
             a->timer = 127;
         }
-        if (!--a->timer && !advance(view, a, kind, counts, map)) P_RemoveMobj(actor);
+        if (a->species == OPENING || a->species == OPEN_HOLE ||
+            a->species == CLOSING || a->species == DIVING) {
+            if (a->timer > 1) {
+                --a->timer;
+                continue;
+            }
+            advance_gaff_effect(view, actor, i, a);
+        } else if (!--a->timer) {
+            if (!advance(view, actor, i, a, kind, counts, map)) {
+                a->timer = 1;
+                P_RemoveMobj(actor);
+                view->slots[i] = NULL;
+            }
+        }
     }
 }

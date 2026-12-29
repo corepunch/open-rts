@@ -40,7 +40,7 @@ typedef struct {
 typedef struct {
     int16_t x, y, home_x, home_y;
     uint16_t delay;
-    uint8_t species, facing, pose, frame, timer, distance, grace, pause, flags;
+    uint8_t species, facing, pose, frame, timer, distance, grace, pause, flags, repeats;
 } zinhabitant_t;
 
 /* A robot sent to drive an empty vehicle or gun names it in `board`; a
@@ -105,7 +105,7 @@ typedef struct {
         const zinhabitant_t *za = &(mo)->z.inhabitant; \
         HASH(za->x); HASH(za->y); HASH(za->home_x); HASH(za->home_y); HASH(za->delay); \
         HASH(za->species); HASH(za->facing); HASH(za->pose); HASH(za->frame); HASH(za->timer); \
-        HASH(za->distance); HASH(za->grace); HASH(za->pause); HASH(za->flags); \
+        HASH(za->distance); HASH(za->grace); HASH(za->pause); HASH(za->flags); HASH(za->repeats); \
     } else { \
         HASH((mo)->z.debris.origin.x); HASH((mo)->z.debris.origin.y); \
         HASH((mo)->z.debris.position.x); HASH((mo)->z.debris.position.y); \

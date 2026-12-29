@@ -8122,17 +8122,84 @@ check decrements it to 126. Further passes keep the flattened sprite and
 skip movement. The fixture checks the inclusive vehicle corner, the pose
 and replay across a save, then the 100-actor cap on LEVEL18.
 
-**Representation and limits.** Layout 37 saves each occupant as a
+**Representation and limits.** Layout 38 saves each occupant as a
 normal thinker. Its small state shares the mutually exclusive debris
 storage. Only a temporary slot index and linked origins are assembled
 for the ordered pass. This comparison uses stationary units, the
 engine's grouped-unit order and the original Desert assets. Other worlds,
-moving traffic, action 12 hex, non-house callers including Gophers Gaff,
-and the exact single-player random history remain separate comparisons.
+moving traffic, action 12 hex, other non-house callers and the exact
+single-player random history remain separate comparisons.
 
 ```sh
 r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 24 @ 0x87410' \
    -c 'pd 42 @ 0x88c43' -c 'pd 34 @ 0x88dae' -c 'pd 20 @ 0x8924b' \
    -c 'pd 26 @ 0x89655' -c q data/Z/ZED.EXE
 SDL_VIDEODRIVER=dummy build/bin/tests/z/test_ambient
+```
+
+## Gophers Gaff cycle
+
+**Confirmed from the supplied ZED.EXE** (SHA-256 prefix
+`3635cb69...4676`). The placed object type is byte +4 of each 10-byte
+`OBJECTnn.DAT` record. The game enum is that byte plus one. The post-pass at
+`0x87496` frees type 20 Gophers Gaff records and draws a delay in the
+inclusive 20..80 range. `0x879b0` accepts the opening only when the terrain
+byte at the original pixel coordinate has `(byte & 0x7f) == 0`, then rounds
+both coordinates down to 16-pixel boundaries. A negative y passed to
+`0x875e9` reverses the selected descriptor.
+
+The opening descriptor 6 at `0x14c309` uses sprite 2282, five frames,
+stationary timer/reload 2 and no hit class. At `0x8917d..0x891ec` its final
+frame releases the current slot before callback `0x879ef`. That callback
+allocates descriptor 5 Gopher (base 3419, stride 1, four frames, initial
+timer 3) and descriptor 12 OPEN_HOLE at y-5. The hole uses sprite 2285,
+one frame, timer 2 and repeat count 16. Expiry of repeat 0 calls `0x87a51`
+to create descriptor 13 CLOSING, reversed from sprite 2285. The returning
+Gopher calls `0x879b0` before release and becomes reversed descriptor 14
+DIVING from sprite 2286. CLOSING and DIVING have four frames and timer 2.
+Their last frame removes them. Descriptors 12..14 have hit class 6 and are
+excluded from traffic. Descriptor 6 is class 0 and descriptor 5 is class 1.
+
+**Controlled comparison.** With an opening at (768,768), the delay reaches
+zero but remains hidden at step 2. Because `0x89280` submits the current
+graphic before the timer update, steps 4 and 10 submit sprites 2282 and
+2285 while storing frames 1 and 4. At step 12 slot 0 is the Gopher at
+(768,768), timer 3, and slot 1 is the hole at (768,763), timer 1 with 16
+repeats because the new slot is processed in the same pass. Steps 44, 45,
+47, 50 and 52 observe repeat 0, CLOSING timer 2 in first-free slot 0,
+reversed frame 1, frame 2 timer 1 and frame 3 timer 1. Both effects are gone
+at step 53. A separately
+controlled return to home after step 16 gives DIVING in slot 0 and allocates
+a new opening in slot 2 while slot 1 remains occupied. The controlled seed
+0x1234 produces first draw 0x32ea, initial delay 38, and stored delay 37
+after slot 2 is updated in the same pass. These injections are test controls,
+not evidence that the game naturally forces that return.
+
+**Shipped placement observations.** The fixture reads raw placement records
+and checks the exact accepted count. LEVEL02 has one Gaff at (656,288) over
+terrain 0xa0, so its opening is rejected. LEVEL40 has nine placements, all
+on terrain bytes 0x00 or 0x80; all nine pass the low-seven-bit predicate.
+The fixture checks the rejected mask case 0x81, first-free slot reuse, hidden
+missing flat graphics, Gopher movement/timing and repeat-state save/reload
+hashing. A separate opening in slot 2 with slot 0 empty and slot 1 occupied
+expires into a Gopher in slot 0 and a hole in the vacated slot 2. Their
+timers remain at 3 and 2 because neither new record is advanced in that pass.
+The removed opening retains frame 4 and timer 1 and saves immediately.
+Synthetic opening and descriptor-52 house occupants verify the class-0 crush path
+and a displayed flattened graphic. Removed terminal effects retain valid
+frame/timer values. `game/g_save.c` serializes and individually validates
+removed thinkers at lines 174–180 and 269. Save/reload also passes immediately
+after the hole changes to closing and after both effects expire. The
+actual retail destruction caller and natural Gopher return timing remain
+unknown.
+
+Use these commands to reproduce the disassembly slice and focused checks.
+
+```sh
+r2 -q -e bin.cache=true -e bin.relocs.apply=true -c 'pd 24 @ 0x87475' \
+   -c 'pd 30 @ 0x87496' -c 'pd 28 @ 0x879b0' -c 'pd 26 @ 0x879ef' \
+   -c 'pd 24 @ 0x87a51' -c 'pd 36 @ 0x8917d' -c q data/Z/ZED.EXE
+make -o Makefile -sj3 build/bin/tests/z/test_ambient build/bin/tests/z/test_knockdown
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/tests/z/test_ambient
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build/bin/tests/z/test_knockdown
 ```
