@@ -333,6 +333,8 @@ uint16_t G_ModelActorIdForProduct(const StaticProductDefinition *p) {
 }
 int G_ModelBuildingFrameForProduct(const StaticProductDefinition *p) { (void)p;return 0; }
 int G_ModelBuildingStateForProduct(const gameinfo_t *g,const StaticProductDefinition *p) { return p?g->mobjinfo[p->product_type].spawnstate:0; }
+static int construction_frames(int build_time) { return build_time > 0 ? build_time : 1; }
+static int frames_to_ms(int frames) { return (frames*1000+23)/24; }
 int G_ModelProductTrainingTimeMs(const StaticProductDefinition *p) {
     int upgrade,tier;
     if(upgrade_product(p,&upgrade,&tier)) {
@@ -340,6 +342,10 @@ int G_ModelProductTrainingTimeMs(const StaticProductDefinition *p) {
         return ((u->time+tier*u->time_factor)*1000+23)/24;
     }
     if(tech_product(p)>=0)return (sc_techs[tech_product(p)].time*1000+23)/24;
+    if(p&&p->product_class==RTS_PRODUCT_BUILDING&&p->product_type>0&&
+       p->product_type<=SC_TYPES&&(p->worker_build||sc_addon_parent((uint16_t)p->product_type))&&
+       sc_units[p->product_type-1].build_time==0)
+        return frames_to_ms(1);
     return p?(sc_units[p->product_type-1].build_time*1000+23)/24:0;
 }
 
@@ -460,7 +466,6 @@ bool G_ModelPlaceConstruction(RtsGameModel *m,mobj_t *builder,
  * and the saved-duration checks; sc.construction holds the authoritative
  * frames and hand-over stage (the shared ticker subtracts whole tics from the
  * mirror first). */
-static int frames_to_ms(int frames) { return (frames*1000+23)/24; }
 static int64_t raw_hp(const mobj_t *unit) { return (int64_t)unit->hp*256-unit->sc.wound; }
 static void sc_advance_terran_foundation_order(mobj_t *site) {
     int frames=leveltime*24/RTS_TICRATE-(leveltime-1)*24/RTS_TICRATE;
@@ -491,7 +496,7 @@ static void set_raw_hp(mobj_t *unit,int64_t raw) {
  * zero; shields use a truncating division with a one point floor. */
 static int64_t construction_hp_rate(const mobj_t *unit,int build_time) {
     int64_t maximum=(int64_t)unit->max_hp*256;
-    if(build_time<=0)return 256;
+    if(build_time<=0)return 1;
     int64_t rate=(maximum-maximum/10+build_time-1)/build_time;
     return rate?rate:1;
 }
@@ -624,7 +629,7 @@ bool G_ModelStartConstruction(RtsGameModel *m,mobj_t *builder,
     site->sc.shields=sc_unit(site)->shields*256/10;
     saved.time_left_ms=saved.time_ms;
     site->sc.construction=(sc_construction_t){.worker_hp=zerg?previous_worker_hp:0,
-        .frames=sc_unit(site)->build_time};
+        .frames=construction_frames(sc_unit(site)->build_time)};
     sc_capture_extractor_vent(site);
     int foundation=sc_construction_site_states[site->type_id-1][0];
     if(foundation)P_SetMobjState(site,foundation);
@@ -677,7 +682,7 @@ static void start_addon(mobj_t *u) {
     int time=G_ModelProductTrainingTimeMs(p);
     *construction=(production_t){.actor_id=type,.product_class=RTS_PRODUCT_BUILDING,.product_type=type,
         .queue_count=1,.time_ms=time,.time_left_ms=time,.placed=true,.cell=cell};
-    site->sc.construction=(sc_construction_t){.frames=sc_unit(site)->build_time};
+    site->sc.construction=(sc_construction_t){.frames=construction_frames(sc_unit(site)->build_time)};
     int foundation=sc_construction_site_states[site->type_id-1][0];
     if(foundation)P_SetMobjState(site,foundation);
     site->sc.parent=u->id;
@@ -716,8 +721,9 @@ void G_ModelUpdateConstruction(RtsGameModel *m,mobj_t *site,const StaticProductD
     if(!queue||!type||queue->time_ms<=0||!p)return;
     int frames=leveltime*24/RTS_TICRATE-(leveltime-1)*24/RTS_TICRATE;
     sc_construction_t *state=&site->sc.construction;
+    int total_frames=construction_frames(type->build_time);
     int remaining=state->frames,stage=state->stage;
-    if(remaining<0||remaining>type->build_time)remaining=type->build_time;
+    if(remaining<0||remaining>total_frames)remaining=total_frames;
     if(stage<0||stage>SC_HAND_OVER_MAX)stage=SC_HAND_OVER_MAX;
     /* An add-on steps like an SCV's building (resume_building_unit). */
     uint16_t maker=sc_addon_parent(site->type_id)?MT_SCV:p->makers[0];
