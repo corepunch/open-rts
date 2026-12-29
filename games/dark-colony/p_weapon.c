@@ -104,8 +104,8 @@ bool    DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell)   {
 
 /* ground occupancy uses 0 for walkable and 1 for permanent terrain. Higher
  * values count overlapping fields so expiration cannot open a cliff. */
-void    DC_TickField(mobj_t *field)                                    {
-    bool                  done   = field->missile.age > 0x348;
+static void field_cells(mobj_t *field, bool done) {
+    bool damage_turn = !(field->core.state_frame & 15);
     const DcGamestatBoom *blast  = &dc_gamestat_booms[field->type_id == MT_NAPALM ? DC_BOOM_NAPALM : DC_BOOM_DISEASE];
     ivec2_t               center = DC_OccupiedPosition(field);
     for (int x = 0; x < blast->size; ++x) {
@@ -133,7 +133,7 @@ void    DC_TickField(mobj_t *field)                                    {
                     *blocked = *blocked ? *blocked + 1 : 2;
                     *mask |= flag;
                 }
-            } else if (!(field->missile.age & 63) && unit->info && G_ArmorClass(unit) < GAMESTAT_MBULLET_COLS) {
+            } else if (damage_turn && unit->info && G_ArmorClass(unit) < GAMESTAT_MBULLET_COLS) {
                 int factor = dc_gamestat_mbullet.values[6][G_ArmorClass(unit)] * 256 / 100;
                 int impact = blast->damage[y][x] * 256 / 100;
                 int damage = ((field->missile.damage * factor >> 8) * impact) >> 8;
@@ -141,11 +141,14 @@ void    DC_TickField(mobj_t *field)                                    {
             }
         }
     }
-    if (done) {
-        P_RemoveMobj(field);
-    } else {
-        field->missile.age += 4;
-    }
+}
+
+void A_DC_Field(mobj_t *field) {
+    field_cells(field, false);
+}
+
+void A_DC_FieldExpire(mobj_t *field) {
+    field_cells(field, true);
 }
 
 static bool commander_shot(const mobj_t *shot) {
@@ -167,8 +170,10 @@ bool        DC_SecondaryImpact(mobj_t *shot)   {
         mobj_t *field = P_SpawnMobj(fixed3_from_fixed2(shot->special.ground, 0), gun == DC_GUN_NAPALM ? MT_NAPALM : MT_DISEASE);
         if (field) {
             DC_AssignTeam(field, shot->team);
+            field->traits |= MF_ORDEREDSTATE;
             field->target         = shot->target;
             field->missile.damage = shot->missile.damage;
+            field->missile.clock  = leveltime;
         }
     } else if (gun >= DC_GUN_DROP_TROOPERS && gun <= DC_GUN_DROP_BARRAGER) {
         const DropshipPayload payload[] = {{DC_TYPE_TROOPER, 2}, {DC_TYPE_REAPER, 1}, {DC_TYPE_BARRAGER, 1}};

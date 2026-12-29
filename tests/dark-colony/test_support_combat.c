@@ -39,13 +39,26 @@ static void secondary(int type, int button, int field_type) {
     assert(shot->type_id == MT_CANNONBALL);
     P_ExplodeMissile(shot);
     mobj_t *field = (mobj_t *)thinkercap.prev;
-    assert(field->type_id == field_type);
-    DC_TickSupport(2);
-    assert(victim->hp < victim->max_hp && level.blocked[L_Index(&level, 16, 16)] == 2);
-    for (int tick = 3; tick <= 214; ++tick) {
-        DC_TickSupport(tick);
+    assert(field->type_id == field_type && (field->traits & MF_ORDEREDSTATE));
+    int open = L_Index(&level, 16, 16);
+    int cliff = L_Index(&level, 14, 14);
+    for (int step = 0; step < DC_FIELD_TURNS; ++step) {
+        int hp = victim->hp;
+        DC_TickSupport(2 + step);
+        assert(!field->remove && field->core.state_frame == step);
+        assert(level.blocked[open] == 2 && level.blocked[cliff] == 1);
+        assert(victim->hp <= hp);
+        if (step % 16) assert(victim->hp == hp);
+        else if (!step) assert(victim->hp < hp);
     }
-    assert(field->remove && level.blocked[L_Index(&level, 16, 16)] == 0 && level.blocked[L_Index(&level, 14, 14)] == 1);
+    DC_TickSupport(2 + DC_FIELD_TURNS);
+    assert(field->remove && !field->thinker.function);
+    assert(level.blocked[open] == 0 && level.blocked[cliff] == 1);
+    P_RunThinkers();
+    for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
+        const mobj_t *object = (const mobj_t *)p;
+        assert(object->type_id != field_type && object->type_id != MT_CANNONBALL);
+    }
     free(level.blocked);
     level.blocked = NULL;
     P_FreeThinkers();

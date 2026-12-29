@@ -227,15 +227,25 @@ static void economy(RtsGameModel *model)        {
     }
     assert(site->remove && site->special.artifact_count == 0);
     assert(excavator->anim.sequence == DC_ANIM_STAND);
-    // the target keeps its own pose underneath the eighteen-frame healing effect
+    // Both GLOT strips stay attached to the patient for their authored 35 turns.
     for (int i = 0; i < 2; ++i) {
         int sprite, frame;
-        DC_HealEffect(excavator, i ? DC_TYPE_ZISP : DC_TYPE_MEDI_CRAFT);
-        assert(DC_OverlayFrame(excavator, &sprite, &frame) == DC_OVERLAY_FRONT && sprite == SPR_GLOT && frame == 18 * i);
-        leveltime += 20;
-        assert(DC_OverlayFrame(excavator, &sprite, &frame) == DC_OVERLAY_FRONT && frame > 18 * i);
-        leveltime += 60;
+        int pose = excavator->core.frame;
+        fixed3_t origin = excavator->core.position;
+        int healer = i ? DC_TYPE_ZISP : DC_TYPE_MEDI_CRAFT;
+        int start = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        DC_HealEffect(excavator, healer);
+        for (int turn = 0; turn < 35; ++turn) {
+            leveltime = ((start + turn) * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000;
+            excavator->core.position.x += FIXED_ONE / 8;
+            assert(DC_OverlayFrame(excavator, &sprite, &frame) == DC_OVERLAY_FRONT);
+            assert(sprite == SPR_GLOT && frame == 18 * i + (turn + 1) / 2);
+            DC_HealEffect(excavator, healer);
+            assert(excavator->heal_turn == (unsigned)start && excavator->core.frame == pose);
+        }
+        leveltime = ((start + 35) * WORLD_CLOCK_MS * RTS_TICRATE + 999) / 1000;
         assert(DC_OverlayFrame(excavator, &sprite, &frame) == DC_OVERLAY_NONE);
+        excavator->core.position = origin;
     }
     for (int i = 0; i < 4; ++i) {
         ivec2_t cell = ivec2_add(origin, (ivec2_t){i / 3 - 1, i % 3 - 1});

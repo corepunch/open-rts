@@ -37,16 +37,9 @@ typedef struct {
     strip_t  release;
 } poses_t;
 
-typedef struct {
-    uint32_t id;
-    int      start;
-    strip_t  strip;
-} effect_t;
-
 struct dc_animations_s {
-    sheet_t  sheets[NUM_COUNCIL_SPRITES];
-    poses_t  types[DC_TYPE_COUNCIL_COUNT];
-    effect_t healing[MAX_OBJECTS];
+    sheet_t sheets[NUM_COUNCIL_SPRITES];
+    poses_t types[DC_TYPE_COUNCIL_COUNT];
 };
 
 // the EXP loader at 0x43451a converts hundredths to the 15 Hz clock.
@@ -259,7 +252,7 @@ bool                  DC_LoadAnimations(level_t *map, const char *root)         
 }
 
 // a reset shows the first image for one turn, then uses the authored FIN delays
-static int            effect_frame(strip_t strip, int elapsed)                                   {
+static int            effect_frame(strip_t strip, int64_t elapsed)                                   {
     if (!strip.count || elapsed < 0) {
         return -1;
     }
@@ -273,15 +266,19 @@ static int            effect_frame(strip_t strip, int elapsed)                  
     return -1;
 }
 
-void                  DC_HealEffect(const mobj_t *target, unsigned healer)                       {
-    if (!level.animations || target->special.slot >= MAX_OBJECTS || healer >= DC_TYPE_COUNCIL_COUNT) {
-        return;
-    }
+static strip_t healing_strip(unsigned healer) {
+    if (healer >= DC_TYPE_COUNCIL_COUNT) return (strip_t){0};
     const strip_t *strip = level.animations->types[healer].sets[DC_ANIM_FIRE_A];
-    effect_t      *fx    = &level.animations->healing[target->special.slot];
-    int            turn  = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-    if (strip && (fx->id != target->id || effect_frame(fx->strip, turn - fx->start) < 0)) {
-        *fx = (effect_t){target->id, turn, strip[0]};
+    return strip ? *strip : (strip_t){0};
+}
+
+void DC_HealEffect(mobj_t *target, unsigned healer) {
+    if (!level.animations || (healer != DC_TYPE_MEDI_CRAFT && healer != DC_TYPE_ZISP) ||
+        !healing_strip(healer).count) return;
+    uint32_t turn = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+    if (!target->heal_source || effect_frame(healing_strip(target->heal_source), (int64_t)turn - target->heal_turn) < 0) {
+        target->heal_turn = turn;
+        target->heal_source = (uint8_t)healer;
     }
 }
 
@@ -300,14 +297,12 @@ int                   DC_OverlayFrame(const mobj_t *unit, int *sprite, int *fram
         // map Y increases toward the back. Use the same gate as the spawned unit.
         return q->cell.y > fixed_floor_int(unit->core.position.y) ? DC_OVERLAY_REAR : DC_OVERLAY_FRONT;
     }
-    if (unit->special.slot < MAX_OBJECTS) {
-        const effect_t *fx = &level.animations->healing[unit->special.slot];
-        if (fx->id == unit->id && fx->strip.count) {
-            int turn = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
-            *sprite = fx->strip.sprite;
-            *frame  = effect_frame(fx->strip, turn - fx->start);
-            return *frame >= 0 ? DC_OVERLAY_FRONT : DC_OVERLAY_NONE;
-        }
+    if (unit->heal_source) {
+        strip_t strip = healing_strip(unit->heal_source);
+        int turn = (int64_t)leveltime * 1000 / (WORLD_CLOCK_MS * RTS_TICRATE);
+        *sprite = strip.sprite;
+        *frame = effect_frame(strip, (int64_t)turn - unit->heal_turn);
+        return *frame >= 0 ? DC_OVERLAY_FRONT : DC_OVERLAY_NONE;
     }
     return DC_OVERLAY_NONE;
 }
@@ -412,10 +407,9 @@ static void           install(mobj_t *unit, int slot)                           
     int            row   = state->frame - sheet->cells + frame;
     if (frame < state->count && (unsigned)row < (unsigned)sheet->rows && sheet->turns) {
         int turns = sheet->turns[row];
-        unit->core.state_frame = frame;
-        unit->core.frame       = state->frame + frame;
-        unit->anim.frame       = frame;
-        unit->anim.timer       = turns > 0 ? turns - 1 : 0;
+        P_SetMobjStateFrame(unit, unit->core.state_id, frame);
+        unit->core.tics = -1;
+        unit->anim.timer = turns > 0 ? turns - 1 : 0;
         return;
     }
     P_SetMobjState(unit, state->nextstate);
@@ -627,6 +621,15 @@ angle_t               DC_SpriteAngle(const mobj_t *unit)                        
 }
 
 void                  DC_ShowAnimation(mobj_t *unit)                                             {
+    if (unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE) {
+        bool napalm = unit->type_id == MT_NAPALM;
+        const state_t *state = &states[napalm ? S_NAPALM : S_DISEASE];
+        /* The existing field strips use four engine tics per visual row.
+         * Their separate native pulse index is the ordered state frame. */
+        int elapsed = leveltime - unit->missile.clock;
+        unit->core.frame = state->frame + elapsed / 4 % (napalm ? 111 : 134);
+        return;
+    }
     const poses_t *poses = animation(unit, unit->anim.sequence);
     if (!poses) {
         return;
@@ -635,7 +638,7 @@ void                  DC_ShowAnimation(mobj_t *unit)                            
     bool city     = group == DC_GROUP_STAND && unit->type_id >= MT_EXCOPOD && unit->type_id <= MT_ALIEN_RSCHIVE;
     bool worker   = (unit->traits & MF_HARVESTER) && unit->hp > 0;
     bool artifact = DC_ArmingArtifact(unit) || unit->core.state_id == S_HYYK_BOUNCE;
-    if ((!city && !worker && unit->core.sprite_id != poses->sprite) || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker && !DC_IsDeploying(unit) && !artifact)) {
+    if ((!city && !worker && unit->type_id != MT_DROPSHIP && unit->core.sprite_id != poses->sprite) || (group == DC_GROUP_ATTACK && !unit->info->attack.projectile_type) || group == DC_GROUP_BUILD || (group == DC_GROUP_DEPLOY && !worker && !DC_IsDeploying(unit) && !artifact)) {
         unit->anim = (dc_animation_t){0};
         return;
     }

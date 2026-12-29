@@ -240,7 +240,7 @@ void                G_UnitKilled(mobj_t *victim, mobj_t *killer) {
         mobj_t         *ship   = DC_StartDropship(victim->team, fixed2_cell(fixed3_xy(victim->core.position)), &pickup, 1);
         if (ship) {
             // the missile pass runs after this turn's flight updates
-            ship->drop.stage = DC_SHIP_LAUNCH;
+            P_SetMobjState(ship, S_SHIP_LAUNCH);
             DC_SetAnimation(ship, DC_ANIM_STAND, DC_ANIM_LOOP);
             DC_ShowAnimation(ship);
         }

@@ -679,7 +679,12 @@ typedef enum {
     S_PIMP_BLOOD = S_VATO_BLOOD + 5, S_SNAK_BLOOD = S_PIMP_BLOOD + 7,
     S_CARA_BLOOD = S_SNAK_BLOOD + 7, S_CARB_BLOOD = S_CARA_BLOOD + 4,
     S_CARC_BLOOD = S_CARB_BLOOD + 4, S_CARD_BLOOD = S_CARC_BLOOD + 4,
-    NUM_DC_STATES = S_CARD_BLOOD + 4
+    S_SHIP_LAUNCH = S_CARD_BLOOD + 4,
+    S_SHIP_DESCENT_WAIT, S_SHIP_DESCENT, S_SHIP_TURN_WAIT, S_SHIP_TURN, S_SHIP_MOVE,
+    S_SHIP_ALIGN_WAIT, S_SHIP_ALIGN, S_SHIP_RELEASE, S_SHIP_ASCEND_WAIT, S_SHIP_ASCEND,
+    S_SHIP_BUILD_IN_WAIT, S_SHIP_BUILD_IN, S_SHIP_BUILD_OUT_WAIT, S_SHIP_BUILD_OUT,
+    S_FIELD_WAIT_NAPALM, S_FIELD_WAIT_DISEASE, S_FIELD_EXPIRE,
+    NUM_DC_STATES
 } statenum_t;
 
 enum {
@@ -768,6 +773,13 @@ void A_DC_ProductionReady(mobj_t *release);
 void A_DC_Vent(mobj_t *actor);
 void A_DC_ReaperDeath(mobj_t *unit);
 void A_DC_Drop(mobj_t *unit);
-void A_DC_Arrive(mobj_t *unit);
+void A_DC_ShipDescent(mobj_t *ship);
+void A_DC_ShipTurn(mobj_t *ship);
+void A_DC_ShipMove(mobj_t *ship);
+void A_DC_ShipAlign(mobj_t *ship);
+void A_DC_ShipAscend(mobj_t *ship);
+void A_DC_BuildShip(mobj_t *ship);
+void A_DC_Field(mobj_t *field);
+void A_DC_FieldExpire(mobj_t *field);
 
 #endif // OPEN_RTS_GAMES_DARK_COLONY_INFO_H

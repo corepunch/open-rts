@@ -501,7 +501,7 @@ int            main(void)                                                       
     const mobj_t *pickup = NULL;
     for (thinker_t *p = thinkercap.next; p != &thinkercap; p = p->next) {
         const mobj_t *unit = (const mobj_t *)p;
-        if (p->function == P_MobjThinker && !unit->remove && unit->type_id == MT_DROPSHIP && unit->drop.stage == DC_SHIP_LAUNCH) {
+        if (p->function == P_MobjThinker && !unit->remove && unit->type_id == MT_DROPSHIP && unit->core.state_id == S_SHIP_LAUNCH) {
             pickup = unit;
         }
     }

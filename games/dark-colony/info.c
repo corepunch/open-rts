@@ -194,10 +194,28 @@ const state_t states[NUM_DC_STATES] = {
     [S_DROABLOODB0_55] = { SPR_DROA, 69, 7, 4, NULL, S_NULL, 0, NULL },
     /* DROP */
     [S_DROP_MOVE1] = { SPR_DROP, 86, 10, 0, NULL, S_DROP_MOVE1, 2, TICS(5,4,5,5,5,4,5,5,5,4) },
-    [S_DROP_UNLOAD1] = { SPR_DROP, 2, 1, 2, A_DC_Arrive, S_DROP_UNLOAD2, 6, NULL },
+    [S_DROP_UNLOAD1] = { SPR_DROP, 2, 1, 2, NULL, S_DROP_UNLOAD2, 6, NULL },
     [S_DROP_UNLOAD2] = { SPR_DROP, 3, 9, 2, NULL, S_DROP_RELEASE, 6, NULL },
+    /* The ship orders sample one motion step per native world turn. */
+#define SHIP_ORDER(action, next) { SPR_DROP, 77, 1, 1, action, next, 6, NULL }
+    [S_SHIP_LAUNCH] = SHIP_ORDER(NULL, S_SHIP_DESCENT_WAIT),
+    [S_SHIP_DESCENT_WAIT] = SHIP_ORDER(NULL, S_SHIP_DESCENT),
+    [S_SHIP_DESCENT] = SHIP_ORDER(A_DC_ShipDescent, S_SHIP_DESCENT),
+    [S_SHIP_TURN_WAIT] = SHIP_ORDER(NULL, S_SHIP_TURN),
+    [S_SHIP_TURN] = SHIP_ORDER(A_DC_ShipTurn, S_SHIP_TURN),
+    [S_SHIP_MOVE] = SHIP_ORDER(A_DC_ShipMove, S_SHIP_MOVE),
+    [S_SHIP_ALIGN_WAIT] = SHIP_ORDER(NULL, S_SHIP_ALIGN),
+    [S_SHIP_ALIGN] = SHIP_ORDER(A_DC_ShipAlign, S_NULL),
+    [S_SHIP_RELEASE] = SHIP_ORDER(A_DC_Drop, S_SHIP_RELEASE),
+    [S_SHIP_ASCEND_WAIT] = SHIP_ORDER(NULL, S_SHIP_ASCEND),
+    [S_SHIP_ASCEND] = SHIP_ORDER(A_DC_ShipAscend, S_SHIP_ASCEND),
+    [S_SHIP_BUILD_IN_WAIT] = SHIP_ORDER(NULL, S_SHIP_BUILD_IN),
+    [S_SHIP_BUILD_IN] = SHIP_ORDER(A_DC_BuildShip, S_SHIP_BUILD_IN),
+    [S_SHIP_BUILD_OUT_WAIT] = SHIP_ORDER(NULL, S_SHIP_BUILD_OUT),
+    [S_SHIP_BUILD_OUT] = SHIP_ORDER(A_DC_BuildShip, S_SHIP_BUILD_OUT),
+#undef SHIP_ORDER
     [S_SCNCPOD_BUILD1] = { SPR_DROP, 96, 42, 0, NULL, S_SCNCPOD_STND1, 6, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5) },
-    [S_DROP_RELEASE] = { SPR_DROP, 11, 1, 0, A_DC_Drop, S_DROP_MOVE1, 6, NULL },
+    [S_DROP_RELEASE] = { SPR_DROP, 11, 1, 0, NULL, S_DROP_MOVE1, 6, NULL },
     /* DROP3 */
     [S_SCNCPOD2_BUILD1] = { SPR_DROP3, 0, 37, 0, NULL, S_SCNCPOD2_STND1, 6, TICS(5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4,5,5,5,4) },
     /* DROP4 */
@@ -565,8 +583,11 @@ const state_t states[NUM_DC_STATES] = {
     [S_PORT_FIRE] = { SPR_PORT,  14,  6, 0, fire_once, S_PORT_IDLE, 3, fin_cycle },
     /* ARTF.FIN POOPSTAND0 borrows cells 10..13 of LEFT.SPR */
     [S_RESEARCH_SITE] = { SPR_ARTF,   0,   4, 0, NULL, S_RESEARCH_SITE, 1, TICS(5,4,5,5) },
-    [S_NAPALM]        = { SPR_N1,   100, 111, 4, NULL, S_NAPALM,        1, NULL },
-    [S_DISEASE]       = { SPR_HAZE,  46, 134, 4, NULL, S_DISEASE,       1, NULL },
+    [S_NAPALM] = { SPR_N1, 100, DC_FIELD_TURNS, 1, A_DC_Field, S_FIELD_EXPIRE, 1, NULL },
+    [S_DISEASE] = { SPR_HAZE, 46, DC_FIELD_TURNS, 1, A_DC_Field, S_FIELD_EXPIRE, 1, NULL },
+    [S_FIELD_WAIT_NAPALM] = { SPR_N1, 100, 1, 1, NULL, S_NAPALM, 1, NULL },
+    [S_FIELD_WAIT_DISEASE] = { SPR_HAZE, 46, 1, 1, NULL, S_DISEASE, 1, NULL },
+    [S_FIELD_EXPIRE] = {.action = A_DC_FieldExpire, .nextstate = S_NULL},
     /* the movement, fire and death ranges start at the FIN label plus the SPR count */
 #define WILD(id, stand, move, frames, t, fire, burst, die, decay, timing) \
     [S_##id##_STAND] = { SPR_##id, stand, 1,      -1, NULL,     S_##id##_STAND, 1, NULL }, \
@@ -1065,8 +1086,8 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
 #undef RELIC
 #undef AIR
     [MT_RESEARCH_SITE] = { .spawnstate = S_RESEARCH_SITE },
-    [MT_NAPALM]        = { .spawnstate = S_NAPALM },
-    [MT_DISEASE]       = { .spawnstate = S_DISEASE },
+    [MT_NAPALM]        = { .spawnstate = S_FIELD_WAIT_NAPALM },
+    [MT_DISEASE]       = { .spawnstate = S_FIELD_WAIT_DISEASE },
 #define WILD(id, height) [MT_##id] = {.spawnstate = S_##id##_STAND, .seestate = S_##id##_MOVE, .missilestate = S_##id##_FIRE, .deathstate = S_##id##_DIE, .spawnz = height}
     WILD(SALY, 0), WILD(AVII, DC_FLIGHT_HEIGHT * DC_NATIVE_SCALE), WILD(RNAT, 0),
     WILD(SPID, 0), WILD(GRUB, 0),                   WILD(SNAK, 0),

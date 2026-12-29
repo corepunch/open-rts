@@ -162,12 +162,18 @@ attaches mission state during `G_DoLoadLevel()`. `G_MissionTicker(level_t *map,
 it. Drivers and `RtsGameModel` must not keep a parallel `void *mission` owner or
 pass mission objects separately through the simulation.
 
-Dark Colony dropships are ordinary allocated `mobj_t` objects in `thinkercap`. Their FIN states advance through `P_Ticker` and their `A_` handlers move
-and release cargo. There is no separate dropship pool, ticker, or effect bridge.
-Per-game `mobj_data.h` supplies typed inline fields through `MOBJ_GAME_FIELDS`;
-Dark Colony owns delivery payloads there. Objects remain at stable addresses
-until deferred thinker removal frees them. Temporary UI/render pointer lists
-and exported snapshots are borrowed views, never simulation storage.
+Dark Colony dropships and ground fields are ordinary mobjs in
+`thinkercap`. Ordered state dispatch ticks native flights in the early
+city-slot pass. Synthetic flights and ground fields tick in the late
+support pass. Both flight passes enter the same descent, pivot, travel,
+release and ascent actions. These ordered actors skip the default
+thinker state tick and use deferred removal. Cargo and field occupancy
+belong to the actor. Release ordering indexes temporary actor
+references and preserves the native troop-slot reuse pass.
+
+See [Dark Colony animation and turn order](../DC_DROPSHIP_ANIMATION.md)
+for the relationship between state entry, the world-turn FIN clock and
+display facing.
 
 ### Unit balance configuration
 

@@ -7,7 +7,7 @@
  * tables, then link individually allocated mobjs. IDs preserve RTS references.
  * These versioned engine saves are deliberately distinct from retail saves. */
 
-enum { SAVE_VERSION = 14 };
+enum { SAVE_VERSION = 15 };
 
 typedef struct {
     char          magic[8];
@@ -59,7 +59,25 @@ bool G_SavedObjectValid(const mobj_t *unit) {
     }
     if (unit->type_id == MT_DROPSHIP) {
         const dc_drop_t *drop = &unit->drop;
-        return drop->stage <= DC_SHIP_BUILD_OUT && drop->vertical <= DC_SHIP_TURNS && (unsigned)drop->payload_count <= DROPSHIP_MAX_PAYLOAD_TYPES && (unsigned)drop->payload_index <= (unsigned)drop->payload_count && drop->released_count >= 0 && drop->released_count <= DROPSHIP_MAX_PAYLOAD_TYPES * UINT8_MAX;
+        if (unit->traits & MF_ORDEREDSTATE) {
+            if (unit->remove) return unit->core.state_id == S_NULL;
+            if (unit->core.state_id < S_SHIP_LAUNCH || unit->core.state_id > S_SHIP_BUILD_OUT ||
+                unit->core.state_frame || unit->core.tics != 1) return false;
+        }
+        return drop->vertical <= DC_SHIP_TURNS && drop->payload_count <= DROPSHIP_MAX_PAYLOAD_TYPES &&
+            drop->payload_index <= drop->payload_count && drop->released_count >= 0 &&
+            drop->released_count <= DROPSHIP_MAX_PAYLOAD_TYPES * UINT8_MAX;
+    }
+    if (unit->type_id == MT_NAPALM || unit->type_id == MT_DISEASE) {
+        if (unit->remove) return unit->core.state_id == S_NULL;
+        int active = unit->type_id == MT_NAPALM ? S_NAPALM : S_DISEASE;
+        int wait = unit->type_id == MT_NAPALM ? S_FIELD_WAIT_NAPALM : S_FIELD_WAIT_DISEASE;
+        return (unit->traits & MF_ORDEREDSTATE) && unit->core.tics == 1 &&
+            ((unit->core.state_id == wait && unit->core.state_frame == 0) ||
+             (unit->core.state_id == active && (unsigned)unit->core.state_frame < DC_FIELD_TURNS));
+    }
+    if (unit->heal_source && unit->heal_source != DC_TYPE_MEDI_CRAFT && unit->heal_source != DC_TYPE_ZISP) {
+        return false;
     }
     if (DC_ModuleSlot(unit->type_id) >= 0 && unit->special.build_stage) {
         int stage = unit->special.build_stage;

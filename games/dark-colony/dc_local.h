@@ -45,7 +45,7 @@ fixed3_t DC_ViewPosition(const mobj_t *unit);
 void     DC_Inspect(const mobj_t *unit);
 void     DC_PointAt(const app_t *app, mobj_t *const *units, int count, const spritecache_t *cache);
 bool     DC_Highlighted(const mobj_t *unit);
-void     DC_HealEffect(const mobj_t *target, unsigned healer);
+void     DC_HealEffect(mobj_t *target, unsigned healer);
 int      DC_OverlayFrame(const mobj_t *unit, int *sprite, int *frame);
 
 enum { DC_HISTORY_SIZE = 16, DC_READ = 255, DC_BLINK = 1 };
@@ -191,7 +191,6 @@ bool           DC_MoveStep(mobj_t *unit, fixed2_t goal, bool final, bool *travel
 bool           DC_FindClearSpot(ivec2_t origin, bool airborne, ivec2_t *out);
 bool           DC_ExitReserved(ivec2_t cell, bool airborne);
 bool           DC_ArmSecondary(mobj_t *unit, unsigned button, ivec2_t cell);
-void           DC_TickField(mobj_t *field);
 void           DC_TickWildlife(bool first);
 bool           DC_StartArtifact(mobj_t *unit);
 bool           DC_ArmingArtifact(const mobj_t *unit);
@@ -220,7 +219,8 @@ mobj_t        *DC_Acquire(const mobj_t *unit, int radius);
 bool           DC_CanTarget(const mobj_t *unit, const mobj_t *target);
 void           DC_TickGuard(mobj_t *unit);
 void           DC_TickBlood(mobj_t *unit);
-void           DC_TickDropship(mobj_t *ship);
+bool           DC_IsBuildingShip(const mobj_t *ship);
+void           DC_TickShipState(mobj_t *ship);
 void           DC_BuildShip(const mobj_t *unit, int slot, bool depart);
 int            DC_ModuleSlot(int actor_id);
 int            DC_SeatAI(const level_t *map, int owner);
