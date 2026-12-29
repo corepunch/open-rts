@@ -146,10 +146,10 @@ StarCraft IScript: 431 images, 6799 instruction sites, 56 opcodes in use
 | Opcode | Name | Uses | w_assets.c (visual states) | p_iscript.c (runtime) |
 |---|---|---|---|---|
 | 0x00 | playfram | 2264 | yes | reported, not acted on |
-| 0x01 | playframtile | 2 | mis-handled: frame without the tileset offset | reported, not acted on |
+| 0x01 | playframtile | 2 | yes | reported, not acted on |
 | 0x03 | setvertpos | 28 | ignored | reported, not acted on |
 | 0x05 | wait | 2389 | yes | executed (OpenBW timing) |
-| 0x06 | waitrand | 77 | mis-handled: compiled as a wait of its minimum | executed (OpenBW timing) |
+| 0x06 | waitrand | 77 | yes | executed (OpenBW timing) |
 | 0x07 | goto | 529 | yes | executed (OpenBW timing) |
 | 0x08 | imgol | 175 | partial: first image of a death or bullet script | reported, not acted on |
 | 0x09 | imgul | 121 | ignored | reported, not acted on |
@@ -205,8 +205,8 @@ PASS: iscript.bin opcode inventory
 
 Statuses: "yes" is handled as OpenBW does for the visual; "partial" feeds only
 the death, bullet or trail effect chain; "ignored" has no visual effect in the
-compiled states; "mis-handled" compiles to something other than the opcode's
-meaning (`playframtile` omits the tileset offset; `waitrand` waits its minimum).
+compiled states. Both wait opcodes use native frames and `playframtile` uses
+the CHK tileset.
 The compiler's `op == 42` branch ends a worker's swing at `gotorepeatattk` (42;
 `engframe` is 43). The branch was right and its comment wrong: the SCV, Drone
 and Probe attack scripts (`GndAttkInit`, `GndAttkRpt`) end the blow with
@@ -276,10 +276,10 @@ Frame to tick mapping is the engine's existing one: script frame `k` after a
 start runs on the `k`-th tick whose 24 Hz frame counter advances. Compiled
 `waitrand a b` states keep the original byte bounds and use the same source-3
 draw rule as the interpreter: `a + (draw & 255) % (b - a + 1)` frames. For
-Lift Off, Landing, Burrow and UnBurrow, the active order animation owns that
-draw and the compiled visual wait mirrors the interpreter's chosen duration;
-this prevents two animation clocks from consuming two rolls. Fixed
-attack and effect waits carry fractional ticks across adjacent poses.
+Lift Off, Landing, Burrow, UnBurrow and pending impacts, the cursor owns
+the wait. It advances the paired picture when it resumes. After the signal
+or hit, the ordinary state countdown continues in native frames. Attack
+and effect waits use the same [simulation clock](SC_TRACES.md#timing).
 
 ### Siege and unsiege sounds
 
@@ -500,9 +500,9 @@ image overlap during the final wait and that the child outlives the missile
 pose. The runtime keeps the base Death state on the shot and spawns one
 ordinary visual mobj for the child image on the impact tick, preserving its
 native image offset and draw order. The hit actor has no damage action; the
-Death cursor remains the sole damage and sound owner. Compilation carries
-fractional ticks between fixed effect waits, so twelve one-frame poses
-at 24 Hz span fifteen engine ticks at 30 Hz. The
+Death cursor remains the sole damage and sound owner. The twelve one-frame
+poses advance only on 24 Hz boundaries and span fifteen engine ticks at
+30 Hz. The
 [projectile regression](../tests/starcraft/test_projectiles.c) checks
 each starting image, the Guardian's single damage tick, simultaneous missile
 and child image at impact, the missile's one-frame lifetime, the twelve child
@@ -517,10 +517,9 @@ impact. Vulture to Marine impacts at frame 9 with main 532 and child 440; the
 parent ends one frame later and 440 eighteen frames after impact. A Mutalisk's
 three Glaive hits show images 511 at frames 7, 9 and 11. Gauss to Marine
 impacts at frame 1 and image 527 is the main bullet image through frame 15;
-there is no child image. The Gauss regression checks that actor's 19-engine-
-tic lifetime (15 native frames at 24 Hz, rounded at 30 Hz), one damage event,
-save and restore, and final removal. These are source-backed runtime captures,
-not retail playback.
+there is no child image. The Gauss regression checks a 15-native-frame
+lifetime from its starting phase, one damage event, save and restore,
+and final removal. These measurements come from the open-source simulation.
 
 ## Limits
 
@@ -545,5 +544,6 @@ The StarCraft suite includes the IScript, loop, projectile, delayed
 damage, flame, spell, trigger, save and sound checks. The cinematic
 fixture records and verifies 18,000 ticks and rejects a truncated demo.
 
-StarCraft save layout 39 replaces 38. The compiled state IDs and
-Storm lifetime semantics changed. The loader rejects earlier saves.
+StarCraft save layout 40 stores remaining compiled waits in native frames.
+The loader rejects earlier saves. The [headless trace check](SC_TRACES.md)
+compares the recorded event sequence with a replay through a saved cast.
