@@ -406,10 +406,61 @@ See [the CD comparisons](WAR2_EXE_FINDINGS.md) for executable addresses and test
 - Whether expansion swamp entries 438–441 differ from wasteland. This file
   does not contain them.
 
-## Checks
+## Test data and edition checks
 
-`make test-warcraft-2` runs as part of `make test`; `data/WAR2` is tracked
-like the other games' data.
+The base game above supports the playable slice. The complete regression
+suite also needs [Beyond the Dark Portal CD 2X 1.3](WAR2_PORTAL.md#identification)
+and loose multiplayer maps. The repository ignores local game data.
+Use one consistent installation for each run. To leave a classic install
+in place, select a second directory containing `DATA/` and the loose PUDs.
+
+```sh
+export WAR2_TEST_ROOT="/path/to/Warcraft II"
+make check-warcraft-2-data
+make test-warcraft-2
+```
+
+The optional check reads map headers, archive layout and decoded entry
+sizes, then looks up the food label. It cannot establish exact file identity.
+Compare the MAINDAT fingerprint with the English or Russian references
+above. The normal suite always runs its original assertions. Setting
+`WAR2_TEST_ROOT` also applies to the Warcraft II children of `make test`
+and `make test-soak`. Other games, standalone binaries and the installed
+`data/WAR2` directory are unchanged. Without this variable the tests use
+`data/WAR2` relative to the project root.
+
+### Map dependencies
+
+| Loose map | Tests or modes |
+| --- | --- |
+| `EARS.PUD` | `fog`, `match`, `orders`, `random_orders`, `rollback`, `session`, `transport` |
+| `ARENA.PUD` | `menu`, the second part of `session`, `match --computers` |
+| `3VS5.PUD` | `stress` |
+| `HOURGLAS.PUD` | `match --opening` |
+
+These are expansion maps. The pinned Wargus catalog lists them separately
+under `ExpansionPuds` in `PUDS/MULTI` on disc. Make the named files available
+at the test root alongside the original loose maps including `ALAMO.PUD`
+and `CHANNEL.PUD`. Reading all entries of the 438-entry classic MAINDAT
+with `w2_archive_extract` and `w2_pud_info_bytes` identified 60 maps.
+Entries 192–219 are campaign levels, 220–247 are skirmish scenarios and
+248–251 are demos. None supplies the four expansion scenarios.
+
+### Edition-dependent comparisons
+
+The tests at `a424447e` with the classic MAINDAT fingerprint above had
+nine failures loading loose maps and four different archive mismatches.
+The original [CD 2X comparison inputs](WAR2_EXE_FINDINGS.md#cd-2x-13-simulation-comparisons-2026-12-16)
+and expected digests remain the reference.
+
+| Test | Classic input and result | CD 2X input |
+| --- | --- | --- |
+| `animation` | Entry 278 yields 4,998 bytes. An independent interpreter reproduced death digest `4009e1d7`. | [Different program bytes](WAR2_EXE_FINDINGS.md#cd-2x-13-clocks-actor-programs-and-missiles-2026-12-16) of the same length yield `82d35000`. |
+| `combat` | ALAMO requests default units and upgrades. Entry 472 is absent, so the loader uses the 5,694-byte entry 0. All nine upgrade pairs differ. The first digest is `8cac96f8`. | Entry 472 has 5,948 bytes. The first digest is `390d27e1`. |
+| `programs` | Entry 277 decodes to 9,237 bytes. | The AI program bank contains 22,377 bytes. |
+| `research` | The 98-entry STRDAT has 428 strings in table 4001. The requested food label index 437 is out of range. | The 127-entry STRDAT provides the archive-backed food label. |
+
+## Checks
 
 ```
 env SDL_VIDEODRIVER=dummy make test-warcraft-2

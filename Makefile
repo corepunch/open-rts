@@ -151,6 +151,22 @@ $(TEST_RUNNER): $(TEST_RUNNER_SOURCES)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $^ -o $@
 
+# Keep the retail paths used by the game and its tests. Only Warcraft II
+# children see the alternate installation, including in the combined suite.
+RUN_W2_TESTS = $(TEST_RUNNER)
+ifneq ($(strip $(WAR2_TEST_ROOT)),)
+export WAR2_TEST_ROOT
+RUN_W2_TESTS = set -eu; \
+	root=$$(cd "$$WAR2_TEST_ROOT" && pwd -P); \
+	dir=$$(mktemp -d "$(BUILD_DIR)/war2-tests.XXXXXX"); \
+	trap 'rm -f "$$dir/data/WAR2" "$$dir/build" "$$dir/reference"; rmdir "$$dir/data" "$$dir"' EXIT; \
+	mkdir "$$dir/data"; \
+	ln -s "$$root" "$$dir/data/WAR2"; \
+	ln -s "$(CURDIR)/build" "$$dir/build"; \
+	ln -s "$(CURDIR)/reference" "$$dir/reference"; \
+	$(TEST_RUNNER) -C "$(BIN_DIR)/tests/warcraft-2/" "$$dir"
+endif
+
 # ── per-game binary rule template ────────────────────────────────────────────
 # $(1) = binary name (e.g. dark-colony)
 # $(2) = game-specific source list
@@ -291,7 +307,7 @@ $$($(1)_SHARED_TEST_BINS): $(BIN_DIR)/tests/$(1)/%: $(BUILD_DIR)/model-test-$(1)
 	@mkdir -p $$(dir $$@)
 	$(CC) $$^ -o $$@ $(SDL_LIBS) -lm
 test-$(1): $(TEST_RUNNER) $$(filter-out %/test_ai_skirmish %/test_ai $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu)
-	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $$(filter-out %/test_ai_skirmish %/test_ai %/test_balance $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu %/test_campaign) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick) $(if $(filter rustfront,$(1)),$(BIN_DIR)/tests/rustfront/test_balance@--quick)
+	$(if $(filter warcraft-2,$(1)),$$(RUN_W2_TESTS),$(TEST_RUNNER)) -j $(TEST_JOBS) -t $(TEST_BUDGET) $$(filter-out %/test_ai_skirmish %/test_ai %/test_balance $(if $(filter dark-colony,$(1)),%/test_ai_factions %/test_menu %/test_campaign) $(if $(filter warcraft-2,$(1)),%/test_ai_game),$$($(1)_TEST_BINS)) $(if $(filter dark-colony,$(1)),$(BIN_DIR)/tests/dark-colony/test_menu@--quick $(BIN_DIR)/tests/dark-colony/test_campaign@--quick) $(if $(filter rustfront,$(1)),$(BIN_DIR)/tests/rustfront/test_balance@--quick)
 -include $$($(1)_TEST_OBJS:.o=.d) $$($(1)_TEST_ENGINE_OBJS:.o=.d)
 endef
 
@@ -518,7 +534,9 @@ opend2k-check: opend2k-build
 z: $(BIN_DIR)/z
 	$(BIN_DIR)/z data/Z LEVEL01/LEVEL01.MAP
 
-# Retail data/WAR2 is not on CI. Keep test-warcraft-2 off the default test target.
+.PHONY: check-warcraft-2-data
+check-warcraft-2-data: $(TEST_RUNNER) $(BIN_DIR)/tests/warcraft-2/test_pud
+	$(RUN_W2_TESTS) $(BIN_DIR)/tests/warcraft-2/test_pud@--check-data
 
 kknd-check: $(BIN_DIR)/kknd
 	env SDL_VIDEODRIVER=dummy $(BIN_DIR)/kknd --check
@@ -637,6 +655,7 @@ help:
 	@echo "  starcraft-unpack     Extract local ISO and all installer/game MPQ entries"
 	@echo "  starcraft-maps       Extract installed SCM/SCX maps for multiplayer"
 	@echo "  test-warcraft-2      Worker, native HUD and PUD tests (needs data/WAR2)"
+	@echo "  check-warcraft-2-data  Check CD 2X archives and maps (optional WAR2_TEST_ROOT)"
 	@echo ""
 	@echo "Smoke tests (headless):"
 	@echo "  env SDL_VIDEODRIVER=dummy build/bin/dark-colony --check"
@@ -761,7 +780,7 @@ SOAK_TEST_BINS := $(BIN_DIR)/tests/dark-colony/test_ai_skirmish $(BIN_DIR)/tests
     $(BIN_DIR)/tests/warcraft-2/test_ai_game $(BIN_DIR)/tests/z/test_ai $(BIN_DIR)/tests/rustfront/test_balance $(BIN_DIR)/test_network
 SOAK_TEST_CASES := $(filter-out $(BIN_DIR)/test_network,$(SOAK_TEST_BINS)) $(NETWORK_TEST_CASES)
 test: check-ifdefs test-info-gen test-loaders $(TEST_RUNNER) $(QUICK_TEST_BINS) starcraft-maps
-	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(QUICK_TEST_CASES)
+	$(RUN_W2_TESTS) -j $(TEST_JOBS) -t $(TEST_BUDGET) $(QUICK_TEST_CASES)
 test-soak: $(TEST_RUNNER) $(SOAK_TEST_BINS) starcraft-maps
-	$(TEST_RUNNER) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(SOAK_TEST_CASES)
+	$(RUN_W2_TESTS) -j $(TEST_JOBS) -t $(SOAK_BUDGET) $(SOAK_TEST_CASES)
 endif

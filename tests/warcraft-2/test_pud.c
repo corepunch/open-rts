@@ -325,7 +325,63 @@ static int test_campaign_records(void) {
     return 0;
 }
 
-int main(void) {
+/* The CD 2X 1.3 comparisons and multiplayer scenarios need more than the
+ * base game. Report every absent input in one pass, before running peers. */
+static int check_data(void) {
+    static const char *maps[] = {
+        "ALAMO.PUD", "CHANNEL.PUD", "EARS.PUD", "ARENA.PUD", "3VS5.PUD", "HOURGLAS.PUD"
+    };
+    static const struct {
+        int entry;
+        size_t bytes;
+        const char *use;
+    } banks[] = {
+        {277, 22377, "AI programs"}, {278, 4998, "animations"}, {472, 5948, "combat defaults"}
+    };
+    int failed = 0;
+    for (size_t i = 0; i < sizeof(maps) / sizeof(*maps); ++i) {
+        char path[128];
+        w2_pud_info_t info;
+        snprintf(path, sizeof(path), "data/WAR2/%s", maps[i]);
+        if (!w2_pud_info(path, &info)) {
+            fprintf(stderr, "Missing or invalid map %s\n", path);
+            failed = 1;
+        }
+    }
+    w2_archive_t archive = {0};
+    if (w2_archive_open(&archive, "data/WAR2/DATA/MAINDAT.WAR")) {
+        /* Classic and 2X animation programs have identical lengths. */
+        if (archive.count != 528) {
+            fprintf(stderr, "MAINDAT.WAR has %d entries. CD 2X 1.3 has 528 and different animation programs.\n",
+                    archive.count);
+            failed = 1;
+        }
+        for (size_t i = 0; i < sizeof(banks) / sizeof(*banks); ++i) {
+            w2_blob_t blob = {0};
+            if (!w2_archive_extract(&archive, banks[i].entry, &blob) || blob.size != banks[i].bytes) {
+                fprintf(stderr, "MAINDAT.WAR entry %d (%s) yielded %zu bytes, expected %zu\n",
+                        banks[i].entry, banks[i].use, blob.size, banks[i].bytes);
+                failed = 1;
+            }
+            w2_blob_free(&blob);
+        }
+        w2_archive_close(&archive);
+    } else failed = 1;
+    char text[128];
+    if (!w2_strings_load("data/WAR2") ||
+        !w2_label_copy(1, W2_NO_FOOD - 1, text, sizeof(text))) {
+        fprintf(stderr, "Missing STRDAT.WAR food label at index %d. Check the matching string and sound archives.\n",
+                W2_NO_FOOD - 1);
+        failed = 1;
+    }
+    w2_strings_free();
+    if (failed) fprintf(stderr, "Use WAR2_TEST_ROOT with a complete CD 2X 1.3 installation. See docs/WAR2_DATA.md.\n");
+    else puts("Warcraft II CD 2X archive layout, food label and scenario headers passed");
+    return failed;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--check-data")) return check_data();
     RTS_RUN(test_alamo());
     RTS_RUN(test_channel());
     RTS_RUN(test_ui_art());

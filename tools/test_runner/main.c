@@ -37,14 +37,21 @@ static void report(test_t *test, int status, int timed_out) {
 
 int main(int argc, char **argv) {
     int jobs = 8, budget = 5, first = 1;
+    const char *prefix = NULL, *directory = NULL;
     while (first + 1 < argc && argv[first][0] == '-') {
+        if (!strcmp(argv[first], "-C") && first + 2 < argc) {
+            prefix = argv[first + 1];
+            directory = argv[first + 2];
+            first += 3;
+            continue;
+        }
         int *setting = !strcmp(argv[first], "-j") ? &jobs : !strcmp(argv[first], "-t") ? &budget : NULL;
         if (!setting) break;
         *setting = atoi(argv[first + 1]);
         first += 2;
     }
     if (jobs < 1 || jobs > 32 || budget < 1 || first == argc) {
-        fprintf(stderr, "usage: %s [-j 1..32] [-t seconds] test...\n", argv[0]);
+        fprintf(stderr, "usage: %s [-j 1..32] [-t seconds] [-C test-prefix directory] test...\n", argv[0]);
         return 2;
     }
     setenv("SDL_VIDEODRIVER", "dummy", 1);
@@ -68,6 +75,10 @@ int main(int argc, char **argv) {
                 dup2(fileno(test->output), STDERR_FILENO);
                 char *argument = strchr(test->command, '@');
                 if (argument) *argument++ = '\0';
+                if (prefix && !strncmp(test->command, prefix, strlen(prefix)) && chdir(directory)) {
+                    perror(directory);
+                    _exit(127);
+                }
                 execl(test->command, test->command, argument, (char *)NULL);
                 perror(test->command);
                 _exit(127);
