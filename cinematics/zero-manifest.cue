@@ -51,7 +51,7 @@ duration 600
 40 deploy Tank
 42 omit 3
 45 cut 40.8 28.5 1
-47 damage Watch 300
+47 damage Watch 350
 52 expect Watch dead
 52 say Voss 2 CAPTAIN VOSS|We just lost the perimeter bunker.
 54 say - 6 COMMAND // RADIO|Orbital fire authorized. Clear the station.
