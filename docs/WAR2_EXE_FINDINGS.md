@@ -3664,7 +3664,11 @@ Effect animation rows and wait counts are stored in the shared actor
 state. Disk and peer snapshots with an active effect in the old
 `W2_EFFECT_STATE` layout are rejected because that state number does
 not identify a phase. Legacy CD replay commands still start new shots
-with the native launch and impact rules.
+with the native launch and impact rules. Existing demo recordings carry
+an initial signature of the previous state table. The new effect states
+change that signature. A recording made before the change needs a
+signature and checksum migration to pass the playback fingerprint
+and terminal consistency checks.
 
 On ALAMO.PUD the CD projectile fixture passes all 42 flight traces and
 1,092 blast samples. The separate unit-animation fixture still records
