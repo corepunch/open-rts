@@ -59,7 +59,6 @@ static bool zerg_building(int type) {
     return valid_type(type) && (sc_units[type - 1].flags & 1) && (sc_units[type - 1].race & 1);
 }
 static bool requires_creep(int type) { return (sc_units[type - 1].flags & FLAG_REQUIRES_CREEP) != 0; }
-
 void sc_creep_free(sc_creep_t *c) { free(c); }
 void sc_creep_reset(sc_mission_t *m) {
     if (!m) return;
@@ -88,6 +87,23 @@ bool sc_visible_creep(const level_t *map, int x, int y) {
 static const sc_terrain_t *terrain_at(const sc_creep_t *c, int x, int y) {
     const sc_mission_t *m = level.mission;
     return m && m->terrain ? &m->terrain[(size_t)y * c->w + (size_t)x] : NULL;
+}
+/* OpenBW is_walkable gives a creep tile precedence over its VF4 flags. The
+ * shared path finder stores the 32-pixel terrain result in level.blocked, so
+ * mirror that precedence there and restore the VF4 baseline when creep leaves. */
+static void set_creep_walkability(const sc_creep_t *c, int x, int y, bool on) {
+    if (!level.blocked || x < 0 || y < 0 || x >= (int)c->w || y >= (int)c->h) return;
+    const sc_terrain_t *t = terrain_at(c, x, y);
+    if (!t) return;
+    size_t i = (size_t)y * c->w + (size_t)x;
+    if (on) {
+        level.blocked[i] = 0;
+        return;
+    }
+    bool walkable = false;
+    for (int n = 0; n < 16; ++n) walkable |= (t->vf4[n] & 1) != 0;
+    uint8_t blocked = !walkable;
+    if (level.blocked[i] != blocked) level.blocked[i] = blocked;
 }
 /* The tile flag_unbuildable: the CV5 bit, or the map's bottom strips. */
 static bool unbuildable(const sc_creep_t *c, int x, int y) {
@@ -119,7 +135,10 @@ static sc_creep_t *make(void) {
      * (the map's own creep; it recedes like any other tile). */
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         const sc_terrain_t *t = terrain_at(c, x, y);
-        if (t && (t->cv5 & SC_TERRAIN_CREEP) && !strip_tile(c, x, y)) c->tile[(size_t)y * c->w + x] |= TILE_CREEP;
+        if (t && (t->cv5 & SC_TERRAIN_CREEP) && !strip_tile(c, x, y)) {
+            c->tile[(size_t)y * c->w + x] |= TILE_CREEP;
+            set_creep_walkability(c, x, y, true);
+        }
     }
     return c;
 }
@@ -184,6 +203,7 @@ static uint32_t listed(const sc_creep_t *c) {
  * moves to the front of its new list. */
 static void set_tile_creep(sc_creep_t *c, int x, int y, bool on) {
     if (on) *at(c, x, y) |= TILE_CREEP; else *at(c, x, y) &= (uint8_t)~TILE_CREEP;
+    set_creep_walkability(c, x, y, on);
     for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
         int nx = x + dx, ny = y + dy;
         if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= (int)c->w || ny >= (int)c->h) continue;
@@ -543,6 +563,16 @@ sc_creep_t *sc_creep_parse(const void *data, size_t size) {
         for (uint32_t k = 0; ok && k < i; k++) ok = c->track[k].id != e->id;
     }
     if (!ok) { free(c); return NULL; }
+    sc_mission_t *mission = level.mission;
+    const sc_creep_t *old = mission ? mission->creep : NULL;
+    for (int y = 0; y < (int)c->h; ++y) for (int x = 0; x < (int)c->w; ++x) {
+        size_t i = (size_t)y * c->w + (size_t)x;
+        bool before = old && old->w == c->w && old->h == c->h && (old->tile[i] & TILE_CREEP);
+        bool after = (c->tile[i] & TILE_CREEP) != 0;
+        /* Reassert creep walkability even when the tile bit is unchanged: a
+         * full level restore may have independently rebuilt blocked[] first. */
+        if (before || after) set_creep_walkability(c, x, y, after);
+    }
     return c;
 }
 uint32_t sc_creep_hash(uint32_t hash) {

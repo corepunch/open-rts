@@ -258,14 +258,46 @@ The three points the earlier write-up left open, resolved from the source:
    `sc_random` implements.
 
 Local differences that cannot be closed without a retail trace or per-frame unit
-updates: buildings are noticed once per engine tic (a spread or recession starts
-at the first native frame of the tic after a completion or death, with 24 native
-frames mapped onto 30 Hz tics), the shared LCG sees the other local draws in a
-different order than OpenBW's unit order, `is_walkable` for creep over partly
-walkable tiles is not modelled, and the visibility tests in `can_place_building`
-are not applied to creep. The follow-up below describes larva wandering.
+updates include building changes noticed once per engine tic. A spread or recession starts
+at the first native frame of the tic after a completion or death. The 24 native
+frames map onto 30 Hz tics, and the shared LCG sees the other local draws in
+a different order than OpenBW's unit order. The visibility checks in
+`can_place_building` do not apply to creep growth because OpenBW's `spread_creep` has no
+visibility condition.
 
-Tests: `tests/starcraft/test_creep.c` (hand-derived first steps, final
+### Creep walkability and occupancy
+
+OpenBW's `is_walkable` (`bwgame.h`, `is_walkable`) returns true immediately for
+any tile with `flag_has_creep`, before checking the tile's partially-walkable
+minitiles. The port now mirrors that precedence through `level.blocked`. When
+creep is set, the terrain-only block is cleared. When creep is removed, it is
+recomputed from the tile's 16 VF4 walkability bits. The path cache snapshots
+`level.blocked`, so it rebuilds after these changes. OpenBW's
+`tile_can_have_creep` rejects unbuildable and partially-walkable tiles, then
+rejects a tile whose tile below is unbuildable (except on the final row). A
+partially-walkable VF4 megatile has between 1 and 15 walkable minitiles.
+Fully blocked megatiles are not marked partially-walkable and can receive
+creep if the other rules pass.
+
+OpenBW `spread_creep` also skips `flag_occupied`. That flag is maintained for
+grounded building footprints, including resource buildings. Ordinary mobile
+units do not block creep. The port's creep snapshot uses the units.dat building
+flag and excludes flying buildings, with live building occupancy maintained
+separately in `level.cell_solid`.
+
+Installed Badlands CV5 group 1 has flags `0x0040`. Subtile entries 13–15 refer
+to VF4 record 0, whose 16 minitiles have no walkable bit. Platform, Ashworld
+and Jungle group 1 have the same flagged zero-walkability entries. Dynamic
+growth can also enter a fully blocked tile when its CV5 flags permit it. The
+focused regression checks that such a creep tile becomes walkable, survives
+save/load, and becomes blocked again after recession, while a partly-walkable
+tile remains creep-free. This behavior is supported by the pinned OpenBW
+source. The retail executable's creep walkability path has not been separately
+traced.
+
+The follow-up below describes larva wandering.
+
+`tests/starcraft/test_creep.c` checks hand-derived first steps, the final
 ellipse, blocked tiles, completion, morph, pre-placed state from code and from a
 CHK, recession order and timing, sustained creep, placement, determinism,
 save/load mid-growth and mid-recession, malformed state). This change used save layout 22.
