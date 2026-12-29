@@ -87,6 +87,34 @@ sound honors Mute Unit Speech per chosen row (choose, then suppress) and the
 fog rule of `S_ActorSound`, and goes through `sc_script_play` so tests can
 observe it. Death still uses the first sound at the death event.
 
+## Psionic Storm cast event (2026-12-29)
+
+**Installed data.** The units.dat, flingy.dat, sprites.dat and images.dat
+rows lead to two CastSpell entries in scripts/iscript.bin. The order
+starts animation 7 and runs frame 0 immediately. High Templar and
+Tassadar (engine types 68 and 80) use script 158 at 0x2caf. Its
+`castspell` opcode 0x27 runs on frame 4. Infested Kerrigan (type 52)
+uses script 20 at 0x455b and reaches it on frame 7. Weapon 84 follows
+flingy 157 to sprite 339, image 525 and script 236. Its Init starts
+with sound row 620 on frame 0.
+
+**Engine.** The level loader and renderer resolve the same unit scripts.
+The existing cursor advances at 24 Hz. A pending order pays once on
+entry, starts its cooldown and emits the Storm and its sound at the
+field location on 0x27. The first run with Tassadar acquired an enemy
+and played attack sound 101 before the spell. A pending cast now blocks
+normal targeting through release. [IScript checks](../tests/starcraft/test_iscript.c)
+verify all three casters, the 75-energy cost, no early hit or sound,
+interruption, restart, failed legality checks and a frame-2 save with
+the same release and hash after reload. [Unloading](../tests/starcraft/test_transport.c)
+holds the order without paying until the passenger cooldown ends. The
+four script frames start then.
+
+**Limits.** The dispatch follows pinned OpenBW `order_Spell` and
+`opc_castspell`. The assets establish the release opcode and sound.
+Exact damage onset and the order relative to other units still need a
+live comparison. Other spell paths retain their existing timing.
+
 ## Unit attack and death sound timing (2026-12-28)
 
 An unconditional fixed `playsnd` before the first wait now plays on entry

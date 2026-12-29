@@ -325,12 +325,21 @@ static int spell_cooldown(void) {
     CHECK(sc_cast(templar, SC_TECH_PSIONIC_STORM, NULL, FIXED2_LIT(12.5, 8.5)));
     CHECK(templar->sc.order.kind == SC_ORDER_CAST && templar->sc.energy == energy);
     int frames = 0;
-    while (templar->sc.order.kind == SC_ORDER_CAST && frames < 60) {
+    while (frames < spell) {
+        CHECK(templar->sc.order.kind == SC_ORDER_CAST && !sc_cast_pending(templar));
+        CHECK(templar->sc.energy == energy);
         tick(1);
         frames += tic_frames();
-        if (templar->sc.order.kind == SC_ORDER_CAST) CHECK(templar->sc.energy == energy);
     }
     CHECK(frames == spell && templar->sc.energy < energy);
+    /* Once the transport cooldown permits the cast, the High Templar
+     * pays for it and waits four more script frames for opcode 0x27. */
+    while (frames < spell + 4) {
+        CHECK(sc_cast_pending(templar));
+        tick(1);
+        frames += tic_frames();
+    }
+    CHECK(templar->sc.order.kind == SC_ORDER_NONE);
     /* Hallucination is its own order in OpenBW and ignores the cooldown. */
     reset();
     level.upgrades[SC_UPGRADES + SC_TECH_HALLUCINATION][0].weapon = 1;

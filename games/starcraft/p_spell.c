@@ -536,12 +536,12 @@ void sc_lay_mine(mobj_t *vulture, fixed2_t at) {
 }
 
 static int spell_weapon(int tech);
+
 /* The effect itself, in range, energy paid. */
 static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
-    caster->sc.energy -= energy_cost(tech);
     /* Spell-cast sound: the weapon row's bullet Init iscript sound. */
     int cast_sfx = sc_weapon_sound(spell_weapon(tech));
-    if (cast_sfx > 0) S_StartSound(caster, cast_sfx);
+    if (cast_sfx > 0 && tech != SC_TECH_PSIONIC_STORM) S_StartSound(caster, cast_sfx);
     switch (tech) {
     case SC_TECH_LOCKDOWN: target->sc.timers[SC_TIMER_LOCKDOWN] = SC_LOCKDOWN_FRAMES; hold(target); break;
     case SC_TECH_DEFENSIVE_MATRIX:
@@ -594,6 +594,9 @@ static void cast_now(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
         break;
     case SC_TECH_PSIONIC_STORM: {
         mobj_t *storm = spawn_area(MT_MAP_REVEALER, at, caster, tech, SC_STORM_FRAMES, SC_NO_TEAM);
+        /* Native Psionic Storm's Init sound is on the projectile at the target
+         * site; the area mobj occupies that site in this implementation. */
+        if (cast_sfx > 0) sc_script_play(storm ? storm : caster, cast_sfx);
         if (storm) storm_strike(storm);
         break;
     }
@@ -668,6 +671,8 @@ static bool step_cast(mobj_t *caster, int frames) {
     sc_order_t *o = &caster->sc.order;
     mobj_t *target = o->target ? P_MobjById(o->target) : NULL;
     if (o->target && !target_ok(caster, o->tech, target)) return false;
+    if (sc_cast_pending(caster))
+        return caster->sc.script.active && caster->sc.script.anim == SC_ANIM_CAST;
     if (caster->sc.energy < energy_cost(o->tech) ||
         (o->tech == SC_TECH_NUCLEAR_STRIKE && !sc_armed_silo(caster->owner)) ||
         (o->tech == SC_TECH_SPIDER_MINES && caster->sc.hangar <= 0)) return false;
@@ -677,7 +682,19 @@ static bool step_cast(mobj_t *caster, int frames) {
         P_ClearMove(caster);
         if (spell_order(o->tech) && caster->sc.timers[SC_TIMER_SPELL_COOLDOWN] > frames) return true;
         caster->move_only = false;
-        int tech = o->tech; /* cast_now clears the order */
+        int tech = o->tech;
+        caster->sc.energy -= energy_cost(tech);
+        if (tech == SC_TECH_PSIONIC_STORM && sc_iscript_bin()) {
+            int script = sc_unit_script[caster->type_id - 1];
+            /* Both installed Storm scripts contain castspell. Start once
+             * and let the retained program determine the release frame. */
+            if (script >= 0 && sc_iscript_animation(sc_iscript_bin(), (unsigned)script, SC_ANIM_CAST)) {
+                o->time = SC_CAST_SCRIPT_PENDING;
+                rearm_spell_cooldown(caster, tech, frames);
+                sc_script_begin(caster, script, SC_ANIM_CAST);
+                return true;
+            }
+        }
         cast_now(caster, tech, target, at);
         if (spell_order(tech) && caster->hp > 0 && !caster->remove) rearm_spell_cooldown(caster, tech, frames);
         return true;
@@ -688,11 +705,28 @@ static bool step_cast(mobj_t *caster, int frames) {
     return true;
 }
 
+/* IScript castspell (0x27) releases a paid Storm at the ordered point.
+ * The following sigorder hands the cursor back to the idle animation. */
+void sc_spell_iscript_cast(mobj_t *caster) {
+    if (!sc_cast_pending(caster) || caster->sc.order.tech != SC_TECH_PSIONIC_STORM ||
+        caster->sc.script.anim != SC_ANIM_CAST) return;
+    fixed2_t at = from_pixel(caster->sc.order.at);
+    if (caster->remove || caster->hp <= 0 || !sc_unit_has_tech(caster, SC_TECH_PSIONIC_STORM) ||
+        sc_disabled(caster) || (caster->sc.flags & (SC_HALLUCINATION | SC_LOADED | SC_BURROWED)) ||
+        !near(caster, at, reach(spell(SC_TECH_PSIONIC_STORM)) + FIXED_ONE / 2)) {
+        sc_interrupt(caster);
+        return;
+    }
+    cast_now(caster, SC_TECH_PSIONIC_STORM, NULL, at);
+}
+
+
 bool sc_cast(mobj_t *caster, int tech, mobj_t *target, fixed2_t at) {
     const sc_spell_t *s = spell(tech);
     if (!caster || caster->remove || caster->hp <= 0 || !s || !casts(caster->type_id, s) ||
         (caster->sc.flags & SC_HALLUCINATION) || !sc_unit_has_tech(caster, tech)) return false;
     if (cloak(tech) && (sc_disabled(caster) || caster->sc.field_cloak)) return false;
+    if (tech == SC_TECH_PSIONIC_STORM && (sc_disabled(caster) || (caster->sc.flags & SC_LOADED))) return false;
     sc_start(caster);
     if (cloak(tech)) {
         if (caster->traits & MF_CLOAKED) { caster->traits &= ~MF_CLOAKED; return true; }
@@ -763,6 +797,7 @@ void sc_interrupt(mobj_t *unit) {
         mobj_t *partner = P_MobjById(unit->sc.order.target);
         if (partner && partner->sc.order.kind == SC_ORDER_MERGE) partner->sc.order = (sc_order_t){0};
     }
+    if (sc_cast_pending(unit)) unit->sc.script = (sc_script_t){0};
     unit->sc.order = (sc_order_t){0};
     unit->sc.flags &= ~SC_HOLD;
 }
@@ -863,7 +898,11 @@ void sc_spell_ticker(mobj_t *mo, int frames) {
             t[SC_TIMER_LIFE] % SC_STORM_STRIKE == 0) storm_strike(mo);
     }
     sc_order_t *o = &mo->sc.order;
-    if (o->kind == SC_ORDER_CAST && !step_cast(mo, frames)) { *o = (sc_order_t){0}; mo->move_only = false; }
+    if (o->kind == SC_ORDER_CAST && !step_cast(mo, frames)) {
+        if (sc_cast_pending(mo)) mo->sc.script = (sc_script_t){0};
+        *o = (sc_order_t){0};
+        mo->move_only = false;
+    }
     else if (o->kind == SC_ORDER_NUKE && (o->time -= frames) <= 0) {
         fixed2_t at = from_pixel(o->at);
         *o = (sc_order_t){0};
