@@ -206,16 +206,11 @@ bool RF_StructureOrder(int product) {
 }
 
 /* ── each tic ───────────────────────────────────────────────────────────── */
-void RF_BaseTicker(mobj_t *const *mobjs, int count) {
-    bool half_second = leveltime % (RTS_TICRATE / 2) == 0, second = leveltime % RTS_TICRATE == 0;
-    for (int i = 0; i < count; ++i) {
-        mobj_t *unit = mobjs[i];
-        if (!live(unit) || unit->type_id >= MT_FX_HIT) continue;
-        if (half_second) repair_step(unit);
-        /* Elite units mend a hundredth of their hit points a second. */
-        if (second && RF_Rank(unit) == 2 && unit->hp < unit->max_hp) {
-            unit->hp += unit->max_hp / 100 > 0 ? unit->max_hp / 100 : 1;
-            if (unit->hp > unit->max_hp) unit->hp = unit->max_hp;
-        }
+void RF_BaseMobjTicker(mobj_t *unit) {
+    if (leveltime % (RTS_TICRATE / 2) == 0) repair_step(unit);
+    /* Elite units mend a hundredth of their hit points a second. */
+    if (leveltime % RTS_TICRATE == 0 && RF_Rank(unit) == 2 && unit->hp < unit->max_hp) {
+        unit->hp += unit->max_hp / 100 > 0 ? unit->max_hp / 100 : 1;
+        if (unit->hp > unit->max_hp) unit->hp = unit->max_hp;
     }
 }

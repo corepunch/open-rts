@@ -466,7 +466,7 @@ In the game (`g_build.c`):
 - **One at a time:** a side builds one structure at a time, and the sidebar
   shows the site's progress.
 - **Damage:** below half its hit points a structure switches to its scorched
-  loop, at the same point of the loop. The mission ticker sends up smoke plumes
+  loop, at the same point of the loop. The actor sends up smoke plumes
   from its roof and, below a quarter, flames. Vehicles below 40 % smoke.
 
 ## Build icons

@@ -155,6 +155,8 @@ static const mobjtype_t ACTOR_TYPES[] = {
      .traits = MF_SELECTABLE | MF_MOBILE | MF_RENDERABLE | MF_DETECTOR, .speed = FIXED_LIT(1.0),
      .turn_step = ANG45 / 6, .max_hp = 90},
     {.id = MT_FX_ZAP, .name = "Arc", .sprite_name = "fx_zap", .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
+    {.id = MT_RF_STRIKE, .name = "Lumen Strike", .sprite_name = "fx_zap",
+     .traits = MF_RENDERABLE | MF_NOBLOCKMAP | MF_LATESTATE},
     {.id = MT_FX_HIT, .name = "Impact", .sprite_name = "fx_hit", .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
     {.id = MT_FX_BOOM, .name = "Explosion", .sprite_name = "fx_boom", .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
     {.id = MT_FX_BIGBOOM, .name = "Large explosion", .sprite_name = "fx_bigboom",

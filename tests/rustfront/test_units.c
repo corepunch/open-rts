@@ -201,7 +201,9 @@ static int test_phase(void) {
     CHECK(!RF_CanTargetHook(tank, phantom) && RF_AttackBlockedHook(phantom, tank));
     CHECK(RF_HitDamage(tank, &tank->info->attack, phantom, 60, 1) == 0);
     CHECK(RF_ShieldDamage(phantom, 60) == 0);
-    run(model, 3 * RTS_TICRATE + 1);
+    run(model, 3 * RTS_TICRATE - 1);
+    CHECK(RF_Phased(phantom) && phantom->rf_phase == 1);
+    run(model, 1);
     CHECK(!RF_Phased(phantom) && RF_CanTargetHook(tank, phantom));
     int hp = phantom->hp;
     P_DamageMobj(phantom, tank, 50);
@@ -242,16 +244,21 @@ static int test_support(void) {
     CHECK(crane && tank);
     tank->traits &= ~MF_ATTACK;
     tank->hp = 200;
-    run(model, 3 * RTS_TICRATE);
-    CHECK(tank->hp >= 260 && tank->hp <= 300);
+    int until_second = RTS_TICRATE - leveltime % RTS_TICRATE;
+    run(model, until_second - 1);
+    CHECK(tank->hp == 200);
+    run(model, 1);
+    CHECK(tank->hp == 230);
     CHECK(crane->core.state_id == S_CRANE_WORK || crane->core.state_id == S_CRANE_WORK2);
     mobj_t *cantor = spawn(MT_LC_CANTOR, 0, (ivec2_t){at.x + 4, at.y + 2});
     mobj_t *man = spawn(MT_RIFLEMAN, 0, (ivec2_t){at.x + 5, at.y + 2});
     CHECK(cantor && man);
     man->traits &= ~MF_ATTACK;
     man->hp = 10;
-    run(model, 3 * RTS_TICRATE);
-    CHECK(man->hp >= 30 && man->hp <= 40);
+    run(model, RTS_TICRATE - 1);
+    CHECK(man->hp == 10);
+    run(model, 1);
+    CHECK(man->hp == 20);
     rts_game_model_destroy(model);
     puts("PASS: the Field Crane mends vehicles, the Cantor mends soldiers");
     return 0;
@@ -278,7 +285,9 @@ static int test_crusher_and_mines(void) {
     mobj_t *sapper = spawn(MT_CL_SAPPER, 1, far);
     CHECK(sapper);
     sapper->traits &= ~MF_ATTACK;
-    run(model, 7 * RTS_TICRATE);
+    run(model, 6 * RTS_TICRATE - 1);
+    CHECK(RF_MineCount(1) == 0);
+    run(model, 1);
     mobj_t *mine = find(1, MT_CL_MINE);
     CHECK(mine && RF_MineCount(1) == 1 && (mine->traits & MF_CLOAKED));
     sapper->hp = 0; /* one mine is enough */
@@ -294,12 +303,36 @@ static int test_crusher_and_mines(void) {
     CHECK(P_VisibleToPlayer(mine));
     /* The scout drives over it and goes up. */
     int hp = scout->hp;
-    order(0, TC_MOVE, &scout, 1, NULL, fixed2_cell_center((ivec2_t){far.x + 2, far.y}));
-    run(model, 5 * RTS_TICRATE);
-    CHECK(!live(mine));
-    CHECK(!live(scout) || scout->hp <= hp - 180);
+    uint32_t mine_id = mine->id;
+    place(scout, far);
+    run(model, 1);
+    CHECK(P_MobjById(mine_id) == NULL && scout->hp == hp - 180);
+    run(model, 1);
+    CHECK(scout->hp == hp - 180);
     rts_game_model_destroy(model);
     puts("PASS: the Crusher rolls over soldiers; sappers lay hidden mines that detectors reveal");
+    return 0;
+}
+
+/* Aegis upkeep precedes contacts, even if the mine was spawned first. */
+static int test_maintenance_before_contacts(void) {
+    RtsGameModel *model = load();
+    CHECK(model);
+    ivec2_t at = open_area(22, 18, 5, 3);
+    CHECK(at.x >= 0);
+    run(model, RTS_TICRATE - leveltime % RTS_TICRATE - 1);
+    mobj_t *mine = spawn(MT_CL_MINE, 1, at);
+    mobj_t *tank = spawn(MT_TANK, 0, at);
+    mobj_t *aegis = spawn(MT_LC_AEGIS, 0, (ivec2_t){at.x + 2, at.y});
+    CHECK(mine && tank && aegis && mine->id < aegis->id);
+    uint32_t mine_id = mine->id;
+    tank->traits &= ~MF_ATTACK;
+    aegis->traits &= ~MF_ATTACK;
+    tank->hp = 115;
+    run(model, 1);
+    CHECK(P_MobjById(mine_id) == NULL && tank->hp == 115 + 12 - 120);
+    rts_game_model_destroy(model);
+    puts("PASS: Aegis maintenance heals before the shielded mine hit on the same tic");
     return 0;
 }
 
@@ -405,6 +438,162 @@ static int test_rites(void) {
     return 0;
 }
 
+static mobj_t *pending_strike(int owner) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *u = (mobj_t *)th;
+        if (th->function && u->type_id == MT_RF_STRIKE && u->owner == owner) return u;
+    }
+    return NULL;
+}
+
+static mobj_t *strike_target(int owner, fixed2_t at) {
+    mobj_t *u = spawn(MT_TANK, owner, (ivec2_t){at.x >> FIXED_FRAC_BITS, at.y >> FIXED_FRAC_BITS});
+    if (u) {
+        u->core.position = fixed3_from_fixed2(at, 0);
+        u->traits &= ~(MF_ATTACK | MF_MOBILE);
+    }
+    return u;
+}
+
+/* Owner one's first draw is always a strike. The warning frame restarts
+ * every six tics and the impact begins on the sixtieth world tic. */
+static int test_pending_strike(void) {
+    RtsGameModel *model = load();
+    CHECK(model);
+    ivec2_t center = open_area(22, 18, 8, 6);
+    CHECK(center.x >= 0);
+    mobj_t *spire = spawn(MT_LC_SPIRE, 1, (ivec2_t){center.x + 5, center.y + 3});
+    mobj_t *other_spire = spawn(MT_LC_SPIRE, 3, (ivec2_t){center.x + 1, center.y + 5});
+    CHECK(spire && other_spire);
+    run(model, (RF_RITE_DRAW_MS + RTS_TICK_MS - 1) / RTS_TICK_MS);
+    CHECK(RF_HandCard(1, 0) == RF_RITE_STRIKE && RF_HandCard(3, 0) == RF_RITE_STRIKE);
+
+    fixed2_t at = fixed2_cell_center(center);
+    fixed2_t far = fixed2_add(at, FIXED2_LIT(5, 0));
+    mobj_t *victim = strike_target(0, at);
+    mobj_t *edge = strike_target(0, fixed2_add(at, FIXED2_LIT(1.25, 0)));
+    mobj_t *outside = strike_target(0, fixed2_add(at, FIXED2_LIT(0, 1.26)));
+    mobj_t *friendly = strike_target(1, fixed2_add(at, FIXED2_LIT(-1, 0)));
+    mobj_t *neutral = strike_target(0, fixed2_add(at, FIXED2_LIT(0, 1)));
+    mobj_t *shielded = strike_target(0, far);
+    mobj_t *shield = spawn(MT_LC_AEGIS, 0, (ivec2_t){center.x + 7, center.y});
+    mobj_t *carrier = spawn(MT_APC, 0, (ivec2_t){center.x, center.y - 1});
+    mobj_t *boarded = spawn(MT_RIFLEMAN, 0, (ivec2_t){center.x, center.y - 1});
+    CHECK(victim && edge && outside && friendly && neutral && shielded && shield && carrier && boarded);
+    carrier->traits &= ~(MF_ATTACK | MF_MOBILE);
+    boarded->transport.carrier = carrier->id;
+    boarded->transport.boarded = true;
+    boarded->traits |= MF_NOBLOCKMAP;
+    int boarded_hp = boarded->hp;
+    shield->traits &= ~(MF_ATTACK | MF_MOBILE);
+    neutral->allegiance = ALLEGIANCE_NEUTRAL;
+
+    CHECK(!RF_PlayRite(1, 0, FIXED2_LIT(-1, -1)) && RF_HandCard(1, 0) == RF_RITE_STRIKE);
+    CHECK(RF_PlayRite(1, 0, at) && RF_PlayRite(3, 0, far));
+    CHECK(!RF_PlayRite(1, 0, at) && RF_HandCard(1, 0) == RF_RITE_NONE);
+    P_RemoveMobj(spire);
+    P_RemoveMobj(other_spire);
+
+    mobj_t *strike = pending_strike(1), *other = pending_strike(3);
+    CHECK(strike && other && !G_UnitHoldsSide(strike));
+    uint32_t ids[] = {victim->id, edge->id, outside->id, friendly->id, neutral->id, shielded->id, boarded->id};
+    uint32_t strike_id = strike->id, other_id = other->id;
+    int before = victim->hp;
+    int tick0 = leveltime;
+    paused = true;
+    run(model, RTS_TICRATE);
+    CHECK(leveltime == tick0 && strike->core.tics == 2);
+    paused = false;
+    for (int tick = 0; tick < 2 * RTS_TICRATE; ++tick) {
+        if (tick) run(model, 1);
+        CHECK(strike->core.state_id == S_RF_STRIKE_WARN);
+        CHECK(strike->core.state_frame == tick % 6 / 2 && strike->core.tics == 2 - tick % 2);
+        CHECK(victim->hp == before && shielded->hp == before);
+    }
+
+    app_t app = {0};
+    hudtext_t hud = {0};
+    AiContext *ai = rts_game_model_ai(model);
+    size_t size, malformed_size;
+    void *save, *malformed;
+    CHECK(G_SaveGameBlob(&save, &size, "Pending Lumen Strike", &app, ai, &hud));
+    strike->rf_victim = UINT32_MAX;
+    CHECK(G_SaveGameBlob(&malformed, &malformed_size, "Invalid source", &app, ai, &hud));
+    CHECK(!G_LoadGameBlob(malformed, malformed_size, &app, ai, &hud));
+    free(malformed);
+    strike->rf_victim = 0;
+
+    enum { TRACE_TICS = 39 };
+    uint32_t hash[TRACE_TICS];
+    int hp[TRACE_TICS][sizeof(ids) / sizeof(*ids)];
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int t = 0; t < TRACE_TICS; ++t) {
+            run(model, 1);
+            for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); ++i) {
+                mobj_t *u = P_MobjById(ids[i]);
+                CHECK(u);
+                if (pass == 0) hp[t][i] = u->hp;
+                else CHECK(u->hp == hp[t][i]);
+                CHECK(u->hp == hp[0][i]);
+            }
+            strike = pending_strike(1);
+            other = pending_strike(3);
+            if (t == 0) {
+                CHECK(hp[t][0] == before - 150 && hp[t][1] == before - 150 && hp[t][5] == before - 100);
+                CHECK(hp[t][2] == before && hp[t][3] == before && hp[t][4] == before && hp[t][6] == boarded_hp);
+                CHECK(strike && other && strike->id == strike_id && other->id == other_id);
+                CHECK(strike->core.state_id == S_RF_STRIKE_IMPACT && other->core.state_id == S_RF_STRIKE_IMPACT);
+            }
+            if (t >= 36) CHECK(!strike && !other);
+            CHECK(RF_HandCard(1, 0) == RF_RITE_NONE && RF_HandCard(3, 0) == RF_RITE_NONE);
+            if (pass == 0) hash[t] = G_Consistency();
+            else CHECK(G_Consistency() == hash[t]);
+        }
+        if (pass == 0) {
+            CHECK(G_LoadGameBlob(save, size, &app, ai, &hud));
+            CHECK(pending_strike(1) && pending_strike(1)->id == strike_id);
+            CHECK(pending_strike(3) && pending_strike(3)->id == other_id);
+        }
+    }
+    free(save);
+    printf("PASS: Strike pulses every six tics, impacts once at tic 60, and restores from a %zu-byte save\n", size);
+    rts_game_model_destroy(model);
+    model = load();
+    CHECK(model && !pending_strike(1) && !pending_strike(3) && RF_HandCard(1, 0) == RF_RITE_NONE);
+    rts_game_model_destroy(model);
+    return 0;
+}
+
+static int test_strike_admission(void) {
+    RtsGameModel *model = load();
+    CHECK(model);
+    ivec2_t field = open_area(22, 18, 8, 6);
+    CHECK(field.x >= 0);
+    CHECK(spawn(MT_LC_SPIRE, 1, (ivec2_t){field.x + 5, field.y + 3}));
+    run(model, (RF_RITE_DRAW_MS + RTS_TICK_MS - 1) / RTS_TICK_MS);
+    CHECK(RF_HandCard(1, 0) == RF_RITE_STRIKE);
+    size_t size = RF_UnitsSaveSize();
+    void *deck = malloc(size);
+    CHECK(deck);
+    RF_UnitsSave(deck);
+    mobjlist_t before = P_ListMobjs();
+    int previous = before.count;
+    P_FreeMobjList(&before);
+    for (int i = 0; i < 9; ++i) {
+        /* Supply the same dealt card independently to isolate cast admission. */
+        CHECK(RF_UnitsLoad(deck, size) && RF_PlayRite(1, 0, fixed2_cell_center(field)));
+    }
+    free(deck);
+    mobjlist_t after = P_ListMobjs();
+    CHECK(after.count == previous + 9 && RF_HandCard(1, 0) == RF_RITE_NONE);
+    P_FreeMobjList(&after);
+    run(model, 2 * RTS_TICRATE + 37);
+    CHECK(!pending_strike(1));
+    rts_game_model_destroy(model);
+    puts("PASS: nine simultaneous Strikes use nine world actors and expire");
+    return 0;
+}
+
 /* The computer deploys its trucks and rigs, and plays its cards. */
 static int test_ai(void) {
     RtsGameModel *model = load();
@@ -430,8 +619,11 @@ int main(void) {
     RTS_RUN(test_aircraft());
     RTS_RUN(test_support());
     RTS_RUN(test_crusher_and_mines());
+    RTS_RUN(test_maintenance_before_contacts());
     RTS_RUN(test_strider());
     RTS_RUN(test_rites());
+    RTS_RUN(test_pending_strike());
+    RTS_RUN(test_strike_admission());
     RTS_RUN(test_ai());
     SDL_Quit();
     return 0;

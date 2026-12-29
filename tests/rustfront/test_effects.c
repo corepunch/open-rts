@@ -148,9 +148,32 @@ static int test_firefight(void) {
     return 0;
 }
 
+static int test_world_effect_cadence(void) {
+    P_InitThinkers();
+    CHECK(G_DoLoadLevel(MAP, &level) && P_InitSight());
+    mobj_t *tank = spawn(MT_TANK, 0, FIXED2_LIT(14.5, 14.5), 0);
+    mobj_t *rocket = spawn(MT_MISSILE, 0, FIXED2_LIT(15.5, 14.5), 0);
+    CHECK(tank && rocket);
+    tank->traits &= ~MF_ATTACK;
+    tank->hp = tank->max_hp / 3;
+    rocket->missile.duration = 20;
+    int plumes = 0, smoke = 0;
+    for (int tick = 1; tick <= 12; ++tick) {
+        P_Ticker();
+        plumes += (leveltime + tank->id) % 12 == 0;
+        smoke += leveltime % 2 == 0;
+        CHECK(count_type(MT_FX_PLUME) == plumes && count_type(MT_FX_SMOKE) == smoke);
+    }
+    CHECK(plumes == 1 && smoke == 6);
+    P_FreeLevel(&level);
+    puts("PASS: vehicle smoke and rocket trails emit once on their world tick cadence");
+    return 0;
+}
+
 int main(void) {
     CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
     RTS_RUN(test_firefight());
+    RTS_RUN(test_world_effect_cadence());
     SDL_Quit();
     return 0;
 }
