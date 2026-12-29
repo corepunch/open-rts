@@ -468,15 +468,20 @@ int            main(void) {
     CHECK(w2_cache_unit_sprite(g_game_default_root, &cache, MT_FOOTMAN - 1));
     CHECK(walk && states[mobjinfo[MT_FOOTMAN].seestate].steps == walk);
     R_FreeSpriteCache(&cache);
-    RTS_RUN(timings());
+    /* Run the projectile comparisons even when a unit-animation digest fails. */
+    int result = flights();
+    P_FreeThinkers();
+    P_InitThinkers();
+    result |= blasts();
+    P_FreeThinkers();
+    P_InitThinkers();
+    result |= timings();
     RTS_RUN(routes());
-    RTS_RUN(flights());
-    RTS_RUN(blasts());
     RTS_RUN(recovery());
     RTS_RUN(remains());
     RTS_RUN(spells());
     P_FreeLevel(&level);
     CHECK(!states[mobjinfo[MT_FOOTMAN].seestate].steps);
     RTS_RUN(wargus_attacks());
-    return 0;
+    return result;
 }
