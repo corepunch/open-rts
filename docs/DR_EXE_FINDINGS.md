@@ -1542,3 +1542,55 @@ r2 -q -c 'pd 48 @ 0x44a6b2' -c 'pd 38 @ 0x44a6d0' \
   -c 'pd 80 @ 0x4b95d8' -c 'pd 150 @ 0x4b98ab' \
   -c 'pd 96 @ 0x4c0a60' -c q data/REIGN/dkreign.exe
 ```
+
+## Native building sale runtime (2026-12-29)
+
+**Confirmed in `dkreign.exe` (SHA-256 above).** `SetSell` at `0x49dd80`
+stores the authored sale amount and time at building-type `+0x150/+0x154`.
+Negative amount is retained as `-1`, while negative time is normalized to 1
+(`0x49dddf..0x49de23`). Building command 3 reaches the state-3 assignment
+`[building+0x54]=3` at `0x421dac..0x421e15`. The relation-value-4 check
+through `0x4c5b30` at `0x421e32..42` runs after that assignment, so it does
+not establish command authorization. No exact unfinished-construction
+eligibility rule has been isolated in that command sequence.
+
+The building update switch at `0x41f6ca..d6` dispatches state 3 to
+`0x41faac`. A positive runtime countdown `[building+0x5c]` skips the sale
+calculation (`0x41faac..b1`). The shared update tail decrements it at
+`0x4208a9..aa`. Once it is nonpositive, current HP is bounded to 0..maximum
+(`0x41f140..55`). State 3 computes integrity percent as
+`floor(100 * hp / max_hp)` (`0x41fabe..d5`). If max HP is zero, the code
+leaves this percentage at zero (`0x41fac6..d7`). For each node in the type's
+`+0x284` linked list, it reads that node's sale amount at `+0x150`, computes
+`N = amount * (100 + integrity_percent) * 3`, performs signed integer
+`N / 200`, then applies `cdq`, `and edx,3`, `add eax,edx`, and `sar eax,2`
+(`0x41fade..fb00`). For nonnegative amounts this is exactly
+`floor(N / 800)`. Each result is added to the building owner's credits by
+`0x4c5d40`, which adds to team `+0x68c65c` and clamps a negative result to
+zero (`0x4c5d63..84`). This helper has no upper-cap check.
+
+**Example.** The shipped FG HQ has `SetHitpoints(1200 1)` and
+`SetSell(375 11)`. At full HP the per-node refund is `floor(375*200*3/800)=281`.
+At half HP it is `floor(375*150*3/800)=210`. The parser's `-1` amount is not special-cased
+in the payout loop. Given the HP clamp, integrity is 0..100 percent, and the
+signed divide and correction yield zero for `amount=-1` at every health
+value in that range.
+
+**Timer-field correction and unknowns.** The state-3 transition itself writes
+`+0x54` but does not write `+0x5c`. The runtime object's `+0x154` is a linked
+list next pointer (`0x41f6a4`, traversed at `0x4208f4`), so it is distinct
+from the type's `SetSell` time at `+0x154`. No observed instruction in the
+state-3 setup copies type `+0x154` into runtime `+0x5c`. The precise source,
+unit conversion, and initial countdown remain unknown. Once refund finishes,
+the common finish path calls `0x420fa0` (`0x4208a0..a7`), which unlinks the
+building from its manager list (`0x421006..20`). The full admission behavior
+for incomplete construction and the native UI route remain unverified.
+
+Reproduce the parser, transition, payout and countdown paths using
+
+```sh
+r2 -q -c 'pd 44 @ 0x49dddf' -c 'pd 38 @ 0x421dac' \
+  -c 'pd 38 @ 0x421e32' -c 'pd 40 @ 0x41fabe' \
+  -c 'pd 40 @ 0x41fade' -c 'pd 32 @ 0x4208a0' \
+  -c 'pd 24 @ 0x4c5d40' -c q data/REIGN/dkreign.exe
+```
