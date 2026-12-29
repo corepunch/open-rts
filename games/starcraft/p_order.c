@@ -32,8 +32,7 @@ void sc_cancel_pending_construction(mobj_t *worker,bool preserve_move) {
     bool plan_pending=worker->movement.plan_pending;
     if(pending)sc_cancel_production(worker,0);
     if(attached) {
-        site->target=NULL;
-        worker->target=NULL;
+        sc_builder_detach(worker,site);
     }
     if(has_replacement)worker->sc.queue=replacement;
     if(preserve_move) {

@@ -8,6 +8,9 @@
 #ifdef RTS_MODULE_WARCRAFT_2
 #include "w2_local.h"
 #endif
+#ifdef RTS_MODULE_STARCRAFT
+#include "starcraft.h"
+#endif
 
 static irect_t sprite_visible_bounds(const spritesheet_t *sprite, int frame);
 static irect_t sprite_frame_rect(const spritesheet_t *sprite, int frame);
@@ -1420,6 +1423,13 @@ int R_UnitDrawCommands(const app_t *app, const level_t *map, mobj_t *const *unit
          * needs elevation, since changing position.z also shifts the art. */
         if ((units[i]->traits & MF_FLY) && height == 0) {
             height = FIXED_ONE;
+        }
+#endif
+#ifdef RTS_MODULE_STARCRAFT
+        /* A working SCV cuts above its linked foundation. Keep elevation in
+         * the sort key so the unit's world position and sprite stay grounded. */
+        if (sc_scv_working(units[i], units[i]->target)) {
+            height += FIXED_ONE;
         }
 #endif
         commands[count++] = (drawcommand_t){

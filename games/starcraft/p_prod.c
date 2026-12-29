@@ -356,7 +356,8 @@ static bool sc_worker_build_product(const mobj_t *builder,const StaticProductDef
          (builder->type_id==MT_DRONE&&p->makers[0]==MT_DRONE));
 }
 
-static bool sc_builder_adjacent(const mobj_t *builder,const mobj_t *site) {
+bool sc_builder_adjacent(const mobj_t *builder,const mobj_t *site) {
+    if(!builder||!site||builder->type_id!=MT_SCV)return false;
     irect_t worker=P_MobjCells(builder),building=P_MobjCells(site);
     int dx=SDL_max(0,SDL_max(building.x-(worker.x+worker.w),worker.x-(building.x+building.w)));
     int dy=SDL_max(0,SDL_max(building.y-(worker.y+worker.h),worker.y-(building.y+building.h)));
@@ -404,15 +405,16 @@ bool G_ModelCanProgressConstruction(mobj_t *site,const StaticProductDefinition *
     if(!builder||builder->remove||builder->hp<=0||builder->type_id!=MT_SCV||
        builder->owner!=site->owner||builder->sc.queue.active!=TC_CONSTRUCT||
        builder->sc.queue.target!=site->id||builder->target!=site) {
+        if(builder&&builder->type_id==MT_SCV&&builder->hp>0)sc_builder_detach(builder,site);
         if(builder&&builder->target==site)builder->target=NULL;
-        site->target=NULL;
+        if(site->target==builder)site->target=NULL;
         return false;
     }
     if(P_HasMoveOrder(builder))return false;
     /* Placement and resume paths already route the SCV to an approach bay.
      * Recomputing it after the foundation exists can reject that same bay
      * against the new building footprint (notably at refineries). */
-    return sc_builder_adjacent(builder,site);
+    return sc_scv_working(builder,site)||sc_builder_adjacent(builder,site);
 }
 
 bool sc_resume_construction(mobj_t *worker,const StaticProductDefinition *p,ivec2_t cell) {
@@ -727,16 +729,6 @@ void G_ModelUpdateConstruction(RtsGameModel *m,mobj_t *site,const StaticProductD
     if(stage<0||stage>SC_HAND_OVER_MAX)stage=SC_HAND_OVER_MAX;
     /* An add-on steps like an SCV's building (resume_building_unit). */
     uint16_t maker=sc_addon_parent(site->type_id)?MT_SCV:p->makers[0];
-    if(maker==MT_SCV) {
-        mobj_t *worker=site->target;
-        if(worker&&sc_construction_worker_state>0&&
-           (worker->core.state_id<=0||worker->core.state_id>=SC_STATES||
-            states[worker->core.state_id].group!=SC_GROUP_CONSTRUCT)) {
-            fixed2_t facing=fixed2_sub(fixed3_xy(site->core.position),fixed3_xy(worker->core.position));
-            worker->core.angle=P_PointToAngle(facing.x,facing.y);
-            P_SetMobjState(worker,sc_construction_worker_state);
-        }
-    }
     int64_t hp_rate=construction_hp_rate(site,type->build_time);
     int shield_rate=construction_shield_rate(type);
     bool shielded=maker==MT_PROBE&&type->shields>0;
@@ -790,6 +782,7 @@ bool G_ModelCompleteConstruction(RtsGameModel *m,mobj_t *site,
         site->production->actor_id==site->type_id;
     if(!*handled)return false;
     mobj_t *builder=site->target;
+    if(builder&&builder->type_id==MT_SCV)sc_builder_detach(builder,site);
     if(builder&&builder->sc.queue.target==site->id) {
         sc_order_queue_t *queue=&builder->sc.queue;
         if(queue->count>0&&queue->count<=SC_QUEUED_ORDERS) {
@@ -799,7 +792,7 @@ bool G_ModelCompleteConstruction(RtsGameModel *m,mobj_t *site,
             queue->forced=false;
             queue->harvest_phase=HARVEST_PHASE_NONE;
         } else *queue=(sc_order_queue_t){0};
-        builder->target=NULL;
+        if(builder->type_id!=MT_SCV)builder->target=NULL;
     }
     const mobjtype_t *type=P_ActorType(site->type_id);
     if(type&&type->build_on_type) {
@@ -920,6 +913,7 @@ bool sc_cancel_production(mobj_t *producer,int slot) {
         if(!product)return false;
         mobj_t *builder=producer->target;
         if(builder&&builder->sc.queue.target==producer->id) {
+            sc_builder_site_killed(producer);
             builder->sc.queue=(sc_order_queue_t){0};
             builder->target=NULL;
         }

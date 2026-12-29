@@ -49,6 +49,16 @@ typedef struct { uint8_t active, phase; } sc_glow_t;
 /* A foundation counts its build time in 24 Hz frames; stage counts the
  * extra frames after the timer ends. worker_hp is the Drone HP a cancel restores. */
 typedef struct { int worker_hp, frames, stage; } sc_construction_t;
+/* SCVs share this storage with a construction foundation: an SCV cannot be a
+ * foundation at the same time. x/y are native pixel coordinates (map range).
+ * The native drill countdown remains in SC_TIMER_MAIN_ORDER. */
+enum { SC_SCV_TYPE = 8 };
+enum { SC_WORK_FIND_POINT = 4, SC_WORK_NEXT_POINT = 5, SC_WORK_MOVE_IN = 6,
+       SC_WORK_FACE_SITE = 7, SC_WORK_DRILL = 8, SC_WORK_EXIT = 9 };
+enum { SC_WORK_EXITING = 1, SC_WORK_DIRECT_TARGET = 2,
+       SC_WORK_EXIT_RETRY_FRAMES = 20 };
+typedef struct { uint32_t site; uint16_t x, y, phase, flags; } sc_work_t;
+_Static_assert(sizeof(sc_work_t) == sizeof(sc_construction_t), "SCV work state reuses construction storage");
 /* Native flingy speed and turn change independently each 24 Hz frame. */
 /* A pending bullet with delay frames still to run is a shot its attacker's
  * script has not made yet (a Firebat flame); shift is that opcode's forward
@@ -70,7 +80,7 @@ enum { SC_FIELD_NONE, SC_FIELD_ONLY, SC_FIELD_OVER_CLOAK };
 #define MOBJ_GAME_FIELDS struct { uint8_t flags, attacker, wound, sprite_owner; uint16_t kills; uint8_t field_cloak, doodad_disabled; int shields, energy; \
     uint32_t parent; int larva_ms; uint8_t larva_side[SC_LARVA_SIDES]; int timers[SC_TIMERS], matrix, hangar; uint32_t parasite, addon, cargo[SC_CARGO]; uint8_t acid[SC_ACID_SPORES]; \
     sc_order_t order; sc_rally_t rally; sc_glow_t glow; sc_projectile_t projectile; sc_order_queue_t queue; \
-    sc_construction_t construction; \
+    union { sc_construction_t construction; sc_work_t work; }; \
     sc_script_t script; } sc;
 #define MOBJ_GAME_CHECKSUM(HASH, mo) do { \
     HASH((mo)->sc.flags); HASH((mo)->sc.attacker); HASH((mo)->sc.sprite_owner); HASH((mo)->sc.doodad_disabled); \
@@ -93,7 +103,8 @@ enum { SC_FIELD_NONE, SC_FIELD_ONLY, SC_FIELD_OVER_CLOAK };
     HASH((mo)->sc.script.pc); HASH((mo)->sc.script.ret); HASH((mo)->sc.script.wait); \
     HASH((mo)->sc.script.anim); HASH((mo)->sc.script.active); \
     HASH((mo)->sc.queue.active); HASH((mo)->sc.queue.count); HASH((mo)->sc.queue.owner); HASH((mo)->sc.queue.harvest_phase); HASH((mo)->sc.queue.target_owner); HASH((mo)->sc.queue.forced); HASH((mo)->sc.queue.target); \
-    HASH((mo)->sc.construction.worker_hp); HASH((mo)->sc.construction.frames); HASH((mo)->sc.construction.stage); \
+    if ((mo)->type_id == SC_SCV_TYPE) { HASH((mo)->sc.work.site); HASH((mo)->sc.work.x); HASH((mo)->sc.work.y); HASH((mo)->sc.work.phase); HASH((mo)->sc.work.flags); } \
+    else { HASH((mo)->sc.construction.worker_hp); HASH((mo)->sc.construction.frames); HASH((mo)->sc.construction.stage); } \
     for (int sc_q=0; sc_q<(mo)->sc.queue.count && sc_q<SC_QUEUED_ORDERS; ++sc_q) { \
         const sc_pending_order_t *q=&(mo)->sc.queue.pending[sc_q]; \
         HASH(q->order); HASH(q->product); HASH(q->position.x); HASH(q->position.y); HASH(q->position.z); \

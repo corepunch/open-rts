@@ -178,6 +178,18 @@ static bool approach_footprint(mobj_t *unit, ivec2_t cell, isize2_t size,
     const uint16_t *regions = P_NavRegions(&level, cls);
     if (!regions || !L_Contains(&level, home.x, home.y)) return false;
     uint16_t region = regions[L_Index(&level, home.x, home.y)];
+#ifdef RTS_MODULE_STARCRAFT
+    /* A detached SCV may still stand in its old foundation. Use a valid exit
+     * bay for its route region while keeping `from` at the actor position. */
+    if (!region) {
+        fixed2_t exit_position;
+        if (sc_scv_work_exit_position(unit,&exit_position)) {
+            ivec2_t exit_home=P_NavNodeAt(&level,cls,exit_position);
+            if (L_Contains(&level,exit_home.x,exit_home.y))
+                region=regions[L_Index(&level,exit_home.x,exit_home.y)];
+        }
+    }
+#endif
     /* A unit wider than a cell stands on a node whose whole block touches the footprint. */
     ivec2_t ring[256];
     int ring_count = P_NavRing(&level, cls, cell, size, ring, 256);

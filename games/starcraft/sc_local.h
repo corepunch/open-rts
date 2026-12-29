@@ -26,6 +26,8 @@ typedef struct {
     uint16_t availability; /* units.dat staredit_availability_flags. */
 } sc_unit_t;
 extern sc_unit_t sc_units[SC_TYPES];
+/* Native pixel extent of an SCV-built building sprite, or false for other types. */
+bool sc_scv_sprite_size(uint16_t type_id,isize2_t *size);
 /* Types info.h does not name: units.dat rows plus one. */
 enum { MT_SPIDER_MINE = 14, MT_MAGELLAN = 23, MT_DUKE_TANK = 24, MT_DUKE_SIEGE = 26, MT_HYPERION = 29, MT_NORAD_II = 30,
        MT_MEDIC = 35,       /* Brood War: Terran Medic (units.dat row 34). */
@@ -175,6 +177,11 @@ void sc_draw_shadow(const unitoverlaycontext_t *ctx);
 void sc_draw_shadow_sprite(const unitoverlaycontext_t *ctx, int sprite, int frame);
 void sc_draw_extractor_underlay(const unitoverlaycontext_t *ctx);
 bool sc_extractor_underlay_visible(const mobj_t *unit);
+/* SCV construction drill/order; phase lives in the worker's saved work state. */
+void sc_builder_worker_tick(mobj_t *worker, int frames);
+void sc_builder_detach(mobj_t *worker, mobj_t *site);
+void sc_builder_site_killed(mobj_t *site);
+bool sc_builder_adjacent(const mobj_t *worker, const mobj_t *site);
 void sc_draw_image_layer(const unitoverlaycontext_t *ctx, const spritesheet_t *sheet,
                         int frame, ivec2_t offset, const uint8_t *map);
 /* Spell/ability status overlays (Defensive Matrix, Irradiate, Ensnare, Plague,

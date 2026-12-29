@@ -822,6 +822,40 @@ static void think(int owner) {
     sc_ai_tactics(&level, owner, all.items, all.count);
     P_FreeMobjList(&all);
 }
+
+static int addon_clearance_preserves_builder(void) {
+    reset();
+    mobj_t *cc=building(MT_COMMAND_CENTER,(ivec2_t){10,10},0);
+    uint16_t addon=0;irect_t pad={0};
+    CHECK(cc&&sc_addon_place(MT_COMMAND_CENTER,(ivec2_t){P_MobjCells(cc).x,P_MobjCells(cc).y},&addon,&pad));
+    mobj_t *site=building(MT_SUPPLY_DEPOT,(ivec2_t){pad.x+pad.w,pad.y},0);
+    CHECK(site);
+    production_t *prod=P_EnsureMobjProduction(site);
+    CHECK(prod);
+    *prod=(production_t){.actor_id=MT_SUPPLY_DEPOT,.product_class=RTS_PRODUCT_BUILDING,
+        .product_type=MT_SUPPLY_DEPOT,.queue_count=1,.placed=true,.cell={pad.x+pad.w,pad.y}};
+    mobj_t *worker=spawn(MT_SCV,fixed2_cell_center((ivec2_t){pad.x,pad.y}),0);
+    mobj_t *idle=spawn(MT_SCV,fixed2_cell_center((ivec2_t){pad.x+1,pad.y+1}),0);
+    CHECK(worker&&idle);
+    worker->target=site;site->target=worker;
+    worker->sc.work=(sc_work_t){.site=site->id,.phase=SC_WORK_FIND_POINT};
+    worker->sc.queue=(sc_order_queue_t){.active=TC_CONSTRUCT,.target=site->id};
+    think(0);
+    CHECK(worker->target==site&&site->target==worker&&worker->sc.work.site==site->id&&
+          !P_HasMoveOrder(worker));
+    CHECK(P_HasMoveOrder(idle)&&fixed2_equal(idle->movement.goal,
+        fixed2_cell_center((ivec2_t){pad.x+1,pad.y+pad.h+1})));
+    worker->target=NULL;site->target=NULL;
+    worker->sc.work=(sc_work_t){.site=site->id,.phase=SC_WORK_EXIT,.flags=SC_WORK_EXITING};
+    think(0);
+    CHECK(!P_HasMoveOrder(worker));
+    worker->sc.work=(sc_work_t){0};P_ClearMove(worker);
+    think(0);
+    CHECK(P_HasMoveOrder(worker));
+    reset();
+    return 0;
+}
+
 static int wave_plan(const level_t *map, int owner) { (void)map; return owner == 1 ? AI_LEVEL_NORMAL : AI_LEVEL_NONE; }
 static bool small_plan(const level_t *map, int owner, int level_, AiPlan *out) {
     (void)map; (void)owner; (void)level_;
@@ -1095,6 +1129,7 @@ int main(void) {
     CHECK(!rejected_cast_keeps_orders());
     CHECK(!terran_spells());
     CHECK(!zerg_spells());
+    CHECK(!addon_clearance_preserves_builder());
     CHECK(!computer());
     CHECK(!turning_and_size());
     free(level.mission); level.mission=NULL;

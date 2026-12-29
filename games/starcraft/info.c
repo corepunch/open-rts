@@ -8,6 +8,21 @@ sc_unit_t sc_units[SC_TYPES] = {
 #include "units.inc"
 #undef SC_UNIT
 };
+typedef struct { uint8_t width,height; } scv_building_sprite_size_t;
+static const scv_building_sprite_size_t scv_building_sprite_sizes[MT_BUNKER - MT_COMMAND_CENTER + 1] = {
+#define SC_SCV_SPRITE_SIZE(type,width,height) [type - MT_COMMAND_CENTER] = {width,height},
+#include "scv_sprite_sizes.inc"
+#undef SC_SCV_SPRITE_SIZE
+};
+bool sc_scv_sprite_size(uint16_t type_id,isize2_t *size) {
+    if(!size) return false;
+    *size=(isize2_t){0,0};
+    if(type_id<MT_COMMAND_CENTER||type_id>MT_BUNKER) return false;
+    const scv_building_sprite_size_t *native=&scv_building_sprite_sizes[type_id-MT_COMMAND_CENTER];
+    if(!native->width||!native->height) return false;
+    *size=(isize2_t){native->width,native->height};
+    return true;
+}
 sc_upgrade_t sc_upgrades[SC_UPGRADES] = {
 #define SC_UPGRADE(id,name,minerals,mf,gas,gf,time,tf,icon,race,max) [id] = {name,minerals,mf,gas,gf,time,tf,icon,race,max},
 #include "upgrades.inc"
