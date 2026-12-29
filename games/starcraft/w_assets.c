@@ -245,6 +245,7 @@ static void A_AttackOpening(mobj_t *unit) {
 
 static void A_AttackCue(mobj_t *unit) {
     int id = unit->core.state_id;
+    int frame = unit->core.state_frame;
     actionf_p1 action = sc_attack_action(id);
     const mobj_t *target = unit->attack.target;
     bool cue = target && attack_script_sound[states[id].sprite][(target->traits & MF_FLY) != 0];
@@ -256,7 +257,10 @@ static void A_AttackCue(mobj_t *unit) {
              !sc_disabled(unit) && P_CanTarget(unit, target))
         sc_script_melee_hit(unit, &unit->info->attack, unit->attack.target);
     if (cue && attack_cue[id].melee_pc) sc_script_play_sound_at(unit, attack_cue[id].melee_pc);
-    if (action == A_WaitRand || action == A_WaitRandAction) A_WaitRand(unit);
+    /* A strike or sound callback may enter another state. Its wait is
+     * already installed and belongs to that state. */
+    if (!unit->remove && unit->core.state_id == id && unit->core.state_frame == frame &&
+        (action == A_WaitRand || action == A_WaitRandAction)) A_WaitRand(unit);
 }
 
 /* Each attackmelee calls 0x418c20 once. The shared attack starts the

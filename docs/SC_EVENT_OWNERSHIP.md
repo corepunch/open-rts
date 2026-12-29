@@ -43,3 +43,10 @@ latched order signal, RNG, latest sound row and target HP. The 30 Hz
 engine fixture includes tics with no native frame and with one native
 frame. The synthetic cursor test also verifies that a signal can yield
 with an active replacement cursor before the old suffix runs.
+
+The door replay fixture saves on the two sides of the left door's frame-18
+signal, then matches the pending and completed consistency hashes. A
+Zergling burrow replay starts from the saved cursor, matches the completion
+tick, sound count and consistency hash, and checks that the unit is still
+above ground on the preceding tic. A compiled attack cue applies its
+following random wait only while it still owns the same active state frame.
