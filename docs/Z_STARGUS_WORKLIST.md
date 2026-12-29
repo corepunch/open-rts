@@ -215,6 +215,24 @@ earlier entries.
   now follows the two blade cues even across save/load.
   Projectile trajectories and visual branches still need retail playback.
 
+### Controlled comparisons on 2026-12-29
+
+See the [integration results](RETAIL_PARITY_MATRIX.md#controlled-comparisons-on-2026-12-29)
+for the post-#108 baseline, affected suites and outstanding Warcraft II failures.
+
+- **#100.** [Fire Truck](Z_EXE_FINDINGS.md#fire-truck-spray-and-native-pass-order)
+  sprays four ordered pairs after a hit. [House inhabitants](Z_EXE_FINDINGS.md#level01-house-inhabitants-and-native-movement)
+  move in native slot order and survive save/load with layout 37.
+  Next compare non-house callers, bullet and area scans, burst landings,
+  display limits and in-flight reactions.
+- **#98.** [Owner-count branching](SC_EXE_FINDINGS.md#ai-notowns_jump-unit-count-branch)
+  executes the installed TMCu test at 0x09d3. More campaign opcodes,
+  death timing and live campaign outcomes still need comparison.
+- **#99.** [Construction shadows](SC_CONSTRUCTION_FINDINGS.md#zerg-construction-underlay)
+  and the [Warp In flash](SC_CONSTRUCTION_FINDINGS.md#pylon-warp-in-overlay)
+  use the installed image and palette tables. Compare those frames and
+  creep changes during native playback.
+
 ### Z: commander, orders and object lifecycle
 
 | Status | Work item | Evidence and next check |
