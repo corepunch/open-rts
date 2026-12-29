@@ -134,19 +134,22 @@ static int splash(void) {
     mobj_t *target = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(30, 30));
     /* SPA's 100-unit area is exact damage radius. Tank Hunter SetHitSize is
      * 15, so x=35 gives 120 - 15 = 105, outside the area. */
-    mobj_t *near = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(31, 30));
+    mobj_t *near = spawn(MT_FG_TANK_HUNTER, 0, FIXED2_LIT(31, 30));
+    mobj_t *neutral = spawn(MT_FG_TANK_HUNTER, 2, FIXED2_LIT(30, 31));
     mobj_t *edge = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(35, 30));
     mobj_t *far = spawn(MT_FG_TANK_HUNTER, 1, FIXED2_LIT(37, 30));
-    CHECK(spa && target && near && edge && far);
+    CHECK(spa && target && near && neutral && edge && far);
+    neutral->allegiance = ALLEGIANCE_NEUTRAL;
     CHECK(DR_Attack(spa, &spa->info->attack, target));
     CHECK(target->hp < target->max_hp && near->hp < near->max_hp);
+    CHECK(neutral->hp < neutral->max_hp); /* Relation does not veto splash damage. */
     CHECK(edge->hp == edge->max_hp && far->hp == far->max_hp);
     CHECK(spa->hp == spa->max_hp);
     /* Heals stay on the engine's support path. */
     mobj_t *medic = spawn(MT_FG_MEDIC, 0, FIXED2_LIT(12, 12));
     CHECK(medic && !DR_Attack(medic, &medic->info->attack, spa));
     rts_game_model_destroy(model);
-    printf("PASS: area impacts reach neighbours inside the blast only\n");
+    printf("PASS: area impacts damage enemy, friendly, and neutral victims in range\n");
     return 0;
 }
 
