@@ -51,9 +51,11 @@ void RF_ClearMinedOre(level_t *map);
 bool RF_Attack(mobj_t *attacker, const weapondef_t *weapon, mobj_t *target);
 void A_RfImpact(mobj_t *projectile);
 void RF_MobjTicker(mobj_t *mobj);
-void RF_TrailRockets(mobj_t *const *mobjs, int count);
+void RF_WorldMobjMaintenance(mobj_t *mobj);
+void RF_PostWorldMobjTicker(mobj_t *mobj);
+void RF_SmokeDamaged(mobj_t *mobj);
 void RF_Detonate(mobj_t *wrecker, mobj_t *target, int damage); /* the Wrecker */
-void RF_AegisMend(mobj_t *const *mobjs, int count);
+void RF_AegisMend(const mobj_t *aegis);
 bool RF_ImpactInProgress(void);
 
 /* g_mission.c: what each side did this level, for the debrief (m_menu.c). Presentation only:
@@ -94,7 +96,11 @@ bool RF_UnitCommand(const ticcmd_t *cmd, mobj_t *const *units, int count, mobj_t
 void RF_AiUnits(int owner, mobj_t *const *units, int count);         /* g_ai.c's tactics */
 bool RF_Phased(const mobj_t *unit);
 int  RF_MineCount(int owner);
-void RF_UnitsTicker(level_t *map, mobj_t *const *mobjs, int count);
+void RF_TickRites(void);
+enum { RF_STRIKE_PULSE_FRAMES = 3, RF_STRIKE_PULSE_FRAME_TICS = 2 };
+void A_RfStrikePulse(mobj_t *strike);
+void A_RfStrikeImpact(mobj_t *strike);
+void A_RfMineBlast(mobj_t *mine);
 void RF_UnitLost(mobj_t *victim);                    /* G_UnitKilled: an APC's passengers bail out */
 void RF_UnitHit(mobj_t *victim, const mobj_t *source); /* G_UnitDamaged: a Phantom phases */
 int  RF_Tithe(const mobj_t *victim, const mobj_t *killer); /* the Concord's salvage for the kill */
@@ -219,7 +225,7 @@ bool RF_HasRally(const mobj_t *producer);
 fixed2_t RF_Rally(const mobj_t *producer);
 void RF_UnitReleased(mobj_t *unit, const mobj_t *producer);
 bool RF_StructureOrder(int product);                 /* the local player's selected structures */
-void RF_BaseTicker(mobj_t *const *mobjs, int count);
+void RF_BaseMobjTicker(mobj_t *mobj);
 
 /* g_ai.c: the computer player's difficulty, per owner, set before the game starts (the front
  * end, or a campaign mission). Normal is the default. */

@@ -264,10 +264,11 @@ static void tick_phase(mobj_t *u) {
 /* ── the Field Crane (Dark Reign's mechanic) ────────────────────────────────
  * Each second it welds 30 hit points onto the most damaged vehicle or structure of its side
  * within two cells (60 onto a structure), free of charge. Not soldiers: that is the Cantor's. */
-static void tick_crane(mobj_t *crane, mobj_t *const *mobjs, int count) {
+static void tick_crane(mobj_t *crane) {
     mobj_t *best = NULL;
-    for (int i = 0; i < count; ++i) {
-        mobj_t *u = mobjs[i];
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *u = (mobj_t *)th;
         if (u == crane || !unit_of_world(u) || u->team != crane->team || u->hp >= u->max_hp || u->transport.boarded ||
             RF_IsInfantry(u->type_id) || u->type_id == MT_CL_MINE || RF_IsSite(u) ||
             !near(u, fixed3_xy(crane->core.position), reach_to(u, FIXED_LIT(2.0)))) continue;
@@ -286,10 +287,11 @@ static void tick_crane(mobj_t *crane, mobj_t *const *mobjs, int count) {
 /* ── the Cantor (7th Legion's priest) ───────────────────────────────────────
  * Each second it mends ten hit points on each of the three most hurt soldiers of its side within
  * three cells, itself among them, and its staff glows. */
-static void tick_cantor(mobj_t *cantor, mobj_t *const *mobjs, int count) {
+static void tick_cantor(mobj_t *cantor) {
     mobj_t *hurt[3] = {0};
-    for (int i = 0; i < count; ++i) {
-        mobj_t *u = mobjs[i];
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *u = (mobj_t *)th;
         if (!unit_of_world(u) || u->team != cantor->team || !RF_IsInfantry(u->type_id) || u->hp >= u->max_hp ||
             u->transport.boarded || !near(u, fixed3_xy(cantor->core.position), FIXED_LIT(3.0))) continue;
         for (int k = 0; k < 3; ++k) {
@@ -307,10 +309,11 @@ static void tick_cantor(mobj_t *cantor, mobj_t *const *mobjs, int count) {
 
 /* ── the Crusher (KKnD's monster truck) ─────────────────────────────────────
  * Driving, it rolls over every enemy soldier under its wheels. */
-static void tick_crusher(mobj_t *crusher, mobj_t *const *mobjs, int count) {
+static void tick_crusher(mobj_t *crusher) {
     if (!P_HasMoveOrder(crusher) && crusher->core.momentum.x == 0 && crusher->core.momentum.y == 0) return;
-    for (int i = 0; i < count; ++i) {
-        mobj_t *u = mobjs[i];
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *u = (mobj_t *)th;
         if (!unit_of_world(u) || u->team == crusher->team || !RF_IsInfantry(u->type_id) || u->transport.boarded ||
             u->allegiance == ALLEGIANCE_NEUTRAL || !near(u, fixed3_xy(crusher->core.position), FIXED_LIT(0.6))) continue;
         P_DamageMobj(u, crusher, u->hp);
@@ -333,15 +336,18 @@ int RF_MineCount(int owner) {
     return n;
 }
 
-static void tick_sapper(mobj_t *sapper, mobj_t *const *mobjs, int count) {
+static void tick_sapper(mobj_t *sapper) {
     if (P_HasMoveOrder(sapper) || sapper->attack.target) { sapper->rf_timer = 0; return; }
     if (++sapper->rf_timer < MINE_TICS) return;
     sapper->rf_timer = 0;
     ivec2_t cell = {sapper->core.position.x >> FIXED_FRAC_BITS, sapper->core.position.y >> FIXED_FRAC_BITS};
     fixed2_t at = fixed2_cell_center(cell);
     if (!L_Contains(&level, cell.x, cell.y) || RF_MineCount(sapper->owner) >= RF_MAX_MINES) return;
-    for (int i = 0; i < count; ++i)
-        if (live(mobjs[i]) && mobjs[i]->type_id == MT_CL_MINE && near(mobjs[i], at, FIXED_LIT(1.5))) return;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        const mobj_t *mine = (const mobj_t *)th;
+        if (th->function == P_MobjThinker && live(mine) && mine->type_id == MT_CL_MINE &&
+            near(mine, at, FIXED_LIT(1.5))) return;
+    }
     mobj_t *mine = P_SpawnMobj(fixed3_from_fixed2(at, 0), MT_CL_MINE);
     if (!mine) return;
     mine->owner = sapper->owner;
@@ -360,20 +366,27 @@ static void blast_at(mobj_t *source, fixed2_t at, fixed_t radius, int damage, in
     }
 }
 
-static void tick_mine(mobj_t *mine, mobj_t *const *mobjs, int count) {
+static void tick_mine(mobj_t *mine) {
     fixed2_t at = fixed3_xy(mine->core.position);
-    for (int i = 0; i < count; ++i) {
-        mobj_t *u = mobjs[i];
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *u = (mobj_t *)th;
         if (!unit_of_world(u) || u->team == mine->team || !(u->traits & MF_MOBILE) || (u->traits & MF_FLY) ||
             u->transport.boarded || u->allegiance == ALLEGIANCE_NEUTRAL || !near(u, at, FIXED_LIT(0.55))) continue;
-        P_DamageMobj(u, mine, RF_ShieldDamage(u, 180));
-        blast_at(mine, at, FIXED_LIT(1.25), 90, mine->team, u);
-        mobj_t *boom = spawn_fx(MT_FX_BOOM, at, 0);
-        if (boom) RF_PlaySound(RF_SND_BOOM_SMALL, boom);
-        mine->hp = 0;
-        P_RemoveMobj(mine);
+        mine->target = u;
+        P_SetMobjState(mine, S_RF_MINE_BLAST);
         return;
     }
+}
+
+void A_RfMineBlast(mobj_t *mine) {
+    mobj_t *victim = mine->target;
+    fixed2_t at = fixed3_xy(mine->core.position);
+    P_DamageMobj(victim, mine, RF_ShieldDamage(victim, 180));
+    blast_at(mine, at, FIXED_LIT(1.25), 90, mine->team, victim);
+    mobj_t *boom = spawn_fx(MT_FX_BOOM, at, 0);
+    if (boom) RF_PlaySound(RF_SND_BOOM_SMALL, boom);
+    mine->hp = 0;
 }
 
 /* ── tithe (7th Legion's war chest) ─────────────────────────────────────────
@@ -403,15 +416,15 @@ int RF_Tithe(const mobj_t *victim, const mobj_t *killer) {
  *                 points, a structure a fifth.
  *   Windfall      200 credits.
  *   Warding       its side's units within three cells take half damage for five seconds. */
-enum { STRIKE_TICS = 2 * RTS_TICRATE, WARD_TICS = SECONDS(5), MAX_STRIKES = 8, STRIKE_DAMAGE = 150, WINDFALL = 200 };
+enum { STRIKE_TICS = 2 * RTS_TICRATE, STRIKE_PULSE_TICS = RF_STRIKE_PULSE_FRAME_TICS * RF_STRIKE_PULSE_FRAMES,
+       STRIKE_PULSES = STRIKE_TICS / STRIKE_PULSE_TICS,
+       WARD_TICS = SECONDS(5), STRIKE_DAMAGE = 150, WINDFALL = 200 };
+_Static_assert(STRIKE_TICS % STRIKE_PULSE_TICS == 0, "Strike delay must contain whole pulses");
 typedef struct { uint8_t hand[RF_HAND]; uint16_t draws; int32_t timer_ms; } rites_t;
-typedef struct { uint8_t used, owner, team; int16_t tics; fixed2_t at; } strike_t;
 static rites_t rites[MAXPLAYERS];
-static strike_t strikes[MAX_STRIKES];
 
 void RF_UnitsReset(void) {
     memset(rites, 0, sizeof(rites));
-    memset(strikes, 0, sizeof(strikes));
 }
 
 static bool has_spire(int owner) {
@@ -452,7 +465,7 @@ static rf_rite_t deal(int owner, int draw) {
     return (rf_rite_t)(RF_RITE_STRIKE + h % (RF_RITE_COUNT - 1));
 }
 
-static void tick_rites(void) {
+void RF_TickRites(void) {
     for (int owner = 0; owner < MAXPLAYERS; ++owner) {
         rites_t *r = &rites[owner];
         int slot = -1;
@@ -482,12 +495,13 @@ bool RF_PlayRite(int owner, int slot, fixed2_t at) {
     fixed_t radius = RF_RiteRadius(rite);
     switch (rite) {
     case RF_RITE_STRIKE: {
-        int free_slot = -1;
-        for (int i = 0; i < MAX_STRIKES && free_slot < 0; ++i) if (!strikes[i].used) free_slot = i;
-        if (free_slot < 0) return false;
-        strikes[free_slot] = (strike_t){1, (uint8_t)owner, (uint8_t)team, STRIKE_TICS, at};
-        mobj_t *fx = spawn_fx(MT_FX_ZAP, at, 0);
-        if (fx) RF_PlaySound(RF_SND_ZAP_HEAVY, fx);
+        mobj_t *strike = P_SpawnMobj(fixed3_from_fixed2(at, 0), MT_RF_STRIKE);
+        if (!strike) return false;
+        strike->owner = (uint8_t)owner;
+        strike->team = (uint8_t)team;
+        strike->allegiance = ALLEGIANCE_NEUTRAL;
+        strike->rf_timer = STRIKE_PULSES;
+        RF_PlaySound(RF_SND_ZAP_HEAVY, strike);
         break;
     }
     case RF_RITE_MENDING:
@@ -533,40 +547,59 @@ bool G_GameCommand(int player, const ticcmd_t *cmd) {
     return true;
 }
 
-static void tick_strikes(void) {
-    for (int i = 0; i < MAX_STRIKES; ++i) {
-        strike_t *s = &strikes[i];
-        if (!s->used) continue;
-        if (--s->tics > 0) {
-            if (s->tics % 6 == 0) spawn_fx(MT_FX_ZAP, s->at, 0);
-            continue;
-        }
-        s->used = 0;
-        for (thinker_t *th = thinkercap.next; th && th != &thinkercap; th = th->next) {
-            mobj_t *o = (mobj_t *)th;
-            if (th->function != P_MobjThinker || !unit_of_world(o) || o->team == s->team || o->transport.boarded ||
-                o->allegiance == ALLEGIANCE_NEUTRAL || !near(o, s->at, reach_to(o, RF_RiteRadius(RF_RITE_STRIKE)))) continue;
-            P_DamageMobj(o, NULL, RF_ShieldDamage(o, STRIKE_DAMAGE));
-        }
-        mobj_t *boom = spawn_fx(MT_FX_BIGBOOM, s->at, 0);
-        if (boom) RF_PlaySound(RF_SND_BOOM_LARGE, boom);
+void A_RfStrikePulse(mobj_t *strike) {
+    if (strike->core.state_frame == 0 && --strike->rf_timer == 0)
+        P_SetMobjState(strike, S_RF_STRIKE_IMPACT);
+}
+
+void A_RfStrikeImpact(mobj_t *strike) {
+    if (strike->core.state_frame != 0) return;
+    fixed2_t at = fixed3_xy(strike->core.position);
+    fixed_t radius = RF_RiteRadius(RF_RITE_STRIKE);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *o = (mobj_t *)th;
+        if (th->function != P_MobjThinker || !unit_of_world(o) || o->team == strike->team || o->transport.boarded ||
+            o->allegiance == ALLEGIANCE_NEUTRAL || !near(o, at, reach_to(o, radius))) continue;
+        P_DamageMobj(o, strike, RF_ShieldDamage(o, STRIKE_DAMAGE));
     }
+    RF_PlaySound(RF_SND_BOOM_LARGE, strike);
+}
+
+bool G_SavedObjectValid(const mobj_t *object) {
+    if (object->type_id != MT_RF_STRIKE) return !(object->traits & MF_LATESTATE);
+    if (object->hp != 0 || object->owner >= MAXPLAYERS || object->team >= MAXPLAYERS ||
+        object->traits != (MF_RENDERABLE | MF_NOBLOCKMAP | MF_LATESTATE) ||
+        object->allegiance != ALLEGIANCE_NEUTRAL || object->rf_victim) return false;
+    if (object->remove)
+        return object->core.state_id == S_NULL && object->rf_timer == 0;
+    int state_id = object->core.state_id;
+    if (state_id == S_RF_STRIKE_WARN) {
+        if (object->rf_timer <= 0 || object->rf_timer > STRIKE_PULSES) return false;
+    } else if (state_id != S_RF_STRIKE_IMPACT || object->rf_timer != 0) return false;
+    const state_t *state = &states[state_id];
+    int frame = object->core.state_frame, tics = object->core.tics;
+    return frame >= 0 && frame < P_StateFrames(state) && tics > 0 && tics <= P_StateTics(state, frame);
 }
 
 /* ── the save and the lockstep hash ─────────────────────────────────────── */
 size_t RF_UnitsSaveSize(void) {
-    return sizeof(rites) + sizeof(strikes);
+    return sizeof(rites);
 }
 
 void RF_UnitsSave(void *out) {
     memcpy(out, rites, sizeof(rites));
-    memcpy((uint8_t *)out + sizeof(rites), strikes, sizeof(strikes));
 }
 
 bool RF_UnitsLoad(const void *data, size_t size) {
-    if (size < RF_UnitsSaveSize()) return false;
-    memcpy(rites, data, sizeof(rites));
-    memcpy(strikes, (const uint8_t *)data + sizeof(rites), sizeof(strikes));
+    if (size != RF_UnitsSaveSize()) return false;
+    rites_t loaded[MAXPLAYERS];
+    memcpy(loaded, data, sizeof(loaded));
+    for (int owner = 0; owner < MAXPLAYERS; ++owner) {
+        if (loaded[owner].timer_ms < 0 || loaded[owner].timer_ms >= RF_RITE_DRAW_MS) return false;
+        for (int slot = 0; slot < RF_HAND; ++slot)
+            if (loaded[owner].hand[slot] >= RF_RITE_COUNT) return false;
+    }
+    memcpy(rites, loaded, sizeof(rites));
     return true;
 }
 
@@ -576,37 +609,32 @@ uint32_t RF_UnitsHash(uint32_t hash) {
         hash = G_HashValue(hash, rites[o].draws);
         hash = G_HashValue(hash, (uint32_t)rites[o].timer_ms);
     }
-    for (int i = 0; i < MAX_STRIKES; ++i) {
-        if (!strikes[i].used) continue;
-        hash = G_HashValue(hash, (uint32_t)strikes[i].tics | (uint32_t)strikes[i].owner << 16);
-        hash = G_HashValue(hash, (uint32_t)strikes[i].at.x);
-        hash = G_HashValue(hash, (uint32_t)strikes[i].at.y);
-    }
     return hash;
 }
 
 /* ── each tic ───────────────────────────────────────────────────────────── */
-void RF_UnitsTicker(level_t *map, mobj_t *const *mobjs, int count) {
-    (void)map;
+void RF_WorldMobjMaintenance(mobj_t *u) {
+    if (u->type_id == MT_MISSILE && (u->traits & MF_MISSILE) && leveltime % 2 == 0)
+        spawn_fx(MT_FX_SMOKE, fixed3_xy(u->core.position), u->core.position.z);
+    if (!unit_of_world(u)) return;
+    RF_SmokeDamaged(u);
+    RF_BaseMobjTicker(u);
+    if (u->type_id == MT_LC_AEGIS && leveltime % RTS_TICRATE == 0) RF_AegisMend(u);
+}
+
+void RF_PostWorldMobjTicker(mobj_t *u) {
+    if (!unit_of_world(u) || u->transport.boarded) return;
     bool second = leveltime % RTS_TICRATE == 0;
-    for (int i = 0; i < count; ++i) {
-        mobj_t *u = mobjs[i];
-        if (!unit_of_world(u)) continue;
-        if (u->transport.boarded) continue;
-        tick_phase(u);
-        /* Aircraft draw over everything on the ground (the renderer sorts by height first). */
-        if (u->traits & MF_FLY) u->core.position.z = FIXED_ONE / 64;
-        switch (u->type_id) {
-        case MT_CRANE: if (second) tick_crane(u, mobjs, count); break;
-        case MT_LC_CANTOR: if (second) tick_cantor(u, mobjs, count); break;
-        case MT_CL_CRUSHER: tick_crusher(u, mobjs, count); break;
-        case MT_CL_SAPPER: tick_sapper(u, mobjs, count); break;
-        case MT_CL_MINE: tick_mine(u, mobjs, count); break;
-        default: break;
-        }
+    tick_phase(u);
+    if (u->traits & MF_FLY) u->core.position.z = FIXED_ONE / 64;
+    switch (u->type_id) {
+    case MT_CRANE: if (second) tick_crane(u); break;
+    case MT_LC_CANTOR: if (second) tick_cantor(u); break;
+    case MT_CL_CRUSHER: tick_crusher(u); break;
+    case MT_CL_SAPPER: tick_sapper(u); break;
+    case MT_CL_MINE: tick_mine(u); break;
+    default: break;
     }
-    tick_rites();
-    tick_strikes();
 }
 
 /* An APC's passengers bail out of the wreck, hurt; with nowhere to stand, they die in it. */

@@ -59,21 +59,18 @@ static bool is_structure(const mobj_t *unit);
 
 /* Damaged things smoke: a structure under half its hit points sends up a plume every few tics
  * from somewhere on its footprint and, under a quarter, burns; a vehicle under 40 % smokes. */
-static void smoke_damaged(mobj_t *const *mobjs, int count) {
-    for (int i = 0; i < count; ++i) {
-        mobj_t *u = mobjs[i];
-        if (!u || u->remove || u->hp <= 0 || u->type_id >= MT_FX_HIT || u->max_hp <= 0) continue;
-        if (is_structure(u)) {
-            RF_StructureDamage(u);
-            if (RF_IsSite(u) || u->hp * 2 >= u->max_hp) continue;
-            fixed_t rx = u->info->footprint.w * (FIXED_ONE * 2 / 5), ry = u->info->footprint.h * (FIXED_ONE * 2 / 5);
-            if ((leveltime + u->id) % 6 == 0) lift(spawn_effect(MT_FX_PLUME, u, rx, ry, 20), FIXED_LIT(1.6));
-            if (u->hp * 4 < u->max_hp && (leveltime + u->id) % 4 == 0)
-                lift(spawn_effect(MT_FX_FIRE, u, rx, ry, 30), FIXED_LIT(1.0));
-        } else if ((u->traits & MF_MOBILE) && u->hp * 5 < u->max_hp * 2 &&
-                   !RF_IsInfantry(u->type_id) && (leveltime + u->id) % 12 == 0) {
-            lift(spawn_effect(MT_FX_PLUME, u, FIXED_ONE / 6, FIXED_ONE / 8, 40), FIXED_LIT(0.6));
-        }
+void RF_SmokeDamaged(mobj_t *u) {
+    if (u->max_hp <= 0) return;
+    if (is_structure(u)) {
+        RF_StructureDamage(u);
+        if (RF_IsSite(u) || u->hp * 2 >= u->max_hp) return;
+        fixed_t rx = u->info->footprint.w * (FIXED_ONE * 2 / 5), ry = u->info->footprint.h * (FIXED_ONE * 2 / 5);
+        if ((leveltime + u->id) % 6 == 0) lift(spawn_effect(MT_FX_PLUME, u, rx, ry, 20), FIXED_LIT(1.6));
+        if (u->hp * 4 < u->max_hp && (leveltime + u->id) % 4 == 0)
+            lift(spawn_effect(MT_FX_FIRE, u, rx, ry, 30), FIXED_LIT(1.0));
+    } else if ((u->traits & MF_MOBILE) && u->hp * 5 < u->max_hp * 2 &&
+               !RF_IsInfantry(u->type_id) && (leveltime + u->id) % 12 == 0) {
+        lift(spawn_effect(MT_FX_PLUME, u, FIXED_ONE / 6, FIXED_ONE / 8, 40), FIXED_LIT(0.6));
     }
 }
 
@@ -122,11 +119,7 @@ const char *RF_ScoreRank(int score) {
 void RF_MissionTicker(level_t *map, mobj_t *const *mobjs, int count) {
     count_income();
     if (leveltime % (RTS_TICRATE / 2) == 0) RF_SyncBlocking(map);
-    if (leveltime % 2 == 0) RF_TrailRockets(mobjs, count);
-    smoke_damaged(mobjs, count);
-    RF_BaseTicker(mobjs, count);
-    if (leveltime % RTS_TICRATE == 0) RF_AegisMend(mobjs, count);
-    RF_UnitsTicker(map, mobjs, count);
+    RF_TickRites();
     if (leveltime % RTS_TICRATE == 0) {
         send_idle_harvesters(map, mobjs, count);
         RF_ClearMinedOre(map);

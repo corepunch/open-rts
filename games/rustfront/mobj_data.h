@@ -4,8 +4,8 @@
 /* A projectile remembers whom it was fired at (a mobj id), to hit it on arrival. */
 /* A construction site remembers how far it has built (per mille), to grow its hit points. */
 /* g_base.c: kills toward veterancy, a structure being repaired, a producer's rally point. */
-/* g_units.c: a Phantom's phase and its recharge, a Rite of Warding, a sapper's mine timer,
- * a crane's or cantor's work. Transport fields live in the engine (mobj_t.transport). */
+/* g_units.c: a Phantom's phase and its recharge, a Rite of Warding, a sapper's mine timer
+ * and a Lumen Strike's remaining warning pulses. Transport fields live in the engine (mobj_t.transport). */
 #define MOBJ_GAME_FIELDS uint32_t rf_victim; int rf_built; uint16_t rf_kills; uint8_t rf_repairing; \
     bool rf_rally_set; fixed2_t rf_rally; \
     int16_t rf_phase, rf_recharge, rf_ward, rf_timer;

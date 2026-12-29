@@ -434,6 +434,30 @@ must be drawn once by the host and sent, never drawn by each peer.
 - A static cache in simulation code must not outlive a game: a peer that played a game before
   this one must compute the same.
 
+### Strike and actor timing
+
+Lumen Strike uses one actor from the warning through the explosion. Its warning
+starts at cast and restarts every six world tics through tic 54. On tic 60 the
+first explosion frame applies one 150-point hit, with the usual shield and
+target filters. The actor carries the caster's owner and team and needs no
+reference to the Spire. The former eight-slot allocation was a storage limit.
+The hand and deal clock still live in the player Rites block. Version RFS3
+archives the strike with the other mobjs and rejects the previous pool layout.
+
+After movement, Rustfront runs actor maintenance and trails before contact
+checks, then advances pending strikes. Each pass uses thinker order. Newly laid mines join the
+contact pass on the following tic. The mission ticker owns faction resources,
+dealing and economic decisions. Campaign and skirmish use the shared pause and
+have no Rustfront-specific world freeze or cinematic tick mode.
+
+Before the migration, the deterministic strike fixture saw warning starts at
+tics 0, 6, …, 54 and a 150-point impact at tic 60. Each pulse formerly spawned
+a zap lasting 12 tics, so there could be two warning sprites alongside the
+logical strike. The single actor now plays the first six tics of each zap
+without overlapping the previous pulse. This also changes the IDs assigned to
+later visual effects and units. Saved and uninterrupted runs of the new layout
+use the same IDs and consistency hashes.
+
 ### Desync tests
 
 `tests/rustfront/desync_twins.h` forks two twins that play the same map from the same orders

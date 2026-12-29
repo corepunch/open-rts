@@ -195,6 +195,9 @@ const state_t states[NUMSTATES] = {
     [S_FX_ZAP] = {SPR_FX_ZAP, 0, 6, 2, NULL, S_NULL, 0, NULL},
     /* A Buzzard's bomb drum tumbles down and goes up in a big blast. */
     PROJECTILE(SPR_FX_SHELL, S_BOMB, S_BOMB_HIT, S_BOMB_HIT2, SPR_FX_BIGBOOM, 12, 3),
+    [S_RF_MINE_BLAST] = {SPR_CL_MINE, 0, 1, 0, A_RfMineBlast, S_NULL, 0, NULL},
+    [S_RF_STRIKE_WARN] = {SPR_FX_ZAP, 0, RF_STRIKE_PULSE_FRAMES, RF_STRIKE_PULSE_FRAME_TICS, A_RfStrikePulse, S_RF_STRIKE_WARN, 0, NULL},
+    [S_RF_STRIKE_IMPACT] = {SPR_FX_BIGBOOM, 0, 12, 3, A_RfStrikeImpact, S_NULL, 0, NULL},
 };
 
 #define BUILDING_INFO(n, st, hp) {.doomednum = n, .spawnstate = st, .spawnhealth = hp, .deathstate = S_NULL}
@@ -282,6 +285,7 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
     [MT_HEAVY_BOLT] = {.doomednum = -1, .spawnstate = S_HEAVY_BOLT, .spawnhealth = 1, .deathstate = S_HEAVY_BOLT_HIT},
     [MT_FLAME] = {.doomednum = -1, .spawnstate = S_FLAME, .spawnhealth = 1, .deathstate = S_FLAME_HIT},
     [MT_HEAVY_MISSILE] = {.doomednum = -1, .spawnstate = S_HEAVY_MISSILE, .spawnhealth = 1, .deathstate = S_HEAVY_MISSILE_HIT},
+    [MT_RF_STRIKE] = {.doomednum = -1, .spawnstate = S_RF_STRIKE_WARN, .deathstate = S_NULL},
 };
 
 const gameinfo_t game_info = {
@@ -294,6 +298,8 @@ const gameinfo_t game_info = {
     .sound = &rf_soundinfo,
     .attack = RF_Attack,
     .mobj_ticker = RF_MobjTicker,
+    .world_mobj_maintenance = RF_WorldMobjMaintenance,
+    .post_world_mobj_ticker = RF_PostWorldMobjTicker,
     .draw_fog = RF_DrawFog,
     .hit_damage = RF_HitDamage,
     .draw_overlays = RF_DrawMarks,

@@ -86,17 +86,14 @@ int RF_ShieldDamage(const mobj_t *victim, int damage) {
 }
 
 /* Each second an Aegis mends a dozen hit points of every vehicle of its side in its field. */
-void RF_AegisMend(mobj_t *const *mobjs, int count) {
-    for (int i = 0; i < count; ++i) {
-        const mobj_t *aegis = mobjs[i];
-        if (!aegis || aegis->type_id != MT_LC_AEGIS || aegis->remove || aegis->hp <= 0) continue;
-        for (int j = 0; j < count; ++j) {
-            mobj_t *u = mobjs[j];
-            if (!u || u == aegis || u->remove || u->hp <= 0 || u->team != aegis->team || u->hp >= u->max_hp ||
-                !(u->traits & MF_MOBILE) || RF_IsInfantry(u->type_id) || u->type_id >= MT_FX_HIT ||
-                !within(u, fixed3_xy(aegis->core.position), AEGIS_FIELD)) continue;
-            u->hp = u->hp + 12 < u->max_hp ? u->hp + 12 : u->max_hp;
-        }
+void RF_AegisMend(const mobj_t *aegis) {
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        mobj_t *u = (mobj_t *)th;
+        if (th->function != P_MobjThinker || u == aegis || u->remove || u->hp <= 0 ||
+            u->team != aegis->team || u->hp >= u->max_hp || !(u->traits & MF_MOBILE) ||
+            RF_IsInfantry(u->type_id) || u->type_id >= MT_FX_HIT ||
+            !within(u, fixed3_xy(aegis->core.position), AEGIS_FIELD)) continue;
+        u->hp = u->hp + 12 < u->max_hp ? u->hp + 12 : u->max_hp;
     }
 }
 
@@ -164,18 +161,6 @@ void A_RfImpact(mobj_t *shot) {
         }
     }
     impact_in_progress = false;
-}
-
-/* A flying rocket leaves a puff of smoke every other tic. */
-void RF_TrailRockets(mobj_t *const *mobjs, int count) {
-    for (int i = 0; i < count; ++i) {
-        const mobj_t *rocket = mobjs[i];
-        if (!rocket || rocket->remove || rocket->type_id != MT_MISSILE || !(rocket->traits & MF_MISSILE)) continue;
-        mobj_t *puff = P_SpawnMobj(rocket->core.position, MT_FX_SMOKE);
-        if (!puff) continue;
-        puff->owner = puff->team = 0;
-        puff->allegiance = ALLEGIANCE_NEUTRAL;
-    }
 }
 
 /* gameinfo_t.mobj_ticker: a standing soldier keeps looking for targets every tic, whatever
