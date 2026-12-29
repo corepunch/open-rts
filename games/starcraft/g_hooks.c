@@ -2,8 +2,8 @@
 
 /* Research restrictions, projectiles, construction progress, transport timers,
  * larva spawn sides and mission presentation are saved. */
-/* Layout 36 changes compiled state indices for Zerg morphs and later assets. */
-uint32_t G_SaveLayout(void) { return 36; }
+/* Layout 37 stores the native campaign-AI flag byte per owner. */
+uint32_t G_SaveLayout(void) { return 37; }
 
 bool G_WorldFrozen(void) { return sc_world_frozen(); }
 
@@ -55,6 +55,7 @@ uint32_t G_ConsistencyExtra(uint32_t hash) {
             hash = G_HashValue(hash, m->ai_script[i].location);
             hash = G_HashValue(hash, m->ai_script[i].runs);
             hash = G_HashValue(hash, m->ai_on[i]);
+            hash = G_HashValue(hash, m->native_ai_flags[i]);
         }
         hash = G_HashValue(hash, m->elapsed_ms);
         hash = G_HashValue(hash, m->ai_phase);

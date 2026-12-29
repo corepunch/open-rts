@@ -265,6 +265,7 @@ enum {
 unsigned sc_terrain_flags(fixed2_t position);
 uint32_t sc_random(void);
 enum { SC_AI_CALL_DEPTH = 8, SC_AI_THREADS = 100 };
+enum { SC_NATIVE_AI_CAMPAIGN_STARTED = 0x20 };
 typedef struct {
     uint32_t id, pc; /* PC is relative to the script. */
     int left, top, right, bottom; /* Snapshot the rectangle on start. */
@@ -302,6 +303,7 @@ typedef struct {
     int elapsed_ms, countdown_ms;
     bool trigger_paused; /* Pause Game (5) is in force: the world is frozen. */
     bool countdown_paused, has_victory, ai_on[8];
+    uint8_t native_ai_flags[8]; /* Native aiscript per-player flag byte, observed bit 0x20. */
     uint8_t player_result[8]; /* Synchronized trigger outcomes. */
     int result;
     char objectives[512], next_scenario[256];

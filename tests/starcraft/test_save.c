@@ -160,7 +160,7 @@ static bool accepts_retry_or_release_state(const void *data,size_t length,uint32
 int main(void) {
     G_InitGame();
     P_InitThinkers();
-    CHECK(G_SaveLayout() == 36);
+    CHECK(G_SaveLayout() == 37);
     sc_set_map_mode(SC_MAP_CAMPAIGN);
     CHECK(G_DoLoadLevel("data/STARCRAFT/install/campaign/terran/terran01/staredit/scenario.chk", &level));
     CHECK(G_LoadLevelData(g_game_default_root,&level));
@@ -194,6 +194,7 @@ int main(void) {
     m->elapsed_ms = 12345;
     m->countdown_ms = 9876;
     m->ai_on[4] = false;
+    m->native_ai_flags[4] = 0x20;
     m->rt[0] = (sc_trig_t){.cursor = 3, .wait_ms = 1200, .current = 1, .running = true};
     mobj_t *queued_unit=P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(4.5,4.5),0),MT_MARINE);
     CHECK(queued_unit);queued_unit->owner=queued_unit->team=0;
@@ -441,7 +442,8 @@ int main(void) {
     m->custom_slot_race[1]=2;
     CHECK(G_ConsistencyExtra(0)!=slots_hash);
     m->custom_slots_set=0; m->custom_slot_kind[1]=0; m->custom_slot_race[1]=0;
-    CHECK(m->elapsed_ms == 12345 && m->countdown_ms == 9876 && !m->ai_on[4]);
+    CHECK(m->elapsed_ms == 12345 && m->countdown_ms == 9876 && !m->ai_on[4] &&
+          m->native_ai_flags[4] == 0x20);
     CHECK(m->rt[0].cursor == 3 && m->rt[0].wait_ms == 1200 && m->rt[0].running);
     int target_hp=target->hp;
     for (int i = 0; i < RTS_TICRATE * 3; i++) { P_Ticker(); G_ProductionTicker(RTS_TICK_MS); }
@@ -456,6 +458,9 @@ int main(void) {
     ((sc_mission_t *)saved)->trig_count++;
     CHECK(!G_LoadExtra(saved, extra_size) && m->elapsed_ms == 12345);
     CHECK(!G_LoadExtra(saved, extra_size - 1));
+    G_SaveExtra(saved);
+    ((sc_mission_t *)saved)->native_ai_flags[4] = 0x40;
+    CHECK(!G_LoadExtra(saved, extra_size) && m->native_ai_flags[4] == 0x20);
     G_SaveExtra(saved);
     sc_trig_t *bad = (sc_trig_t *)((uint8_t *)saved + extra_size - (size_t)m->trig_count * 8 * sizeof(*bad));
     bad->cursor = 65;

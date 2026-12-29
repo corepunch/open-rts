@@ -1246,7 +1246,7 @@ static int pausing(void) {
     *mark = mark_good;
     CHECK(G_LoadExtra(blob, size));
     free(blob);
-    CHECK(G_SaveLayout() == 36);
+    CHECK(G_SaveLayout() == 37);
     unload();
     return 0;
 }
@@ -1411,6 +1411,48 @@ static int concurrent_scripts(void) {
     CHECK(m->ai_thread_count == 3 && m->ai_thread[2].id == ally);
     sc_aiscript_frame(m);
     CHECK(m->ai_thread_count == 2 && m->ai_thread[0].right == 320 && m->ai_thread[1].right == 32);
+    unload();
+    return 0;
+}
+
+/* Ter3 starts with native start_campaign (0x38), then wait 1. The first
+ * command sets only that owner's native AI flag byte's 0x20 bit. */
+static int campaign_start_flag(void) {
+    const uint32_t ter3 = UINT32_C(0x33726554);
+    CHECK(load(NULL, NULL, 0));
+    sc_aiscript_root(g_game_default_root);
+    sc_mission_t *m = level.mission;
+    m->owners[1] = m->owners[2] = 5;
+    m->native_ai_flags[2] = 0x20;
+    CHECK(!m->native_ai_flags[1]);
+    sc_ai_script_start(m, 1, ter3, 0);
+    bool planner_after_start = m->ai_on[1];
+    CHECK(!m->native_ai_flags[1] && m->native_ai_flags[2] == 0x20);
+    sc_aiscript_frame(m);
+    CHECK(m->native_ai_flags[1] == 0x20 && m->native_ai_flags[2] == 0x20 &&
+          m->ai_on[1] == planner_after_start && m->ai_thread[0].pc == 4 &&
+          m->ai_thread[0].wait_frames == 1 && !m->ai_fallback_count);
+    uint32_t hash = G_ConsistencyExtra(0);
+    size_t size = G_SaveExtraSize();
+    void *saved = malloc(size);
+    CHECK(saved);
+    G_SaveExtra(saved);
+    m->native_ai_flags[1] = 0;
+    CHECK(G_ConsistencyExtra(0) != hash);
+    CHECK(G_LoadExtra(saved, size) && G_ConsistencyExtra(0) == hash && m->native_ai_flags[1] == 0x20);
+    ((sc_mission_t *)saved)->native_ai_flags[1] = 0x40;
+    CHECK(!G_LoadExtra(saved, size) && m->native_ai_flags[1] == 0x20);
+    free(saved);
+    m->native_ai_flags[1] = 0;
+    sc_ai_script_start(m, 1, ter3, 0);
+    CHECK(m->ai_thread_count == 2 && m->ai_thread[1].id == ter3);
+    sc_aiscript_frame(m);
+    CHECK(m->native_ai_flags[1] == 0x20 && m->native_ai_flags[2] == 0x20 && m->ai_thread_count == 2);
+    unload();
+    CHECK(load(NULL, NULL, 0));
+    sc_aiscript_root(g_game_default_root);
+    m = level.mission;
+    CHECK(!m->native_ai_flags[1] && !m->native_ai_flags[2]);
     unload();
     return 0;
 }
@@ -1629,7 +1671,7 @@ int main(void) {
     P_InitThinkers();
     consoleplayer = 0;
     if (inventory() || reports() || leaderboards() || portrait() || ai_scripts() || ai_thread_state() ||
-        native_ai_branches() || concurrent_scripts() || ai_effects() ||
+        native_ai_branches() || concurrent_scripts() || campaign_start_flag() || ai_effects() ||
         save_state() || pausing() || doodads() || doodads_terran04() ||
         campaign_door("terran/terran04", 26, 206, 3104, 656) ||
         campaign_door("zerg/zerg05", 21, 205, 2208, 560) ||
