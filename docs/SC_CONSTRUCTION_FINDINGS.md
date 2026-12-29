@@ -234,4 +234,35 @@ Units sharing an image reuse its sequences. Identical adjacent animation
 offsets also share a sequence. On the installed data the additional
 loops raise the state count from 4,135 to 4,235 with 67 effect sprites
 in both builds. Layout 36 rejects earlier saves because state IDs changed.
-Underlays and live retail frame comparisons remain open in #99.
+Live retail frame comparisons remain open in #99.
+
+## Zerg construction underlay
+
+**Confirmed in the installed native data.** Construction images 103, 104 and
+105 each begin Init with `imgul 106 0 0`, then show frame 1 and wait two
+frames. Their script entries are 63, 62 and 61; the Init byte offsets are
+21928, 21702 and 21568. Image 106 names `zerg/ZBShad.grp`, uses draw function
+10, and has script 275. Its Init is `wait 1; followmaingraphic; goto Init`.
+The ZBShad and ZBuild GRPs both have 31 frames and a 160 by 192 canvas, so the
+underlay follows the construction body's frame directly. The authored IMGUL
+offset is zero in both axes.
+
+Draw function 10 is the native shadow modifier: the installed tileset's row 18
+of `dark.pcx` supplies the destination-index colormap (also used by ordinary
+unit shadows). The existing shadow loader already walks Init for extra image
+sprites as well as unit bodies. It finds IMGUL 106 on construction images
+103–105, caches the ZBShad sheet as `sc-shadow-106`, and binds that sheet to
+each extra construction sprite. The shadow pass selects the binding with the
+current state's sprite ID and uses the body's current frame. Completion
+returns to the building body state and cancellation restores the Drone, so
+the construction sprite (and its underlay) is no longer drawn. No per-site or
+saved animation state is needed: IScript's `followmaingraphic` selects the
+same frame as the parent image.
+
+`tests/starcraft/test_construction_frames.c` checks the loaded 31-frame,
+160-by-192 shared shadow sheet, then compares `sc_draw_shadow` pixel-for-pixel
+with an independent `V_DrawSilhouetteColormap` draw of the active frame using
+the installed Badlands row 18. It confirms the Pool's construction sprite
+stays in the 103–105 range through its first two phases, the Extractor uses
+image 102, and the Pool leaves its construction sprite on cancellation and
+completion. Live retail frame comparison remains open.
