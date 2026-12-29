@@ -1015,6 +1015,74 @@ static int saves(void) {
     return 0;
 }
 
+static int signal_saves(void) {
+    clear_level();
+    sc_script_play = record;
+    /* Native left-facing door row 205 reaches sigorder 1 at script frame 18. */
+    mobj_t *door = spawn(206, FIXED2_LIT(5, 5), 0);
+    CHECK(door);
+    sc_door_init(door, false);
+    CHECK(sc_door_order(door, true));
+    uint32_t id = door->id;
+    int signal_tick = tick_of_frame(leveltime, 18);
+    while (leveltime < signal_tick - 1) step(door);
+    CHECK(door->sc.script.active && !door->sc.order.time && !(door->traits & MF_NOBLOCKMAP));
+
+    app_t app = {0}; AiContext ai = {0}; hudtext_t hud = {0};
+    void *before = NULL, *latched = NULL;
+    size_t before_size = 0, latched_size = 0;
+    CHECK(G_SaveGameBlob(&before, &before_size, "door before signal", &app, &ai, &hud));
+    step(door);
+    CHECK(leveltime == signal_tick && !door->sc.script.active && door->sc.order.time == 1 &&
+          !(door->traits & MF_NOBLOCKMAP));
+    uint32_t latched_hash = G_Consistency();
+    CHECK(G_SaveGameBlob(&latched, &latched_size, "door after signal", &app, &ai, &hud));
+    while (door->sc.order.kind) step(door);
+    CHECK(door->traits & MF_NOBLOCKMAP);
+    uint32_t completed_hash = G_Consistency();
+    CHECK(G_LoadGameBlob(before, before_size, &app, &ai, &hud));
+    free(before);
+    door = P_MobjById(id);
+    CHECK(door);
+    step(door);
+    CHECK(G_Consistency() == latched_hash);
+    CHECK(G_LoadGameBlob(latched, latched_size, &app, &ai, &hud));
+    free(latched);
+    door = P_MobjById(id);
+    CHECK(door && G_Consistency() == latched_hash);
+    while (door->sc.order.kind) step(door);
+    CHECK(G_Consistency() == completed_hash);
+
+    clear_level();
+    mobj_t *zergling = spawn(MT_ZERGLING, FIXED2_LIT(5, 5), 0);
+    CHECK(zergling);
+    id = zergling->id;
+    sound_count = 0;
+    sc_burrow(zergling);
+    CHECK(zergling->sc.script.active && !(zergling->sc.flags & SC_BURROWED));
+    int dispatch_sounds = sound_count;
+    before = NULL;
+    CHECK(G_SaveGameBlob(&before, &before_size, "burrow dispatch", &app, &ai, &hud));
+    int limit = leveltime + RTS_TICRATE * 2;
+    while (leveltime < limit && zergling->sc.order.kind == SC_ORDER_BURROW) step(zergling);
+    CHECK(zergling->sc.flags & SC_BURROWED);
+    int completed_tick = leveltime;
+    int completed_sounds = sound_count;
+    completed_hash = G_Consistency();
+
+    CHECK(G_LoadGameBlob(before, before_size, &app, &ai, &hud));
+    free(before);
+    zergling = P_MobjById(id);
+    CHECK(zergling);
+    sound_count = dispatch_sounds;
+    while (leveltime < completed_tick - 1) step(zergling);
+    CHECK(zergling->sc.order.kind == SC_ORDER_BURROW && !(zergling->sc.flags & SC_BURROWED));
+    step(zergling);
+    CHECK((zergling->sc.flags & SC_BURROWED) && sound_count == completed_sounds &&
+          G_Consistency() == completed_hash);
+    return 0;
+}
+
 /* The IScript fields w_assets.c compiles into a state rather than executing:
  * waitrand's roll, setfldirect's facing and setflipstate's flip. */
 static int compiled_fields(void) {
@@ -1047,7 +1115,7 @@ int main(int argc, char **argv) {
     if (compiled_fields()) return 1;
     P_FreeMobjList(&units); P_FreeThinkers(); P_InitThinkers(); CHECK(P_InitSight());
     if (argc == 2 && !strcmp(argv[1], "--audio-inventory")) return audio_inventory();
-    if (opening_sounds() || delayed_attack_sound() || real_scripts() || storm_castscripts() || missile_sounds() || worker_swings() || morph_save() || saves()) return 1;
+    if (opening_sounds() || delayed_attack_sound() || real_scripts() || storm_castscripts() || missile_sounds() || worker_swings() || morph_save() || saves() || signal_saves()) return 1;
     puts("PASS: IScript timing, branches, random draws, sounds and cursor saves");
     return 0;
 }
