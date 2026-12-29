@@ -268,6 +268,21 @@ bool Z_StartBuildingRebuild(mobj_t *building) {
     return true;
 }
 
+void A_ZBuildingRebuilt(mobj_t *effect) {
+    mobj_t *target = Z_ServiceTarget(effect->z.service);
+    if (!target) return;
+    restore(target);
+    if (netgame) {
+        zmap_t *map = level.native_data;
+        map->rebuild.owner = target->team < 4 ? target->team : 4;
+    }
+}
+
+static void step_building_rebuild(mobj_t *effect) {
+    /* The particle pass records the native sample count at destruction. */
+    if (effect->z.debris.samples-- == 2) P_SetMobjState(effect, S_BUILDING_REBUILD_DONE);
+}
+
 void Z_RebuildTicker(void) {
     zmap_t *map = level.native_data;
     for (int n = Z_NativeSteps(leveltime, Z_NATIVE_HZ); n-- > 0;) {
@@ -293,14 +308,7 @@ void Z_RebuildTicker(void) {
             if (th->function != P_MobjThinker) continue;
             mobj_t *mo = (mobj_t *)th;
             if (mo->remove || mo->type_id != MT_BUILDING_REBUILD) continue;
-            if (mo->z.debris.samples-- == 2) {
-                mobj_t *target = Z_ServiceTarget(mo->z.service);
-                if (target) {
-                    restore(target);
-                    if (netgame) map->rebuild.owner = target->team < 4 ? target->team : 4;
-                }
-                P_RemoveMobj(mo);
-            }
+            step_building_rebuild(mo);
         }
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
             if (th->function != P_MobjThinker) continue;

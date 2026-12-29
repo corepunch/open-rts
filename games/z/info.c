@@ -112,6 +112,8 @@ const state_t states[NUMSTATES] = {
     [S_GROUND_FIRE] = { SPR_RSC, 0, 1, 1, NULL, S_GROUND_FIRE, 0, NULL },
     [S_INHABITANT] = { SPR_RSC, 0, 1, -1, NULL, S_INHABITANT, 0, NULL },
     [S_INHABITANT_BURST] = { SPR_RSC, 0, 1, -1, NULL, S_INHABITANT_BURST, 0, NULL },
+    [S_BRIDGE_REBUILD_DONE] = { SPR_BRIDGE_REBUILD, 0, 1, 0, A_ZBridgeRebuilt, S_NULL, 4, NULL },
+    [S_BUILDING_REBUILD_DONE] = { SPR_RSC, 0, 1, 0, A_ZBuildingRebuilt, S_NULL, 4, NULL },
 };
 
 const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
