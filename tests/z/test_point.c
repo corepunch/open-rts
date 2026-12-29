@@ -322,10 +322,17 @@ static int test_pyro_spots(void) {
     mobj_t *fire = P_SpawnMobj(fixed3_from_fixed2(fixed2_from_cell((ivec2_t){25, 25}), 0), MT_GROUND_FIRE);
     if (!fire) return fail("existing fire fixture");
     map->terrain[cell - Z_MAP_STRIDE - 1] = 59;
-    uint16_t seed = map->combat_seed;
-    Z_NextRandom(&seed);
-    if (!Z_PyroAim(pyro, &aim) || !ivec2_equal(aim, (ivec2_t){384, 384}) || seed != map->combat_seed)
-        return fail("existing fire redirects to the sole valid point with one draw");
+    /* Three eight-pixel aims in the northwest tile are clear. A blocked
+     * first pick (7 or 30) starts the row-major search at index zero. */
+    static const struct { uint16_t before, after; ivec2_t aim; } picks[] = {
+        {0x0401, 0x0c02, {392, 384}}, {0x1301, 0x3080, {384, 392}},
+        {0x1001, 0x3400, {384, 384}}, {0x4201, 0xd68b, {384, 384}}
+    };
+    for (size_t i = 0; i < sizeof(picks) / sizeof(*picks); ++i) {
+        map->combat_seed = picks[i].before;
+        if (!Z_PyroAim(pyro, &aim) || !ivec2_equal(aim, picks[i].aim) || map->combat_seed != picks[i].after)
+            return fail("existing fire redirects to a clear grid point with one draw");
+    }
     map->terrain[cell - Z_MAP_STRIDE - 1] = 0;
     if (Z_PyroAim(pyro, &aim)) return fail("fire covers every valid position");
     puts("PASS: z Pyro terrain classes, fire exclusion and fallback search");
