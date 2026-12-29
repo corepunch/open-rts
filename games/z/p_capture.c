@@ -1241,6 +1241,17 @@ static void blast_object(ivec2_t impact, int damage) {
     }
 }
 
+static void retire_flight(mobj_t *flight) {
+    P_SetMobjState(flight, S_NULL);
+    flight->z.flight_slot = 0;
+}
+
+static void land_flight(mobj_t *flight) {
+    /* The impact action runs while the native slot is still held. */
+    P_ExplodeMissile(flight);
+    flight->z.flight_slot = 0;
+}
+
 /* 0x5a4c8, 0x59440 and 0x594a8: travel, range and arc-height terrain. */
 void Z_GrenadeStep(mobj_t *grenade) {
     static const uint8_t arcs[5][9] = {
@@ -1256,7 +1267,7 @@ void Z_GrenadeStep(mobj_t *grenade) {
         flight->segment < -255 || flight->segment > 65535 || flight->segment_length < 0 || flight->segment_length > 65535 ||
         flight->start.x < 0 || flight->start.x > 65535 || flight->start.y < 0 || flight->start.y > 65535 ||
         flight->direction.x < -1 || flight->direction.x > 1 || flight->direction.y < -1 || flight->direction.y > 1) {
-        P_RemoveMobj(grenade);
+        retire_flight(grenade);
         return;
     }
     ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(grenade->core.position), FIXED_FROM_INT(Z_TILE)));
@@ -1277,7 +1288,7 @@ void Z_GrenadeStep(mobj_t *grenade) {
     grenade->core.position = fixed3_from_fixed2(fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
     if (!flight->remaining || ivec2_distance_squared64(at, flight->start) >= (int64_t)flight->range * flight->range) {
         if (grenade->type_id == MT_SHELL) grenade->movement.goal = fixed3_xy(grenade->core.position);
-        P_ExplodeMissile(grenade);
+        land_flight(grenade);
         return;
     }
     if (flight->segment < 0) {
@@ -1290,7 +1301,7 @@ void Z_GrenadeStep(mobj_t *grenade) {
         Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height + height / 2)) {
         grenade->core.position.z = 0;
         if (grenade->type_id == MT_SHELL) grenade->movement.goal = fixed3_xy(grenade->core.position);
-        P_ExplodeMissile(grenade);
+        land_flight(grenade);
         return;
     }
     grenade->core.frame = grenade->type_id == MT_SHELL ? 1634 : Z_GRENADE_SPRITE + (grenade->missile.age & 3);
@@ -1402,7 +1413,7 @@ static void water_step(mobj_t *water) {
         (water->z.water.sprite && water->z.water.sprite != 5345 && water->z.water.sprite != 5425) ||
         water->z.water.start.x < 0 || water->z.water.start.x > 65535 || water->z.water.start.y < 0 || water->z.water.start.y > 65535 ||
         water->z.water.direction.x < -1 || water->z.water.direction.x > 1 || water->z.water.direction.y < -1 || water->z.water.direction.y > 1) {
-        P_RemoveMobj(water);
+        retire_flight(water);
         return;
     }
     ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(water->core.position), FIXED_FROM_INT(Z_TILE)));
@@ -1426,7 +1437,7 @@ static void water_step(mobj_t *water) {
         Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > water->z.water.height))) {
         water->core.position.z = 0;
         water->movement.goal = fixed3_xy(water->core.position);
-        P_ExplodeMissile(water);
+        land_flight(water);
         return;
     }
     water->core.frame = water->z.water.sprite ? water->z.water.sprite : 1622 + (water->missile.age & 3);
@@ -1539,7 +1550,7 @@ static mobj_t *flame_step(mobj_t *flame, uint32_t native_step) {
     zflame_t *flight = &flame->z.flame;
     const zmap_t *map = level.native_data;
     if (!map || flight->remaining <= 0 || flight->major <= 0 || flame->missile.age < 0) {
-        P_RemoveMobj(flame);
+        retire_flight(flame);
         return NULL;
     }
     ivec2_t at = fixed2_cell(fixed2_scale(fixed3_xy(flame->core.position), FIXED_FROM_INT(Z_TILE)));
@@ -1562,7 +1573,7 @@ static mobj_t *flame_step(mobj_t *flame, uint32_t native_step) {
         Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height;
     if (hit_height || !flight->remaining) {
         mobj_t *fire = spawn_ground_fire(flame, at, native_step);
-        P_RemoveMobj(flame);
+        retire_flight(flame);
         return fire;
     }
     return NULL;
@@ -1595,12 +1606,10 @@ static void spray_step(mobj_t **slots, int *end) {
 /* Travel enters the shot's hit state or makes its landing effect. Keep
  * the slot occupied during that callback and release it as soon as it returns. */
 static mobj_t *step_flight(mobj_t *flight, uint32_t step) {
-    mobj_t *fire = NULL;
-    if (flight->type_id == MT_PYRO_PROJECTILE) fire = flame_step(flight, step);
-    else if (flight->type_id == MT_GRENADE) Z_GrenadeStep(flight);
+    if (flight->type_id == MT_PYRO_PROJECTILE) return flame_step(flight, step);
+    if (flight->type_id == MT_GRENADE) Z_GrenadeStep(flight);
     else water_step(flight);
-    if (flight->remove || !in_flight(flight)) flight->z.flight_slot = 0;
-    return fire;
+    return NULL;
 }
 
 /* Native order per 70 Hz step: units (0x14be5), effects (0x14e66),
