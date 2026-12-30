@@ -12,6 +12,7 @@ cleanup() {
   if (( $? != 0 )); then
     cat "$cycle_log" >> "$log"
     adb logcat -d >> "$log" 2>/dev/null || true
+    adb shell cmd overlay list --user 0 >> "$log" 2>/dev/null || true
     adb shell dumpsys activity activities >> "$log" 2>/dev/null || true
   fi
   rm -f "$cycle_log"
@@ -41,12 +42,17 @@ game_stopped() {
       END { exit !found }'
 }
 wait_boot() {
+  # On the API 35 image SystemUI applies its initial palette after unlock.
+  # Starting SDL before that asset change can recreate it on first resume.
   for ((attempt=1; attempt<=120; attempt++)); do
     if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]] &&
-       adb shell am get-started-user-state 0 | grep -F RUNNING_UNLOCKED >/dev/null; then return 0; fi
+       adb shell am get-started-user-state 0 | grep -F RUNNING_UNLOCKED >/dev/null &&
+       adb shell cmd overlay list --user 0 | grep -F '[x] com.android.systemui:dynamic' >/dev/null; then
+      return 0
+    fi
     sleep 0.25
   done
-  echo "timed out waiting for boot and unlocked user" >&2
+  echo "timed out waiting for boot, user unlock and the initial SystemUI palette" >&2
   return 1
 }
 wait_ready() {
