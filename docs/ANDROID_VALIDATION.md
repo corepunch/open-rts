@@ -37,8 +37,11 @@ locally with `.github/scripts/test-android-matrix.sh`.
 
 CI checks APK signatures, 16 KiB ZIP alignment, packaged ELF LOAD segments,
 licenses and required libraries. The [asset-free probe](../.github/scripts/android-smoke.sh)
-uses the debug activity on API 35/x86-64. It waits for boot and unlock,
-the first rendered frame and a focused game window. After touch and Home,
+uses the debug activity on API 35/x86-64. It waits for boot, user unlock
+and the enabled SystemUI dynamic overlay before starting SDL. On a cold
+boot the initial palette can install after unlock and cause Android to
+recreate a stopped activity. The probe then waits for the first rendered
+frame and a focused game window. After touch and Home,
 both the SDL background event and Android's stopped activity must be
 observable before resume. The same PID must regain focus and emit a new
 foreground event. Enter acknowledges that sequence. The probe presents
