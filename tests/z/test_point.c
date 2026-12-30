@@ -22,8 +22,7 @@ static RtsGameModel *load(void) {
     return NULL;
 }
 static bool tick(RtsGameModel *model, int tics) {
-    RtsRenderSnapshot snap;
-    for (int t = 0; t < tics; ++t) if (!rts_tick(model, &snap)) return false;
+    for (int t = 0; t < tics; ++t) if (!rts_tick(model, NULL)) return false;
     return true;
 }
 static int count_type(int type) {
