@@ -30,20 +30,20 @@ check_fatal() {
 game_pid() { adb shell pidof "$package:game" '||' true | tr -d '\r'; }
 marker_count() { snapshot | grep -F -c "OPEN_RTS_SMOKE_$1" || true; }
 game_focused() {
-  adb shell dumpsys window windows 2>/dev/null |
+  adb shell dumpsys window displays 2>/dev/null |
     grep -F mCurrentFocus | grep -F "$package/" | grep -F '.GameActivity' >/dev/null
 }
 game_stopped() {
-  adb shell dumpsys activity activities 2>/dev/null |
+  adb shell dumpsys activity -a activities "$package" 2>/dev/null |
     awk -v app="$package/" '
-      /^[[:space:]]*\*?[[:space:]]*Hist #[0-9]+:/ { target = index($0, app) && index($0, ".GameActivity") }
+      /^[[:space:]]*\*?[[:space:]]*Hist[[:space:]]+#[0-9]+:/ { target = index($0, app) && index($0, ".GameActivity") }
       target && /mState=STOPPED|state=STOPPED|state STOPPED/ { found = 1 }
       END { exit !found }'
 }
 wait_boot() {
   for ((attempt=1; attempt<=120; attempt++)); do
     if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]] &&
-       adb shell cmd user is-user-unlocked 0 | grep -i true >/dev/null; then return 0; fi
+       adb shell am get-started-user-state 0 | grep -F RUNNING_UNLOCKED >/dev/null; then return 0; fi
     sleep 0.25
   done
   echo "timed out waiting for boot and unlocked user" >&2
