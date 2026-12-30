@@ -113,7 +113,13 @@ int main(void) {
     if (cliff_at(rubble_at) || !cliff_at(at) || !cliff_at(tough_at) || !L_IsWalkable(&level, rubble_at.x, rubble_at.y) ||
         level.tile_ids[L_Index(&level, rubble_at.x, rubble_at.y)] != rubble_tile || L_IsWalkable(&level, at.x, at.y))
         return fail("save restores destroyed and intact cliffs independently");
-    printf("PASS: z %d cliff tops and %d faces block movement; grenades and shells leave traversable rubble\n", tops, faces);
+    /* A landing probes the cliff before the unit scan, using (+12,+32)
+     * rather than the shell's aim. The special blast has strength 10. */
+    ivec2_t origin = ivec2_sub(ivec2_scale(at, Z_TILE), (ivec2_t){12,32});
+    Z_AmbientLanding(&(zambientview_t){0}, origin);
+    if (cliff_at(at) || !L_IsWalkable(&level, at.x, at.y))
+        return fail("ambient landing destroys the restored cliff at the displaced terrain probe");
+    printf("PASS: z %d cliff tops and %d faces block movement, blast hits leave traversable rubble\n", tops, faces);
     rts_game_model_destroy(model);
     return 0;
 }

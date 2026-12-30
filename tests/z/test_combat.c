@@ -48,9 +48,8 @@ static mobj_t *other_squad(int squad) {
 }
 
 static bool tick(RtsGameModel *model, int tics) {
-    RtsRenderSnapshot snap;
     for (int t = 0; t < tics; ++t)
-        if (!rts_tick(model, &snap)) return false;
+        if (!rts_tick(model, NULL)) return false;
     return true;
 }
 
@@ -154,6 +153,10 @@ static int test_grunt_bullet(void) {
         if (!tick(model, 1)) return fail("tick bullet into raised terrain");
     if (P_MobjById(bullet_id) || target->hp != 500)
         return fail("raised terrain intercepts bullet after shooter removal");
+    mobj_t *chip = nth(MT_IMPACT_FRAGMENT, Z_NEUTRAL, 0);
+    if (!chip || chip->z.debris.kind != Z_FRAGMENT_CHIP || chip->z.debris.sprite != 0xfa ||
+        !G_SavedObjectValid(chip) || nth(MT_IMPACT_FRAGMENT, Z_NEUTRAL, 1))
+        return fail("blocked bullet emits one ordinary terrain chip");
     for (int y = 39; y <= 41; ++y) map->ground_attr[y * Z_MAP_STRIDE + 43] = 0;
     Z_RebuildCliffs(&level);
     shooter = blast_unit(MT_UNIT_GRUNT, 0, at, 500);
@@ -794,7 +797,7 @@ static int test_pyro_cadence(void) {
 static int test_pyro_flame_lifecycle(void) {
     RtsGameModel *model = load();
     if (!model) return fail("load for Pyro flame lifecycle");
-    if (G_SaveLayout() != 39 || S_WATER != S_PYRO_RECOVER + 1 ||
+    if (G_SaveLayout() != 40 || S_WATER != S_PYRO_RECOVER + 1 ||
         S_PYRO_PROJECTILE != S_BULLET + 1 || S_INHABITANT != S_GROUND_FIRE + 1 ||
         S_GROUND_FIRE != S_PYRO_PROJECTILE + 1 || S_INHABITANT_BURST != S_INHABITANT + 1 ||
         S_BRIDGE_REBUILD_DONE != S_INHABITANT_BURST + 1 ||

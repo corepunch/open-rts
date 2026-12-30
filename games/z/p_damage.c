@@ -49,10 +49,15 @@ bool G_SavedObjectValid(const mobj_t *object) {
         if (!Z_ValidInhabitant(object)) return false;
     } else if (object->type_id == MT_INHABITANT_BURST) {
         if (!Z_ValidAmbientBurst(object)) return false;
+    } else if (object->type_id == MT_IMPACT_FRAGMENT) {
+        if (!Z_ValidFragment(object)) return false;
     } else if (object->z.ambient_slot) return false;
     if (object->z.next_nozzle > 7 || object->z.spray > 4 ||
         ((object->z.next_nozzle || object->z.spray) && object->type_id != MT_UNIT_FIRE_TRUCK)) return false;
     unsigned char flag;
+    memcpy(&flag, &object->z.flame_response, 1);
+    if (flag > 1 || object->z.speed_bonus != 2 * flag ||
+        (flag && !Z_IsRobot(Z_UnitType(object)) && !Z_IsClassOneUnit(Z_UnitType(object)))) return false;
     memcpy(&flag, &object->z.zero_hp, 1);
     if (flag > 1 || (flag && (Z_UnitType(object) < 0 || object->hp != 1))) return false;
     for (int i = 0; i < object->z.crew_count && i < Z_CREW_MAX; ++i)

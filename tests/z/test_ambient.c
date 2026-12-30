@@ -193,6 +193,81 @@ static int ambient_hit_scan(void) {
     return 0;
 }
 
+static mobj_t *ambient_landing_crate(ivec2_t origin) {
+    mobj_t *crate = P_SpawnMobj(test_position(origin.x + 8, origin.y + 8), MT_GRENADES);
+    if (!crate) return NULL;
+    Z_SetTeam(crate, Z_NEUTRAL);
+    int slot = Z_FreeObjectSlot();
+    if (!slot) { P_RemoveMobj(crate); return NULL; }
+    crate->z.object_slot = (uint8_t)slot;
+    crate->z.object_hp = 20; /* The 10-point probe cannot start the crate chain. */
+    return crate;
+}
+
+static int ambient_landing_probes(RtsGameModel *model) {
+    RtsGameModelConfig config = {.data_root = "data/Z", .map_path = "LEVEL01/LEVEL01.MAP"};
+    CHECK(rts_game_model_load(model, &config));
+    zmap_t *map = level.native_data;
+    CHECK(map);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        if (mo->z.building) continue;
+        if (Z_UnitType(mo) >= 0 || mo->type_id == MT_INHABITANT || mo->z.object_slot)
+            P_RemoveMobj(mo);
+    }
+
+    mobj_t *building = NULL;
+    ivec2_t landing = {0};
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *candidate = (mobj_t *)th;
+        if (candidate->remove || !candidate->z.building || candidate->hp <= 0) continue;
+        ivec2_t origin = Z_BuildingOrigin(candidate);
+        ivec2_t at = ivec2_sub(origin, (ivec2_t){16,16});
+        if (at.x < 32 || at.y < 32 ||
+            Z_PointBuilding(ivec2_add(at, (ivec2_t){4,-8}), false) ||
+            Z_PointBuilding(origin, false) != candidate) continue;
+        landing = at;
+        building = candidate;
+        break;
+    }
+    CHECK(building);
+    building->hp = building->max_hp = 500;
+    mobj_t *correct = ambient_landing_crate(ivec2_add(landing, (ivec2_t){4,16}));
+    mobj_t *old_probe = ambient_landing_crate(ivec2_add(landing, (ivec2_t){-8,-8}));
+    CHECK(correct && old_probe &&
+          ivec2_equal(Z_ObjectOrigin(correct), ivec2_add(landing, (ivec2_t){4,16})) &&
+          ivec2_equal(Z_ObjectOrigin(old_probe), ivec2_add(landing, (ivec2_t){-8,-8})));
+
+    ivec2_t vehicle_origin = ivec2_add(landing, (ivec2_t){32,24});
+    fixed2_t jeep_centre, grunt_centre;
+    CHECK(Z_UnitCentre(map, MT_UNIT_JEEP - MT_UNITS, vehicle_origin, &jeep_centre));
+    CHECK(Z_UnitCentre(map, MT_UNIT_GRUNT - MT_UNITS, vehicle_origin, &grunt_centre));
+    mobj_t *jeep = P_SpawnMobj(fixed3_from_fixed2(jeep_centre, 0), MT_UNIT_JEEP);
+    mobj_t *grunt = P_SpawnMobj(fixed3_from_fixed2(grunt_centre, 0), MT_UNIT_GRUNT);
+    CHECK(jeep && grunt);
+    Z_SetTeam(jeep, Z_NEUTRAL);
+    jeep->traits &= ~(MF_MOBILE | MF_ATTACK);
+    P_SetMobjState(jeep, S_JEEP);
+    Z_SetTeam(grunt, 0);
+    grunt->z.squad = Z_AllocateSquad(0);
+    grunt->z.squad_slot = UINT8_MAX;
+    CHECK(grunt->z.squad && Z_DetourBoard(grunt, jeep));
+    CHECK(grunt->remove && jeep->z.crew_count == 1 && jeep->z.driver &&
+          G_SavedObjectValid(jeep));
+    int crew_hp = jeep->z.crew[0].hp;
+    int jeep_hp = Z_NativeHp(jeep);
+
+    zambientview_t view = collect();
+    Z_AmbientLanding(&view, landing);
+    CHECK(correct->z.object_hp == 10 && old_probe->z.object_hp == 20);
+    CHECK(building->hp == 490);
+    CHECK(Z_NativeHp(jeep) == jeep_hp - 10 && jeep->z.crew_count == 1 &&
+          jeep->z.crew[0].hp == crew_hp && jeep->z.crew_hurt == 0);
+    return 0;
+}
+
 static int gaff_inputs(const zmap_t *map, int expected, int expected_open) {
     char path[1024]; blob_t blob = {0};
     CHECK(snprintf(path, sizeof(path), "%s/%s", map->dir, map->objects) > 0);
@@ -453,6 +528,64 @@ static int gaff_first_free_slot(RtsGameModel *m) {
     return 0;
 }
 
+static int gaff_natural_return(RtsGameModel *m) {
+    RtsGameModelConfig config = {.data_root = "data/Z", .map_path = "LEVEL01/LEVEL01.MAP"};
+    CHECK(rts_game_model_load(m, &config));
+    zmap_t *map = level.native_data;
+    CHECK(map);
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *mo = (mobj_t *)th;
+        if (mo->type_id == MT_INHABITANT) P_RemoveMobj(mo);
+        else {
+            ivec2_t home;
+            if (Z_HouseOrigin(mo, &home)) P_RemoveMobj(mo);
+        }
+    }
+    for (int y = 45; y <= 51; ++y)
+        for (int x = 45; x <= 51; ++x)
+            map->terrain[y * Z_MAP_STRIDE + x] = 0x80;
+    mobj_t *placed = spawn_gaff(771, 773);
+    CHECK(placed);
+    map->combat_seed = 0x1234;
+    CHECK(Z_PopulateAmbient() == 1);
+    zambientview_t view = collect();
+    CHECK(view.end == 1 && view.slots[0]->z.inhabitant.species == 6);
+    CHECK(view.slots[0]->z.inhabitant.delay == 32 && map->combat_seed == 0x32ea);
+    for (int i = 0; i < 41; ++i) Z_AmbientStep(&view);
+    CHECK(view.slots[0]->z.inhabitant.species == 6);
+    Z_AmbientStep(&view);
+    CHECK(view.slots[0] && view.slots[0]->z.inhabitant.species == 5 &&
+          view.slots[0]->z.inhabitant.x == 768 && view.slots[0]->z.inhabitant.y == 768);
+    mobj_t *gopher = view.slots[0];
+
+    fixed2_t centre;
+    CHECK(Z_UnitCentre(map, MT_UNIT_LIGHT_TANK - MT_UNITS, (ivec2_t){840,768}, &centre));
+    mobj_t *tank = P_SpawnMobj(fixed3_from_fixed2(centre, 0), MT_UNIT_LIGHT_TANK);
+    CHECK(tank);
+    Z_SetTeam(tank, 0);
+    tank->z.squad = Z_AllocateSquad(0);
+    CHECK(tank->z.squad);
+
+    int returning_step = 0, return_step = 0;
+    for (int step = 1; step <= 100; ++step) {
+        Z_AmbientStep(&view);
+        if (view.slots[0] == gopher && (gopher->z.inhabitant.flags & 1) && !returning_step)
+            returning_step = step;
+        if (view.slots[0] && view.slots[0] != gopher &&
+            view.slots[0]->z.inhabitant.species == 14) {
+            return_step = step;
+            break;
+        }
+    }
+    CHECK(returning_step == 48 && return_step == 66 && gopher->remove);
+    CHECK(view.slots[0] && view.slots[0]->z.inhabitant.species == 14 &&
+          (view.slots[0]->z.inhabitant.flags & 8) && G_SavedObjectValid(view.slots[0]));
+    CHECK(view.slots[1] && view.slots[1]->z.inhabitant.species == 6 &&
+          G_SavedObjectValid(view.slots[1]));
+    return 0;
+}
+
 static int retail_start(void) {
     zmap_t *map = level.native_data;
     zambientview_t view = collect();
@@ -555,6 +688,8 @@ int main(void) {
     CHECK(!gaff_levels(m));
     CHECK(!controlled_gaff(m));
     CHECK(!gaff_first_free_slot(m));
+    CHECK(!gaff_natural_return(m));
+    CHECK(!ambient_landing_probes(m));
     config.map_path = "LEVEL18/LEVEL18.MAP";
     CHECK(rts_game_model_load(m, &config));
     zambientview_t full = collect();

@@ -2,7 +2,7 @@
 #include "info.h"
 
 /* House selection at 0x45a62, 0x87553 and descriptor words at 0x14c309.
- * Keep the rows used by the five installed house families and Gophers Gaff. */
+ * The water animations share these slots and the same hit-class filter. */
 static const uint8_t species[Z_WORLDS][4] = {
     {2,3,11,2}, {15,16,42,15}, {32,32,33,41}, {8,9,10,37}, {18,19,20,52}
 };
@@ -13,7 +13,17 @@ typedef struct {
 } inhabitantdef_t;
 
 enum { GOPHER = 5, OPENING = 6, OPEN_HOLE = 12, CLOSING = 13, DIVING = 14 };
+enum {
+    DESERT_WAKE = 0, DESERT_NORTH = 1, DESERT_DIVE = 7,
+    ARCTIC_SWIM = 21, ARCTIC_WAKE = 26, CITY_SWIM = 27, CITY_WAKE = 31,
+    ARCTIC_ANIMAL = 35, ARCTIC_SURFACE = 36, DESERT_EAST = 38, DESERT_WEST = 40,
+    CITY_ANIMAL = 43, CITY_SURFACE = 44, JUNGLE_FIRST = 45, JUNGLE_ANIMAL = 46,
+    JUNGLE_SECOND = 47, JUNGLE_END = 48, JUNGLE_START = 49, JUNGLE_WAKE = 50, JUNGLE_DIVE = 51
+};
 static const inhabitantdef_t kinds[] = {
+    [DESERT_WAKE] = {0x872,0xffff,0,10,0,1,4}, [DESERT_DIVE] = {0x87c,0xffff,0,7,0,0,6},
+    [DESERT_NORTH] = {0xdcf,0xffff,0,14,0,1,4}, [DESERT_EAST] = {0xdc1,0xffff,0,14,0,1,4},
+    [DESERT_WEST] = {0xda5,0xffff,0,14,0,1,4},
     [ 2] = {2181,2245,2249,4,8,2,0}, [ 3] = {2213,2247,2265,4,6,2,0},
     [GOPHER] = {3419,3515,3519,4,8,1,1}, [OPENING] = {2282,0xffff,0,5,0,0,0},
     [OPEN_HOLE] = {2285,0xffff,0,1,0,0,6}, [CLOSING] = {2285,0xffff,0,4,0,0,6}, [DIVING] = {2286,0xffff,0,4,0,0,6},
@@ -24,6 +34,17 @@ static const inhabitantdef_t kinds[] = {
     [20] = {4076,4124,4108,4,8,1,0}, [32] = {4494,4692,4526,4,6,1,0},
     [33] = {4542,4590,4574,4,8,2,0}, [37] = {2375,2407,   0,4,6,1,0},
     [41] = {4642,4690,4674,4,0,1,0}, [42] = {4126,4174,4158,4,0,2,0},
+    [21] = {0x1050,0xffff,0,9,0,0,0}, [22] = {0x1059,0xffff,0,9,0,0,0},
+    [23] = {0x1062,0xffff,0,9,0,0,0}, [24] = {0x106b,0xffff,0,9,0,0,0},
+    [27] = {0x108a,0xffff,0,12,0,0,0}, [28] = {0x1096,0xffff,0,12,0,0,0},
+    [29] = {0x10a2,0xffff,0,12,0,0,0}, [30] = {0x10ae,0xffff,0,12,0,0,0},
+    [ARCTIC_WAKE] = {0x107d,0xffff,0,13,0,0,6}, [CITY_WAKE] = {0x1074,0xffff,0,9,0,0,6},
+    [ARCTIC_ANIMAL] = {0x10c3,0xffff,0,1,6,0,0}, [ARCTIC_SURFACE] = {0x10cb,0xffff,0,1,6,0,6},
+    [CITY_ANIMAL] = {0x10cc,0xffff,0,1,6,0,0}, [CITY_SURFACE] = {0x10d4,0xffff,0,1,6,0,6},
+    [JUNGLE_ANIMAL] = {0x1855,0xffff,0,1,1,0,0}, [JUNGLE_WAKE] = {0x188f,0xffff,0,5,0,0,6},
+    [JUNGLE_FIRST] = {0x17fb,0xffff,0,4,0,0,5}, [JUNGLE_SECOND] = {0x181b,0xffff,0,4,0,0,5},
+    [JUNGLE_START] = {0x183b,0xffff,0,1,0,0,5}, [JUNGLE_END] = {0x1843,0xffff,0,6,0,0,5},
+    [JUNGLE_DIVE] = {0x1844,0xffff,0,5,0,0,5},
     [52] = {3710,3758,3742,4,8,1,0}
 };
 
@@ -49,17 +70,18 @@ static void set_actor(mobj_t *actor, int slot, int x, int y, int kind,
     };
 }
 
-static bool add_actor(zambientview_t *view, int x, int y, int kind, int delay, int facing, bool reverse) {
+static mobj_t *add_actor(zambientview_t *view, int x, int y, int kind, int delay, int facing, bool reverse) {
     int i = 0;
     while (i < view->end && view->slots[i] && !view->slots[i]->remove) ++i;
-    if (i == Z_AMBIENT_SLOTS) return false;
+    if (i == Z_AMBIENT_SLOTS) return NULL;
+    if (x < 0) x = -x;
     if (y < 0) { y = -y; reverse = true; }
     mobj_t *actor = P_SpawnMobj(pixel_position(x, y), MT_INHABITANT);
-    if (!actor) return false;
+    if (!actor) return NULL;
     set_actor(actor, i, x, y, kind, delay, facing, reverse);
     view->slots[i] = actor;
     if (i == view->end) ++view->end;
-    return true;
+    return actor;
 }
 
 static int terrain_at(const zmap_t *map, int x, int y) {
@@ -73,12 +95,29 @@ static bool open_gaff(zambientview_t *view, int x, int y, int delay) {
            add_actor(view, x & -Z_TILE, y & -Z_TILE, OPENING, delay, 0, false);
 }
 
+static bool event_water(int t) { return t == 9 || t == 39 || t == 42; }
+
+/* 0x87354 visits the terrain plane backwards and stores up to 16383
+ * pairs. Store one bit per cell plus row totals for indexed selection. */
+static void index_water(zmap_t *map) {
+    memset(&map->water, 0, sizeof(map->water));
+    for (int y = level.height - 1; y >= 0; --y) {
+        for (int x = level.width - 1; x >= 0; --x) {
+            if (!event_water(map->terrain[y * Z_MAP_STRIDE + x] & 0x7f)) continue;
+            map->water.cells[y][x >> 3] |= (uint8_t)(1u << (x & 7));
+            ++map->water.rows[y];
+            if (++map->water.count == 0x3fff) return;
+        }
+    }
+}
+
 /* 0x87475 walks the just-created OBJECT slots in ascending order. Four
  * unconditional attempts then two masked draws. Even a failed allocation
  * has already consumed its delay and species draws. */
 int Z_PopulateAmbient(void) {
     zmap_t *map = level.native_data;
     if (!map || (unsigned)map->world >= Z_WORLDS) return 0;
+    index_water(map);
     zambientview_t view = {0};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
@@ -105,6 +144,175 @@ int Z_PopulateAmbient(void) {
     return view.end;
 }
 
+static bool water_actor(int species_id) {
+    return species_id == ARCTIC_ANIMAL || species_id == CITY_ANIMAL || species_id == JUNGLE_ANIMAL;
+}
+
+static bool swimming(int kind) {
+    return (kind >= ARCTIC_SWIM && kind < ARCTIC_SWIM + 4) ||
+           (kind >= CITY_SWIM && kind < CITY_SWIM + 4);
+}
+
+int Z_WaterWorld(int kind) {
+    if (swimming(kind)) return kind < CITY_SWIM ? 1 : 2;
+    switch (kind) {
+    case DESERT_WAKE: case DESERT_DIVE: case DESERT_NORTH: case DESERT_EAST: case DESERT_WEST: return 0;
+    case ARCTIC_ANIMAL: case ARCTIC_SURFACE: case ARCTIC_WAKE: return 1;
+    case CITY_ANIMAL: case CITY_SURFACE: case CITY_WAKE: return 2;
+    case JUNGLE_START: case JUNGLE_FIRST: case JUNGLE_SECOND: case JUNGLE_END:
+    case JUNGLE_ANIMAL: case JUNGLE_WAKE: case JUNGLE_DIVE: return 4;
+    default: return -1;
+    }
+}
+
+/* 0x877a2 uses the inclusive range 0..2N and rejects its upper half. */
+static ivec2_t water_position(zmap_t *map) {
+    int total = map->water.count, index;
+    do {
+        index = Z_NextRandom(&map->combat_seed) / (65535 / (total * 2 + 1) + 1);
+    } while (index >= total);
+    for (int y = level.height - 1; y >= 0; --y) {
+        if (index >= map->water.rows[y]) {
+            index -= map->water.rows[y];
+            continue;
+        }
+        for (int x = level.width - 1; x >= 0; --x) {
+            if (!(map->water.cells[y][x >> 3] & (1u << (x & 7)))) continue;
+            if (!index--) return (ivec2_t){x * Z_TILE, y * Z_TILE};
+        }
+    }
+    return (ivec2_t){-1,-1};
+}
+
+static int wake_type(int species_id) {
+    return species_id == ARCTIC_ANIMAL ? ARCTIC_WAKE :
+           species_id == CITY_ANIMAL ? CITY_WAKE : JUNGLE_WAKE;
+}
+
+/* 0x87ab5, 0x8825f and 0x88037. The first two surface records have
+ * class 6. The jungle family allows a hit even during its first pose. */
+static void surface(zambientview_t *view, ivec2_t at, int type) {
+    int first = type == ARCTIC_ANIMAL ? ARCTIC_SURFACE : type == CITY_ANIMAL ? CITY_SURFACE : type;
+    add_actor(view, at.x, at.y - 2, wake_type(type), 0, 0, false);
+    mobj_t *actor = add_actor(view, at.x, at.y, first, 0, 0, false);
+    if (actor) actor->z.inhabitant.repeats = 4;
+}
+
+/* 0x88835 selects N/E/S/W, but the checks are laid out E,W,N,S.
+ * A neighbor of type 42 falls through to the next check in that order. */
+static bool can_surface(const zmap_t *map, ivec2_t at, int direction) {
+    static const uint8_t next[] = {2,3,4,0};
+    if (!event_water(terrain_at(map, at.x, at.y))) return false;
+    for (int d = direction; d < 4; d = next[d]) {
+        int terrain = terrain_at(map, at.x + Z_TILE * delta[2 * d][0],
+                                 at.y + Z_TILE * delta[2 * d][1]);
+        if (terrain != 42) return terrain == 9 || terrain == 39;
+    }
+    return true;
+}
+
+/* Even actors with hit category zero consume a slot and exclude a new
+ * event within 32 pixels. Keep them on the same actor list as residents. */
+static void desert_event(zambientview_t *view, const zmap_t *map, ivec2_t at, int choice) {
+    /* 0x887c5 requires water on all four sides. */
+    for (int i = 0; i < 8; i += 2)
+        if (!event_water(terrain_at(map, at.x + Z_TILE * delta[i][0], at.y + Z_TILE * delta[i][1]))) return;
+    if (!event_water(terrain_at(map, at.x, at.y))) return;
+    int type = choice == 3 ? DESERT_NORTH : choice == 1 ? DESERT_WEST : DESERT_EAST;
+    int facing = choice == 3 ? 0 : choice == 1 ? 6 : 2;
+    add_actor(view, at.x, at.y, type, 0, facing, false);
+    add_actor(view, at.x + 2, at.y - 46, DESERT_WAKE, 0, 0, false);
+}
+
+/* 0x87dc6 / 0x88570 and the delayed continuation at 0x87d1c / 0x884c6.
+ * The two signed displacement tables start at 0x14c65d and 0x14c665. */
+static void swim(zambientview_t *view, ivec2_t at, int world, int dir, bool delayed) {
+    static const int8_t start[][2] = {{1,-5},{3,0},{2,4},{-4,0}};
+    int dx = start[dir][0], dy = start[dir][1], delay = delayed ? 50 : 0;
+    int wake = world == 1 ? ARCTIC_WAKE : CITY_WAKE;
+    int type = (world == 1 ? ARCTIC_SWIM : CITY_SWIM) + dir;
+    add_actor(view, at.x - (delayed ? 0 : dx), at.y - 16 - (delayed ? 0 : dy), wake, delay, 0, false);
+    add_actor(view, at.x + (delayed ? dx : 0), at.y + (delayed ? dy : 0), type, delay, 0, false);
+}
+
+static const ivec2_t jungle_offset[] = {{2,4},{0,2},{2,0},{4,2}};
+
+static void jungle_pair(zambientview_t *view, const zmap_t *map, ivec2_t at, int dir) {
+    /* 0x87eb0 enables the extra neighbor test at 0x888c1. Directions
+     * 1 and 3 both enter that second test on the eastern side. */
+    static const int opposite[] = {2,1,0,1};
+    at = ivec2_add(at, jungle_offset[dir]);
+    if (!can_surface(map, at, dir) || !can_surface(map, at, opposite[dir])) return;
+    for (int i = 1; i <= 2; ++i) {
+        mobj_t *part = add_actor(view, at.x, at.y, JUNGLE_START, 0, 2 * dir, false);
+        if (part) part->z.inhabitant.repeats = (uint8_t)i;
+        at.x -= Z_TILE * delta[2 * dir][0];
+        at.y -= Z_TILE * delta[2 * dir][1];
+    }
+}
+
+void Z_WaterEvent(zambientview_t *view) {
+    zmap_t *map = level.native_data;
+    if (!map || !map->water.count) return;
+    /* 0x8778b..0x8779c draws 1..100 and accepts 1..10. */
+    if (Z_NextRandom(&map->combat_seed) / (65535 / 100 + 1) >= 10) return;
+    ivec2_t at = water_position(map);
+    if (at.x < 0) return;
+    for (int i = 0; i < view->end; ++i) {
+        const mobj_t *other = view->slots[i];
+        if (!other || other->remove) continue;
+        const zinhabitant_t *a = &other->z.inhabitant;
+        if (ivec2_distance_squared64(at, (ivec2_t){a->x,a->y}) <= 32 * 32) return;
+    }
+    if (map->world == 3) return; /* 0x878cd uses the separate general effect table. */
+    uint16_t direction = Z_NextRandom(&map->combat_seed);
+    if (!map->world) {
+        desert_event(view, map, at, direction & 3);
+        return;
+    }
+    int dir = (direction & 7) >> 1;
+    int branch = Z_NextRandom(&map->combat_seed) & (map->world == 4 ? 2 : 8);
+    if (branch && map->world == 4) {
+        jungle_pair(view, map, at, dir);
+        return;
+    }
+    if (!can_surface(map, at, dir)) return;
+    if (branch) {
+        swim(view, at, map->world, dir, false);
+        return;
+    }
+    int type = map->world == 1 ? ARCTIC_ANIMAL : map->world == 2 ? CITY_ANIMAL : JUNGLE_ANIMAL;
+    surface(view, at, type);
+}
+
+static bool valid_water(const zinhabitant_t *a, const inhabitantdef_t *kind) {
+    int type = a->species;
+    bool surface = type == ARCTIC_SURFACE || type == CITY_SURFACE;
+    bool delayed = type == ARCTIC_WAKE || type == CITY_WAKE || swimming(type);
+    bool pose = water_actor(type) && a->repeats != 4;
+    int limit = (a->flags & FLATTENED) ? 126 : pose ? 20 : 2;
+    if (a->home_x < 0 || a->home_y < 0 || a->home_x >= Z_MAP_STRIDE * Z_TILE ||
+        a->home_y >= Z_MAP_STRIDE * Z_TILE || a->frame >= kind->frames ||
+        a->distance != 16 || a->pause || a->grace || !a->timer || a->timer > limit ||
+        a->delay > (delayed ? 50 : 0) || a->pose != a->facing || a->facing >= 8 ||
+        (a->flags & ~(REVERSE | FLATTENED)) || (kind->class_id == 6 && (a->flags & FLATTENED)) ||
+        ((a->flags & REVERSE) && a->home_y > 48)) return false;
+    if (kind->class_id == 4) {
+        int dir = type == DESERT_EAST ? 2 : type == DESERT_WEST ? 6 : 0;
+        return !a->repeats && a->facing == dir && abs(a->x - a->home_x) < kind->frames &&
+               abs(a->y - a->home_y) < kind->frames;
+    }
+    if (a->x != a->home_x || a->y != a->home_y) return false;
+    if (type == JUNGLE_START) return !(a->facing & 1) && (a->repeats == 1 || a->repeats == 2);
+    if (type == JUNGLE_FIRST || type == JUNGLE_SECOND) return !(a->facing & 1) && a->repeats <= 4;
+    if (type == JUNGLE_END) return !(a->facing & ~2) && !a->repeats;
+    if (pose) return a->repeats >= 1 && a->repeats <= 3 && !(a->flags & REVERSE);
+    if (a->facing) return false;
+    if (surface || type == JUNGLE_ANIMAL)
+        return !(a->flags & REVERSE) && (a->repeats == 4 || (surface && !a->repeats));
+    return !a->repeats;
+}
+
 bool Z_ValidInhabitant(const mobj_t *actor) {
     const zinhabitant_t *a = &actor->z.inhabitant;
     if (!actor->z.ambient_slot || actor->z.ambient_slot > Z_AMBIENT_SLOTS ||
@@ -112,6 +320,7 @@ bool Z_ValidInhabitant(const mobj_t *actor) {
         actor->allegiance != ALLEGIANCE_NEUTRAL || actor->hp != 1 ||
         actor->core.state_id != S_INHABITANT || a->species >= sizeof(kinds) / sizeof(*kinds)) return false;
     const inhabitantdef_t *kind = &kinds[a->species];
+    if (Z_WaterWorld(a->species) >= 0) return valid_water(a, kind);
     bool gaff = a->species == GOPHER || a->species == OPENING || a->species == OPEN_HOLE ||
                 a->species == CLOSING || a->species == DIVING;
     bool effect = a->species == OPENING || a->species == OPEN_HOLE ||
@@ -351,6 +560,77 @@ static void advance_gaff_effect(zambientview_t *view, mobj_t *actor, int slot,
     view->slots[slot] = NULL;
 }
 
+/* 0x891c3 frees the old slot before invoking its completion callback.
+ * The first pose lasts two steps. The next three last 20 each. A hit
+ * removes the callback with the actor, suppressing the next turn draw. */
+static void advance_water(zambientview_t *view, mobj_t *actor, int slot, zmap_t *map) {
+    zinhabitant_t *a = &actor->z.inhabitant;
+    if (--a->timer) return;
+    a->timer = 2;
+    /* 0x891f1 fires the frame-four callback before the swimmer expires. */
+    if (swimming(a->species) && a->frame == 3) {
+        static const int8_t end[][2] = {{1,4},{-5,0},{2,-7},{4,0}};
+        int dir = a->species - (map->world == 1 ? ARCTIC_SWIM : CITY_SWIM);
+        add_actor(view, a->x - end[dir][0], a->y - end[dir][1] - 16,
+                  map->world == 1 ? ARCTIC_WAKE : CITY_WAKE, 0, 0, false);
+    }
+    if (a->frame + 1 < kinds[a->species].frames) {
+        ++a->frame;
+        if (kinds[a->species].class_id == 4) {
+            a->x += delta[a->facing][0];
+            a->y += delta[a->facing][1];
+        }
+        return;
+    }
+    if ((a->species == JUNGLE_FIRST || a->species == JUNGLE_SECOND) && a->repeats) {
+        --a->repeats;
+        a->frame = 0;
+        return;
+    }
+    int x = a->x, y = a->y, stage = a->repeats, facing = a->facing;
+    int type = a->species == ARCTIC_SURFACE ? ARCTIC_ANIMAL :
+               a->species == CITY_SURFACE ? CITY_ANIMAL : a->species;
+    P_RemoveMobj(actor);
+    view->slots[slot] = NULL;
+    if (type == DESERT_NORTH || type == DESERT_WEST || type == DESERT_EAST) {
+        add_actor(view, x + 1, y, DESERT_DIVE, 0, 0, false);
+        add_actor(view, x + 2, y - 48, DESERT_WAKE, 0, 0, false);
+        return;
+    }
+    if (type == JUNGLE_START) {
+        ivec2_t offset = jungle_offset[facing / 2];
+        mobj_t *child = add_actor(view, x - offset.x, y - offset.y,
+                                  stage == 1 ? JUNGLE_FIRST : JUNGLE_SECOND, 0, facing, false);
+        if (child) child->z.inhabitant.repeats = 4;
+        return;
+    }
+    if (type == JUNGLE_FIRST || type == JUNGLE_SECOND) {
+        add_actor(view, x, y, JUNGLE_END, 0, facing & 2, false);
+        return;
+    }
+    if (!stage) return;
+    if (stage > 1) {
+        /* 0x87602 stores the original X. The byte at 0x103e93 goes
+         * to +0x2d and selects a pose in 32-unit octants at 0x876c7. */
+        int roll = Z_NextRandom(&map->combat_seed);
+        facing = stage == 4 ? roll & 7 : (facing + ((roll & 1) ? 1 : -1)) & 7;
+        mobj_t *next = add_actor(view, x, y, type, 0, facing, false);
+        if (next) {
+            next->z.inhabitant.timer = 20;
+            next->z.inhabitant.repeats = (uint8_t)(stage - 1);
+        }
+        if (stage != 4) add_actor(view, x, y - 16, wake_type(type), 0, 0, false);
+        return;
+    }
+    if (type == JUNGLE_ANIMAL) {
+        add_actor(view, x, y - 16, JUNGLE_DIVE, 0, 0, false);
+    } else {
+        add_actor(view, x, y - 16, wake_type(type), 0, 0, false);
+        add_actor(view, x, y, type == ARCTIC_ANIMAL ? ARCTIC_SURFACE : CITY_SURFACE, 0, 0, false);
+        swim(view, (ivec2_t){x,y}, map->world, facing >> 1, true);
+    }
+}
+
 void Z_AmbientStep(zambientview_t *view) {
     zmap_t *map = level.native_data;
     if (!map || !view->end) return;
@@ -378,7 +658,9 @@ void Z_AmbientStep(zambientview_t *view) {
             a->frame = 0;
             a->timer = 127;
         }
-        if (a->species == OPENING || a->species == OPEN_HOLE ||
+        if (Z_WaterWorld(a->species) >= 0) {
+            advance_water(view, actor, i, map);
+        } else if (a->species == OPENING || a->species == OPEN_HOLE ||
             a->species == CLOSING || a->species == DIVING) {
             if (a->timer > 1) {
                 --a->timer;
@@ -393,6 +675,17 @@ void Z_AmbientStep(zambientview_t *view) {
             }
         }
     }
+}
+
+/* Save-file previews may run before a map has loaded SPRITES.RSC. */
+bool Z_BurstSpriteValid(int sprite) {
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i) {
+        const inhabitantdef_t *kind = &kinds[i];
+        if (!kind->hit || kind->class_id == 6) continue;
+        int offset = sprite - kind->walk;
+        if (offset >= 0 && offset < 8 * kind->frames && !(offset % kind->frames)) return true;
+    }
+    return false;
 }
 
 bool Z_HitAmbient(zambientview_t *view, ivec2_t centre, bool bullet) {

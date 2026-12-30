@@ -8253,3 +8253,28 @@ documented rather than represented by a fabricated actor. Reproduce the native
 calls with `r2 -q -e scr.color=0 -e bin.cache=true -e bin.relocs.apply=true
 -c aaa -c 'pd 24 @ 0x5aa39' -c 'pd 22 @ 0x88a7f' -c 'pd 18 @ 0x86963'
 -c 'pd 28 @ 0x64309' data/Z/ZED.EXE`.
+
+## Flame response and ambient callbacks (2026-12-30)
+
+The [LEVEL20 response](Z_FLAME_RESPONSE.md) links the archived native
+calls to ordinary selection in open-rts. A terrain pass precedes the
+unit scan, including the last step before impact. The formation and
+passenger setters, latch clears, speed term and both cross-table bytes
+are listed in the [flight analysis](Z_FIRE_LIMITS.md). The [display
+comparison](Z_FIRE_DISPLAY.md) distinguishes a skipped persistent effect
+update from a cosmetic flame which still ages. A direct scan found 22
+compare/set pairs for the overflow byte and no explicit zero store.
+The native per-frame reset and multiplayer consequences remain unverified.
+
+The earlier inference about absent Gophers and blast-only actors is
+superseded by the [caller audit](Z_AMBIENT_CALLERS.md). Gaff openings
+produce type 5. The regular water dispatcher at `0x151b7` can produce
+35, 43 and 46. Native callers for 17 and 34 remain unidentified.
+The [landing analysis](Z_AMBIENT_BURSTS.md) records the unshifted
+projection used by `0x6c327`, the shared particle allocator, the terrain
+probes, the order of the random draws and the rotation transform.
+
+These updates combine static inspection of the same DOS image with
+archived observations, [Zod source](../REFERENCES.md) and seeded open-rts
+scenes. No new original-game runs were made. See the [comparison
+matrix](RETAIL_PARITY_MATRIX.md) and #103 for the remaining measurements.

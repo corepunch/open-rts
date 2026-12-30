@@ -43,6 +43,22 @@ typedef struct {
     uint16_t delay;
     uint8_t species, facing, pose, frame, timer, distance, grace, pause, flags, repeats;
 } zinhabitant_t;
+typedef struct {
+    ivec2_t origin, position, velocity;
+    int height, rise, ticks;
+    uint16_t slot, sprite;
+    int8_t rotation;
+    uint8_t kind, samples;
+    union { uint8_t lifetime, scale; }; /* Point lifetime or projected sprite scale. */
+} zdebris_t;
+
+/* A replaced path, AI reroute or arrival ends the response. Completing a
+ * deferred plan installs the original order, so retain its speed bonus.
+ * The ticker handles failed plans which leave the actor without an order. */
+void Z_EndFlameResponse(mobj_t *unit);
+#define MOBJ_GAME_CLEAR_MOVE(unit) do { \
+    if ((unit)->z.flame_response && !(unit)->movement.plan_pending) Z_EndFlameResponse(unit); \
+} while (0)
 
 /* A robot sent to drive an empty vehicle or gun names it in `board`; a
  * manned one keeps its driver's weapon type + 1 in `driver`. Robots of a
@@ -56,7 +72,7 @@ typedef struct {
     uint32_t rating; /* Native building +0x0c production technology. */ \
     int32_t rebuild_stock; uint16_t rebuild_setting; /* BUILD +0x45 / +0x49. */ \
     union { \
-        struct { ivec2_t origin, position, velocity; int height, rise, ticks; uint16_t slot, sprite; int8_t rotation; uint8_t kind, samples; } debris; \
+        zdebris_t debris; \
         zinhabitant_t inhabitant; \
     }; \
     uint8_t ambient_slot; /* One-based, zero for all other thinkers. */ \
@@ -74,6 +90,7 @@ typedef struct {
     uint8_t object_terrain; bool object_stamped; /* Effect +0x14, before its terrain mark. */ \
     uint8_t driver, squad, squad_slot, formation, formation_direction, grenades, territory, flame_phase; \
     bool formation_active, formation_rejoin, flag_runner; \
+    bool flame_response; uint8_t speed_bonus; /* Unit +0x62 bit 6 and +0x89. */ \
     uint8_t gun_count, guns[Z_GUN_STOCK]; /* Stored weapon types + 1, newest first. */ \
     uint8_t crew_count; zcrew_t crew[Z_CREW_MAX]; \
     uint8_t crew_hurt; /* Damage the driver has taken from bullets. */ \
@@ -100,6 +117,7 @@ typedef struct {
     } \
     HASH((mo)->z.board); HASH((mo)->z.rating); HASH((mo)->z.driver); HASH((mo)->z.squad); HASH((mo)->z.squad_slot); HASH((mo)->z.formation); HASH((mo)->z.formation_direction); HASH((mo)->z.formation_active); HASH((mo)->z.formation_rejoin); HASH((mo)->z.flag_runner); HASH((mo)->z.grenades); HASH((mo)->z.flame_phase); \
     HASH((mo)->z.just_left_cannon); \
+    HASH((mo)->z.flame_response); HASH((mo)->z.speed_bonus); \
     HASH((mo)->z.rebuild_stock); HASH((mo)->z.rebuild_setting); \
     HASH((mo)->z.ambient_slot); \
     if ((mo)->z.ambient_slot) { \
@@ -114,6 +132,7 @@ typedef struct {
         HASH((mo)->z.debris.height); HASH((mo)->z.debris.rise); HASH((mo)->z.debris.ticks); \
         HASH((mo)->z.debris.kind); HASH((mo)->z.debris.samples); HASH((mo)->z.debris.slot); \
         HASH((mo)->z.debris.sprite); HASH((mo)->z.debris.rotation); \
+        HASH((mo)->z.debris.lifetime); \
     } \
     HASH((mo)->z.water.bullet_slot); HASH((mo)->z.flight_slot); \
     HASH((mo)->z.water.start.x); HASH((mo)->z.water.start.y); \

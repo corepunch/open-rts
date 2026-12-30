@@ -76,10 +76,14 @@ static const mobjtype_t ACTOR_TYPES[] = {
     {.id = MT_PYRO_PROJECTILE, .name = "Pyro flame projectile", .traits = MF_NOBLOCKMAP, .max_hp = 1},
     {.id = MT_GROUND_FIRE, .name = "Pyro ground fire", .sprite_name = "SPRITES.RSC",
      .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
-    {.id = MT_INHABITANT, .name = "House inhabitant", .sprite_name = "SPRITES.RSC",
-     .traits = MF_NOBLOCKMAP, .max_hp = 1},
+    /* The native pass advances these actors in slot order. They never
+     * need unit orders, steering or combat targeting in tick_actor. */
+    {.id = MT_INHABITANT, .name = "Ambient actor", .sprite_name = "SPRITES.RSC",
+     .traits = MF_STATEONLY | MF_NOBLOCKMAP, .max_hp = 1},
     {.id = MT_INHABITANT_BURST, .name = "Inhabitant burst", .sprite_name = "SPRITES.RSC",
-     .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
+     .traits = MF_STATEONLY | MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
+    {.id = MT_IMPACT_FRAGMENT, .name = "Impact fragment", .sprite_name = "SPRITES.RSC",
+     .traits = MF_STATEONLY | MF_NOBLOCKMAP, .max_hp = 1},
     {.id = MT_BOX_BLAST, .name = "Grenade box blast", .sprite_name = "SPRITES.RSC",
      .traits = MF_RENDERABLE | MF_NOBLOCKMAP, .max_hp = 1},
 };

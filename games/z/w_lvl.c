@@ -427,6 +427,7 @@ fail:
 void Z_SetTeam(mobj_t *mo, int team) {
     if (team > Z_NEUTRAL) team = Z_NEUTRAL;
     if (mo->team != team) {
+        Z_EndFlameResponse(mo);
         if (mo->z.squad) Z_SquadLeave(mo);
         if (mo->z.detour.phase) P_ClearMove(mo);
         Z_DetourCancel(mo);

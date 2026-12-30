@@ -112,6 +112,7 @@ const state_t states[NUMSTATES] = {
     [S_GROUND_FIRE] = { SPR_RSC, 0, 1, 1, NULL, S_GROUND_FIRE, 0, NULL },
     [S_INHABITANT] = { SPR_RSC, 0, 1, -1, NULL, S_INHABITANT, 0, NULL },
     [S_INHABITANT_BURST] = { SPR_RSC, 0, 1, -1, NULL, S_INHABITANT_BURST, 0, NULL },
+    [S_IMPACT_FRAGMENT] = { SPR_RSC, 0, 1, -1, NULL, S_IMPACT_FRAGMENT, 0, NULL },
     [S_BRIDGE_REBUILD_DONE] = { SPR_BRIDGE_REBUILD, 0, 1, 0, A_ZBridgeRebuilt, S_NULL, 4, NULL },
     [S_BUILDING_REBUILD_DONE] = { SPR_RSC, 0, 1, 0, A_ZBuildingRebuilt, S_NULL, 4, NULL },
 };
@@ -167,9 +168,11 @@ const mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
                          .deathstate = S_NULL, .xdeathstate = S_NULL,
                          .flags = MF_RENDERABLE | MF_NOBLOCKMAP },
     [MT_INHABITANT] = { .doomednum = -1, .spawnstate = S_INHABITANT, .spawnhealth = 1,
-                        .flags = MF_NOBLOCKMAP },
+                        .flags = MF_STATEONLY | MF_NOBLOCKMAP },
     [MT_INHABITANT_BURST] = { .doomednum = -1, .spawnstate = S_INHABITANT_BURST,
-                              .spawnhealth = 1, .flags = MF_RENDERABLE | MF_NOBLOCKMAP },
+                              .spawnhealth = 1, .flags = MF_STATEONLY | MF_RENDERABLE | MF_NOBLOCKMAP },
+    [MT_IMPACT_FRAGMENT] = { .doomednum = -1, .spawnstate = S_IMPACT_FRAGMENT,
+                             .spawnhealth = 1, .flags = MF_STATEONLY | MF_NOBLOCKMAP },
     [MT_BOX_BLAST] = { .doomednum = -1, .spawnstate = S_BOX_WAIT, .spawnhealth = 1,
                        .flags = MF_RENDERABLE | MF_NOBLOCKMAP },
 };
@@ -182,6 +185,13 @@ static bool autonomous_attack_ready(const mobj_t *unit) {
     return Z_PyroPointActive(unit) || Z_APCFireReady(unit);
 }
 
+/* Expiring particles, ambient actors and projectiles must not fill the
+ * shared model's casualty queue. Bridges and cliff tops can be destroyed. */
+static bool is_effect(const mobj_t *mo) {
+    return mo->type_id == MT_GRENADE ||
+           (mo->type_id >= MT_BRIDGE_DEBRIS && mo->type_id <= MT_IMPACT_FRAGMENT);
+}
+
 const gameinfo_t game_info = {
     .sprnames = sprnames, .sprite_count = NUMSPRITES,
     .states = states, .state_count = NUMSTATES,
@@ -189,7 +199,8 @@ const gameinfo_t game_info = {
     .null_state = S_NULL, .state_coord_mode = RTS_STATE_COORDS_GROUND_OFFSET,
     .selection_marker = { .style = SELECTION_STYLE_DEFAULT },
     .team_palettes = true,
-    .draw_effect = Z_DrawLaser,
+    .is_effect = is_effect,
+    .draw_effect = Z_DrawEffect,
     .mobj_ticker = Z_MobjTicker,
     .attack = Z_Attack,
     .autonomous_attack = autonomous_attack,

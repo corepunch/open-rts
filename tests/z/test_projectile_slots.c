@@ -17,7 +17,7 @@ static RtsGameModel *load(void) {
     return NULL;
 }
 
-static bool tick(RtsGameModel *m) { RtsRenderSnapshot s; return rts_tick(m, &s); }
+static bool tick(RtsGameModel *m) { return rts_tick(m, NULL); }
 
 static mobj_t *unit(int type) {
     mobj_t *u = P_SpawnMobj(fixed3_from_fixed2(fixed2_cell_center((ivec2_t){40, 40}), 0), (uint16_t)type);
@@ -168,6 +168,8 @@ static int test_ground_fire_slots(void) {
     if (first != 72 || !release || !last || Z_FreeObjectSlot()) return fail("fill LEVEL01 slots 72 through 200");
     zmap_t *map = level.native_data;
     ivec2_t from = {40 * Z_TILE + 8, 40 * Z_TILE + 8}, origin = {from.x - 1, from.y - 3};
+    /* Start the captured impact with no intervening water event draws. */
+    map->water.count = 0;
     /* LEVEL20 ZED.EXE, 0x595e6 to 0x59677. The third impact starts
      * from the original seed with both slots 72 and 200 available. */
     static const struct {
@@ -389,9 +391,71 @@ static int test_same_step_order(void) {
     return 0;
 }
 
+/* Keep the installed army and its normal squad, speed and accuracy. Drive
+ * the whole model to arrival so that path following and the next projectile
+ * pass both see the response through the ordinary thinker loop. */
+static int test_level20_movement(void) {
+    RtsGameModel *m = rts_game_model_create();
+    RtsGameModelConfig config = {.data_root = "data/Z", .map_path = "LEVEL20/LEVEL20.MAP"};
+    if (!m || !rts_game_model_load(m, &config)) return fail("load LEVEL20 movement");
+    P_AiSetFeatures(rts_game_model_ai(m), 0);
+    mobj_t *target = NULL;
+    for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
+        if (th->function != P_MobjThinker) continue;
+        mobj_t *unit = (mobj_t *)th;
+        if (unit->team == 0 && unit->type_id == MT_UNIT_PSYCHO &&
+            ivec2_equal(Z_AITopLeft(unit), (ivec2_t){304,1616})) { target = unit; break; }
+    }
+    if (!target || !target->z.squad) return fail("installed LEVEL20 Psycho");
+    uint32_t id = target->id;
+    fixed2_t start = fixed3_xy(target->core.position);
+    /* No Pyro starts here. Remove the launcher so no new orders or
+     * retaliation can mask arrival of the original squad. */
+    mobj_t *pyro = P_SpawnMobj(fixed3_from_fixed2(FIXED2_LIT(17,101), 0), MT_UNIT_PYRO);
+    if (!pyro) return fail("spawn LEVEL20 launcher");
+    Z_SetTeam(pyro, 1);
+    ((zmap_t *)level.native_data)->combat_seed = 0x1234;
+    if (!launch(pyro, (ivec2_t){286,1615}, 26, 17)) return fail("launch at installed group");
+    P_RemoveMobj(pyro);
+    if (!tick(m) || !target->z.flame_response || !P_HasMoveOrder(target))
+        return fail("installed unit reacts");
+    fixed_t boosted = target->speed;
+    app_t app = {0}; hudtext_t hud = {0}; void *save = NULL; size_t bytes = 0;
+    if (!G_SaveGameBlob(&save, &bytes, "LEVEL20 arrival", &app, rts_game_model_ai(m), &hud))
+        return fail("save LEVEL20 response");
+    enum { LIMIT = RTS_TICRATE * 5 };
+    uint32_t hashes[LIMIT];
+    int arrival = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            if (!G_LoadGameBlob(save, bytes, &app, rts_game_model_ai(m), &hud))
+                return fail("reload LEVEL20 response");
+            free(save);
+        }
+        for (int i = 0; i < LIMIT; ++i) {
+            if (!tick(m) || !(target = P_MobjById(id)) || target->hp <= 0)
+                return fail("follow LEVEL20 response");
+            if (pass && (i >= arrival || G_Consistency() != hashes[i])) return fail("LEVEL20 movement replay");
+            if (!pass) hashes[i] = G_Consistency();
+            if (target->z.flame_response) continue;
+            if (P_HasMoveOrder(target) || !target->movement.order_arrived ||
+                target->z.speed_bonus || target->speed >= boosted ||
+                fixed2_equal(start, fixed3_xy(target->core.position))) return fail("move then release bonus");
+            if (pass && arrival != i + 1) return fail("LEVEL20 arrival step changes after replay");
+            arrival = i + 1;
+            break;
+        }
+        if (!arrival || target->z.flame_response) return fail("LEVEL20 response failed to end");
+    }
+    printf("PASS: Z LEVEL20 Psycho arrived after %d tics with identical movement replay\n", arrival);
+    rts_game_model_destroy(m);
+    return 0;
+}
+
 int main(void) {
     if (test_capacity_reuse_validation() || test_save_resume() || test_fire_resume() || test_same_step_order() ||
-        test_ground_fire_slots() || test_truck_spray() || test_truck_interruptions()) return 1;
+        test_ground_fire_slots() || test_truck_spray() || test_truck_interruptions() ||
+        test_level20_movement()) return 1;
     puts("PASS: Z projectile slots allocate, validate, save, resume and order impacts");
     return 0;
 }

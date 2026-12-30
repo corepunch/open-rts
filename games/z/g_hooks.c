@@ -1,8 +1,8 @@
 #include "z_local.h"
 #include "info.h"
 
-/* Layout 39 records Gophers Gaff and ambient burst state. */
-uint32_t G_SaveLayout(void) { return 39; }
+/* Layout 40 saves the in-flight response and its movement modifier. */
+uint32_t G_SaveLayout(void) { return 40; }
 
 /* 0x63900..0x63917 installs the boarding robot's range on an APC. */
 fixed_t Z_AttackRangeBonus(const mobj_t *unit, const weapondef_t *weapon) {
@@ -25,10 +25,11 @@ void G_ClockEnd(int64_t before, int64_t clock) {
 
 /* 0x5969a records the projectile's owner in the struck building's territory. */
 void G_UnitDamaged(mobj_t *victim, const mobj_t *source, int old_hp) {
-    /* 0x86cbd clears the flame reaction on ordinary damage. */
+    /* 0x86cbd clears the Fire Truck spray on ordinary damage. */
     if (victim->type_id == MT_UNIT_FIRE_TRUCK) victim->z.spray = 0;
     Z_BodyDamaged(victim, old_hp);
     if (old_hp > 0 && victim->hp <= 0) {
+        Z_EndFlameResponse(victim);
         victim->z.zero_hp = false;
         if (Z_APCGroundActive(victim)) Z_PointCancel(victim);
         Z_SquadLeave(victim);
@@ -108,6 +109,7 @@ void G_InterruptOrders(const ticcmd_t *cmd, mobj_t *const *units, int count, boo
         cmd->order == TC_PATH || cmd->order == TC_WAYPOINT;
     if (!interrupts) return;
     for (int i = 0; i < count; ++i) {
+        Z_EndFlameResponse(units[i]);
         units[i]->z.board = 0;
         Z_CancelService(units[i]);
     }
