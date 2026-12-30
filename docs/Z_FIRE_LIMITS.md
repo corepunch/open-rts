@@ -53,16 +53,17 @@ a draw-list admission check without tracing those skipped effects.
 The executable path establishes skipped state updates, but this probe did not
 measure which skipped helper actions can cause gameplay damage.
 
-**Separate ground-fire renderer.** `0x5a771` loops over 20 records and calls
+**Separate cosmetic flames.** `0x5a771` loops over 20 records and calls
 `0x5a79d`. That function culls against viewport bounds, then applies the same
 sticky flag and list limits at `0x5a7d5`. On a full list it jumps to
-`0x5a835`, where the record frame still advances and expires normally. This
-gate suppresses ground-fire list output while preserving that record's
-animation/expiry work.
+`0x5a835`, where the frame still advances and expires. Persistent ground
+fire uses the first gate. The [display regression](Z_FIRE_DISPLAY.md)
+compares visible and culled worlds through expiry, including the 401st draw.
 
-**Sticky reset and network behavior remain partly unknown.** Static xrefs to
-`0x1d3cb0` in the supplied disassemblies show comparisons and writes of 1,
-with no direct zero store found. Frame start `0x14193` resets the cursors but
+**Sticky reset and network behavior.** The installed image starts with a
+zero byte at `0x1d3cb0`, between a word table and the `a_init.xmi` string.
+All 44 direct code references are compare-zero/set-one pairs. No explicit
+zero store was found. Frame start `0x14193` resets the cursors but
 does not directly clear this byte. In a live chronology probe, the byte was
 manually seeded to 1 before entering the frame-start path. A dummy active
 effect then reached `0x4a695` at the next effect call and took the skip branch.
@@ -88,7 +89,7 @@ For zero-based flight slots 0 through 47,
 `slot_base + 0x67 = slot_base + 2*0x2c + 0x0f`: the read lands on the high
 byte of the `+0x0e` word in the record two slots later. For slots 48 and 49,
 the read crosses into the following 400-record, 10-byte flame table at
-`0x59da0`.
+`0x17d078`, allocated by `0x59da0`.
 
 | Flight slot | EBP | Read address | Following-table byte | Ordinary initialized range established |
 | ---: | ---: | ---: | --- | --- |
@@ -97,9 +98,16 @@ the read crosses into the following 400-record, 10-byte flame table at
 
 The first following-table byte is initialized to 1 at `0x59d36`, decremented
 at `0x59e73`, and reset to 2 at `0x59e78`. Its active runtime values therefore
-do not reach bit `0x80`. The `+9` byte for slot 49 is not written by the
-observed initializer/update path. Whether its backing memory is always zero
-or can retain stale data is unknown. For slots 0–47, `+0x0f` is the high byte
+do not reach bit `0x80`. Slot 49 reads `0x17d0b3`, zero in the installed
+image and the recorded LEVEL20 snapshot. Reset at `0x59dbf` stores
+`0xffffffff` at offsets 0–3 and skips six bytes per row. Creation at
+`0x59d29..0x59d55` writes offsets 0–8. Updates at `0x59dd5..0x59e8d`
+touch the position, frame and countdown. None writes `+9`. Save and
+restore at `0x1bcc4` and `0x1c88e` transfer all `0xfa0` bytes, including
+that byte. Ordinary creation and reuse from zero therefore leave its
+high bit clear. A modified retail save is outside that result.
+
+For slots 0–47, `+0x0f` is the high byte
 of the segment-count word written by `0x5a30d`. That store is reached by the
 arc launch path after `0x5a39e` has set the flight's major-axis distance at
 `+4`. The count is that distance divided by the first byte of one of five
@@ -113,9 +121,9 @@ clear at `0x592c9` writes only `+0`, so `+0x0e` survives release and later
 reuse by another projectile type. After an arc has occupied a slot, its
 stale `+0x0e` remains in the same 0..133 range. Initial memory contents before
 any arc has used a slot were not measured. For slot 0–47 aliases backed by
-an initialized or previously used arc record, the ordinary threshold is 20
-pixels. A 16-pixel threshold requires a high alias byte and is not produced
-by the traced arc initializer.
+an initialized or previously used arc record, a unit with accuracy 64
+gets a 20-pixel threshold. Its 16-pixel alternative requires a high alias
+byte, which the traced arc initializer cannot produce.
 
 **Controlled movement results.** Each case used the same selected unit at
 `361aa8`, unit coordinates `(0x0130,0x0650)`, projectile current coordinates
@@ -153,11 +161,9 @@ position at `+0/+2`. A terrain-blocked step exits before the unit scan.
 
 The candidate lists are the nine lists copied by `0x7911a`, in that table's
 order, with up to 32 entries per list. The executable walks the returned
-indices in order and does not rank or sort them. `games/z/p_knock.c` already
-builds the same 128-pixel bins in thinker order with a 32-entry cap and walks
-nine explicit offsets. `games/z/p_apc.c` also builds thinker-ordered bins,
-though it uses direction-sector offsets. There is no shared nine-bin builder
-or order helper today.
+indices in order without ranking them. [Z_IndexUnitBins and Z_NearbyUnits](../games/z/p_knock.c)
+share the 128-pixel bins and the 32-entry cap between contact and flame
+scans. Within a bin the port uses thinker order as its unit-slot order.
 
 The native response filter excludes a matching team low-two-bit value,
 class byte `+0x79 == 2`, unit byte `+0x62` bit `0x40`, team/class byte `+0x31`
@@ -167,8 +173,13 @@ non-robot vehicles, and robot classes include 0, 3, `0x0f` and `0x10`.
 Current `Z_UnitType` plus `Z_IsClassOneUnit` and `Z_IsRobot` can therefore
 exclude the four guns while keeping the observed vehicle and robot classes.
 Action 2 is the native move handler at `0x7a9e4`, so `P_HasMoveOrder` is the
-closest current C predicate. Action 7 dispatches the separate standing scan
-handler at `0x77e15`. No direct C mapping was found for action 7 or `0x12`.
+corresponding predicate. The write of action 7 at `0x78dcc` follows the
+formation goal tests at `0x78d7d` and dispatches to `0x77e15`. The port
+uses the same `Z_FormationLeader` test as the follower tick. Action `0x12`
+dispatches to an immediate return at `0x57d1c`. Its setter at `0x63746`
+follows the body link at `+0x50`. The entry path at `0x58302..0x58332`
+finds that linked robot and copies the body position before entry. The
+port stores passengers inside the carrier, outside both candidate scans.
 The native knockdown actions 0x17 and 0x2e already map to the per-unit
 `KNOCK` and `RISE` states in `Z_Knocked`, but those are not this filter's
 excluded values.
@@ -187,26 +198,24 @@ at `0x79882`, where it is added to the terrain/body level before the result
 is clamped to 0..12 and passed to the movement pattern at `0x7bf10`. The
 response helper `0x7ba32` sets it to 2 before `0x7ba9a` starts movement.
 Other helpers set it to 4, conditionally clear it, or use other values for
-object and flag interactions. Current `terrain_speed` does not carry this
-native additive field. The operation's immediate meaning is a two-level
-movement-speed increase. How long this assignment persists after the
-response is not established by the available writes and consumers.
+object and flag interactions. The conditional clear at `0x7ba3a` tests
+`+0x98` bit `0x10`. Normal path takeover at `0x7bd50`, formation
+movement at `0x78dab` and attack setup at `0x7c8d5` can clear the term.
+Open RTS applies two extra levels during the response move. The existing
+object-detour bonus takes precedence. Special-mode lifetimes outside these
+paths have no new timer in the port.
 
 The response latch at unit `+0x62` bit `0x40` is checked before the distance
-work and set before movement begins. A search of the relocated disassembly
-finds only two clears of that bit, at `0x58027` during a movement reroute and
-at `0x57cbc` on the completed vehicle-boarding approach. No decrementing
-timer or ordinary damage clear was found. The damage path at `0x86cda` clears
-bit `0x04`, a separate flag. The current C representation has no per-unit
-response latch. `G_ClockEnd` calls `Z_RunProjectiles` directly, and
-`Z_RunProjectiles` runs the fire and bullet passes before flights. Existing
-flame tests cover travel and ground-fire impact, but none asserts an
-in-flight unit response, its candidate order, or latch reset.
+work and set before movement begins. Searching the relocated code for
+`and byte [register + 0x62], 0xbf` finds eleven direct clears, including
+arrival at `0x7ae6e`, stop at `0x7b2ae`, reroute at `0x58027` and
+boarding at `0x57cbc`. The others are at `0x4addd`, `0x766fb`, `0x76766`,
+`0x7680d`, `0x7699f`, `0x7b3bd` and `0x7b493`. Ordinary damage
+at `0x86cda` clears a different bit, `0x04`. The port releases the
+response on arrival, a replacement order, a stopped path or a team change.
 
-The current `flame_step` combines leaving the map, hitting high terrain and
-`remaining == 0` into one pre-impact branch. A response call must stay after
-the post-step terrain check and run before the zero-remaining impact, since
-the native caller scans after a successful flame update. The candidate
+The [LEVEL20 fixture](Z_FLAME_RESPONSE.md) runs the scan after the terrain
+check and before final impact, including on the last clear step. The candidate
 threshold is inclusive because `0x59999..0x5999b` skips only when the
 threshold square is less than squared distance. With the alias high bit
 clear it computes `((accuracy >> 2) + accuracy) >> 2`, saturating the
@@ -214,12 +223,13 @@ intermediate at 127. With the bit set it computes `accuracy >> 2`.
 
 ### Reproduction
 
-Use the authorized headless DOSBox-X LEVEL20 setup in
+The archived comparison used the LEVEL20 setup in
 [`Z_EXE_FINDINGS.md`](Z_EXE_FINDINGS.md#level20-debugger-comparison-of-command-5-and-apc-gates)
-through stop `160:2aa1e4`. The stable response probe starts at live EIP
-`26891c` with `EBP` set to the chosen flight slot and `EDI=361aa8`, then uses
-breakpoints `160:2688d1` and `160:268a0d`. Use a fresh candidate/seed for each
-row and seed only the stated alias byte.
+through stop `160:2aa1e4`. The response probe started at live EIP
+`26891c` with `EBP` set to the chosen flight slot and `EDI=361aa8`, then used
+breakpoints `160:2688d1` and `160:268a0d`. Each row started with a fresh
+candidate and seed, changing only the stated alias byte. The current
+[headless checks](Z_FLAME_RESPONSE.md) run in open-rts.
 
 For capacity boundaries, stop at `160:2aa1e4`, clear breakpoints, set
 `BP 160:2596b6` and `BP 160:2596c2`, clear live flag `3c3cb0`, write the test

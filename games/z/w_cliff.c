@@ -232,29 +232,31 @@ bool Z_CliffWeapon(const mobj_t *unit) {
     }
 }
 
-bool Z_CliffOrder(const ticcmd_t *cmd, mobj_t *const *units, int count) {
-    zmap_t *map = level.native_data;
-    ivec2_t at = fixed2_cell(fixed3_xy(cmd->position));
-    if (!map || !L_Contains(&level, at.x, at.y)) return false;
-    int i = at.y * Z_MAP_STRIDE + at.x;
-    if ((map->terrain[i] & 0x7f) == 0x12) {
-        while (at.y > 0 && (map->terrain[at.y * Z_MAP_STRIDE + at.x] & 0x7f) == 0x12) at.y--;
-    }
+mobj_t *Z_CliffAt(ivec2_t at) {
+    const zmap_t *map = level.native_data;
+    if (!map || !L_Contains(&level, at.x, at.y)) return NULL;
+    while (at.y > 0 && (map->terrain[at.y * Z_MAP_STRIDE + at.x] & 0x7f) == 0x12) at.y--;
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *mo = (mobj_t *)th;
         if (th->function != P_MobjThinker || mo->type_id != MT_CLIFF || mo->remove || mo->hp <= 0 ||
             !ivec2_equal(fixed2_cell(fixed3_xy(mo->core.position)), at)) continue;
-        for (int u = 0; u < count; ++u) {
-            mobj_t *unit = units[u];
-            if (!Z_CliffWeapon(unit) || !(unit->traits & MF_ATTACK)) continue;
-            P_ClearMove(unit);
-            unit->waypoints = (waypoints_t){0};
-            unit->z.board = 0;
-            unit->attack.target = mo;
-        }
-        return true;
+        return mo;
     }
-    return false;
+    return NULL;
+}
+
+bool Z_CliffOrder(const ticcmd_t *cmd, mobj_t *const *units, int count) {
+    mobj_t *cliff = Z_CliffAt(fixed2_cell(fixed3_xy(cmd->position)));
+    if (!cliff) return false;
+    for (int u = 0; u < count; ++u) {
+        mobj_t *unit = units[u];
+        if (!Z_CliffWeapon(unit) || !(unit->traits & MF_ATTACK)) continue;
+        P_ClearMove(unit);
+        unit->waypoints = (waypoints_t){0};
+        unit->z.board = 0;
+        unit->attack.target = cliff;
+    }
+    return true;
 }
 
 size_t G_SaveExtraSize(void) {

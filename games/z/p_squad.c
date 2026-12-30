@@ -75,6 +75,18 @@ static int direction(fixed2_t delta) {
     return (8 - d) & 7;
 }
 
+/* 0x78dcc enters follower action 7 even when the formation point is
+ * close enough that there is no separate move to queue. */
+mobj_t *Z_FormationLeader(mobj_t *unit) {
+    if (!unit->z.squad_slot || unit->z.squad_slot == UINT8_MAX ||
+        unit->z.board || unit->z.service || unit->z.detour.phase || unit->z.route.active ||
+        unit->z.route.count || P_HasMoveOrder(unit) || P_CanTarget(unit, unit->attack.target)) return NULL;
+    mobj_t *leader = Z_SquadLeader(unit);
+    if (leader == unit || !leader->z.formation_active ||
+        (!P_HasMoveOrder(leader) && !unit->z.formation_rejoin)) return NULL;
+    return leader;
+}
+
 void Z_SquadTick(mobj_t *unit) {
     if (!unit || unit->remove || unit->hp <= 0 || !unit->z.squad || !unit->z.squad_slot) return;
     if (unit->z.squad_slot == UINT8_MAX) {
@@ -88,10 +100,8 @@ void Z_SquadTick(mobj_t *unit) {
         }
         return;
     }
-    mobj_t *leader = Z_SquadLeader(unit);
-    if (leader == unit || !leader->z.formation_active || (!P_HasMoveOrder(leader) && !unit->z.formation_rejoin) ||
-        unit->z.board || unit->z.service || unit->z.detour.phase || unit->z.route.active ||
-        unit->z.route.count || P_HasMoveOrder(unit) || P_CanTarget(unit, unit->attack.target)) return;
+    mobj_t *leader = Z_FormationLeader(unit);
+    if (!leader) return;
     ivec2_t offset = Z_FormationOffset(leader->z.formation, unit->z.squad_slot, leader->z.formation_direction);
     fixed2_t goal = fixed2_add(fixed3_xy(leader->core.position),
                                (fixed2_t){offset.x * (FIXED_ONE / Z_TILE), offset.y * (FIXED_ONE / Z_TILE)});

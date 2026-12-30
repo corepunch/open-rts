@@ -116,6 +116,11 @@ typedef struct {
     zbridge_t bridges[Z_BRIDGES];
     blob_t bridge_scripts[Z_BRIDGE_SCRIPTS];
     uint8_t terrain[Z_MAP_STRIDE * Z_MAP_STRIDE]; /* Attribute plane. */
+    /* Immutable startup water list in descending map order (0x87354). */
+    struct {
+        uint16_t count;
+        uint8_t rows[Z_MAP_STRIDE], cells[Z_MAP_STRIDE][Z_MAP_STRIDE / 8];
+    } water;
     uint8_t ground[Z_MAP_STRIDE * Z_MAP_STRIDE], ground_attr[Z_MAP_STRIDE * Z_MAP_STRIDE];
     uint8_t cliffs[Z_CLIFF_BLOCKS * Z_CLIFF_BYTES + 1];
     blob_t rsc;                      /* SPRITES.RSC */
@@ -181,6 +186,7 @@ void Z_RouteProduced(mobj_t *unit, const mobj_t *producer);
 void Z_SquadLeave(mobj_t *unit);
 ivec2_t Z_FormationOffset(int shape, int slot, int direction);
 mobj_t *Z_SquadLeader(mobj_t *unit);
+mobj_t *Z_FormationLeader(mobj_t *unit);
 void Z_SquadTick(mobj_t *unit);
 void Z_SquadOrder(mobj_t *leader, bool active);
 void Z_SquadEjected(mobj_t **units, int count);
@@ -252,10 +258,21 @@ void A_ZBlastImpact(mobj_t *missile);
 void Z_RunProjectiles(void);
 void Z_BulletStep(mobj_t *bullet);
 enum { Z_LASER_FRAME = 1364 };
-bool Z_DrawLaser(const level_t *map, const mobj_t *effect, const spritecache_t *cache, ivec2_t center);
+bool Z_DrawEffect(const level_t *map, const mobj_t *effect, const spritecache_t *cache, ivec2_t center);
 void Z_GrenadeStep(mobj_t *grenade);
 void Z_AdvanceGroundFire(mobj_t *fire, uint32_t native_end);
 void A_ZBlastHit(mobj_t *missile);
+/* 0x7911a copies nine lists of at most 32 units. The
+ * index is scratch shared by the independent contact and flight passes. */
+typedef struct zunitbins_s zunitbins_t;
+typedef struct {
+    const zunitbins_t *bins;
+    int origin;
+    uint8_t neighbor, index;
+} zunitscan_t;
+const zunitbins_t *Z_IndexUnitBins(void);
+zunitscan_t Z_NearbyUnits(const zunitbins_t *bins, ivec2_t at);
+mobj_t *Z_NextNearby(zunitscan_t *scan);
 /* p_knock.c: vehicles knock down or run over opposing robots (0x58679);
  * a knocked robot lies while a vehicle is near, then gets up (0x61f43). */
 void Z_KnockdownTicker(void);
@@ -355,15 +372,24 @@ typedef struct {
 } zambientview_t;
 int Z_PopulateAmbient(void);
 bool Z_ValidInhabitant(const mobj_t *actor);
+int Z_WaterWorld(int kind);
 void Z_IndexAmbient(zambientview_t *view, mobj_t *actor);
 void Z_AmbientStep(zambientview_t *view);
+void Z_WaterEvent(zambientview_t *view);
 void Z_StartAmbientBurst(zambientview_t *view, ivec2_t origin, int sprite);
+enum { Z_FRAGMENT_CHIP, Z_FRAGMENT_SOIL, Z_FRAGMENT_DROP, Z_FRAGMENT_SPLASH, Z_FRAGMENT_FOAM };
+void Z_BulletFragment(zambientview_t *view, ivec2_t at);
+void Z_BlastFragments(zambientview_t *view, ivec2_t origin);
+bool Z_ValidFragment(const mobj_t *actor);
+int Z_SplashWorld(const zdebris_t *d);
 void Z_AdvanceAmbientBursts(zambientview_t *view);
 bool Z_ValidAmbientBurst(const mobj_t *actor);
+bool Z_BurstSpriteValid(int sprite);
 bool Z_HitAmbient(zambientview_t *view, ivec2_t centre, bool bullet);
 void Z_AmbientLanding(zambientview_t *view, ivec2_t at);
 bool Z_FlagAvailable(const zmap_t *map, const zterritory_t *territory);
 int Z_LoadCliffs(void);
+mobj_t *Z_CliffAt(ivec2_t cell);
 void Z_CliffDamage(mobj_t *cliff);
 bool Z_CliffOrder(const ticcmd_t *cmd, mobj_t *const *units, int count);
 bool Z_CliffWeapon(const mobj_t *unit);

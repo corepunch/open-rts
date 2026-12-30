@@ -178,6 +178,18 @@ existing Warcraft II extra-state hooks, not the retail SNX format.
   license before incorporating code. None establishes retail behavior by
   itself. Compare hypotheses with the executable evidence in
   [Z_EXE_FINDINGS.md](docs/Z_EXE_FINDINGS.md).
+- For #100 the pinned Zod
+  [dodge order](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/zobject.cpp#L4549)
+  and [arrival handler](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/zobject.cpp#L3259)
+  illustrate a temporary movement order. The
+  [hut](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/ohut.cpp#L72)
+  manages client-side animals with a
+  [return-home path](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/ahutanimal.cpp#L186).
+  [Flame](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/eflame.cpp)
+  and [Pyro fire](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/epyrofire.cpp)
+  separate visual lifetime from drawing. The comparison notes document
+  the [open-rts response](docs/Z_FLAME_RESPONSE.md), [display checks](docs/Z_FIRE_DISPLAY.md)
+  and [ambient callers](docs/Z_AMBIENT_CALLERS.md).
 - APC comparison at the same Zod pin: [`ZObject::CheckPassiveEngage`](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/zobject.cpp#L1719-L1782)
   holds one target and otherwise engages the first eligible in-range enemy
   from the passive engagement list. [`WithinAttackRadius`](https://github.com/fenio/zod/blob/5ccb43ab76ee08c9f624906fb465dc3ba76a7a35/src/zobject.cpp#L894-L916)

@@ -111,9 +111,18 @@ static void terrain_speed(mobj_t *mo, int steps) {
     unsigned terrain = map->terrain[cell.y * Z_MAP_STRIDE + cell.x] & 0x7f;
     int base = mo->z.body_tracked ? mo->z.body_speed / 10 : body_stats[t].speed / 10;
     int speed_level = base + (terrain < sizeof(levels) ? levels[terrain] : 0) +
-                      (mo->z.detour.phase == Z_DETOUR_TRAVEL ? 3 : 0);
+                      (mo->z.detour.phase == Z_DETOUR_TRAVEL ? 3 : mo->z.speed_bonus);
     mo->speed = Z_LevelSpeed(speed_level);
     Z_AdvancePattern(mo, speed_level, steps);
+}
+
+/* 0x7ae6e releases the latch on arrival. A replacement order takes
+ * over the speed term at 0x7bd50. Neither depends on a damage timer. */
+void Z_EndFlameResponse(mobj_t *mo) {
+    if (!mo->z.flame_response) return;
+    mo->z.flame_response = false;
+    mo->z.speed_bonus = 0;
+    terrain_speed(mo, 0);
 }
 
 /* 0x86d55 scales the body's mutable speed byte only when damage crosses a
@@ -443,7 +452,10 @@ bool Z_CanTarget(const mobj_t *attacker, const mobj_t *victim) {
 
 /* A robot about to fire that will throw instead plays the throw. */
 void Z_MobjTicker(mobj_t *mo) {
-    if (mo->type_id == MT_BUILDING_DEBRIS || mo->type_id == MT_BUILDING_REBUILD || mo->type_id == MT_WATER || mo->type_id == MT_SHELL || mo->type_id == MT_GRENADE || mo->type_id == MT_BULLET) return;
+    if (mo->type_id == MT_BUILDING_DEBRIS || mo->type_id == MT_BUILDING_REBUILD ||
+        mo->type_id == MT_WATER || mo->type_id == MT_SHELL || mo->type_id == MT_GRENADE ||
+        mo->type_id == MT_BULLET) return;
+    if (mo->z.flame_response && !P_HasMoveOrder(mo)) Z_EndFlameResponse(mo);
     Z_RouteTick(mo);
     Z_SquadTick(mo);
     if (!Z_Knocked(mo)) Z_PointTick(mo); /* A knocked robot runs action 0x17, not 8. */
@@ -845,6 +857,9 @@ static int free_bullet_slot(void) {
 }
 
 bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
+    /* Save headers can be inspected with a different map loaded. Only
+     * this pass has the destination world available for validation. */
+    const zmap_t *map = level.native_data;
     bool used[Z_BULLET_SLOTS] = {false}, flights[Z_FLIGHT_SLOTS] = {false};
     bool effects[Z_OBJECT_SLOTS] = {false};
     bool occupied[Z_AMBIENT_SLOTS] = {false};
@@ -855,6 +870,8 @@ bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
         int occupant = mo->z.ambient_slot;
         if (occupant) {
             if (mo->type_id != MT_INHABITANT || occupant > Z_AMBIENT_SLOTS || occupied[occupant - 1]) return false;
+            int world = Z_WaterWorld(mo->z.inhabitant.species);
+            if (world >= 0 && (!map || world != map->world)) return false;
             occupied[occupant - 1] = true;
         } else if (mo->type_id == MT_INHABITANT) return false;
         int effect = mo->z.object_slot;
@@ -862,7 +879,10 @@ bool G_SavedObjectsValid(mobj_t *const *objects, int count) {
             if (effect > Z_OBJECT_SLOTS || effects[effect - 1]) return false;
             effects[effect - 1] = true;
         } else if (mo->type_id == MT_GROUND_FIRE) return false;
-        if (mo->type_id == MT_BUILDING_DEBRIS || mo->type_id == MT_INHABITANT_BURST) {
+        if (mo->type_id == MT_IMPACT_FRAGMENT && mo->z.debris.kind >= Z_FRAGMENT_SPLASH &&
+            (!map || Z_SplashWorld(&mo->z.debris) != map->world)) return false;
+        if (mo->type_id == MT_BUILDING_DEBRIS || mo->type_id == MT_INHABITANT_BURST ||
+            mo->type_id == MT_IMPACT_FRAGMENT) {
             int particle = mo->z.debris.slot;
             if (particle < 1 || particle > Z_PARTICLE_SLOTS) return false;
             unsigned index = (unsigned)particle - 1;
@@ -1127,18 +1147,27 @@ static void blast_building(ivec2_t point, mobj_t *source, int damage) {
     mobj_t *building_hit = Z_PointBuilding(point, false);
     if (building_hit) P_DamageMobj(building_hit, source, damage);
 }
-static void blast_object(ivec2_t impact, int damage);
+static void blast_object(ivec2_t origin, int damage);
 static void advance_ground_fire(mobj_t *fire, uint32_t native_end, zambientview_t *ambient);
+
+/* 0x8476c uses the explosion origin for both the object and BUILD probes.
+ * 0x593aa backs up from a shell's aim. 0x6c327 passes the projection as-is. */
+static void blast_scene(ivec2_t origin, mobj_t *source, int damage) {
+    blast_object(origin, damage);
+    blast_building(ivec2_add(origin, (ivec2_t){16,16}), source, damage);
+}
 
 void Z_AmbientLanding(zambientview_t *ambient, ivec2_t at) {
     if (!ambient) return;
-    blast_object(at, 10);
-    blast_building(ivec2_add(at, (ivec2_t){4,-8}), NULL, 10);
+    blast_scene(at, NULL, 10);
+    Z_BlastFragments(ambient, at);
     Z_HitAmbient(ambient, ivec2_add(at, (ivec2_t){-10,-5}), false);
     ivec2_t min = ivec2_add(at, (ivec2_t){-10,-5});
     ivec2_t max = ivec2_add(at, (ivec2_t){54,41});
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         mobj_t *victim = (mobj_t *)th;
+        /* 0x12 passengers live only in their carrier's crew after
+         * store_crew removes the walking actor. Test the carrier once. */
         if (th->function != P_MobjThinker || !live(victim) || victim->team >= Z_NEUTRAL || Z_UnitType(victim) < 0) continue;
         ivec2_t anchor = Z_BlastAnchor(victim);
         if (anchor.x < min.x || anchor.x > max.x || anchor.y < min.y || anchor.y > max.y) continue;
@@ -1181,12 +1210,12 @@ static int blast_object_flags(const mobj_t *mo) {
     return flags & 0x10 ? flags : 0;
 }
 
-static void blast_object(ivec2_t impact, int damage) {
-    static const ivec2_t probes[] = {{-8,-8}, {8,-8}, {-8,8}, {8,8}};
+static void blast_object(ivec2_t blast, int damage) {
+    static const ivec2_t probes[] = {{4,16}, {20,16}, {4,32}, {20,32}};
     const zmap_t *map = level.native_data;
     if (!map || damage <= 0) return;
     for (int i = 0; i < 4; ++i) {
-        ivec2_t point = ivec2_add(impact, probes[i]);
+        ivec2_t point = ivec2_add(blast, probes[i]);
         mobj_t *found = NULL;
         ivec2_t origin = {0};
         for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
@@ -1309,7 +1338,7 @@ void Z_GrenadeStep(mobj_t *grenade) {
 
 /* 0x5ac67 searches the current 128-pixel bin and its eight neighbors.
  * Thinker order approximates the original reusable unit-slot order. */
-static bool bullet_hit(mobj_t *bullet, ivec2_t at) {
+static bool bullet_hit(mobj_t *bullet, ivec2_t at, zambientview_t *ambient) {
     static const int offsets[] = {0,-1,1,-17,-16,-15,15,16,17};
     /* 0x5abad: table 0x11662f marks impassable bullet terrain with 0xff. */
     static const uint64_t blocked[] = {UINT64_C(0x03014007330cf87e), UINT64_C(0x38be48fdfc6ff3f0)};
@@ -1322,7 +1351,10 @@ static bool bullet_hit(mobj_t *bullet, ivec2_t at) {
             terrain = map->terrain[(cell.y + 1) * Z_MAP_STRIDE + cell.x] & 0x7f;
             stop = (blocked[terrain / 64] >> (terrain % 64)) & 1;
         }
-        if (stop) return true;
+        if (stop) {
+            Z_BulletFragment(ambient, at);
+            return true;
+        }
     }
     if (at.x < 8 || at.y < 8) return false;
     int bin = ((at.x - 8) >> 7) + 16 * ((at.y - 8) >> 7);
@@ -1382,7 +1414,7 @@ static void bullet_step(mobj_t *bullet, zambientview_t *ambient) {
         if (at.x < 0 || at.y < 0 || !L_Contains(&level, at.x / Z_TILE, at.y / Z_TILE)) { P_RemoveMobj(bullet); return; }
         if (!pass && !finished && ivec2_distance_squared64(at, bullet->z.water.start) >=
             (int64_t)bullet->z.water.range * bullet->z.water.range) { P_RemoveMobj(bullet); return; }
-        bool hit = bullet_hit(bullet, at);
+        bool hit = bullet_hit(bullet, at, ambient);
         if (pass) { P_RemoveMobj(bullet); return; }
         if (!finished) {
             if (hit || (map && Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > bullet->z.water.height)) { P_RemoveMobj(bullet); return; }
@@ -1546,7 +1578,47 @@ static mobj_t *spawn_ground_fire(const mobj_t *projectile, ivec2_t impact, uint3
     return fire;
 }
 
-static mobj_t *flame_step(mobj_t *flame, uint32_t native_step) {
+/* 0x59894 scans around the stored aim but measures range from the new
+ * flame position to the unit's top left. The +0x67 read aliases ordinary
+ * arc counts or the following flame table, never a flag on this unit.
+ * No represented initializer sets its high bit, including in slot 49. */
+static void flame_response(const zunitbins_t *bins, const mobj_t *flame, ivec2_t at) {
+    zmap_t *map = level.native_data;
+    ivec2_t aim = fixed2_cell(fixed2_scale(flame->movement.goal, FIXED_FROM_INT(Z_TILE)));
+    zunitscan_t scan = Z_NearbyUnits(bins, aim);
+    mobj_t *unit;
+    while ((unit = Z_NextNearby(&scan))) {
+        int t = Z_UnitType(unit);
+        /* Boarded robots (action 0x12) are stored in the body's crew,
+         * outside the unit bins. Actions 2 and 7 keep their orders. */
+        if (!live(unit) || unit->team == flame->team || unit->team >= Z_NEUTRAL ||
+            (!Z_IsRobot(t) && !Z_IsClassOneUnit(t)) || unit->z.flame_response ||
+            unit->z.board || unit->z.service || unit->z.detour.phase ||
+            P_HasMoveOrder(unit)) continue;
+        ivec2_t pos = Z_AITopLeft(unit);
+        ivec2_t offset = ivec2_sub(ivec2_add(pos, (ivec2_t){8,8}), aim);
+        if (abs(offset.x) > 32 || abs(offset.y) > 32) continue;
+        int skill = accuracy(unit);
+        int radius = skill + (skill >> 2);
+        radius = (radius > 127 ? 127 : radius) >> 2;
+        if (!radius || ivec2_distance_squared64(pos, at) > radius * radius ||
+            Z_FormationLeader(unit)) continue;
+
+        /* 0x599f0 adds the second draw to X. The sign of that result
+         * selects the Y branch, even for an aim below the unit. */
+        int dx = offset.x + (Z_NextRandom(&map->combat_seed) & 15) - 8;
+        int x = pos.x - dx + (dx < 0 ? -40 : 40);
+        x += (Z_NextRandom(&map->combat_seed) & 15) - 8;
+        ivec2_t dest = {x, pos.y - offset.y + (x < 0 ? -48 : 48)};
+        fixed2_t goal;
+        if (!Z_UnitCentre(map, t, dest, &goal) || !P_MoveUnitTo(&level, unit, goal)) continue;
+        unit->z.flame_response = true;
+        unit->z.speed_bonus = 2;
+        terrain_speed(unit, 0);
+    }
+}
+
+static mobj_t *flame_step(mobj_t *flame, uint32_t native_step, const zunitbins_t *bins) {
     zflame_t *flight = &flame->z.flame;
     const zmap_t *map = level.native_data;
     if (!map || flight->remaining <= 0 || flight->major <= 0 || flame->missile.age < 0) {
@@ -1571,6 +1643,7 @@ static mobj_t *flame_step(mobj_t *flame, uint32_t native_step) {
         fixed2_scale(fixed2_from_cell(at), FIXED_ONE / Z_TILE), 0);
     bool hit_height = at.x < 0 || at.y < 0 || !L_Contains(&level, at.x / Z_TILE, at.y / Z_TILE) ||
         Z_TerrainHeight(map, at.x / Z_TILE, at.y / Z_TILE) > flight->height;
+    if (!hit_height) flame_response(bins, flame, at);
     if (hit_height || !flight->remaining) {
         mobj_t *fire = spawn_ground_fire(flame, at, native_step);
         retire_flight(flame);
@@ -1605,8 +1678,8 @@ static void spray_step(mobj_t **slots, int *end) {
 
 /* Travel enters the shot's hit state or makes its landing effect. Keep
  * the slot occupied during that callback and release it as soon as it returns. */
-static mobj_t *step_flight(mobj_t *flight, uint32_t step) {
-    if (flight->type_id == MT_PYRO_PROJECTILE) return flame_step(flight, step);
+static mobj_t *step_flight(mobj_t *flight, uint32_t step, const zunitbins_t *bins) {
+    if (flight->type_id == MT_PYRO_PROJECTILE) return flame_step(flight, step, bins);
     if (flight->type_id == MT_GRENADE) Z_GrenadeStep(flight);
     else water_step(flight);
     return NULL;
@@ -1618,7 +1691,7 @@ static mobj_t *step_flight(mobj_t *flight, uint32_t step) {
 void Z_RunProjectiles(void) {
     mobj_t *bullets[Z_BULLET_SLOTS] = {0}, *slots[Z_FLIGHT_SLOTS] = {0}, *fires[Z_OBJECT_SLOTS] = {0};
     int bullet_end = 0, end = 0, fire_end = 0;
-    bool trucks = false;
+    bool trucks = false, flames = false;
     zambientview_t ambient = {0};
     for (thinker_t *th = thinkercap.next; th != &thinkercap; th = th->next) {
         if (th->function != P_MobjThinker) continue;
@@ -1634,14 +1707,18 @@ void Z_RunProjectiles(void) {
             fires[n - 1] = mo;
             if (n > fire_end) fire_end = n;
         } else if (mo->type_id == MT_UNIT_FIRE_TRUCK) trucks = true;
-        else if (mo->type_id == MT_INHABITANT_BURST) ambient.has_bursts = true;
+        else if (mo->type_id == MT_INHABITANT_BURST || mo->type_id == MT_IMPACT_FRAGMENT) ambient.has_bursts = true;
         else if (mo->type_id == MT_INHABITANT || mo->z.object_slot) Z_IndexAmbient(&ambient, mo);
         else if (mo->z.flight_slot && mo->z.flight_slot <= Z_FLIGHT_SLOTS && in_flight(mo)) {
+            if (mo->type_id == MT_PYRO_PROJECTILE) flames = true;
             int n = mo->z.flight_slot;
             slots[n - 1] = mo;
             if (n > end) end = n;
         }
     }
+    /* No unit walks between flight substeps. Hits can still remove a
+     * candidate, so the scan rechecks liveness on every visit. */
+    const zunitbins_t *bins = flames ? Z_IndexUnitBins() : NULL;
     uint32_t step = (uint32_t)((int64_t)leveltime * Z_NATIVE_HZ / RTS_TICRATE);
     for (int count = Z_NativeSteps(leveltime, Z_NATIVE_HZ); count-- > 0;) {
         ++step;
@@ -1649,13 +1726,14 @@ void Z_RunProjectiles(void) {
         for (int i = 0; i < fire_end; ++i)
             if (fires[i] && !fires[i]->remove) advance_ground_fire(fires[i], step, &ambient);
         if (ambient.end) Z_AmbientStep(&ambient);
+        Z_WaterEvent(&ambient);
         if (ambient.has_bursts) Z_AdvanceAmbientBursts(&ambient);
         for (int i = 0; i < bullet_end; ++i)
             if (bullets[i] && !bullets[i]->remove) bullet_step(bullets[i], &ambient);
         for (int i = 0; i < end; ++i) {
             mobj_t *mo = slots[i];
             if (!mo || mo->remove) continue;
-            mobj_t *fire = step_flight(mo, step);
+            mobj_t *fire = step_flight(mo, step, bins);
             if (fire) {
                 int n = fire->z.object_slot;
                 fires[n - 1] = fire;
@@ -1735,8 +1813,7 @@ static void blast_units(mobj_t *missile, ivec2_t impact, zambientview_t *ambient
 void A_ZBlastImpact(mobj_t *missile) {
     missile->z.flight_slot = 0;
     ivec2_t impact = blast_impact(missile);
-    blast_object(impact, missile->missile.damage);
-    blast_building(ivec2_add(impact, (ivec2_t){4, -8}), missile->target, missile->missile.damage);
+    blast_scene(ivec2_sub(impact, (ivec2_t){12,24}), missile->target, missile->missile.damage);
     mobj_t *target = missile->attack.target;
     if (live(target) && Z_UnitType(target) < 0 && !structure(target) && !crate(target) &&
         !blast_object_flags(target) &&
